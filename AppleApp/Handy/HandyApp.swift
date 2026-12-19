@@ -1331,7 +1331,7 @@ private struct LiveDesktop: View {
     var body: some View {
         if let frame = frames.frame {
             OfficeDisplaySurface(width: frame.image.width, height: frame.image.height,
-                                 cursor: showPointer && frame.visible ? (frame.x, frame.y) : nil, stretch: stretch,
+                                 cursor: showPointer ? frames.pointer : nil, stretch: stretch,
                                  zoom: zoom, pointerSize: pointerSize) {
                 #if os(iOS)
                 DesktopBitmap(frames: frames, width: frame.image.width, height: frame.image.height)
@@ -1456,28 +1456,17 @@ struct Desktop: View {
                 if showTools && remote.canInput && remote.mode == .desktop && remote.actionToken == nil && remote.fileTarget == nil {
                     #if os(iOS)
                     let generation = remote.inputGeneration
-                    if remote.mobilePointing == .browse {
-                        LocalZoomSurface(width: frame.image.width, height: frame.image.height,
-                                         stretch: stretch, zoom: remote.desktopZoom,
-                                         reservedTouches: stage?.reservedTouches, signal: signal) { zoom in
-                            remote.zoomFromTouch(zoom, generation: generation)
-                        }
-                        .padding(.top, stage?.media.minY ?? 0)
+                    let mouse = remote.mobilePointing == .mouse
+                    MobileTouchSurface(surface: .desktop(width: frame.image.width, height: frame.image.height, stretch: stretch),
+                                       zoom: remote.desktopZoom, relativeTouches: mouse, media: stage?.touchMedia,
+                                       reservedTouches: stage?.reservedTouches, signal: signal,
+                                       zoomChanged: { remote.zoomFromTouch($0, generation: generation) },
+                                       send: remote.routedInput)
+                        .padding(.top, stage?.touchTop ?? 0)
+                        .padding(.bottom, portrait.map { $0.dock.maxY - $0.keys.minY } ?? 0)
                         .id(generation)
-                        .accessibilityLabel("本机浏览，单指平移，双指缩放")
-                    } else {
-                        let mouse = remote.mobilePointing == .mouse
-                        MobileTouchSurface(surface: .desktop(width: frame.image.width, height: frame.image.height, stretch: stretch),
-                                           zoom: remote.desktopZoom, relativeTouches: mouse, media: stage?.touchMedia,
-                                           reservedTouches: stage?.reservedTouches, signal: signal,
-                                           zoomChanged: { remote.zoomFromTouch($0, generation: generation) },
-                                           send: remote.routedInput)
-                            .padding(.top, stage?.touchTop ?? 0)
-                            .padding(.bottom, portrait.map { $0.dock.maxY - $0.keys.minY } ?? 0)
-                            .id(generation)
-                            .accessibilityLabel(mouse ? "鼠标，单指移动，按稳再拖动，双指轻点右击或滚动，捏合缩放" :
-                                                       "直接触摸，轻点单击，单指拖动，双指滚动")
-                    }
+                        .accessibilityLabel(mouse ? "鼠标，单指移动，按稳再拖动，双指轻点右击或滚动，捏合缩放" :
+                                                   "直接触摸，轻点单击，单指拖动，双指滚动")
                     #else
                     let generation = remote.inputGeneration
                     PointerSurface(width: frame.image.width, height: frame.image.height,

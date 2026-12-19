@@ -35,7 +35,7 @@ public struct PCMobileStage: Equatable {
 
     public static func rail(in size: CGSize, expanded: Bool, interactive: Bool = true) -> CGRect {
         guard expanded else { return handle(in: size) }
-        let height = CGFloat(interactive ? 7 : 4) * 56 + 12
+        let height = CGFloat(interactive ? 7 : 4) * 56 + 12 + 15 // outer padding and separator above disconnect
         return CGRect(x: size.width - 82, y: (size.height - height) / 2, width: 70, height: height)
     }
 

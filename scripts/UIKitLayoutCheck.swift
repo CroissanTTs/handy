@@ -72,7 +72,41 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
 
     private struct Failure: Error { let detail: String }
 
+    private static func pairedNames(_ phase: String, id: UUID) throws {
+        let suite = "HandyPairedNames." + id.uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No test domain") }
+        var keep = false
+        defer { if !keep { defaults.removePersistentDomain(forName: suite) } }
+        let host = "192.0.2.25"
+        let remote = Remote(preferences: defaults)
+        if phase == "record" {
+            let sink = LayoutInput()
+            remote.attachPairedFixture(sink, host: host, pin: String(repeating: "b", count: 64))
+            remote.fixtureEvent(.features(try PCFeatures(platform: "macos", capabilities: ["input"],
+                                                         deviceKind: .pro, hints: true)))
+            remote.fixtureEvent(.controlsReady)
+            remote.disconnect()
+        }
+        guard remote.devices == [host], let row = ComputerRow.list(preferred: nil, saved: remote.devices,
+                                                                   nearby: []).first else {
+            throw Failure(detail: "Missing saved address at \(phase)")
+        }
+        let item = TabletComputer(row: row, profile: .empty, look: remote.lastIllustration(host),
+                                  lastSession: remote.lastSessions[host])
+        let title = TabletComputer.named([item])[0].title
+        print("Tablet \(phase): \(title)")
+        guard title == "MacBook Pro", remote.deviceLabel(host) == title, !remote.busy else {
+            throw Failure(detail: "Paired tablet title expected MacBook Pro, got \(title) at \(phase)")
+        }
+        keep = phase == "record"
+    }
+
     private static func check() throws {
+        let args = CommandLine.arguments
+        if args.count == 4, args[1] == "--paired-names", let id = UUID(uuidString: args[3]) {
+            try pairedNames(args[2], id: id)
+            return
+        }
         if CommandLine.arguments.contains("--keys-only") {
             try liveKeyboard()
             return
@@ -87,7 +121,10 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         guard PCStrategy.ordered.map(\.title) == ["办公优先", "自动均衡", "视频优先"] else {
             throw Failure(detail: "Keep the Android PC picture choices and order")
         }
-        if !CommandLine.arguments.contains("--home-only") { try checkTabletSessionModes() }
+        if !CommandLine.arguments.contains("--home-only") {
+            try checkSlowPointer()
+            try checkTabletSessionModes()
+        }
         if CommandLine.arguments.contains("--tablet-only") {
             for (w, h) in [(820, 1180), (1180, 820), (810, 1080), (1080, 810), (736, 922), (1024, 768), (1210, 777)] {
                 try measure(CGSize(width: w, height: h), .desktop, production: true,
@@ -278,6 +315,61 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         print("UIKit synthetic Windows invitation and per-destination direct preference passed")
     }
 
+    private static func checkSlowPointer() throws {
+        let suite = "HandyPointerTrace." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No test domain") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 100)).image { context in
+            context.fill(CGRect(x: 0, y: 0, width: 160, height: 100))
+        }
+        guard let cg = image.cgImage else { throw Failure(detail: "No pointer canvas") }
+        for platform in ["macos", "windows"] {
+            let remote = Remote(preferences: defaults), sink = LayoutInput()
+            sink.edits = []
+            remote.attachFixture(sink)
+            remote.fixtureEvent(.features(try PCFeatures(platform: platform, capabilities: ["input", "input-v1"],
+                                                         splitMode: .desktop)))
+            remote.fixtureEvent(.frame(PCFrame(sequence: 1, image: cg, x: 32, y: 40, visible: true)))
+            let send = remote.routedInput
+            var pad = PCFullScreenPad(bounds: CGRect(x: 0, y: 0, width: 810, height: 1080))
+            for i in 0...192 {
+                let y = 200 + CGFloat(min(i, 192 - i)) / 8
+                pad.sample([CGPoint(x: 240, y: y)], at: Double(i) / 60, ending: i == 192).forEach(send)
+                // Older cursor-only frames can arrive while moving or after a reversal.
+                let oldY = 40 + max(0, min(i - 32, 224 - i)) / 8
+                remote.frame = PCFrame(sequence: UInt32(i + 2), image: cg, x: 32, y: oldY, visible: true)
+            }
+            let path = Array(41...52) + Array((40...51).reversed())
+            guard sink.edits == path.map({ .move(32, $0) }) else {
+                throw Failure(detail: "Slow tablet motion lost its endpoint on " + platform)
+            }
+            guard remote.displayFrames.pointer?.y == 40, remote.mouseHover, remote.showPointer,
+                  MobilePointing.allCases == [.mouse, .direct] else {
+                throw Failure(detail: "Delayed cursor rollback or extra mode")
+            }
+            sink.edits = []
+            remote.setMouseHover(false, generation: remote.inputGeneration)
+            send(.relative(10, 10)) // stale closure
+            remote.routedInput(.relative(4, 7))
+            guard sink.edits == [], remote.displayFrames.pointer?.x == 36,
+                  remote.displayFrames.pointer?.y == 47 else { throw Failure(detail: "Local hover escaped") }
+            remote.routedInput(.button(1, true))
+            remote.routedInput(.relative(1, 1))
+            remote.routedInput(.button(1, false))
+            guard sink.edits == [.click(36, 47, 1, true), .move(37, 48), .click(37, 48, 1, false)],
+                  remote.setPointing(.direct, generation: remote.inputGeneration) else {
+                throw Failure(detail: "Click or drag diverged from local pointer")
+            }
+            remote.setTouchShowsMouse(false, generation: remote.inputGeneration)
+            let next = Remote(preferences: defaults)
+            guard !remote.showPointer, !next.showPointer, next.mobilePointing == .direct, !next.mouseHover,
+                  remote.setPointing(.mouse, generation: remote.inputGeneration), remote.showPointer,
+                  !remote.mouseHover else { throw Failure(detail: "Modes did not keep independent settings") }
+            defaults.removePersistentDomain(forName: suite)
+        }
+        print("Tablet slow motion and delayed echoes passed for both host platforms")
+    }
+
     private static func checkPointingAndZoom() throws {
         let suite = "HandyPointingCheck." + UUID().uuidString
         guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No preferences") }
@@ -329,13 +421,13 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         guard reopened.lastSessions.isEmpty else {
             throw Failure(detail: "A new pairing inherited an earlier device's timestamp")
         }
-        for choice in [MobilePointing.browse, .direct, .mouse] {
+        for choice in [MobilePointing.direct, .mouse] {
             let key = remote.inputGeneration, releases = sink.releases, old = remote.routedInput
             let zoom = DesktopZoom(scale: 2.5, center: CGPoint(x: 0.4, y: 0.45))
             remote.zoomFromTouch(zoom, generation: key)
             guard remote.desktopZoom == zoom, remote.setPointing(choice, generation: key),
                   remote.inputGeneration != key, sink.releases == releases + 1,
-                  !remote.setPointing(.browse, generation: key), remote.mobilePointing == choice,
+                  !remote.setPointing(.direct, generation: key), remote.mobilePointing == choice,
                   Remote(preferences: defaults).mobilePointing == choice else {
                 throw Failure(detail: "Pointer preference or release was lost")
             }
@@ -349,7 +441,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         remote.sceneActivity(false)
         let suspended = remote.inputGeneration
         remote.zoomFromTouch(DesktopZoom(scale: 2), generation: suspended)
-        guard !remote.setPointing(.browse, generation: suspended), remote.desktopZoom == DesktopZoom() else {
+        guard !remote.setPointing(.direct, generation: suspended), remote.desktopZoom == DesktopZoom() else {
             throw Failure(detail: "Background window accepted pointer input")
         }
         remote.sceneActivity(true)
@@ -1483,8 +1575,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         if floating {
             let signal = PCMobileStage.signal
             let rail = PCMobileStage.rail(in: size, expanded: !collapsed, interactive: mode == .desktop)
-            let tools = (mode == .desktop ? ["quickInput", "pointingMode", "motion"] : []) +
-                ["picture", "more", "disconnect", "collapse"]
+            let tools = ["collapse"] + (mode == .desktop ? ["quickInput", "pointingMode", "motion"] : []) +
+                ["picture", "more", "disconnect"]
             let expected = collapsed ? ["collapse"] : tools
             let hits = expected.compactMap { frames[$0] }
             guard frames["toolbar"] == nil, frames["tabletName"] == nil,
@@ -1494,7 +1586,9 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                   hits.allSatisfy({ rail.contains($0) && $0.height >= 44 && $0.width >= 44 }),
                   zip(hits, hits.dropFirst()).allSatisfy({ $0.maxY <= $1.minY + 0.5 }),
                   (frames["quickInput"] != nil) == (!collapsed && mode == .desktop),
-                  !collapsed || frames["disconnect"] == nil else {
+                  !collapsed || frames["disconnect"] == nil,
+                  collapsed || (hits.last!.minY - hits.first!.maxY >= 112 &&
+                                hits.last!.minY - hits[hits.count - 2].maxY >= 14) else {
                 throw Failure(detail: "Floating tools \(size) \(mode) \(frames)")
             }
             if mode == .desktop {
@@ -1883,9 +1977,12 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             remote.sceneActivity(false)
             remote.sceneActivity(true)
             active(.relative(2, 4))
-            let moves: [PCInput] = mode == .desktop ? [.move(21, 31)] : []
-            guard !remote.usingFullPad, remote.canInput,
-                  sink.edits == [.relative(3, 7), .button(3, true), .button(3, false), .scroll(-120, 0)] + moves
+            let x = (remote.frame?.image.width ?? 1) - 1
+            let expected: [PCInput] = mode == .desktop ?
+                [.move(x, 7), .click(x, 7, 3, true), .click(x, 7, 3, false),
+                 .scrollAt(x: x, y: 7, vertical: -120, horizontal: 0), .move(21, 31)] :
+                [.relative(3, 7), .button(3, true), .button(3, false), .scroll(-120, 0)]
+            guard !remote.usingFullPad, remote.canInput, sink.edits == expected
             else { throw Failure(detail: "Full-screen trackpad routing") }
             sink.edits = nil
         }

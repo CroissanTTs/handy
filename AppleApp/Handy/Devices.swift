@@ -65,10 +65,11 @@ enum Devices {
         return fresh
     }
 
+    static let nameDirectoryKey = "Handy.device-names.v1"
     @MainActor static let directory = PCDeviceNames(
         kind: LocalArtwork.kind ?? .iphone,
-        load: { UserDefaults.standard.data(forKey: "Handy.device-names.v1") },
-        save: { UserDefaults.standard.set($0, forKey: "Handy.device-names.v1") },
+        load: { UserDefaults.standard.data(forKey: nameDirectoryKey) },
+        save: { UserDefaults.standard.set($0, forKey: nameDirectoryKey) },
         signingKey: { try nameKey() },
         pin: { try read("peer-" + $0, quiet: true).map { String(decoding: $0, as: UTF8.self) } },
         identity: { try read("ed25519", quiet: true) }

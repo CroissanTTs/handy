@@ -34,13 +34,12 @@ enum RemoteActionPage { case recipes, voice, clipboard }
 
 #if os(iOS)
 enum MobilePointing: String, CaseIterable {
-    case mouse, browse, direct
+    case mouse, direct
 
     var title: String {
         switch self {
-        case .mouse: return "鼠标 · 开"
-        case .browse: return "鼠标 · 关"
-        case .direct: return "直接触摸"
+        case .mouse: return "使用鼠标"
+        case .direct: return "使用触控"
         }
     }
 }
@@ -120,7 +119,30 @@ final class RemoteDisplayFrames: ObservableObject {
     #if os(iOS)
     var refresh: (sequence: UInt32, microseconds: Int)?
     var layerReading: VideoLayerRate.Reading?
+    private var mouse = PCMobileCursor()
+
+    func routeMouse(_ event: PCInput, hover: Bool) -> PCInput? {
+        let before = mouse.position
+        let packet = mouse.route(event, hover: hover, at: ProcessInfo.processInfo.systemUptime)
+        if before != mouse.position { canvasRevision &+= 1 }
+        return packet
+    }
+
+    func releaseMouse(reset: Bool = false) {
+        let before = mouse.position
+        if reset { mouse.reset() } else { mouse.release() }
+        if before != mouse.position { canvasRevision &+= 1 }
+    }
     #endif
+
+    var pointer: (x: Int, y: Int)? {
+        #if os(iOS)
+        return mouse.position.map { ($0.x, $0.y) }
+        #else
+        guard let frame, frame.visible else { return nil }
+        return (frame.x, frame.y)
+        #endif
+    }
 
     fileprivate(set) var frame: PCFrame? {
         get { latest.value }
@@ -131,9 +153,14 @@ final class RemoteDisplayFrames: ObservableObject {
             // Pixels are delivered directly to the visible layer. SwiftUI
             // only needs to lay out a new canvas or a changed pointer.
             let old = latest.value
+            let before = mouse.position
+            if let frame = newValue {
+                mouse.observe(width: frame.image.width, height: frame.image.height,
+                              cursor: frame.visible ? .init(frame.x, frame.y) : nil,
+                              at: ProcessInfo.processInfo.systemUptime)
+            } else { mouse = PCMobileCursor() }
             if old?.image.width != newValue?.image.width || old?.image.height != newValue?.image.height ||
-                old?.visible != newValue?.visible ||
-                (newValue?.visible == true && (old?.x != newValue?.x || old?.y != newValue?.y)) {
+                before != mouse.position {
                 canvasRevision &+= 1
             }
             #else
@@ -237,13 +264,13 @@ final class Remote: ObservableObject {
     }
     #if os(iOS)
     @Published private(set) var mobilePointing = MobilePointing.mouse
+    @Published private(set) var mouseHover = true
     @Published var floatingTablet = true
     @Published var motionResponse: PCMotionPointer.Response = .standard {
         didSet { preferences.set(motionResponse.rawValue, forKey: "mobileMotionResponse") }
     }
-    @Published var showPointer = true {
-        didSet { preferences.set(showPointer, forKey: "mobileShowPointer") }
-    }
+    @Published private(set) var touchShowsMouse = true
+    var showPointer: Bool { mode != .desktop || mobilePointing == .mouse || usingFullPad || touchShowsMouse }
     @Published var pointerSize: PCMobilePointerSize = .standard {
         didSet { preferences.set(pointerSize.rawValue, forKey: "mobilePointerSize") }
     }
@@ -255,9 +282,7 @@ final class Remote: ObservableObject {
     @Published var recovery: PCRecoveryReport?
     @Published var features: PCFeatures?
     @Published private(set) var sessionDevice: SessionDevice?
-    // A cosmetic snapshot for this window only. Never use a saved address
-    // to fetch credentials or to choose the identity of a new connection.
-    @Published private var recentIllustrations: [String: SessionDevice] = [:]
+    @Published private var recentIllustrations: [String: PCDeviceLook] = [:]
     #if os(iOS)
     private let historyKey = "Handy.lastSession.v1"
     @Published private(set) var lastSessions: [String: Date] = [:]
@@ -276,7 +301,14 @@ final class Remote: ObservableObject {
 
     func lastIllustration(_ host: String?) -> PCDeviceLook? {
         guard let host, devices.contains(host), certificateChange == nil else { return nil }
-        return recentIllustrations[host]?.look
+        return recentIllustrations[host]
+    }
+
+    private func refreshIllustrations(updating change: (String, PCDeviceLook?)? = nil) {
+        let hosts = preferences.stringArray(forKey: "devices") ?? []
+        let looks = PCDeviceArtwork(defaults: preferences).pairedLooks(
+            for: hosts, legacyNames: preferences.data(forKey: Devices.nameDirectoryKey), updating: change)
+        if looks != recentIllustrations { recentIllustrations = looks }
     }
     // Only a successful desktop in this window can opt its next controller
     // handshake into v3 hints. Never infer support from an address or an icon.
@@ -514,8 +546,20 @@ final class Remote: ObservableObject {
     }
 
     #if os(iOS)
+    /// A numeric destination exercises the paired-device fallback used on
+    /// tablet rows. Never look up an identity or open a connection in a fixture.
+    func attachPairedFixture(_ sink: any DesktopInputLink, host: String, pin: String) {
+        precondition(preferences !== UserDefaults.standard && host.hasPrefix("192.0.2."))
+        address = host
+        target = address
+        session = sink
+        activePin = pin
+        sceneActivity(true)
+    }
+
     func fixtureEvent(_ event: PCEvent) {
-        precondition(target == "simulator.invalid" && address == target && session != nil)
+        precondition((target == "simulator.invalid" || (preferences !== UserDefaults.standard &&
+            address.hasPrefix("192.0.2."))) && address == target && session != nil)
         accept(event)
     }
     #endif
@@ -562,7 +606,8 @@ final class Remote: ObservableObject {
         if let response = PCMotionPointer.Response(rawValue: preferences.integer(forKey: "mobileMotionResponse")) {
             _motionResponse = Published(initialValue: response)
         }
-        _showPointer = Published(initialValue: preferences.object(forKey: "mobileShowPointer") as? Bool ?? true)
+        _mouseHover = Published(initialValue: preferences.object(forKey: "mobileMouseHover") as? Bool ?? true)
+        _touchShowsMouse = Published(initialValue: preferences.object(forKey: "mobileShowPointer") as? Bool ?? true)
         if let raw = preferences.object(forKey: "mobilePointerSize") as? Int,
            let choice = PCMobilePointerSize(rawValue: raw) { _pointerSize = Published(initialValue: choice) }
         #endif
@@ -581,7 +626,6 @@ final class Remote: ObservableObject {
         page.strategy = strategy
         page.displayRate = displayRate
         page.autoReconnect = autoReconnect
-        page.recentIllustrations = recentIllustrations
         return page
     }
 
@@ -592,10 +636,8 @@ final class Remote: ObservableObject {
         let known = (preferences.stringArray(forKey: "devices") ?? [])
             .compactMap(PCDestination.validated).filter { seen.insert($0).inserted }
         let preferred = preferences.string(forKey: "preferredHost").flatMap(PCDestination.validated)
-        if devices != known {
-            devices = known
-            recentIllustrations = recentIllustrations.filter { seen.contains($0.key) }
-        }
+        if devices != known { devices = known }
+        refreshIllustrations()
         #if os(iOS)
         let saved = preferences.dictionary(forKey: historyKey) as? [String: Date] ?? [:]
         let history = saved.filter { seen.contains($0.key) }
@@ -625,6 +667,13 @@ final class Remote: ObservableObject {
         guard !ready else { return }
         record(.ready)
         ready = true
+        #if os(iOS)
+        // An earlier "browse" preference meant that a finger should never
+        // click the host. Start in the local picture tool until the user exits.
+        if mode == .desktop, savesBinding, preferences.string(forKey: "mobilePointing") == "browse" {
+            adjustingZoom = true
+        }
+        #endif
         if savesBinding, let target {
             rememberPairedHost(target)
             #if os(iOS)
@@ -636,12 +685,15 @@ final class Remote: ObservableObject {
                 if features.negotiatedDeviceHints { knownHintHost = activePin }
                 else if mode.displays, knownHintHost == activePin { knownHintHost = nil }
                 if let kind = features.hostKind {
-                    sessionDevice = SessionDevice(identity: .host(activePin), hint: kind, defaults: preferences)
+                    let device = SessionDevice(identity: .host(activePin), hint: kind, defaults: preferences)
+                    device.onChange = { [weak self, weak device] look in
+                        guard let self, let device, self.sessionDevice === device, self.savesBinding,
+                              self.target == target, self.activePin == activePin else { return }
+                        self.refreshIllustrations(updating: (target, look))
+                    }
+                    sessionDevice = device
+                    refreshIllustrations(updating: (target, device.look))
                 }
-                if recentIllustrations.count >= 32, let last = devices.last(where: { recentIllustrations[$0] != nil }) {
-                    recentIllustrations[last] = nil
-                }
-                recentIllustrations[target] = sessionDevice
             }
         }
     }
@@ -946,8 +998,10 @@ final class Remote: ObservableObject {
             guard let self, self.connectionID == id, self.savesBinding, self.selectedHost == host,
                   self.activePin == change.saved else { return }
             // A QR constraint is not a saved binding. Never present it as a prior device identity.
-            self.recentIllustrations[host] = nil
-            if !qrOnly { self.certificateChange = change }
+            if !qrOnly {
+                self.refreshIllustrations(updating: (host, nil))
+                self.certificateChange = change
+            }
         }) { [weak self] event in
             guard let self, self.connectionID == id else { return }
             self.accept(event)
@@ -986,7 +1040,12 @@ final class Remote: ObservableObject {
         case .controlsReady: becameReady()
         case .waitingForInput(let waiting): waitingForInput = waiting
         case .features(let value):
-            if !value.input { releaseInputs() }
+            if !value.input {
+                releaseInputs()
+                #if os(iOS)
+                displayFrames.releaseMouse(reset: true)
+                #endif
+            }
             features = value
         case .metrics(let value): metrics = value
         case .displayPending:
@@ -1080,7 +1139,7 @@ final class Remote: ObservableObject {
                 }
                 // remember performs the final binding comparison. Avoid a duplicate Keychain request.
                 try store.remember(host, fingerprint: pending)
-                recentIllustrations[host] = nil
+                refreshIllustrations(updating: (host, nil))
                 invitation = nil
                 rememberPairedHost(host)
                 #if os(iOS)
@@ -1119,7 +1178,7 @@ final class Remote: ObservableObject {
             try store.forget(host)
             retryPairing = nil
             if let deviceNames { Task { try? await deviceNames.forgot(host) } }
-            recentIllustrations[host] = nil
+            refreshIllustrations(updating: (host, nil))
             #if os(iOS)
             updateLastSession(nil, for: host)
             #endif
@@ -1198,16 +1257,21 @@ final class Remote: ObservableObject {
     }
 
     func locateCursor(generation: UUID) {
-        guard let frame, frame.visible,
-              (0..<frame.image.width).contains(frame.x), (0..<frame.image.height).contains(frame.y) else { return }
-        let pixel = CGPoint(x: (CGFloat(frame.x) + 0.5) / CGFloat(frame.image.width),
-                            y: (CGFloat(frame.y) + 0.5) / CGFloat(frame.image.height))
+        guard let frame, let point = displayFrames.pointer,
+              (0..<frame.image.width).contains(point.x), (0..<frame.image.height).contains(point.y) else { return }
+        let pixel = CGPoint(x: (CGFloat(point.x) + 0.5) / CGFloat(frame.image.width),
+                            y: (CGFloat(point.y) + 0.5) / CGFloat(frame.image.height))
         updateZoom(DesktopZoom(scale: max(2, desktopZoom.scale), center: pixel), generation: generation)
     }
 
     func endZoom(reset: Bool, generation: UUID) {
         guard adjustingZoom, foreground, inputGeneration == generation else { return }
         if reset { desktopZoom = DesktopZoom() }
+        #if os(iOS)
+        if mode == .desktop, savesBinding, preferences.string(forKey: "mobilePointing") == "browse" {
+            preferences.set(mobilePointing.rawValue, forKey: "mobilePointing")
+        }
+        #endif
         releaseInputs()
         adjustingZoom = false
     }
@@ -1307,9 +1371,25 @@ final class Remote: ObservableObject {
         guard generation == inputGeneration, acceptsInput, actionToken == nil,
               mode == .desktop, value != mobilePointing else { return false }
         releaseInputs()
+        displayFrames.releaseMouse(reset: true)
         mobilePointing = value
         if !isTemporary { preferences.set(value.rawValue, forKey: "mobilePointing") }
         return true
+    }
+
+    func setMouseHover(_ value: Bool, generation: UUID) {
+        guard generation == inputGeneration, acceptsInput, actionToken == nil, mode == .desktop,
+              mobilePointing == .mouse, value != mouseHover else { return }
+        releaseInputs()
+        mouseHover = value
+        if !isTemporary { preferences.set(value, forKey: "mobileMouseHover") }
+    }
+
+    func setTouchShowsMouse(_ value: Bool, generation: UUID) {
+        guard generation == inputGeneration, acceptsInput, actionToken == nil, mode == .desktop,
+              mobilePointing == .direct, value != touchShowsMouse else { return }
+        touchShowsMouse = value
+        if !isTemporary { preferences.set(value, forKey: "mobileShowPointer") }
     }
 
     func zoomFromTouch(_ zoom: DesktopZoom, generation: UUID) {
@@ -1325,7 +1405,7 @@ final class Remote: ObservableObject {
     func beginShortcuts(generation: UUID) -> Bool {
         guard generation == inputGeneration, acceptsInput, !isTemporary, actionToken == nil,
               mode == .desktop || mode == .control else { return false }
-        session?.releaseInputs()
+        releaseHeldInputs()
         routing.beginShortcuts(mode: mode)
         return true
     }
@@ -1350,7 +1430,7 @@ final class Remote: ObservableObject {
     func beginFullPad(generation: UUID) -> Bool {
         guard generation == inputGeneration, acceptsInput, actionToken == nil,
               mode == .desktop || mode == .control else { return false }
-        session?.releaseInputs()
+        releaseHeldInputs()
         routing.beginFullPad()
         return true
     }
@@ -1372,7 +1452,7 @@ final class Remote: ObservableObject {
             case .move, .click, .scrollAt: guard self.mode == .desktop else { return }
             case .button, .relative, .scroll: break
             }
-            self.session?.input(event)
+            self.sendInput(event)
         }
     }
 
@@ -1389,7 +1469,7 @@ final class Remote: ObservableObject {
     @discardableResult
     func beginDirectTyping(generation: UUID) -> Bool {
         guard generation == inputGeneration, acceptsInput, !isTemporary, actionToken == nil else { return false }
-        session?.releaseInputs()
+        releaseHeldInputs()
         routing.reset(directMode: mode)
         return true
     }
@@ -1426,6 +1506,16 @@ final class Remote: ObservableObject {
 
     func input(_ event: PCInput) {
         guard acceptsInput, actionToken == nil else { return }
+        sendInput(event)
+    }
+
+    private func sendInput(_ event: PCInput) {
+        #if os(iOS)
+        if mode == .desktop, mobilePointing == .mouse || usingFullPad {
+            if let value = displayFrames.routeMouse(event, hover: mouseHover) { session?.input(value) }
+            return
+        }
+        #endif
         session?.input(event)
     }
 
@@ -1440,6 +1530,13 @@ final class Remote: ObservableObject {
 
     func releaseInputs() {
         routing.reset()
+        releaseHeldInputs()
+    }
+
+    private func releaseHeldInputs() {
+        #if os(iOS)
+        displayFrames.releaseMouse()
+        #endif
         session?.releaseInputs()
     }
 
@@ -1453,7 +1550,7 @@ final class Remote: ObservableObject {
               expected == inputGeneration, actionToken == nil,
               page != .clipboard || canExchangeClipboard else { return nil }
         #endif
-        session?.releaseInputs()
+        releaseHeldInputs()
         return routing.beginActions(at: page)
     }
 

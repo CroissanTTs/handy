@@ -2,6 +2,40 @@ import XCTest
 @testable import OfficeDisplayCore
 
 final class PCDeviceKindTests: XCTestCase {
+    func testPairedRowsMigrateExactLinksOnlyAndForgetPermanently() throws {
+        let suite = "HandyPairedLooks." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let hosts = ["192.0.2.25", "192.0.2.26", "192.0.2.27", "192.0.2.28"]
+        let mac = String(repeating: "b", count: 64), pc = String(repeating: "c", count: 64)
+        let db = PCDeviceArtwork(defaults: defaults)
+        db.update(.host(mac), kind: .pro)
+        db.update(.host(pc), kind: .tower)
+        db.choose(PCDeviceLook(.air, finish: .sky), for: .host(mac))
+        db.choose(PCDeviceLook(.imac), for: .host(pc))
+        var ledger = DeviceNameLedger()
+        ledger.remember(hosts[0], as: "host:" + mac)
+        ledger.remember(hosts[1], as: "host:" + pc)
+        ledger.remember(hosts[2], as: "pc:" + mac)
+        let legacy = try PropertyListEncoder().encode(ledger)
+        let expected = [hosts[0]: PCDeviceLook(.air, finish: .sky), hosts[1]: PCDeviceLook(.tower)]
+        XCTAssertEqual(db.pairedLooks(for: hosts, legacyNames: legacy), expected)
+        XCTAssertEqual(defaults.dictionary(forKey: PCDeviceArtwork.pairedKey) as? [String: String],
+                       expected.mapValues(\.asset))
+        XCTAssertEqual(db.pairedLooks(for: hosts, legacyNames: nil, updating: (hosts[0], nil)),
+                       [hosts[1]: PCDeviceLook(.tower)])
+        let next = PCDeviceArtwork(defaults: defaults)
+        XCTAssertTrue(next.pairedLooks(for: [], legacyNames: nil).isEmpty)
+        XCTAssertTrue(next.pairedLooks(for: hosts, legacyNames: legacy).isEmpty)
+        XCTAssertEqual(next.pairedLooks(for: hosts, legacyNames: nil, updating: (hosts[1], PCDeviceLook(.pro))),
+                       [hosts[1]: PCDeviceLook(.pro)])
+        defaults.set([hosts[0]: "ipad", hosts[1]: "bad", hosts[2]: "mini", "extra.invalid": "pro"],
+                     forKey: PCDeviceArtwork.pairedKey)
+        XCTAssertEqual(next.pairedLooks(for: hosts, legacyNames: nil), [hosts[2]: PCDeviceLook(.mini)])
+        defaults.removeObject(forKey: PCDeviceArtwork.pairedKey)
+        XCTAssertTrue(next.pairedLooks(for: hosts, legacyNames: Data([0xff])).isEmpty)
+    }
+
     func testArtworkCatalogAndLocalColorNeverAffectAutomaticIdentification() throws {
         var assets = Set<String>()
         for model in PCDeviceKind.allCases {

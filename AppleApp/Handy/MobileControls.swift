@@ -523,6 +523,19 @@ struct MobileControls<Stats: View, Sender: View>: View {
             }
 
             VStack(spacing: 0) {
+                Button {
+                    remote.releaseInputs()
+                    expanded.toggle()
+                } label: {
+                    if expanded {
+                        railLabel("收起", "chevron.right")
+                    } else {
+                        Image(systemName: "chevron.left").font(.body.weight(.semibold))
+                            .frame(width: rail.width, height: rail.height).contentShape(Rectangle())
+                    }
+                }
+                .accessibilityIdentifier("工具栏").accessibilityLabel(expanded ? "收起工具栏" : "展开工具栏")
+                .measuredForLayoutCheck("collapse")
                 if expanded {
                     if canSend {
                         inputMenu(size: CGSize(width: 58, height: 56), generation: generation)
@@ -545,24 +558,13 @@ struct MobileControls<Stats: View, Sender: View>: View {
                     Menu { pictureItems(generation) } label: { railLabel("画面", "display") }
                         .accessibilityIdentifier("desktop.picture").measuredForLayoutCheck("picture")
                     moreMenu(generation: generation, tablet: true).measuredForLayoutCheck("more")
+                    Rectangle().fill(.white.opacity(0.22)).frame(width: 34, height: 1)
+                        .padding(.vertical, 7).accessibilityHidden(true)
                     Button(role: .destructive) { remote.disconnect() } label: {
                         railLabel("断开", "power").foregroundStyle(Color(red: 1, green: 0.57, blue: 0.54))
                     }
                     .accessibilityIdentifier("desktop.disconnect").measuredForLayoutCheck("disconnect")
                 }
-                Button {
-                    remote.releaseInputs()
-                    expanded.toggle()
-                } label: {
-                    if expanded {
-                        railLabel("收起", "chevron.right")
-                    } else {
-                        Image(systemName: "chevron.left").font(.body.weight(.semibold))
-                            .frame(width: rail.width, height: rail.height).contentShape(Rectangle())
-                    }
-                }
-                .accessibilityIdentifier("工具栏").accessibilityLabel(expanded ? "收起工具栏" : "展开工具栏")
-                .measuredForLayoutCheck("collapse")
             }
             .frame(width: rail.width, height: rail.height)
             .foregroundStyle(.white).tint(.white)
@@ -891,10 +893,8 @@ struct MobileControls<Stats: View, Sender: View>: View {
     private func mouseSwitch(width: CGFloat, icon: Bool, generation: UUID) -> some View {
         let active = remote.mobilePointing == .mouse
         let name = remote.mobilePointing.title
-        let title = tabletBar && active ? "鼠标" : name
-        return Button {
-            remote.setPointing(active ? .browse : .mouse, generation: generation)
-        } label: {
+        let title = active ? "鼠标" : "触控"
+        return Menu { mouseItems(generation) } label: {
             HStack(spacing: 3) {
                 if icon { Image(systemName: "cursorarrow").accessibilityHidden(true) }
                 Text(verbatim: title).lineLimit(width < 56 ? 2 : 1)
@@ -910,7 +910,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: name))
         .accessibilityIdentifier("desktop.pointingMode")
-        .accessibilityHint(active ? "切换到单指平移，双指缩放" : "切换到单指移动，按稳拖拽，双指右击或滚动")
+        .accessibilityHint("选择鼠标或触控并设置当前模式")
         .measuredForLayoutCheck("pointingMode")
     }
 
@@ -930,7 +930,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
             remote.releaseInputs()
             stretch.toggle()
         }
-        Button(remote.desktopZoom.scale > 1 ? "调整缩放" : "放大画面") {
+        Button(remote.desktopZoom.scale > 1 ? "平移与缩放" : "浏览与缩放") {
             remote.beginZoom(generation: generation)
         }
         .accessibilityIdentifier("desktop.zoom")
@@ -941,16 +941,29 @@ struct MobileControls<Stats: View, Sender: View>: View {
 
     @ViewBuilder private func mouseItems(_ generation: UUID) -> some View {
         if remote.mode == .desktop && canSend {
-            Picker("触摸方式", selection: Binding(get: { remote.mobilePointing }, set: {
+            Picker("操作方式", selection: Binding(get: { remote.mobilePointing }, set: {
                 remote.setPointing($0, generation: generation)
             })) {
-                Text("鼠标 · 单指移动，按稳拖拽").tag(MobilePointing.mouse)
-                Text("浏览 · 单指平移，双指缩放").tag(MobilePointing.browse)
-                Text("直接触摸 · 点击指下位置").tag(MobilePointing.direct)
+                Text("使用鼠标").tag(MobilePointing.mouse)
+                Text("使用触控").tag(MobilePointing.direct)
+            }
+            Divider()
+            if remote.mobilePointing == .mouse {
+                Toggle("悬停（Hover）", isOn: Binding(get: { remote.mouseHover }, set: {
+                    remote.setMouseHover($0, generation: generation)
+                }))
+                .accessibilityIdentifier("desktop.mouseHover")
+                .accessibilityHint("关闭后在本地移动，点击、拖动或滚动时同步位置")
+            } else {
+                Toggle("显示鼠标", isOn: Binding(get: { remote.touchShowsMouse }, set: {
+                    remote.setTouchShowsMouse($0, generation: generation)
+                }))
+                .accessibilityIdentifier("desktop.showPointer")
             }
         }
-        Toggle("显示光标", isOn: $remote.showPointer)
-            .accessibilityIdentifier("desktop.showPointer")
+    }
+
+    @ViewBuilder private func pointerExtras(_ generation: UUID) -> some View {
         Menu("光标大小") {
             ForEach(PCMobilePointerSize.allCases, id: \.self) { size in
                 Button {
@@ -1008,7 +1021,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
                     Button("剪贴板") { remote.beginActions(at: .clipboard, generation: generation) }
                 }
             }
-            Menu("光标与体感") { mouseItems(generation) }
+            Menu("光标与体感") { pointerExtras(generation) }
             if tablet && canSend {
                 if floating {
                     Button("快捷键") { remote.beginShortcuts(generation: generation) }
@@ -1188,7 +1201,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
             HStack(spacing: 4) {
                 Text("本机查看 · 单指平移，双指缩放")
                     .font(.caption).foregroundStyle(.secondary)
-                if remote.frame?.visible == true {
+                if remote.displayFrames.pointer != nil {
                     tool("定位光标", icon: "scope") { remote.locateCursor(generation: generation) }
                         .accessibilityIdentifier("desktop.zoomCursor")
                         .measuredForLayoutCheck("zoomCursor")

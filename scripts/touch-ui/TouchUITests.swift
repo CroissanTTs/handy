@@ -381,9 +381,21 @@ final class TouchUITests: XCTestCase {
         let mouse = app.buttons["desktop.pointingMode"].firstMatch
         XCTAssertTrue(mouse.waitForExistence(timeout: 4))
         mouse.tap()
+        XCTAssertTrue(app.buttons["使用鼠标"].firstMatch.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["使用触控"].firstMatch.exists)
+        let hover = app.descendants(matching: .any)["desktop.mouseHover"].firstMatch
         let visibility = app.descendants(matching: .any)["desktop.showPointer"].firstMatch
+        XCTAssertTrue(hover.exists)
+        XCTAssertFalse(visibility.exists)
+        hover.tap()
+        mouse.tap()
+        app.buttons["使用触控"].firstMatch.tap()
+        mouse.tap()
         XCTAssertTrue(visibility.waitForExistence(timeout: 4))
+        XCTAssertFalse(hover.exists)
         visibility.tap()
+        mouse.tap()
+        app.buttons["使用鼠标"].firstMatch.tap()
         let quick = app.buttons["desktop.quickInput"].firstMatch
         XCTAssertTrue(quick.waitForExistence(timeout: 4))
         quick.tap()
@@ -437,6 +449,8 @@ final class TouchUITests: XCTestCase {
         XCTAssertTrue(quick.isHittable && mouse.isHittable && picture.isHittable)
         XCTAssertLessThanOrEqual(quick.frame.maxY, mouse.frame.minY + 1)
         XCTAssertLessThan(mouse.frame.maxY, picture.frame.minY)
+        let exit = app.buttons["desktop.disconnect"].firstMatch
+        XCTAssertGreaterThanOrEqual(exit.frame.minY - bar.frame.maxY, 112)
         XCTAssertTrue(abs(mouse.frame.midX - picture.frame.midX) <= 1)
         XCTAssertFalse(pointer.exists)
         quick.tap()
@@ -1045,8 +1059,10 @@ final class TouchUITests: XCTestCase {
             XCTAssertFalse(app.staticTexts["fixture.events"].firstMatch.exists)
             let mouse = app.buttons["desktop.pointingMode"].firstMatch
             mouse.tap()
+            app.buttons["使用触控"].firstMatch.tap()
             XCTAssertFalse(copy.exists)
             mouse.tap()
+            app.buttons["使用鼠标"].firstMatch.tap()
             XCTAssertTrue(copy.waitForExistence(timeout: 3))
             let right = app.buttons["右键"].firstMatch
             XCTAssertTrue(right.isHittable)
@@ -1123,16 +1139,24 @@ final class TouchUITests: XCTestCase {
         app.launch()
         let mode = app.buttons["desktop.pointingMode"].firstMatch
         XCTAssertTrue(mode.waitForExistence(timeout: 8))
-        XCTAssertEqual(mode.label, "鼠标 · 开")
+        XCTAssertEqual(mode.label, "使用鼠标")
         let area = app.coordinate(withNormalizedOffset: CGVector(dx: 0.24, dy: 0.53))
         let events = app.staticTexts["fixture.events"].firstMatch
         mode.tap()
-        XCTAssertEqual(mode.label, "鼠标 · 关")
+        app.buttons["使用触控"].firstMatch.tap()
+        XCTAssertEqual(mode.label, "使用触控")
+        mode.tap()
+        app.buttons["使用鼠标"].firstMatch.tap()
+        let picture = app.buttons["desktop.picture"].firstMatch
+        if !picture.exists { app.buttons["desktop.more"].firstMatch.tap() }
+        picture.tap()
+        app.buttons["desktop.zoom"].firstMatch.tap()
         area.tap()
         area.press(forDuration: 0.30, thenDragTo: area.withOffset(CGVector(dx: 69, dy: 24)))
         XCTAssertFalse(events.exists)
-        mode.tap()
-        XCTAssertEqual(mode.label, "鼠标 · 开")
+        app.buttons["desktop.zoomReset"].firstMatch.tap()
+        XCTAssertTrue(mode.waitForExistence(timeout: 3))
+        XCTAssertEqual(mode.label, "使用鼠标")
         let more = app.buttons["desktop.more"].firstMatch
         more.tap()
         app.buttons["desktop.toggleHardware"].firstMatch.tap()
@@ -1159,7 +1183,7 @@ final class TouchUITests: XCTestCase {
         let mode = app.buttons["desktop.pointingMode"].firstMatch
         XCTAssertTrue(mode.waitForExistence(timeout: 8))
         XCTAssertTrue(mode.isHittable)
-        XCTAssertEqual(mode.label, "鼠标 · 开")
+        XCTAssertEqual(mode.label, "使用鼠标")
         let more = app.buttons["desktop.more"].firstMatch
         more.tap()
         app.buttons["光标与体感"].firstMatch.tap()
@@ -1194,7 +1218,7 @@ final class TouchUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(Int(events.label) ?? 0, 5)
         exit.tap()
         XCTAssertTrue(mode.waitForExistence(timeout: 3))
-        XCTAssertEqual(mode.label, "鼠标 · 开")
+        XCTAssertEqual(mode.label, "使用鼠标")
     }
 
     @MainActor
@@ -1261,7 +1285,7 @@ final class TouchUITests: XCTestCase {
         XCTAssertEqual(value.label, "250%")
         app.buttons["desktop.zoomReset"].firstMatch.tap()
         openPicture()
-        XCTAssertEqual(zoom.label, "放大画面")
+        XCTAssertEqual(zoom.label, "浏览与缩放")
     }
 
     @MainActor

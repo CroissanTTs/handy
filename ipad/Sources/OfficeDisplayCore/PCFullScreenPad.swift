@@ -12,6 +12,7 @@ public struct PCFullScreenPad {
     private var start: TimeInterval = 0
     private var last: TimeInterval = 0
     private var origin = CGPoint.zero
+    private var firstDrift: (point: CGPoint, time: TimeInterval)?
     private var tapPair: (CGPoint, CGPoint)?
     private var scrollStart: (CGPoint, CGPoint)?
     private var motion: PCTouchGesture
@@ -118,7 +119,8 @@ public struct PCFullScreenPad {
         }
         var events: [PCInput] = []
         if phase == .pending {
-            if near(origin, points[0]) {
+            let gliding = !signalled && !ending && time < start + holdDelay && slowTravel(points[0], at: time)
+            if !gliding && near(origin, points[0]) {
                 return ending && time <= start + 0.250 ? tap(1) : []
             }
             if time >= start + holdDelay && !ending {
@@ -138,6 +140,26 @@ public struct PCFullScreenPad {
 
     private func near(_ a: CGPoint, _ b: CGPoint) -> Bool {
         hypot(a.x - b.x, a.y - b.y) <= 4
+    }
+
+    // A slow swipe can still be inside the four-point tap radius when the
+    // hold timer expires. Require sustained travel in the same direction,
+    // not a single touch correction, before committing to mouse movement.
+    private mutating func slowTravel(_ point: CGPoint, at time: TimeInterval) -> Bool {
+        let x = point.x - origin.x, y = point.y - origin.y
+        let distance = hypot(x, y)
+        guard distance >= 0.25 else { firstDrift = nil; return false }
+        guard let first = firstDrift else {
+            firstDrift = (point, time)
+            return false
+        }
+        let u = first.point.x - origin.x, v = first.point.y - origin.y
+        let prior = hypot(u, v)
+        guard x * u + y * v >= distance * prior * 0.85 else {
+            firstDrift = (point, time)
+            return false
+        }
+        return time - first.time >= 0.04 && distance >= 1 && distance - prior >= 0.5
     }
 
     // Contacts can arrive in either order. Preserve horizontal wheel gestures.

@@ -186,7 +186,51 @@ public struct PCDeviceArtwork {
         }
     }
 
-    public func clear() { defaults.removeObject(forKey: Self.key) }
+    // A saved row needs a title even when the peer never exchanged a name.
+    // Keep only its catalog asset. This presentation cache cannot recover a
+    // pin, bypass a Keychain read or affect which protocol is negotiated.
+    static let pairedKey = "Handy.paired-looks.v1"
+
+    public func pairedLooks(for hosts: [String], legacyNames: @autoclosure () -> Data?,
+                            updating change: (host: String, look: PCDeviceLook?)? = nil) -> [String: PCDeviceLook] {
+        let allowed = Set(hosts.prefix(256).filter { PCDestination.validated($0) == $0 })
+        let stored = defaults.object(forKey: Self.pairedKey)
+        let assets = stored as? [String: String]
+        var result = [String: PCDeviceLook]()
+        if let assets, assets.count <= 256 {
+            for host in allowed {
+                guard let asset = assets[host], asset.utf8.count <= 32, let look = PCDeviceLook(asset: asset),
+                      look.kind.platform != nil else { continue }
+                result[host] = look
+            }
+        } else if stored == nil, !allowed.isEmpty, let data = legacyNames(), data.count <= 1_048_576,
+                  let ledger = try? PropertyListDecoder().decode(DeviceNameLedger.self, from: data) {
+            // Migrate only a previously linked address, never guess by order,
+            // number of devices, discovery name or a matching network prefix.
+            let automatic = entries(), custom = entries(manual: true)
+            for host in allowed {
+                guard let id = ledger.addresses[host], id.hasPrefix("host:"),
+                      let raw = automatic[id], let kind = PCDeviceKind(rawValue: raw) else { continue }
+                let choice = custom[id].flatMap(PCDeviceLook.init(asset:))
+                result[host] = choice?.kind.platform == kind.platform ? choice : PCDeviceLook(kind)
+            }
+        }
+        if let change, allowed.contains(change.host) {
+            result[change.host] = change.look?.kind.platform == nil ? nil : change.look
+        }
+        let next = result.mapValues(\.asset)
+        // An empty map is a tombstone. Forgetting and then pairing at the
+        // same address must not resurrect the old device during migration.
+        if assets != next && (stored != nil || !allowed.isEmpty || change != nil) {
+            defaults.set(next, forKey: Self.pairedKey)
+        }
+        return result
+    }
+
+    public func clear() {
+        defaults.removeObject(forKey: Self.key)
+        defaults.set([String: String](), forKey: Self.pairedKey)
+    }
 }
 
 /// Only the illustrations supplied in the Handy design package can be selected.

@@ -6,6 +6,33 @@ final class PCFullScreenPadTests: XCTestCase {
     private let a = CGPoint(x: 7, y: 9), b = CGPoint(x: 109, y: 9)
     private let moved = CGPoint(x: 27, y: 8)
 
+    func testSlowContinuousTravelIsNotAStationaryHoldInEitherDirection() {
+        for direction in [-1, 1] {
+            for rate in [60, 120] {
+                var pad = PCFullScreenPad(bounds: bounds)
+                var events = [PCInput]()
+                for i in 0...(rate * 2) {
+                    let t = Double(i) / Double(rate)
+                    let p = CGPoint(x: 120, y: 230 + CGFloat(direction) * t * 8)
+                    events += pad.sample([p], at: t, ending: i == rate * 2)
+                    _ = pad.takeHoldFeedback(at: t)
+                }
+                XCTAssertEqual(events, Array(repeating: .relative(0, direction), count: 16))
+            }
+        }
+    }
+
+    func testSlowReversalsKeepFractionsAndNeverInjectButtonPresses() {
+        var pad = PCFullScreenPad(bounds: bounds)
+        var trace = [PCInput]()
+        for sample in 0...320 {
+            let y = 240 + CGFloat(min(sample, 320 - sample)) / 8
+            trace += pad.sample([CGPoint(x: 160.25, y: y)], at: Double(sample) / 60, ending: sample == 320)
+        }
+        XCTAssertEqual(trace, Array(repeating: .relative(0, 1), count: 20)
+                       + Array(repeating: .relative(0, -1), count: 20))
+    }
+
     func testPortraitPinchBelowTheImageUsesImageCenterInsteadOfBottomEdge() throws {
         let bounds = CGRect(x: 0, y: 0, width: 390, height: 763)
         let plan = try XCTUnwrap(PCMobilePortrait(size: bounds.size, width: 1920, height: 1080))

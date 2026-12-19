@@ -30,6 +30,7 @@ final class SessionDevice: ObservableObject {
     private let identity: PCDeviceArtwork.Identity
     let detected: PCDeviceKind
     @Published private(set) var custom: PCDeviceLook?
+    var onChange: ((PCDeviceLook) -> Void)?
     var look: PCDeviceLook { custom ?? PCDeviceLook(detected) }
 
     init(identity: PCDeviceArtwork.Identity, hint: PCDeviceKind, defaults: UserDefaults) {
@@ -49,6 +50,7 @@ final class SessionDevice: ObservableObject {
         if let choice, !permits(choice.kind) { return }
         database.choose(choice, for: identity)
         custom = choice
+        onChange?(look)
     }
 }
 

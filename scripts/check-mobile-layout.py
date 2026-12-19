@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import uuid
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,13 +17,14 @@ def main():
     suite.add_argument("--home-only", action="store_true", help="run the connection layouts only")
     suite.add_argument("--tablet-only", action="store_true", help="run the tablet session layouts only")
     suite.add_argument("--keys-only", action="store_true", help="measure the live shortcut keyboard only")
+    suite.add_argument("--names-only", action="store_true", help="relaunch with a synthetic paired device list")
     parser.add_argument("--home-samples", type=Path,
                         help="render synthetic home and tablet session views to a new directory inside .tmp")
     args = parser.parse_args()
-    if args.link and (args.home_only or args.tablet_only or args.keys_only or args.home_samples):
+    if args.link and (args.home_only or args.tablet_only or args.keys_only or args.names_only or args.home_samples):
         parser.error("run network and layout fixtures separately")
-    if args.keys_only and args.home_samples:
-        parser.error("the shortcut keyboard check does not export home samples")
+    if (args.keys_only or args.names_only) and args.home_samples:
+        parser.error("the selected check does not export home samples")
     if sys.platform != "darwin":
         raise SystemExit("Requires Xcode on a Mac")
     os.chdir(ROOT)
@@ -42,6 +44,12 @@ def main():
             from hidden import run_suite
             run_suite(binary)
             return
+        if args.names_only or not (args.keys_only or args.home_samples):
+            suite_id = str(uuid.uuid4())
+            for phase in ("record", "reopen"):
+                subprocess.run([binary, "--paired-names", phase, suite_id], check=True, timeout=15)
+            if args.names_only:
+                return
         if args.keys_only or not (args.home_only or args.tablet_only or args.home_samples):
             subprocess.run([binary, "--keys-only"], check=True, timeout=25)
             if args.keys_only:
