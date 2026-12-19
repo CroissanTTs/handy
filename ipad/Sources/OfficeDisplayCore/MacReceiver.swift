@@ -44,6 +44,7 @@ public final class MacReceiver {
     private let cadence: MacStreamCadence
     private let capture: Capture
     private let readCursor: ReadCursor?
+    private let caretSource: MacCaretSource?
     private let input: Input
     public private(set) var pairings: MacPairings?
     private var lockedKeys: Set<String>?
@@ -89,7 +90,11 @@ public final class MacReceiver {
     private lazy var primary = MacPeer(
         allowDisplay: allowDisplay, allowInput: allowInput, files: shared?.legacy == true, fileBrowser: shared != nil,
         clipboard: clipboard != nil, clipboardCopy: clipboard?.supportsCopy == true, cadence: cadence,
-        controllerSize: controllerSize, readCursor: readCursor, capture: capture,
+        controllerSize: controllerSize, readCursor: readCursor,
+        caretSource: { [weak self] in
+            guard let self, self.primaryHasPairedControl, self.reviewName == nil else { return nil }
+            return self.caretSource
+        }, capture: capture,
         allowDisplayPause: allowDisplayPause,
         pauseChanged: { [weak self] paused in
             guard let self else { return }
@@ -110,7 +115,7 @@ public final class MacReceiver {
     public init(identity: MacHostIdentity, loopback: Bool = false,
                 sharedFolder: URL? = nil, deviceFiles: Bool = false, fileWrite: Bool? = nil,
                 allowDisplay: Bool = true, allowInput: Bool = false, clipboard: MacClipboardAccess? = nil,
-                controllerSize: ControllerSize? = nil, readCursor: ReadCursor? = nil,
+                controllerSize: ControllerSize? = nil, readCursor: ReadCursor? = nil, caretSource: MacCaretSource? = nil,
                 cadence: MacStreamCadence = .standard,
                 deviceKind: PCDeviceKind? = nil, recognized: Recognition? = nil,
                 deviceNames: PCDeviceNames? = nil, pairings: MacPairings? = nil,
@@ -141,6 +146,7 @@ public final class MacReceiver {
         self.recognized = recognized
         names = deviceNames
         self.readCursor = allowDisplay ? readCursor : nil
+        self.caretSource = allowDisplay && allowInput ? caretSource : nil
         self.capture = capture
         self.cadence = cadence
         self.input = input
@@ -659,7 +665,7 @@ public final class MacReceiver {
                 return
             }
             if let accepted = ownership.accept(value, from: owner) {
-                primary.noteInput(accepted)
+                primary.noteInput(accepted, primary: owner == .primary)
                 input(accepted)
             }
         } else if owner == .primary {
@@ -781,6 +787,8 @@ private final class MacPeer {
     private let clipboardCopy: Bool
     private let controllerSize: MacReceiver.ControllerSize?
     private let readCursor: MacReceiver.ReadCursor?
+    private let caretSource: () -> MacCaretSource?
+    private var caret: MacCaretFeedback?
     private let cadence: MacStreamCadence
     private let capture: MacReceiver.Capture
     private let input: MacReceiver.Input
@@ -817,7 +825,10 @@ private final class MacPeer {
     private enum Resize: Equatable { case idle, resampling, awaiting(UInt32), awaitingInput(String) }
     private var resize = Resize.idle {
         didSet {
-            if resize == .resampling { metrics.feedback.discardPending() }
+            if resize == .resampling {
+                metrics.feedback.discardPending()
+                caret?.reset()
+            }
         }
     }
     private var waitingForInput: Bool {
@@ -839,6 +850,7 @@ private final class MacPeer {
     init(allowDisplay: Bool, allowInput: Bool, files: Bool, fileBrowser: Bool = false, clipboard: Bool = false,
          clipboardCopy: Bool = false, cadence: MacStreamCadence = .standard, controllerSize: MacReceiver.ControllerSize?,
          readCursor: MacReceiver.ReadCursor? = nil,
+         caretSource: @escaping () -> MacCaretSource? = { nil },
          capture: @escaping MacReceiver.Capture, allowDisplayPause: Bool = false,
          pauseChanged: @escaping (Bool) -> Void = { _ in }, input: @escaping MacReceiver.Input,
          event: @escaping (MacHostEvent) -> Void) {
@@ -851,6 +863,7 @@ private final class MacPeer {
         self.cadence = cadence
         self.controllerSize = controllerSize
         self.readCursor = readCursor
+        self.caretSource = caretSource
         self.allowDisplayPause = allowDisplayPause
         self.pauseChanged = pauseChanged
         self.capture = capture
@@ -904,6 +917,7 @@ private final class MacPeer {
     }
 
     func replaceSource(_ source: MacReceiver.Capture?) {
+        caret?.reset()
         protectedSource = source
         waitingScreenSent = false
         guard hasDisplay, !displayPaused else { return }
@@ -993,7 +1007,7 @@ private final class MacPeer {
         if frames.noteDisplayChange(at: ProcessInfo.processInfo.systemUptime) { idleTimer?.cancel() }
     }
 
-    func noteInput(_ input: PCInput) {
+    func noteInput(_ input: PCInput, primary: Bool) {
         let now = ProcessInfo.processInfo.systemUptime
         // Moving the separately drawn cursor does not change desktop pixels. Edits,
         // button transitions and scrolling still take priority over background repair.
@@ -1003,6 +1017,11 @@ private final class MacPeer {
         default: lastRepairInterruption = now
         }
         if stage == .stream, !displayPaused, resize == .idle {
+            // A split key packet can precede the first ACK. Mark interest
+            // now, but only an ACK for a later frame can trigger a lookup.
+            if primary, !waitingScreenSent, !needsResumeAck, geometry != nil {
+                caret?.input(input, after: frames.sequence)
+            }
             if frames.noteInput(input, at: now) { idleTimer?.cancel() }
             if metrics.firstAckMS != nil { metrics.feedback.note(input, at: now) }
         }
@@ -1015,6 +1034,8 @@ private final class MacPeer {
 
     func close() {
         guard let link = active else { return }
+        caret?.reset()
+        caret = nil
         active = nil
         endNameSession()
         exchange = nil
@@ -1252,6 +1273,7 @@ private final class MacPeer {
             // No frame or input transition can reopen a paused session.
             if displayPaused { return }
             if r.type == "video_error", stage == .stream {
+                caret?.reset()
                 // Viewers omit the ACK on decode or surface import failure. Send a fresh JPEG even
                 // if the desktop has stopped moving, keeping this session on office media.
                 guard frames.rejectVideo(at: now) else { return }
@@ -1302,6 +1324,7 @@ private final class MacPeer {
                 else { timeout(15 + frames.remaining(at: now)) }
                 metrics.observe(frames)
                 if metrics.acknowledge(sent: sent, at: now, through: r.sequence) { event(.metrics(metrics)) }
+                if let sequence = r.sequence { notePaint(sequence) }
                 nextFrame()
                 return
             }
@@ -1362,6 +1385,7 @@ private final class MacPeer {
         var result = [String]()
         if allowInput && (!split.enabled || split.control) {
             result.append("input")
+            if caret != nil { result.append("ime-caret-v1") }
             if split.enabled { result.append("input-v1") }
             if stage == .stream && clipboard {
                 result.append(contentsOf: ["clipboard-v1", "clipboard-runs-v1"])
@@ -1379,13 +1403,19 @@ private final class MacPeer {
         return result
     }
 
-    private func ready(width: Int, height: Int) -> Bool {
+    private func ready(width: Int, height: Int, source: MacCaptureGeometry? = nil) -> Bool {
         guard let current = active else { return false }
         if let exchange, !exchange.valid() {
             send(["type": "error", "code": -4], final: true)
             return false
         }
         split.announce()
+        // The device hint only narrows the audience. Authorization always
+        // comes from the saved key, negotiated channel and live host scope.
+        if let source, remoteKind?.platform == "windows", configuredForControl, !displayPaused,
+           protectedSource == nil, caretSource()?.available(source) == true {
+            caret = MacCaretFeedback()
+        }
         if split.control {
             inputWatch = Task { [weak self, weak link = active] in
                 do { try await Task.sleep(nanoseconds: 15_000_000_000) } catch { return }
@@ -1409,6 +1439,28 @@ private final class MacPeer {
         return active === current
     }
 
+    private func displayStatus(width: Int, height: Int) -> [String: Any] {
+        ["type": "status", "role": "display", "width": width, "height": height,
+         "rate_kbps": rateKbps, "strategy": strategy.rawValue, "encode_ms": Int(metrics.encodeMS.rounded())]
+    }
+
+    private func notePaint(_ sequence: UInt32) {
+        guard let caret, let mapping = capturedSource else { return }
+        caret.paint(sequence: sequence, geometry: mapping, provider: { [weak self, weak caret] in
+            guard let self, let caret, self.caret === caret, self.configuredForControl,
+                  !self.displayPaused, self.protectedSource == nil, !self.waitingScreenSent,
+                  !self.needsResumeAck, self.resize == .idle, self.capturedSource == mapping,
+                  !self.split.enabled || self.inputLink != nil else { return nil }
+            return self.caretSource()
+        }, send: { [weak self] pixels in
+            guard let self, let (width, height) = self.displayedSize else { return }
+            var status = self.displayStatus(width: width, height: height)
+            status["sequence"] = sequence
+            status["caret"] = pixels
+            self.send(status)
+        })
+    }
+
     private func changeDisplayPause(_ paused: Bool) throws {
         guard let current = active, resumeFence == nil else { throw MacHostIdentity.Failure.protocolError }
         if paused == displayPaused {
@@ -1427,6 +1479,7 @@ private final class MacPeer {
             return
         }
         displayPaused = true
+        caret?.reset()
         waitingScreenSent = false
         needsResumeAck = true
         continueInputRead()
@@ -1586,9 +1639,7 @@ private final class MacPeer {
                                                                  rateKbps: self.rateKbps)
                         await self.encoder.reconfigure(rate: update.rate, strategy: self.strategy)
                         guard self.active === current, self.stage == .stream, !Task.isCancelled else { return }
-                        self.send(["type": "status", "role": "display", "width": width, "height": height,
-                                   "rate_kbps": self.rateKbps, "strategy": self.strategy.rawValue,
-                                   "encode_ms": Int(self.metrics.encodeMS.rounded())])
+                        self.send(self.displayStatus(width: width, height: height))
                         self.event(.metrics(self.metrics))
                         guard self.active === current, self.stage == .stream else { return }
                     }
@@ -1691,7 +1742,7 @@ private final class MacPeer {
             return
         }
 
-        if geometry == nil, !ready(width: w, height: h) { return }
+        if geometry == nil, !ready(width: w, height: h, source: picture.captureGeometry) { return }
         if geometry?.0 != w || geometry?.1 != h || sourceChanged {
             capturedSource = picture.captureGeometry
             geometry = (w, h)

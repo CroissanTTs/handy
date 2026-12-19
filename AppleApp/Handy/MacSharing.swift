@@ -135,6 +135,7 @@ struct MacHostSetup {
     var clipboard: MacClipboardAccess?
     let controllerSize: MacReceiver.ControllerSize
     let readCursor: MacReceiver.ReadCursor
+    var caretSource: MacCaretSource? = nil
     let cadence: MacStreamCadence
     let deviceKind: PCDeviceKind?
     let recognized: MacReceiver.Recognition
@@ -152,7 +153,8 @@ struct MacHostSetup {
         return try MacReceiver(identity: identity, sharedFolder: sharedFolder,
                                deviceFiles: deviceFiles, fileWrite: fileWrite, allowDisplay: allowDisplay,
                                allowInput: allowInput, clipboard: clipboard, controllerSize: controllerSize,
-                               readCursor: readCursor, cadence: cadence, deviceKind: deviceKind, recognized: recognized,
+                               readCursor: readCursor, caretSource: caretSource,
+                               cadence: cadence, deviceKind: deviceKind, recognized: recognized,
                                deviceNames: deviceKind == nil ? nil : Devices.directory, pairings: book,
                                onDisplayPause: onDisplayPause, onDisplayWake: onDisplayWake,
                                onDesktopConflict: onDesktopConflict,
@@ -861,6 +863,9 @@ final class MacSharingSession: ObservableObject {
                                                                               copy: selectionCopy) : nil,
                                      controllerSize: { [weak self] in self?.controllerSize() },
                                      readCursor: { [weak self] in self?.readCursor() },
+                                     caretSource: synthetic ? nil : MacCaretReader.source { [weak self] mapping in
+                                         self?.canShareCaret(mapping, listener: generation) == true
+                                     },
                                      cadence: synthetic ? .standard : cadence,
                                      deviceKind: synthetic ? nil : .localMac,
                                      recognized: { [weak self] key, kind, secondary in
@@ -1070,6 +1075,15 @@ final class MacSharingSession: ObservableObject {
         transfers = 0
         metrics = nil
         note = "接收已关闭"
+    }
+
+    private func canShareCaret(_ mapping: MacCaptureGeometry, listener: UUID) -> Bool {
+        guard listenerID == listener, pairedControlDesktop, canReceiveInput, !displayPaused, !resizing,
+              pauses.isEmpty, !protected, !console.protected, !displayAsleep, review == nil,
+              let session = captureSession, captured == mapping, currentGeometry(session) == mapping else { return false }
+        if case .review = companion { return false }
+        let state = MacConsoleState.Snapshot.current()
+        return state.active && state.dataAvailable && !state.lockReported && !state.systemLoginActive && !state.displayAsleep
     }
 
     private func readCursor() -> HostCursor? {

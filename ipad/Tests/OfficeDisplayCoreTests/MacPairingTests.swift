@@ -94,7 +94,7 @@ final class MacPairingTests: XCTestCase {
 
         func listen(input: Bool = true, display: Bool = true, files: URL? = nil,
                     device: Bool = false, writable: Bool = false, clipboard: Bool = false,
-                    pause: Bool = true) async throws {
+                    pause: Bool = true, caret: MacCaretSource? = nil) async throws {
             receiver?.stop()
             port = nil
             pending = nil
@@ -102,7 +102,8 @@ final class MacPairingTests: XCTestCase {
             let board = clipboard ? MacClipboardAccess(read: { "sample" }, write: { _ in }) : nil
             receiver = try MacReceiver(identity: identity, loopback: true, sharedFolder: files,
                 deviceFiles: device, fileWrite: writable, allowDisplay: display, allowInput: input,
-                clipboard: board, controllerSize: { (128, 64) },
+                clipboard: board, controllerSize: { (128, 64) }, caretSource: caret,
+                deviceKind: caret == nil ? nil : .mac,
                 pairings: book, allowDisplayPause: pause, onDisplayPause: { [weak self] in self?.pauseChanges.append($0) },
                 onDesktopConflict: { [weak self] in self?.conflicts.append($0) },
                 capture: { [unowned self] in
@@ -938,6 +939,72 @@ final class MacPairingTests: XCTestCase {
         XCTAssertEqual(checks, 1)
         XCTAssertNil(server.pending)
         XCTAssertTrue(server.incoming.isEmpty)
+    }
+
+    @MainActor
+    func testWindowsViewerReadsCaretOnlyOnApprovedForegroundDesktop() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["HANDY_PC_CARET_FIXTURE"] == "1", let path = env["HANDY_CARET_HOST"],
+              let mode = env["HANDY_CARET_MODE"] else {
+            throw XCTSkip("Use scripts/check-apple-windows.py --rc15 --rc15-18 --sessions-only caret")
+        }
+        let folder = URL(fileURLWithPath: path)
+        let host = try Host(), screen = SyntheticDesktop()
+        let mapping = try XCTUnwrap(MacCaptureGeometry(displayID: 3, bounds: CGRect(x: -15, y: 4, width: 64, height: 32),
+                                                       pixelWidth: 128, pixelHeight: 64, limit: .native))
+        var displayed = 0, reads = 0
+        host.nextPicture = { [unowned host] in
+            while displayed < host.incoming.count {
+                host.pattern.apply(host.incoming[displayed])
+                displayed += 1
+            }
+            let frame = try host.pattern.capture()
+            return HostPicture(image: frame.image, cursor: frame.cursor, captureGeometry: mapping)
+        }
+        let caret = MacCaretSource(available: { $0 == mapping && mode != "denied" }, read: { [unowned host] _ in
+            reads += 1
+            guard case .text(let action) = host.incoming.last else { return nil }
+            if action == "secure" { return nil }
+            let line = action == "line"
+            return CGRect(x: line ? -12 : -2.5, y: line ? 18 : 8, width: 0, height: 7)
+        })
+        try await host.listen(caret: caret)
+        defer { host.receiver.stop() }
+        func mark(_ name: String, _ text: String = "") throws {
+            try text.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        func wait(_ name: String) async throws {
+            try await host.waitUntil(seconds: 10) { FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path) }
+        }
+        try mark("port", String(try XCTUnwrap(host.port).rawValue))
+        try await host.waitUntil(seconds: 8) { host.pending != nil }
+        try await wait("check")
+        let (id, code) = try XCTUnwrap(host.pending)
+        guard try String(contentsOf: folder.appendingPathComponent("check"), encoding: .utf8) == code else {
+            return XCTFail("Unexpected test approval")
+        }
+        try host.receiver.remember(id)
+        try await host.waitUntil { host.unlinked == 1 }
+        if mode == "locked" { XCTAssertTrue(host.receiver.protectDesktop { try screen.capture() }) }
+        try mark("ready")
+        if mode == "control" {
+            // The input lane can legitimately overtake the first display ACK.
+            try await host.waitUntil(seconds: 8) { !host.incoming.isEmpty }
+            try mark("input")
+            try await wait("protect")
+            XCTAssertEqual(host.pauseChanges, [true, false])
+            XCTAssertGreaterThanOrEqual(reads, 3)
+            XCTAssertTrue(host.receiver.protectDesktop { try screen.capture() })
+            let before = reads
+            try await wait("covered")
+            XCTAssertEqual(reads, before)
+            XCTAssertEqual(host.incoming, ["one", "same", "secure", "line", "line"].map(PCInput.text))
+        }
+        try await wait("finish")
+        if mode != "control" { XCTAssertEqual(reads, 0) }
+        try mark("done")
+        try await host.waitUntil { host.unlinked == 2 }
+        XCTAssertEqual(host.reviews, 1)
     }
 
     @MainActor

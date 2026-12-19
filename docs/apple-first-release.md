@@ -1,6 +1,12 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。主对照为 Mac 65 和移动 64，Windows 为 0.15 RC 17，Android 为 0.15 RC 8。保留 Android 0.15 RC 2 至 RC 7 和 Windows 0.15 RC 16、0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。主对照为 Mac 66 和移动 64，Windows 为 0.15 RC 18，Android 为 0.15 RC 8。保留 Android 0.15 RC 2 至 RC 7 和 Windows 0.15 RC 17、0.15 RC 16、0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+
+## Mac 66 的输入法与启动
+
+用 [Windows RC 18 控制 Mac 66](collaboration/handy-device-check.html#apple64mac66-pcmac)。在普通文本编辑器的空白文档中点入两行，确认候选框可以随文字插入点换行。按 Esc 取消后没有多余字符，确认后只出现一次。在不可定位的应用中，Windows 仍可使用上次点击的位置。切换标签后再点入，不能沿用旧设备的位置。不要用真实密码、私人内容或登录窗口测试。
+
+无活动会话时再核对版本切换。旧版收在菜单栏，打开新版本后按 Esc，旧版应保留。再次打开时应再次询问。确认后等旧版正常退出，检查只有新版本自动接收。用同版重开核对窗口恢复和已有配对。
 
 ## Mac 65 的后台连接与唤醒
 

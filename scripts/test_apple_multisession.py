@@ -273,6 +273,134 @@ def test_windows_switches_mac(tmp_path, monkeypatch):
               "two independent replacements and matching pre-resume input replies")
 
 
+@pytest.mark.skipif(os.environ.get("HANDY_PC_CARET_FIXTURE") != "1", reason="Requires Windows RC 17 or newer")
+@pytest.mark.parametrize("split,mode", [(True, "control"), (False, "control"), (True, "view"),
+                                        (True, "legacy"), (True, "locked"), (True, "denied")])
+def test_windows_caret(tmp_path, monkeypatch, split, mode):
+    """The Windows receiver consumes positions from the real Swift display channel."""
+    from concurrent.futures import ThreadPoolExecutor
+    from windows import pc_pairing, device_profiles
+    from windows.pc_client import Peer
+    from windows.pc_desktop import Desktop, configuration
+    from windows.pc_ime import CaretAnchor
+
+    monkeypatch.setattr(pc_pairing.socket, "gethostname", lambda: "Handy Loopback")
+    monkeypatch.setattr(device_profiles, "local_kind", lambda: "pc")
+    monkeypatch.setattr(device_profiles, "warm_up", lambda: None)
+    with ExitStack() as stack:
+        wait = stack.enter_context(verified_child(
+            "MacPairingTests.testWindowsViewerReadsCaretOnlyOnApprovedForegroundDesktop",
+            HANDY_CARET_HOST=str(tmp_path), HANDY_CARET_MODE=mode))
+
+        def expect(name):
+            wait(name, lambda: (tmp_path / name).is_file())
+
+        def approve(note):
+            if note.startswith("请在对方电脑核对 "):
+                (tmp_path / "check").write_text(note.split("核对 ")[1][:14])
+
+        expect("port")
+        port = int((tmp_path / "port").read_text())
+        assert 0 < port < 65536
+        peer = Peer(tmp_path / "viewer", "127.0.0.1", port)
+        peer.prepare(approve)
+        expect("ready")
+        desk = Desktop(peer, ack_on_paint=True, split=split, device_hints=mode != "legacy")
+        statuses, painted = [], set()
+        record = desk.record_status
+
+        def status(value):
+            if "caret" in value:
+                statuses.append(value)
+            record(value)
+
+        desk.record_status = status
+        send, held = desk.send, []
+
+        def delay_first_ack(value):
+            if split and mode == "control" and value.get("type") == "ack" and not held:
+                held.append(value)
+            else:
+                send(value)
+
+        desk.send = delay_first_ack
+        pool = stack.enter_context(ThreadPoolExecutor(max_workers=1))
+        stack.callback(getattr(desk, "cancel", peer.cancel))
+        config = configuration("office")
+        if mode == "view":
+            config["input"] = False
+        worker = pool.submit(desk.run, config)
+
+        def paint(width=128, until=None):
+            deadline = time.monotonic() + 4
+            while time.monotonic() < deadline:
+                if worker.done():
+                    worker.result()
+                    pytest.fail("Unexpected desktop close")
+                try:
+                    seq, image, _ = desk.frames.get(timeout=.04)
+                    if desk.presented(seq) and image.width == width:
+                        painted.add(seq)
+                        if until is None:
+                            return seq
+                except Empty:
+                    pass
+                if until is not None and until():
+                    return
+            pytest.fail(f"Missing {width}px paint or IME position after {len(painted)} paints and {len(statuses)} reports")
+
+        first = paint(960 if mode == "locked" else 128)
+        assert not statuses
+        assert desk.receiver.supports("ime-caret-v1") == (mode == "control")
+        if mode == "control":
+            assert desk.split_input == split
+            anchor = CaretAnchor((3, 3), (128, 64), sequence=first)
+            for action, expected, point in [("one", 1, (25, 15)), ("same", 1, None),
+                                            ("secure", 1, None), ("line", 2, (6, 35))]:
+                desk.send(dict(type="text", text=action))
+                if split and action == "one":
+                    expect("input")
+                    assert len(held) == 1
+                    send(held[0])
+                if point is None:
+                    end = time.monotonic() + .32
+                    paint(until=lambda: time.monotonic() >= end)
+                else:
+                    paint(until=lambda: len(statuses) >= expected and desk.ime_hint is not None)
+                    assert anchor.feedback(desk.ime_hint, max(painted), (128, 64))
+                    assert anchor.point == point and anchor.height == 14
+                assert len(statuses) == expected
+            desk.set_foreground(False)
+            wait("pause", lambda: desk.paused)
+            assert desk.ime_hint is None
+            desk.set_foreground(True)
+            paint()
+            wait("resumed", lambda: not desk.waiting_for_frame)
+            desk.send(dict(type="text", text="line"))
+            paint(until=lambda: len(statuses) >= 3)
+            assert statuses[-1]["caret"] == [6, 28, 14]
+            (tmp_path / "protect").touch()
+            paint(960)
+            assert desk.ime_hint is None
+            desk.send(dict(type="text", text="never-deliver"))
+            end = time.monotonic() + .25
+            paint(960, until=lambda: time.monotonic() >= end)
+            assert len(statuses) == 3
+            for report in statuses:
+                assert set(report) == {"type", "role", "width", "height", "sequence", "caret",
+                                       "strategy", "rate_kbps", "encode_ms"}
+                assert report["sequence"] in painted
+            (tmp_path / "covered").touch()
+        else:
+            if mode != "view":
+                desk.send(dict(type="text", text="ignored"))
+            end = time.monotonic() + .3
+            paint(until=lambda: time.monotonic() >= end)
+            assert not statuses and desk.ime_hint is None
+        (tmp_path / "finish").touch()
+        expect("done")
+
+
 def test_windows_locked_mac(tmp_path, monkeypatch):
     """A signed Windows desktop can start before, and survive, real protocol transitions."""
     from concurrent.futures import ThreadPoolExecutor

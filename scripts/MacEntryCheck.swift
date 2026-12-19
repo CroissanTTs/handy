@@ -781,6 +781,21 @@ struct MacEntryCheck {
 
     @available(macOS 14, *)
     private static func checkAppReceiver() throws {
+        // Exercise the privacy filter without asking any application for AX data.
+        let field = CGRect(x: -20, y: 5, width: 240, height: 120)
+        let bar = CGRect(x: 0, y: 19, width: 0, height: 13)
+        precondition(MacCaretReader.allows(role: "AXTextArea", subrole: nil, secure: false))
+        precondition(MacCaretReader.allows(role: "AXTextField", subrole: "AXSearchField", secure: false))
+        precondition(!MacCaretReader.allows(role: "AXTextField", subrole: "AXSecureTextField", secure: false))
+        precondition(!MacCaretReader.allows(role: "AXTextField", subrole: nil, secure: true))
+        precondition(!MacCaretReader.allows(role: "AXStaticText", subrole: nil, secure: false))
+        precondition(!MacCaretReader.allows(role: "AXTextField", subrole: "unknown", secure: false))
+        precondition(MacCaretReader.visible(bar, in: field, selection: CFRange(location: 0, length: 0)))
+        precondition(!MacCaretReader.visible(bar, in: field, selection: CFRange(location: 0, length: 1)))
+        precondition(!MacCaretReader.visible(bar, in: field, selection: CFRange(location: -1, length: 0)))
+        precondition(!MacCaretReader.visible(bar.offsetBy(dx: 0, dy: -20), in: field,
+                                             selection: CFRange(location: 1, length: 0)))
+        print("Caret field, secure input, range and clipping filters passed")
         try checkPairedDesktopPower()
         try checkDelayedConsoleRecovery()
         try checkProtectedReception()

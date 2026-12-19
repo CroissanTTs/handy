@@ -2,6 +2,12 @@
 
 ## Mac 66 与 Windows 0.15 RC 18
 
+**W-041**　Windows RC 17 和 RC 18 的控制端使用设备提示协商。Mac 在已配对、具备桌面与键鼠权限、现有系统许可和有效采集映射时，才为 Windows 桌面声明 `ime-caret-v1`。设备类型只用于筛选，不能赋予权限。临时、只读、仅键鼠、旧协商和无权限连接保留原行为。
+
+在点击、输入、按键或滚动后两秒内，只在收到比动作更新的显示确认后查询，最多每 100 ms 一次。分离通道上首个输入可先于第一帧确认到达。AppKit 主线程不等待跨应用查询。前后核对焦点、插入范围、当前显示器与授权，仅位置变化时在原 `status` 保留码率、策略和编码时间，同时附 `width`、`height`、已显示的 `sequence` 和 `caret: [x, y, lineHeight]`。单位为编码像素，原点在左上角。焦点无效、选区不为空、安全输入或坐标不可用时省略坐标。后台、保护、分辨率重设、撤权、断开时取消查询，新桌面须有新的编辑动作。
+
+串行执行 `nice -n 19 .venv/apple/bin/python -I -B scripts/check-apple-windows.py --rc15 --rc15-18 --sessions-only caret`，也可改用 `--rc15-17`。六例均使用临时身份、Swift 主机、Windows Desktop 和合成图。覆盖单通道、分离通道的输入先到、换行与重复坐标、暂停和恢复、保护画面、只读、旧协商、锁屏接入和不可用权限。真实编辑器兼容和本机候选窗仍须[现场核对](handy-device-check.html#apple64mac66-pcmac)。
+
 **W-042**　Mac 端审阅了 Windows 提供的启动检查，将流程单独放在 [MacBuildSwitch.swift](../../AppleApp/Handy/MacBuildSwitch.swift)。同构建的另一份副本也复用旧进程。启动锁持续到应用完成启动。选择保留或取消时不会请求退出。确认后再次核对用户、进程、签名与应用标识，出现新进程则取消切换。不能正常退出时不强退，不启动第二个接收服务。
 
 先运行 `nice -n 19 bash scripts/check-mac-entry.sh`，覆盖十条决策分支和收起主窗口后重新打开。再用 `nice -n 19 .venv/apple/bin/python -I -B scripts/check-mac-launch.py` 启动独立标识的签名测试应用。只创建隐藏窗口与测试菜单项，程序检查确认按钮、Esc 键配置与取消分支，不自动操作正式版弹窗。覆盖两个启动进程争用、同版本、不同签名、两个旧进程、延迟退出、拒绝与超时。测试不读写正式用户的配对和会话。真实连接是否切换由机主决定。

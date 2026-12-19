@@ -2,6 +2,10 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
+## Mac 66 的中文输入位置
+
+Windows RC 17 起可以使用 Mac 提供的插入点。已配对的 Windows 获准控制主桌面后，Mac 仅在编辑动作后的短时间内尝试定位。坐标来自已有辅助功能授权下的[文字范围边界](https://developer.apple.com/documentation/applicationservices/kaxboundsforrangeparameterizedattribute)，按实际编码画面缩放。不请求新权限，不读取文字、标题、选区正文或剪贴板。输入焦点不明确、安全输入、选中一段文字、切到后台、撤权、屏幕休眠或锁屏时不提供坐标。部分网页和自绘编辑器无法返回插入点，Windows 可继续按点击位置定位。
+
 ## Mac 66 的版本切换
 
 打开不同构建时，先在「切换 Handy 版本」决定是否切换。默认按钮是「关闭旧版并打开新版」。这会中断旧版的连接和文件传输。选「保留旧版」或按 Esc，旧版即使收在菜单栏也继续工作。下次启动仍会询问。同版重开复用原进程。多开控制窗口和切换标签无须切换版本。65 及以前的启动器不含此检查。
