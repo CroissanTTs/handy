@@ -246,7 +246,7 @@ struct PhysicalKeyEditor: View {
                     Button("恢复默认") { draft = PCKeyLayout(); extra = [] }
                         .disabled(draft.changed.isEmpty && extra.isEmpty)
                 } footer: {
-                    Text("点按「实体键」开始转发。再次点按或按 ⌘. 退出。虚拟键盘和快捷键不受影响。")
+                    Text("点按「外接键」开始转发。再次点按或按 ⌘. 退出。虚拟键盘和快捷键不受影响。")
                 }
             }
             .listStyle(.insetGrouped)

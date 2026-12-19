@@ -123,6 +123,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
         if !CommandLine.arguments.contains("--home-only") {
             try checkSlowPointer()
+            try checkDesktopPaste()
             try checkTabletSessionModes()
         }
         if CommandLine.arguments.contains("--tablet-only") {
@@ -368,6 +369,105 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             defaults.removePersistentDomain(forName: suite)
         }
         print("Tablet slow motion and delayed echoes passed for both host platforms")
+    }
+
+    /// No UIPasteboard or host clipboard is read or modified. A delayed
+    /// receipt must not paste into a different foreground or input interval.
+    private static func checkDesktopPaste() throws {
+        let suite = "HandyPasteFixture." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No paste domain") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 180, height: 120)).image { _ in }
+        guard let cg = image.cgImage else { throw Failure(detail: "Missing paste canvas") }
+        let sample = "第一行🙂\nsecond line"
+        func waitFor(_ condition: () -> Bool) {
+            let deadline = ProcessInfo.processInfo.systemUptime + 2
+            while !condition(), ProcessInfo.processInfo.systemUptime < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            }
+        }
+        var fieldEdits: [DirectEdit] = []
+        let field = DirectTextField(allowDeletion: true, systemPaste: true,
+                                    onFocusLost: {}, active: { _ in true }) { fieldEdits.append($0); return true }
+        field.paste(nil)
+        field.paste(itemProviders: [NSItemProvider(object: sample as NSString)])
+        waitFor { fieldEdits.count == 2 }
+        guard fieldEdits == [.key(.paste), .pasteText(sample)] else {
+            throw Failure(detail: "Native paste and explicit item-provider text did not share the keyboard path")
+        }
+        for platform in ["macos", "windows"] {
+            let remote = Remote(preferences: defaults), sink = LayoutInput()
+            sink.edits = []
+            remote.attachFixture(sink)
+            let input = ["input", "input-v1"]
+            let plain = try PCFeatures(platform: platform, capabilities: input, splitMode: .desktop)
+            let clipboard = try PCFeatures(platform: platform, capabilities: input + ["clipboard-v1"], splitMode: .desktop)
+            remote.fixtureEvent(.features(plain))
+            remote.fixtureEvent(.frame(PCFrame(sequence: 1, image: cg, x: 32, y: 40, visible: true)))
+            var reads = 0, writes: [String] = []
+            func read() -> String? { reads += 1; return sample }
+            remote.testClipboardWrite = { value in writes.append(value.text) }
+            guard !remote.pasteLocal(generation: remote.inputGeneration, read: read), reads == 0,
+                  remote.pasteNotice != nil else { throw Failure(detail: "Unapproved clipboard read") }
+            remote.fixtureEvent(.features(clipboard))
+            let initial = remote.inputGeneration
+            guard !remote.pasteLocal(generation: initial, read: { nil }),
+                  !remote.pasteLocal(generation: initial, read: { String(repeating: "a", count: 16_385) }),
+                  remote.pasteLocal(generation: initial, read: read),
+                  !remote.pasteLocal(generation: initial, read: read),
+                  sink.edits == [], reads == 1, writes.isEmpty else { throw Failure(detail: "Bad paste gate") }
+            waitFor { sink.edits?.isEmpty == false }
+            let chord = PCKeys.chord([platform == "macos" ? 91 : 17, 86])
+            guard sink.edits == chord, writes == [sample], remote.pasteNotice == nil else {
+                throw Failure(detail: "Clipboard receipt did not trigger exactly one paste on " + platform)
+            }
+            sink.edits = []
+            remote.testClipboardWrite = { _ in throw PCClipboardError.unconfirmed }
+            guard remote.pasteLocal(generation: initial, read: read) else { throw Failure(detail: "Paste stuck") }
+            waitFor { remote.pasteNotice != nil }
+            guard sink.edits == [], remote.pasteNotice != nil else { throw Failure(detail: "Pasted stale remote text") }
+            let zoom = DesktopZoom(scale: 2.3)
+            remote.zoomFromTouch(zoom, generation: initial)
+            guard remote.desktopZoom == zoom, remote.beginDirectTyping(generation: initial),
+                  remote.desktopZoom == DesktopZoom(),
+                  !remote.pasteLocal(generation: initial, read: read), reads == 2 else {
+                throw Failure(detail: "Opening keyboard changed paste interval or lost fit")
+            }
+            let token = remote.inputGeneration, pointer = remote.typingPointer
+            pointer(.relative(1, 2)); pointer(.key(86, true)); pointer(.text("ignored"))
+            pointer(.button(1, true)); pointer(.button(1, false))
+            guard sink.edits == [.move(33, 42), .click(33, 42, 1, true), .click(33, 42, 1, false)] else {
+                throw Failure(detail: "Wrong pointer events while typing")
+            }
+            sink.edits = []
+            remote.testClipboardWrite = { value in writes.append(value.text) }
+            guard try remote.sendDirect(.pasteText(sample), generation: token) else { throw Failure(detail: "Key paste") }
+            waitFor { sink.edits?.isEmpty == false }
+            guard writes == [sample, sample], sink.edits == chord else { throw Failure(detail: "Virtual key paste") }
+            sink.edits = []
+            remote.endDirectTyping(generation: token)
+            pointer(.relative(1, 1))
+            guard remote.desktopZoom == zoom, sink.edits == [] else { throw Failure(detail: "Keyboard did not retire") }
+            var pending: CheckedContinuation<Void, Never>?
+            remote.testClipboardWrite = { _ in await withCheckedContinuation { pending = $0 } }
+            for revoke in [true, false] {
+                guard remote.pasteLocal(generation: remote.inputGeneration, read: read) else {
+                    throw Failure(detail: "Delayed paste was refused")
+                }
+                waitFor { pending != nil }
+                guard let response = pending, sink.edits == [] else { throw Failure(detail: "Early paste") }
+                pending = nil
+                if revoke { remote.fixtureEvent(.features(plain)) } else { remote.sceneActivity(false) }
+                response.resume()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.04))
+                guard sink.edits == [] else { throw Failure(detail: "Stale paste receipt escaped") }
+                if revoke { remote.fixtureEvent(.features(clipboard)) }
+            }
+            guard !remote.pasteLocal(generation: remote.inputGeneration, read: read), reads == 4 else {
+                throw Failure(detail: "Background clipboard read")
+            }
+        }
+        print("Explicit local paste, confirmation, keyboard pointer, revocation and delayed replies passed")
     }
 
     private static func checkPointingAndZoom() throws {
@@ -1165,8 +1265,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             strip.setContentOffset(.zero, animated: false)
             let rects = keys.map { $0.convert($0.bounds, to: strip) }
             guard let first = rects.first, let last = rects.last, strip.bounds.contains(first),
-                  last.maxX >= width - 12,
-                  rects.allSatisfy({ $0.width >= 48 && $0.height >= 44 && $0.maxY <= strip.bounds.height }),
+                  last.maxX >= min(width - 12, 17 * 44),
+                  rects.allSatisfy({ $0.width >= 44 && $0.width <= 84 && $0.height == 44 && $0.maxY <= strip.bounds.height }),
                   zip(rects, rects.dropFirst()).allSatisfy({ $0.maxX < $1.minX }),
                   strip.contentSize.width >= last.maxX, strip.contentSize.height <= strip.bounds.height
             else { throw Failure(detail: "Shortcut hit areas at \(width) \(rects) \(strip.contentSize)") }
@@ -1354,7 +1454,70 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
     }
 
+    private static func checkTabletKeyboardViewport() throws {
+        let suite = "HandyKeyboardViewport." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No viewport domain") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let remote = Remote(preferences: defaults), sink = LayoutInput()
+        sink.edits = []
+        remote.attachFixture(sink)
+        remote.fixtureEvent(.features(try PCFeatures(platform: "windows",
+            capabilities: ["input", "input-v1", "clipboard-v1"], splitMode: .desktop)))
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 180)).image { _ in }
+        guard let cg = image.cgImage else { throw Failure(detail: "Missing desktop bitmap") }
+        remote.fixtureEvent(.frame(PCFrame(sequence: 1, image: cg, x: 34, y: 88, visible: true)))
+        let prior = DesktopZoom(scale: 2)
+        remote.zoomFromTouch(prior, generation: remote.inputGeneration)
+        guard remote.beginDirectTyping(generation: remote.inputGeneration) else { throw Failure(detail: "No input") }
+        let key = remote.inputGeneration
+        let host = UIHostingController(rootView: Desktop(remote: remote).ignoresSafeArea())
+        let container = UIWindow(frame: CGRect(x: 0, y: 0, width: 810, height: 700))
+        container.rootViewController = host
+        guard let root = host.view else { throw Failure(detail: "No root") }
+        if root.superview == nil { container.addSubview(root) }
+        host.beginAppearanceTransition(true, animated: false)
+        host.endAppearanceTransition()
+        defer { root.removeFromSuperview(); container.rootViewController = nil }
+        var original: DirectTextField?
+        for (width, height) in [(810, 700), (1080, 390), (1080, 750), (507, 306), (810, 700)] {
+            let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+            container.frame = bounds
+            root.frame = bounds
+            root.setNeedsLayout()
+            root.layoutIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.06))
+            root.layoutIfNeeded()
+            var bitmap: CGRect?, panel: CGRect?, touch: TouchCanvas?, field: DirectTextField?
+            func collect(_ view: UIView) {
+                if view.layer.contents as AnyObject? === cg { bitmap = view.convert(view.bounds, to: root) }
+                if view.accessibilityIdentifier == "fixture.directPanel" { panel = view.convert(view.bounds, to: root) }
+                if let target = view as? TouchCanvas { touch = target }
+                if let target = view as? DirectTextField { field = target }
+                view.subviews.forEach(collect)
+            }
+            collect(root)
+            guard let panel, let touch, let bitmap, let field, original == nil || original === field,
+                  remote.inputGeneration == key, touch.relativeTouches, touch.media == nil,
+                  let expected = DesktopViewport(desktopWidth: cg.width, desktopHeight: cg.height,
+                                                 in: CGRect(x: 0, y: 0, width: bounds.width, height: panel.minY)),
+                  abs(bitmap.minY - expected.visibleRect.minY) <= 1,
+                  abs(bitmap.maxY - expected.visibleRect.maxY) <= 1,
+                  abs(bitmap.width - expected.visibleRect.width) <= 1, bitmap.maxY <= panel.minY + 0.5,
+                  root.hitTest(CGPoint(x: bitmap.midX, y: bitmap.maxY - 2), with: nil) === touch,
+                  !(root.hitTest(CGPoint(x: panel.midX, y: panel.midY), with: nil) is TouchCanvas) else {
+                throw Failure(detail: "Keyboard, visible desktop and mouse differ at \(bounds.size)")
+            }
+            original = field
+        }
+        remote.zoomFromTouch(DesktopZoom(scale: 1.8), generation: key)
+        guard remote.desktopZoom.scale == 1.8 else { throw Failure(detail: "Pinch while typing") }
+        remote.endDirectTyping(generation: key)
+        guard remote.desktopZoom.scale == 1.8, sink.edits == [] else { throw Failure(detail: "Manual zoom lost") }
+        print("Tablet keyboard, mouse hit testing and bitmap fit passed across 5 resizes")
+    }
+
     private static func checkTabletSessionModes() throws {
+        try checkTabletKeyboardViewport()
         for mac in [true, false] {
             let keys = RemoteShortcut.tablet(mac: mac)
             let prefix = mac ? 91 : 17
@@ -1549,7 +1712,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             }
             if let key = node as? HardwareKeyboardButton.KeyTarget {
                 frames["keyboard"] = key.convert(key.bounds, to: root)
-                if key.configuration?.title != "实体键" || key.accessibilityLabel != "转发实体键盘" {
+                if key.configuration?.title != "外接键" || key.accessibilityLabel != "转发实体键盘" {
                     frames["ambiguousKeyboard"] = .zero
                 }
                 if key.isFirstResponder || key.canBecomeFirstResponder {
@@ -2062,10 +2225,18 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                   field.height >= 43, field.width >= 124, finish.width >= 43, finish.height >= 43,
                   fields.count == 1, fields.first?.rightView == nil, fields.first?.inputAccessoryView == nil,
                   (fields.first?.keyStrip?.superview != nil) == (mode != .text),
-                  panel.height <= 54,
+                  panel.height == DirectTypingPanel.height,
                   panel.contains(field), panel.contains(finish), !field.intersects(finish),
-                  frames["keyboard"] == nil, frames["pad"] == nil, frames["sender"] == nil, canvases.isEmpty
+                  frames["keyboard"] == nil, frames["pad"] == nil, frames["sender"] == nil,
+                  canvases.count == (mode == .desktop && production ? 1 : 0)
             else { throw Failure(detail: "Direct keyboard layout \(size) \(frames)") }
+            if let canvas = canvases.first {
+                let box = canvas.convert(canvas.bounds, to: root)
+                guard canvas.relativeTouches, abs(box.maxY - panel.minY) <= 1,
+                      root.hitTest(CGPoint(x: box.midX, y: box.midY), with: nil) === canvas else {
+                    throw Failure(detail: "Pointer or picture occluded by direct keyboard")
+                }
+            }
             guard key != initial, remote.typingDirectly, !remote.canInput, !remote.canOpenFiles,
                   !remote.canChangeDisplayRate, !remote.canExchangeClipboard, remote.beginActions() == nil,
                   !remote.beginZoom(generation: key), !remote.beginDirectTyping(generation: key),
@@ -2098,12 +2269,13 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                                  [m, 65], [m, 88], [m, 83], [8], [46], [13],
                                  [m == 91 ? 91 : 18, 9], [91, m == 91 ? 32 : 68]]
                     sink.edits = []
-                    for action in RemoteEditingKey.allCases {
+                    for action in RemoteEditingKey.allCases where mode != .desktop || action != .paste {
                         guard try remote.sendDirect(.key(action), generation: key) else {
                             throw Failure(detail: "Direct editing key rejected")
                         }
                     }
-                    guard sink.edits == codes.flatMap(PCKeys.chord) else {
+                    let direct = mode == .desktop ? codes.filter { $0 != [m, 86] } : codes
+                    guard sink.edits == direct.flatMap(PCKeys.chord) else {
                         throw Failure(detail: "Incorrect editing sequence for " + target)
                     }
                 }

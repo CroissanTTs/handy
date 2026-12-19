@@ -1,8 +1,8 @@
 import SwiftUI
 import OfficeDisplayCore
 
-/// Same order as the Android input dock. Copy and paste are shortcuts
-/// *on the target*, never an implicit local clipboard transfer.
+/// Commands on the target. The mobile Paste action first delivers the
+/// explicitly selected local text and waits for the clipboard receipt.
 enum RemoteEditingKey: String, CaseIterable {
     case copy, paste, escape, tab, undo, left, right, up, down
     case selectAll, cut, save, backward, delete, enter, switchApp, systemAction

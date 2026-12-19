@@ -8,12 +8,14 @@ import UIKit
 struct HardwareKeyboardButton: UIViewRepresentable {
     let layout: PCKeyLayout
     let send: (PCInput) -> Void
+    var paste: (() -> Void)? = nil
 
     func makeUIView(context: Context) -> KeyTarget {
         KeyTarget(layout: layout, send: send)
     }
 
     func updateUIView(_ view: KeyTarget, context: Context) {
+        view.pasteLocal = paste
         view.scheme = context.environment.colorScheme
         view.apply(layout: layout, send: send)
     }
@@ -21,6 +23,7 @@ struct HardwareKeyboardButton: UIViewRepresentable {
     static func dismantleUIView(_ view: KeyTarget, coordinator: ()) { view.finish() }
 
     final class KeyTarget: UIButton {
+        var pasteLocal: (() -> Void)?
         private var layout: PCKeyLayout
         private var keyboard: PCHardwareKeyboard
         private var send: (PCInput) -> Void
@@ -85,7 +88,7 @@ struct HardwareKeyboardButton: UIViewRepresentable {
             let on = isFirstResponder
             let palette = HandyPalette(scheme: scheme)
             var style = on ? UIButton.Configuration.filled() : .tinted()
-            style.title = on ? "直通中" : "实体键"
+            style.title = on ? "转发中" : "外接键"
             style.baseBackgroundColor = UIColor(palette.accent)
             style.baseForegroundColor = UIColor(on ? palette.onAccent : palette.accent)
             style.contentInsets = .zero
@@ -145,6 +148,12 @@ struct HardwareKeyboardButton: UIViewRepresentable {
                 if key.modifierFlags.contains(.control) { flags.insert(.control) }
                 if key.modifierFlags.contains(.alternate) { flags.insert(.option) }
                 if key.modifierFlags.contains(.shift) { flags.insert(.shift) }
+                if key.keyCode == .keyboardV, flags == [.command], let pasteLocal {
+                    keyboard.consumeLocalCommand().forEach(send)
+                    if captured.insert(usage).inserted { pasteLocal() }
+                    local.remove(press)
+                    continue
+                }
                 // Pass local equivalents through the state machine as well
                 // so they cancel a pending Command tap without sending it.
                 let remote = keyboard.captures(usage, modifiers: flags)

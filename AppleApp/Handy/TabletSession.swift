@@ -207,7 +207,8 @@ struct TabletPortraitDeck<Stats: View>: View {
                             guard generation == remote.inputGeneration, remote.mobilePointing == .mouse,
                                   remote.features?.macOS == mac, remote.canInput,
                                   remote.actionToken == nil, remote.fileTarget == nil else { return }
-                            PCKeys.chord(item.keys).forEach(send)
+                            if item.id == "paste" { remote.pasteLocal(generation: generation) }
+                            else { PCKeys.chord(item.keys).forEach(send) }
                         } label: {
                             HStack(spacing: 14) {
                                 Image(systemName: item.tabletSymbol).frame(width: 24).accessibilityHidden(true)

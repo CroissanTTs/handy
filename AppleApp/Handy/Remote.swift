@@ -4,6 +4,8 @@ import SwiftUI
 import OfficeDisplayCore
 #if os(macOS)
 import AppKit
+#else
+import UIKit
 #endif
 
 protocol ClientDeviceStore {
@@ -411,8 +413,32 @@ final class Remote: ObservableObject {
     var showingShortcuts: Bool { routing.shortcutMode != nil }
     private var normalControls: Bool { !typingDirectly && !usingFullPad && !showingShortcuts }
     var canInput: Bool { interactive && normalControls }
+    var desktopPointerEnabled: Bool {
+        #if os(iOS)
+        return canInput || typingWithMouse
+        #else
+        return canInput
+        #endif
+    }
     private var currentTarget: Bool { !backgrounded && foreground && fileTarget == nil && target == address && session != nil }
     private var acceptsInput: Bool { canInput && currentTarget }
+    #if os(iOS)
+    var typingWithMouse: Bool { typingDirectly && mode == .desktop && mobilePointing == .mouse && interactive }
+
+    /// The on-screen keyboard owns text and key events. The visible desktop
+    /// keeps only pointer input for this same foreground generation.
+    var typingPointer: (PCInput) -> Void {
+        let token = inputGeneration
+        return { [weak self] event in
+            guard let self, self.inputGeneration == token, self.typingWithMouse, self.currentTarget,
+                  self.actionToken == nil, !self.isTemporary else { return }
+            switch event {
+            case .key, .text: return
+            case .move, .relative, .click, .button, .scroll, .scrollAt: self.sendInput(event)
+            }
+        }
+    }
+    #endif
     #if os(macOS)
     func canFocusDesktop(generation: UUID, mode expected: PCMode = .desktop) -> Bool {
         generation == inputGeneration && acceptsInput && mode == expected && (mode == .desktop || mode == .control)
@@ -492,6 +518,9 @@ final class Remote: ObservableObject {
             displayFrames.frame = newValue
             if resized && (adjustingZoom || desktopZoom.scale > 1 || !normalControls) {
                 adjustingZoom = false
+                #if os(iOS)
+                zoomBeforeTyping = nil
+                #endif
                 desktopZoom = DesktopZoom()
                 releaseInputs()
             }
@@ -1149,6 +1178,9 @@ final class Remote: ObservableObject {
         case .controlsReady: becameReady()
         case .waitingForInput(let waiting): waitingForInput = waiting
         case .features(let value):
+            #if os(iOS)
+            if !value.clipboard { cancelPaste() }
+            #endif
             if !value.input {
                 releaseInputs()
                 #if os(iOS)
@@ -1308,6 +1340,9 @@ final class Remote: ObservableObject {
 
     func disconnect(_ reason: String = "已断开") {
         clearOccupancy()
+        #if os(iOS)
+        cancelPaste()
+        #endif
         releaseTask?.cancel()
         releaseTask = nil
         if busy { endMS = Int((ProcessInfo.processInfo.systemUptime - began) * 1000) }
@@ -1446,6 +1481,97 @@ final class Remote: ObservableObject {
         }
     }
 
+    #if os(iOS)
+    @Published private(set) var pasteNotice: String?
+    private var pasteTask: Task<Void, Never>?
+    private var pasteDismissal: Task<Void, Never>?
+    private var pasteID = UUID()
+    #if HANDY_ENTRY_CHECK
+    var testClipboardWrite: ((PCClipboardValue) async throws -> Void)?
+    #endif
+
+    private func pasteStatus(_ message: String?) {
+        pasteDismissal?.cancel()
+        pasteNotice = message
+        guard message != nil else { return }
+        pasteDismissal = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
+            self?.pasteNotice = nil
+        }
+    }
+
+    private func cancelPaste() {
+        pasteID = UUID()
+        pasteTask?.cancel()
+        pasteTask = nil
+        if pasteNotice != nil { pasteStatus(nil) }
+    }
+
+    private func pasteAllowed(_ token: UUID) -> Bool {
+        inputGeneration == token && currentTarget && interactive && mode == .desktop &&
+            savesBinding && actionToken == nil && (normalControls || typingDirectly)
+    }
+
+    /// Only called for an explicit Paste action. Never read on connect, copy,
+    /// activation, polling or a stale callback. No clipboard text goes in UI state.
+    @discardableResult
+    func pasteLocal(generation: UUID, read: () -> String? = { UIPasteboard.general.string }) -> Bool {
+        guard pasteAllowed(generation), pasteTask == nil else { return false }
+        guard features?.clipboard == true else {
+            pasteStatus("未获准共享剪贴板，请在被控电脑开启")
+            return false
+        }
+        guard let text = read(), !text.isEmpty else {
+            pasteStatus("未读取到本机文字，请检查复制内容和粘贴权限")
+            return false
+        }
+        guard pasteAllowed(generation), features?.clipboard == true else { return false }
+        let value: PCClipboardValue
+        do { value = try PCClipboardValue(text: text) }
+        catch { pasteStatus(PCClipboardError.content.localizedDescription); return false }
+        let operation = UUID(), connection = connectionID
+        let mac = features?.macOS == true
+        pasteID = operation
+        let current: @MainActor () -> Bool = { [weak self] in
+            guard let self else { return false }
+            return self.connectionID == connection && self.pasteID == operation &&
+                self.pasteAllowed(generation) && self.features?.clipboard == true && self.features?.macOS == mac
+        }
+        pasteStatus(nil)
+        pasteTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if self.pasteID == operation { self.pasteTask = nil } }
+            guard !Task.isCancelled, current() else { return }
+            do {
+                #if HANDY_ENTRY_CHECK
+                if let test = self.testClipboardWrite { try await test(value) }
+                else { try await self.writePaste(value, current: current) }
+                #else
+                try await self.writePaste(value, current: current)
+                #endif
+                guard !Task.isCancelled, current(), let session = self.session else { return }
+                PCKeys.chord(RemoteEditingKey.paste.codes(mac: mac)).forEach(session.input)
+            } catch {
+                guard !Task.isCancelled, current() else { return }
+                self.pasteStatus((error as? PCClipboardError)?.localizedDescription ?? "未确认剪贴板写入，已停止粘贴")
+            }
+        }
+        return true
+    }
+
+    private func writePaste(_ value: PCClipboardValue, current: @escaping @MainActor () -> Bool) async throws {
+        guard let (pin, key) = try validatedCredentials(), current() else { throw PCClipboardError.identity }
+        let channel = PCClipboard(host: address, pin: pin, identity: key, port: port, preference: activePreference,
+                                  current: current)
+        try await channel.send(value)
+    }
+
+    var routedPaste: () -> Void {
+        let generation = inputGeneration
+        return { [weak self] in self?.pasteLocal(generation: generation) }
+    }
+    #endif
+
     func openFiles() {
         guard canOpenFiles, address == target, fileTarget == nil, actionToken == nil else { return }
         do {
@@ -1510,7 +1636,7 @@ final class Remote: ObservableObject {
     func zoomFromTouch(_ zoom: DesktopZoom, generation: UUID) {
         guard generation == inputGeneration, currentTarget, ready, mode.displays, frame != nil,
               !adjustingZoom, !needsResume, actionToken == nil,
-              (normalControls || usingFullPad) else { return }
+              (normalControls || usingFullPad || typingWithMouse) else { return }
         desktopZoom = zoom
     }
 
@@ -1581,10 +1707,16 @@ final class Remote: ObservableObject {
 
     /// A short-lived keyboard target. Old touches, draft callbacks and IME
     /// operations must not cross either edge of a direct typing interval.
+    private var zoomBeforeTyping: DesktopZoom?
+
     @discardableResult
     func beginDirectTyping(generation: UUID) -> Bool {
         guard generation == inputGeneration, acceptsInput, !isTemporary, actionToken == nil else { return false }
         releaseHeldInputs()
+        if mode == .desktop {
+            zoomBeforeTyping = desktopZoom
+            desktopZoom = DesktopZoom()
+        }
         routing.reset(directMode: mode)
         return true
     }
@@ -1602,6 +1734,10 @@ final class Remote: ObservableObject {
             session.input(try ActionRecipe.textInput(text, textOnly: mode == .text))
         case .key(.enter) where mode == .text:
             session.input(.text("\n"))
+        case .key(.paste) where mode == .desktop:
+            return pasteLocal(generation: generation)
+        case .pasteText(let text):
+            return pasteLocal(generation: generation, read: { text })
         case let .key(key):
             guard mode != .text else { throw ActionRecipe.Failure.textOnly }
             PCKeys.chord(key.codes(mac: features?.macOS == true)).forEach(session.input)
@@ -1644,12 +1780,19 @@ final class Remote: ObservableObject {
     }
 
     func releaseInputs() {
+        #if os(iOS)
+        if typingDirectly, let zoomBeforeTyping, desktopZoom == DesktopZoom(), frame != nil {
+            desktopZoom = zoomBeforeTyping
+        }
+        zoomBeforeTyping = nil
+        #endif
         routing.reset()
         releaseHeldInputs()
     }
 
     private func releaseHeldInputs() {
         #if os(iOS)
+        cancelPaste()
         displayFrames.releaseMouse()
         #endif
         session?.releaseInputs()

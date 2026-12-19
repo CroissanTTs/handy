@@ -463,7 +463,8 @@ struct MobileControls<Stats: View, Sender: View>: View {
     }
 
     private var hardwareButton: some View {
-        HardwareKeyboardButton(layout: keyPreferences[keyDestination], send: remote.routedInput)
+        HardwareKeyboardButton(layout: keyPreferences[keyDestination], send: remote.routedInput,
+                               paste: remote.mode == .desktop ? remote.routedPaste : nil)
     }
 
     @State private var rotationHint = false
@@ -829,7 +830,8 @@ struct MobileControls<Stats: View, Sender: View>: View {
                             Button {
                                 guard generation == remote.inputGeneration, remote.mobilePointing == .mouse,
                                       remote.features?.macOS == mac, canSend else { return }
-                                PCKeys.chord(item.keys).forEach(send)
+                                if item.id == "paste" { remote.pasteLocal(generation: generation) }
+                                else { PCKeys.chord(item.keys).forEach(send) }
                             } label: {
                                 VStack(spacing: 2) {
                                     Text(item.title).font(.subheadline.weight(.medium))
@@ -1077,7 +1079,9 @@ struct MobileControls<Stats: View, Sender: View>: View {
 
     private func inputMenu(size: CGSize, generation: UUID) -> some View {
         Group {
-            if #available(iOS 16, macCatalyst 16, *), !HandyLayout.exerciseIOS15 {
+            if quickKeyboard {
+                Button { remote.beginDirectTyping(generation: generation) } label: { inputLabel(size) }
+            } else if #available(iOS 16, macCatalyst 16, *), !HandyLayout.exerciseIOS15 {
                 Menu {
                     inputItems(generation: generation)
                 } label: {
@@ -1099,11 +1103,15 @@ struct MobileControls<Stats: View, Sender: View>: View {
             }
         }
         .accessibilityLabel("输入")
-        .accessibilityHint("虚拟键盘、快捷键、文字和语音输入或实体键位")
+        .accessibilityHint(quickKeyboard ? "打开虚拟键盘和快捷栏" : "虚拟键盘、快捷键、文字和语音输入或实体键位")
         .accessibilityIdentifier("desktop.quickInput")
         .buttonStyle(.plain)
         .onChange(of: generation) { _ in legacyInput = nil }
         .onDisappear { legacyInput = nil }
+    }
+
+    private var quickKeyboard: Bool {
+        floating || tabletBar || UIDevice.current.userInterfaceIdiom == .pad
     }
 
     @ViewBuilder private func inputLabel(_ size: CGSize) -> some View {

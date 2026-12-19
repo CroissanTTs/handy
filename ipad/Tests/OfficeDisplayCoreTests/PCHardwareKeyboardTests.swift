@@ -2,6 +2,22 @@ import XCTest
 import OfficeDisplayCore
 
 final class PCHardwareKeyboardTests: XCTestCase {
+    func testLocalPasteConsumesEitherCommandWithoutLeavingWindowsKeyDown() {
+        for (usage, code) in [(0xe3, 91), (0xe7, 92)] {
+            var keyboard = PCHardwareKeyboard(command: .system)
+            XCTAssertTrue(keyboard.press(usage).isEmpty)
+            XCTAssertTrue(keyboard.consumeLocalCommand().isEmpty)
+            XCTAssertTrue(keyboard.lift(usage).isEmpty)
+            XCTAssertTrue(keyboard.press(usage).isEmpty)
+            XCTAssertEqual(keyboard.press(4, modifiers: .command), [.key(code, true), .key(0x11e, true)])
+            XCTAssertEqual(keyboard.lift(4), [.key(0x11e, false)])
+            XCTAssertEqual(keyboard.consumeLocalCommand(), [.key(code, false)])
+            XCTAssertTrue(keyboard.lift(0x19).isEmpty)
+            XCTAssertEqual(keyboard.press(4, modifiers: .command), [.key(code, true), .key(0x11e, true)])
+            XCTAssertEqual(keyboard.release(), [.key(0x11e, false), .key(code, false)])
+        }
+    }
+
     func testHIDSidesNeverCollapseIntoTheLeftModifier() {
         var keyboard = PCHardwareKeyboard(command: .system)
         for (left, right, flag, lcode, rcode): (Int, Int, PCHardwareKeyboard.Modifiers, Int, Int) in [

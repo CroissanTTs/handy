@@ -1433,7 +1433,8 @@ struct Desktop: View {
                             pointerSize: remote.pointerSize, showPointer: remote.showPointer)
                 #if os(iOS)
                 .padding(.top, stage?.media.minY ?? 0)
-                .padding(.bottom, portrait.map { $0.dock.maxY - $0.media.maxY } ?? 0)
+                .padding(.bottom, remote.typingDirectly ? DirectTypingPanel.height :
+                            (portrait.map { $0.dock.maxY - $0.media.maxY } ?? 0))
                 .background(Color.black)
                 #endif
                 #if os(macOS)
@@ -1453,7 +1454,7 @@ struct Desktop: View {
                     .accessibilityLabel("本机浏览，单指平移，双指缩放")
                 }
                 #endif
-                if showTools && remote.canInput && remote.mode == .desktop && remote.actionToken == nil && remote.fileTarget == nil {
+                if showTools && remote.desktopPointerEnabled && remote.mode == .desktop && remote.actionToken == nil && remote.fileTarget == nil {
                     #if os(iOS)
                     let generation = remote.inputGeneration
                     let mouse = remote.mobilePointing == .mouse
@@ -1461,9 +1462,10 @@ struct Desktop: View {
                                        zoom: remote.desktopZoom, relativeTouches: mouse, media: stage?.touchMedia,
                                        reservedTouches: stage?.reservedTouches, signal: signal,
                                        zoomChanged: { remote.zoomFromTouch($0, generation: generation) },
-                                       send: remote.routedInput)
+                                       send: remote.typingWithMouse ? remote.typingPointer : remote.routedInput)
                         .padding(.top, stage?.touchTop ?? 0)
-                        .padding(.bottom, portrait.map { $0.dock.maxY - $0.keys.minY } ?? 0)
+                        .padding(.bottom, remote.typingDirectly ? DirectTypingPanel.height :
+                                    (portrait.map { $0.dock.maxY - $0.keys.minY } ?? 0))
                         .id(generation)
                         .accessibilityLabel(mouse ? "鼠标，单指移动，按稳再拖动，双指轻点右击或滚动，捏合缩放" :
                                                    "直接触摸，轻点单击，单指拖动，双指滚动")
@@ -1664,6 +1666,24 @@ struct Desktop: View {
             #endif
         }
         .disabled(remote.actionToken != nil)
+        #if os(iOS)
+        .background {
+            if remote.mode == .desktop, remote.canInput, !remote.isTemporary, !showDraft,
+               !draftFocused, remote.fileTarget == nil, remote.actionToken == nil {
+                Button("粘贴本机文字", action: remote.routedPaste)
+                    .keyboardShortcut("v", modifiers: .command)
+                    .frame(width: 0, height: 0).clipped().accessibilityHidden(true)
+            }
+        }
+        .overlay(alignment: .top) {
+            if let message = remote.pasteNotice {
+                Text(message).font(.callout).padding(10).foregroundStyle(.white)
+                    .background(.black.opacity(0.84), in: RoundedRectangle(cornerRadius: 10))
+                    .padding(10).allowsHitTesting(false)
+                    .accessibilityIdentifier("desktop.pasteNotice")
+            }
+        }
+        #endif
         .overlay(alignment: .bottom) {
             if let notice = remote.hostInputNotice {
                 Button { showInputHelp = true } label: {

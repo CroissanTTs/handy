@@ -75,6 +75,15 @@ public struct PCHardwareKeyboard {
         return events
     }
 
+    /// A local chord must neither become an isolated Windows-key tap nor
+    /// leave the modifier from an earlier forwarded chord down during paste.
+    /// Keep tracking the HID keys so that the next chord can re-assert them.
+    public mutating func consumeLocalCommand() -> [PCInput] {
+        commandTap = nil
+        inferred.remove(.command)
+        return keyboard.change(55, down: false) + keyboard.change(54, down: false)
+    }
+
     public mutating func press(_ usage: Int, modifiers: Modifiers = []) -> [PCInput] {
         if let key = Self.modifier(usage) {
             guard explicit.insert(key).inserted else { return [] }
