@@ -145,6 +145,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         try checkInvitationAndRouting()
         try checkPointingAndZoom()
         try checkTabletRows()
+        try checkTabletSelection()
         try checkPageSwitching()
         let homeSizes = [(320, 568), (390, 763), (507, 730), (744, 320), (694, 770), (735, 858), (736, 980), (810, 620), (944, 740),
                          (810, 1080), (744, 1092), (768, 1024), (820, 1180), (1024, 1366),
@@ -158,6 +159,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         try connectionControls(CGSize(width: 390, height: 763), category: .accessibilityLarge)
         try connectionControls(CGSize(width: 810, height: 1080), category: .accessibilityLarge)
         try connectionControls(CGSize(width: 810, height: 1080), saved: false)
+        try connectionControls(CGSize(width: 1080, height: 810), saved: false)
         try connectionControls(CGSize(width: 810, height: 1080), category: .extraLarge)
         try connectionControls(CGSize(width: 744, height: 1092), category: .extraLarge)
         try connectionControls(CGSize(width: 944, height: 740), category: .extraLarge)
@@ -393,12 +395,22 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             }
         }
         var fieldEdits: [DirectEdit] = []
-        let field = DirectTextField(allowDeletion: true, systemPaste: true,
+        let field = DirectTextField(allowDeletion: true, pasteSource: .local,
                                     onFocusLost: {}, active: { _ in true }) { fieldEdits.append($0); return true }
+        let paste = field.keyStrip?.subviews.compactMap { $0 as? UIStackView }.first?
+            .arrangedSubviews.first { $0.accessibilityIdentifier == "directKey.paste" }
+        guard paste?.accessibilityLabel == "粘贴本机文字", paste?.accessibilityHint == "⌘V" else {
+            throw Failure(detail: "Native and legacy Paste must describe the iPad clipboard")
+        }
+        var deniedEvents: [DirectEdit] = []
+        let denied = DirectTextField(allowDeletion: true, pasteSource: .unavailable,
+                                     onFocusLost: {}, active: { _ in true }) { deniedEvents.append($0); return false }
+        denied.paste(itemProviders: [NSItemProvider(object: sample as NSString)])
         field.paste(nil)
         field.paste(itemProviders: [NSItemProvider(object: sample as NSString)])
         waitFor { fieldEdits.count == 2 }
-        guard fieldEdits == [.key(.paste), .pasteText(sample)] else {
+        guard deniedEvents == [.key(.paste)], denied.text?.isEmpty != false,
+              fieldEdits == [.key(.paste), .pasteText(sample)] else {
             throw Failure(detail: "Native paste and explicit item-provider text did not share the keyboard path")
         }
         for platform in ["macos", "windows"] {
@@ -740,7 +752,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
     private static func sampleComputers(_ now: Date) -> [TabletComputer] {
         let names = ["工作室主机", "MacBook Pro", "随身笔记本", "iMac"]
         let kinds: [PCDeviceKind] = [.tower, .pro, .laptop, .imac]
-        return ["studio.invalid", "pro.invalid", "mobile.invalid", "imac.invalid"].enumerated().map { index, host in
+        return ["studio.local", "pro.local", "mobile.invalid", "imac.invalid"].enumerated().map { index, host in
             let row = ComputerRow(host: host, preferred: false, saved: true, nearby: index < 3)
             let profile = PCDeviceProfile(name: names[index], alias: index == 2 ? "旅行" : nil,
                                           pending: false, denied: false, share: false, mutual: false)
@@ -830,6 +842,96 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         print("UIKit session switching and independent Files directory passed at 3 sizes")
     }
 
+    private static func checkTabletSelection() throws {
+        let suite = "HandySelectionCheck." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No selection domain") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let samples = sampleComputers(Date())
+        defaults.set(samples.map(\.id), forKey: "devices")
+        let remote = Remote(preferences: defaults)
+        let workspace = ControllerWorkspace(initial: remote)
+        let home = ComputerHome(remote: remote, panel: .constant(nil), forget: .constant(false),
+                                add: {}, open: {}) { EmptyView() }
+            .defaultAppStorage(defaults)
+            .environment(\.handySessions, workspace)
+            .environment(\.tabletSamples, samples)
+            .environment(\.tabletWindow, true)
+            .environment(\.locale, Locale(identifier: "zh-Hans"))
+            .environment(\.colorScheme, .light)
+            .ignoresSafeArea()
+        let portrait = CGRect(x: 0, y: 0, width: 810, height: 1080)
+        let landscape = CGRect(x: 0, y: 0, width: 1080, height: 810)
+        let window = UIWindow(frame: portrait)
+        let host = UIHostingController(rootView: home)
+        window.rootViewController = host
+        guard let root = host.view else { throw Failure(detail: "No tablet browser") }
+        if root.superview == nil { window.addSubview(root) }
+        host.beginAppearanceTransition(true, animated: false)
+        host.endAppearanceTransition()
+        defer { root.removeFromSuperview(); window.rootViewController = nil }
+        func render(_ rect: CGRect) -> [String: CGRect] {
+            window.frame = rect
+            root.frame = rect
+            return controlFrames("", in: root)
+        }
+        let list = render(portrait)
+        guard list["tabletRail"] == portrait, list["homeConnect"] == nil else {
+            throw Failure(detail: "Portrait leaked a desktop chooser")
+        }
+        remote.selectComputer(samples[1].id)
+        let details = render(portrait)
+        guard details["tabletRail"] == nil, details["tabletBack"] != nil, details["tabletDetail"] == portrait,
+              ["homeConnect", "homeFiles", "homeMouse", "homePin", "tabletDirect"].allSatisfy({
+                  details[$0].map(portrait.contains) == true
+              }) else { throw Failure(detail: "Portrait device view \(details)") }
+        try saveSample("detail", size: portrait.size, root: root, container: window)
+        let wide = render(landscape)
+        guard wide["tabletRail"] != nil, wide["tabletDetail"] != nil else { throw Failure(detail: "No detail sidebar") }
+        for sample in samples {
+            remote.selectComputer(sample.id)
+            let selected = render(landscape)
+            for name in ["homeConnect", "homeFiles", "homeMouse", "tabletSearch", "homeAdd", "tabletPicture"] {
+                guard let anchor = wide[name], let actual = selected[name], actual == anchor else {
+                    throw Failure(detail: "Moving target on selection: \(name)")
+                }
+            }
+            guard remote.selectedHost == sample.id, remote.supportsDirect == sample.id.hasSuffix(".local"),
+                  !remote.busy, remote.fileTarget == nil else {
+                throw Failure(detail: "Selection changed the target, path choices or session")
+            }
+        }
+        guard render(portrait)["homeConnect"] != nil else { throw Failure(detail: "Lost selection after rotating") }
+        remote.tabletDetailVisible = false
+        guard render(portrait)["tabletRail"] == portrait else { throw Failure(detail: "Cannot return to list") }
+        for width in [320, 507, 748] {
+            let small = CGRect(x: 0, y: 0, width: width, height: 212)
+            let frames = render(small)
+            guard let search = frames["tabletSearch"], let list = frames["tabletScroll"],
+                  let gear = frames["tabletSettings"], small.contains(search), small.contains(gear),
+                  !gear.intersects(search), list.height >= 80, list.minY >= search.maxY, small.contains(list) else {
+                throw Failure(detail: "Keyboard hid search results in abbreviated tablet window \(small) \(frames)")
+            }
+        }
+        remote.selectComputer("Office-PC")
+        guard remote.supportsDirect, !remote.preferDirect else { throw Failure(detail: "Windows local hostname") }
+        remote.preferDirect = true
+        remote.selectComputer("book.local")
+        guard remote.supportsDirect, !remote.preferDirect else { throw Failure(detail: "Direct preference leaked") }
+        remote.setDefaultRate(.kbps2048)
+        remote.setDefaultStrategy(.video)
+        remote.strategy = .office
+        remote.displayRate = .kbps4096
+        remote.setAutoReconnect(false)
+        let page = remote.newPage()
+        guard !page.autoReconnect, page.strategy == .video, page.displayRate == .kbps2048 else {
+            throw Failure(detail: "A live desktop overwrote the defaults for new connections")
+        }
+        let next = Remote(preferences: defaults)
+        guard !next.autoReconnect, next.strategy == .video, next.displayRate == .kbps2048,
+              !next.tabletDetailVisible, !next.preferDirect else { throw Failure(detail: "Settings persistence") }
+        print("Tablet list, detail, stable selection, direct preference and settings relaunch passed")
+    }
+
     private static func checkTabletRows() throws {
         // The keyboard takes a large portion of a landscape iPad, but it must
         // not replace the active field with an entirely different form.
@@ -846,8 +948,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         let rows = sample.map(\.row) + [pinned]
         guard TabletDeviceFilter.allCases.map({ filter in rows.filter(filter.includes).count }) == [5, 4, 1, 3],
               sample.filter({ $0.matches("旅行") }).map(\.id) == ["mobile.invalid"],
-              sample.filter({ $0.matches("STUDIO.") }).map(\.id) == ["studio.invalid"],
-              sample.filter({ $0.matches("台式") }).map(\.id) == ["studio.invalid"],
+              sample.filter({ $0.matches("STUDIO.") }).map(\.id) == ["studio.local"],
+              sample.filter({ $0.matches("台式") }).map(\.id) == ["studio.local"],
               sample.filter({ $0.matches("随身") }).map(\.id) == ["mobile.invalid"],
               sample.filter({ $0.matches("") }).count == 4,
               !sample.contains(where: { $0.matches("unknown") }) else {
@@ -895,6 +997,55 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             container.rootViewController = nil
         }
         let frames = controlFrames("home", in: root)
+        let tablet = controlFrames("tablet", in: root)
+        let regular = size.width >= 736 && size.height >= 520 && [.large, .extraLarge].contains(category)
+        if regular {
+            let portrait = size.width <= size.height
+            let expected = saved && !portrait ? ["homeAdd", "homePin", "homeConnect", "homeMouse", "homeFiles"] : ["homeAdd"]
+            guard container.isHidden, Set(frames.keys) == Set(expected), let add = frames["homeAdd"],
+                  let rail = tablet["tabletRail"], let heading = tablet["tabletHeading"],
+                  let filter = tablet["tabletFilter"], let refresh = tablet["tabletRefresh"],
+                  let search = tablet["tabletSearch"], let scroll = tablet["tabletScroll"],
+                  let settings = tablet["tabletSettings"], rail.minX < 1, rail.width >= 260,
+                  rail.height >= size.height - 1, rail.contains(heading), heading.contains(settings),
+                  search.width > 180, search.maxY <= refresh.minY, filter.maxX <= refresh.minX,
+                  scroll.minY >= refresh.maxY, scroll.maxY <= add.minY, rail.contains(add),
+                  abs(size.height - add.maxY - 16) <= 1,
+                  [search, refresh, filter, settings, add].allSatisfy({ $0.height >= 43.5 && $0.width >= 43.5 }),
+                  tablet["tabletKindHeading"] == nil else {
+                throw Failure(detail: "Tablet device navigation \(size): \(tablet), \(frames)")
+            }
+            if portrait {
+                guard rail.width == size.width, tablet["tabletDetail"] == nil, tablet["tabletHero"] == nil else {
+                    throw Failure(detail: "Portrait starts with devices only")
+                }
+            } else if saved {
+                guard rail.width <= 356, let detail = tablet["tabletDetail"], detail.minX >= rail.maxX,
+                      let hero = tablet["tabletHero"], let picture = tablet["tabletPicture"],
+                      let title = tablet["tabletTitle"], let submit = frames["homeConnect"],
+                      let mouse = frames["homeMouse"], let files = frames["homeFiles"],
+                      let direct = tablet["tabletDirect"], hero.contains(picture), hero.contains(title),
+                      picture.maxY <= title.minY, abs(picture.midX - detail.midX) <= 1,
+                      abs(submit.midX - detail.midX) <= 1, submit.minY >= hero.maxY,
+                      mouse.minY > submit.maxY, files.minX > mouse.maxX, direct.minY > mouse.maxY,
+                      [submit, mouse, files].allSatisfy({ detail.contains($0) && $0.height >= 44 && $0.width >= 100 })
+                else { throw Failure(detail: "Tablet task overlap \(size): \(tablet), \(frames)") }
+            } else if tablet["tabletEmpty"] == nil {
+                throw Failure(detail: "First use needs an empty selection")
+            }
+            if reference && saved {
+                guard let table = tablet["tabletTable"], table.height >= 4 * 72,
+                      scroll.insetBy(dx: -1, dy: -1).contains(table) else {
+                    throw Failure(detail: "All four known devices must fit at \(size): \(tablet)")
+                }
+            }
+            if saved && category == .large && (reference || size == CGSize(width: 810, height: 1080)
+                                                || size == CGSize(width: 1080, height: 810)) {
+                try saveSample(alternateColor ? "alt" : "home", size: size, root: root, container: container)
+            }
+            return
+        }
+        guard tablet["tabletRail"] == nil else { throw Failure(detail: "Unexpected tablet rail at \(size)") }
         let required = ["homeHost", "homeAdd", "homePin", "homeConnect", "homeFiles", "homeMouse"] + (saved ? ["homeSwitch"] : [])
         guard container.isHidden, Set(frames.keys) == Set(required) else {
             throw Failure(detail: "Missing connection controls at \(size), got \(frames)")
@@ -915,58 +1066,6 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         if saved, category == .large, [(810, 1080), (820, 1180), (1180, 820), (1080, 810), (507, 730), (390, 763)]
             .contains(where: { $0.0 == Int(size.width) && $0.1 == Int(size.height) }) {
             try saveSample(alternateColor ? "alt" : "home", size: size, root: root, container: container)
-        }
-        let tablet = controlFrames("tablet", in: root)
-        let regular = size.width >= 736 && size.height >= 520 &&
-            [.large, .extraLarge].contains(category)
-        if regular {
-            let portrait = size.width <= size.height || size.width < 944
-            guard let rail = tablet["tabletRail"], let picture = tablet["tabletPicture"],
-                  let title = tablet["tabletTitle"], let hero = tablet["tabletHero"],
-                  let submit = frames["homeConnect"], let files = frames["homeFiles"],
-                  let mouse = frames["homeMouse"], let heading = tablet["tabletHeading"],
-                  let filter = tablet["tabletFilter"], let refresh = tablet["tabletRefresh"],
-                  let search = tablet["tabletSearch"], rail.minX < 1, rail.width >= 160, rail.width <= 200,
-                  rail.height >= size.height - 1, heading.minX >= rail.maxX + 16,
-                  hero.minX > rail.maxX, hero.maxX <= size.width - 15,
-                  hero.contains(picture), hero.contains(submit), hero.contains(files),
-                  hero.contains(title), mouse.width >= 67, files.width >= 67,
-                  search.width >= 108, [search, refresh, filter].allSatisfy({ $0.height >= 43.5 }),
-                  search.maxX <= refresh.minX, refresh.maxX <= filter.minX else {
-                throw Failure(detail: "Missing or clipped tablet controls at \(size): \(tablet)")
-            }
-            if !devices.isEmpty {
-                guard let table = tablet["tabletTable"], table.maxY <= size.height - 10,
-                      table.minY >= hero.maxY, table.height >= 360,
-                      (tablet["tabletKindHeading"] != nil) == !portrait else {
-                    throw Failure(detail: "Expected all four device rows and adaptive columns at \(size): \(tablet)")
-                }
-            }
-            if let kind = tablet["tabletKindHeading"] {
-                guard (0.31...0.42).contains((kind.minX - hero.minX) / hero.width) else {
-                    throw Failure(detail: "Landscape kind column should follow the name at \(size): \(tablet)")
-                }
-            }
-            if portrait {
-                guard picture.maxY <= title.minY, picture.width >= hero.width * 0.55,
-                      abs(picture.midX - hero.midX) < 2, abs(title.midX - hero.midX) < 2,
-                      abs((submit.minX + files.maxX) / 2 - hero.midX) < 3 else {
-                    throw Failure(detail: "Portrait should center artwork, target and actions at \(size): \(tablet)")
-                }
-            } else {
-                guard picture.minX >= files.maxX, picture.minX >= title.maxX - 1,
-                      picture.width >= hero.width * 0.30, hero.height < size.height * 0.5,
-                      abs(title.minX - submit.minX) < 3 else {
-                    throw Failure(detail: "Landscape should keep actions to the left of artwork at \(size): \(tablet), \(frames)")
-                }
-            }
-        } else if tablet["tabletRail"] != nil {
-            throw Failure(detail: "Rail squeezed the narrow or large-type navigation at \(size)")
-        }
-        if saved, size.width >= 810, category == .large {
-            guard ["homeAdd", "homePin", "homeSwitch"].allSatisfy({ (frames[$0]?.width ?? 0) > 70 }) else {
-                throw Failure(detail: "Wide connection controls should show text with their icons at \(size)")
-            }
         }
     }
 
@@ -1507,7 +1606,13 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         remote.attachFixture(sink)
         remote.fixtureEvent(.features(try PCFeatures(platform: "windows",
             capabilities: ["input", "input-v1", "clipboard-v1"], splitMode: .desktop)))
-        let image = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 180)).image { _ in }
+        let sample = CommandLine.arguments.contains("--home-samples")
+        let size = sample ? CGSize(width: 1920, height: 1080) : CGSize(width: 320, height: 180)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            if sample { sampleSlate(context) }
+        }
         guard let cg = image.cgImage else { throw Failure(detail: "Missing desktop bitmap") }
         remote.fixtureEvent(.frame(PCFrame(sequence: 1, image: cg, x: 34, y: 88, visible: true)))
         let prior = DesktopZoom(scale: 2)
@@ -1551,6 +1656,9 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                   !(root.hitTest(CGPoint(x: panel.midX, y: panel.midY), with: nil) is TouchCanvas) else {
                 throw Failure(detail: "Keyboard, visible desktop and mouse differ at \(bounds.size)")
             }
+            if width == 1080 && height == 390 {
+                try saveSample("typing", size: bounds.size, root: root, container: container)
+            }
             original = field
         }
         remote.zoomFromTouch(DesktopZoom(scale: 1.8), generation: key)
@@ -1564,6 +1672,10 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         try checkTabletKeyboardViewport()
         for mac in [true, false] {
             let keys = RemoteShortcut.tablet(mac: mac)
+            guard keys[1].title == "粘贴本机", keys[1].hint == "⌘V",
+                  RemoteShortcut.common(mac: mac)[1].title == "远端粘贴" else {
+                throw Failure(detail: "Local paste and the remote chord must have different labels")
+            }
             let prefix = mac ? 91 : 17
             guard keys.map(\.id) == ["copy", "paste", "undo", "selectAll", "save", "switch"],
                   keys.map(\.keys) == [[prefix, 67], [prefix, 86], [prefix, 90], [prefix, 65],

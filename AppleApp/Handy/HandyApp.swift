@@ -267,7 +267,11 @@ private struct WorkspacePage: View {
             trial = nil
         }
         .sheet(isPresented: $workspace.adding) {
+            #if os(iOS)
+            DeviceSetup(use: remote.useInvitation, select: remote.useNearby, manualHost: remote.selectComputer)
+            #else
             DeviceSetup(use: remote.useInvitation, select: remote.useNearby)
+            #endif
         }
         .handyWorkspace(item: $filePage.fileTarget) { target in
             FileBrowser(target: target, deviceName: filePage.deviceLabel(target.address)) {

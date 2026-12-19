@@ -5,7 +5,7 @@ import SwiftUI
 /// Uses the same generation and key codes as the expanded shortcut panel.
 extension RemoteShortcut {
     static func tablet(mac: Bool) -> [Self] {
-        var keys = common(mac: mac)
+        var keys = common(mac: mac, localPaste: true)
         keys.removeLast() // Search and Show Desktop remain in the full panel.
         keys.insert(Self("selectAll", "全选", mac ? "⌘A" : "Ctrl+A",
                          RemoteEditingKey.selectAll.codes(mac: mac)), at: 3)

@@ -196,6 +196,8 @@ struct DeviceSetup: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var link = ""
+    @State private var address = ""
+    @State private var addressError: String?
     @State private var message = ""
     @State private var candidate: PCInvitation?
     #if os(iOS) && !targetEnvironment(macCatalyst)
@@ -204,6 +206,7 @@ struct DeviceSetup: View {
     #endif
     let use: (PCInvitation) -> Void
     let select: (String) -> Void
+    var manualHost: ((String) -> Void)? = nil
 
     var body: some View {
         HandyNavigation {
@@ -222,7 +225,7 @@ struct DeviceSetup: View {
                         Button("重新选择") { self.candidate = nil }
                     } else {
                         #if os(iOS) && !targetEnvironment(macCatalyst)
-                        if scanID == nil { nearby }
+                        if scanID == nil { addressEntry; nearby }
                         if let id = scanID {
                             Text("对准 Handy 接收端的加设备二维码").font(.headline)
                             scanner(id)
@@ -239,6 +242,7 @@ struct DeviceSetup: View {
                         }
                         if scanID == nil { manual }
                         #else
+                        addressEntry
                         nearby
                         manual
                         #endif
@@ -262,10 +266,47 @@ struct DeviceSetup: View {
         .frame(minWidth: 410, minHeight: 360)
         #elseif os(iOS) && !targetEnvironment(macCatalyst)
         .onChange(of: phase) { phase in
-            if phase == .background { scanID = nil; requesting = nil; link = ""; candidate = nil }
+            if phase == .background { scanID = nil; requesting = nil; link = ""; address = ""; candidate = nil }
         }
         .onDisappear { scanID = nil; requesting = nil }
         #endif
+    }
+
+    @ViewBuilder private var addressEntry: some View {
+        if let manualHost {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("手动添加", systemImage: "desktopcomputer").font(.headline)
+                TextField("电脑名称或 IP 地址", text: $address)
+                    .textFieldStyle(.roundedBorder).privacySensitive()
+                    .accessibilityIdentifier("setup.address")
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.asciiCapable)
+                    .submitLabel(.done)
+                    #endif
+                    .onSubmit { selectManual(manualHost) }
+                    .onChange(of: address) { _ in addressError = nil }
+                if let addressError {
+                    Text(addressError).font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("setup.addressError")
+                }
+                Button("继续") { selectManual(manualHost) }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("setup.continue")
+            }
+            Divider()
+        }
+    }
+
+    private func selectManual(_ apply: (String) -> Void) {
+        switch PCDestination.parse(address) {
+        case .success(let host):
+            apply(host)
+            dismiss()
+        case .failure(let reason): addressError = reason.rawValue
+        }
     }
 
     private var nearby: some View {
@@ -296,7 +337,7 @@ struct DeviceSetup: View {
                 #endif
                 .onSubmit(parse)
             Button("核对链接", action: parse).disabled(link.isEmpty)
-            Text("可从 Windows 完整版或 Mac 共享窗口添加。也可返回直接填写主机名或 IP 地址。")
+            Text("可从 Windows 或 Mac 的共享窗口获取 Handy 链接。")
                 .font(.callout).foregroundStyle(.secondary)
         }
     }

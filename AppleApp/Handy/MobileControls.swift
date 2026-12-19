@@ -856,7 +856,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
     private func portraitDeck(_ plan: PCMobilePortrait, status: PCMobileLayout.Status,
                               input: CGRect, generation: UUID) -> some View {
         let mac = remote.features?.macOS == true
-        let keys = RemoteShortcut.common(mac: mac)
+        let keys = RemoteShortcut.common(mac: mac, localPaste: true)
         let send = remote.routedInput
         let footer = plan.dock
         let mouseWidth = min(210, input.minX - (physicalVisible ? 100 : 24))
@@ -1214,8 +1214,17 @@ struct MobileControls<Stats: View, Sender: View>: View {
         .onDisappear { legacyInput = nil }
     }
 
+    #if targetEnvironment(macCatalyst) && HANDY_ENTRY_CHECK
+    @Environment(\.tabletWindow) private var tabletWindow
+    #endif
+
     private var quickKeyboard: Bool {
+        #if targetEnvironment(macCatalyst) && HANDY_ENTRY_CHECK
+        // The hidden host reports an iPad idiom even for the phone fixtures.
+        floating || tabletBar || tabletWindow
+        #else
         floating || tabletBar || UIDevice.current.userInterfaceIdiom == .pad
+        #endif
     }
 
     @ViewBuilder private func inputLabel(_ size: CGSize) -> some View {

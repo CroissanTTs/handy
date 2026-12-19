@@ -80,11 +80,12 @@ struct RemoteShortcut: Identifiable {
         self.keys = keys
     }
 
-    static func common(mac: Bool) -> [Self] {
+    static func common(mac: Bool, localPaste: Bool = false) -> [Self] {
         let key = mac ? "⌘" : "Ctrl+"
         return [
             Self("copy", "远端复制", key + "C", RemoteEditingKey.copy.codes(mac: mac)),
-            Self("paste", "远端粘贴", key + "V", RemoteEditingKey.paste.codes(mac: mac)),
+            Self("paste", localPaste ? "粘贴本机" : "远端粘贴", localPaste ? "⌘V" : key + "V",
+                 RemoteEditingKey.paste.codes(mac: mac)),
             Self("undo", "撤销", key + "Z", RemoteEditingKey.undo.codes(mac: mac)),
             Self("save", "保存", key + "S", RemoteEditingKey.save.codes(mac: mac)),
             Self("switch", mac ? "切换应用" : "切换窗口", mac ? "⌘Tab" : "Alt+Tab", RemoteEditingKey.switchApp.codes(mac: mac)),

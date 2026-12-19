@@ -7,6 +7,10 @@ enum DirectEdit: Equatable {
     case commit(String), key(RemoteEditingKey), pasteText(String)
 }
 
+enum DirectPasteSource {
+    case computer, local, unavailable
+}
+
 struct DirectTypingPanel: View {
     static let height: CGFloat = 44
     @ObservedObject var remote: Remote
@@ -24,7 +28,8 @@ struct DirectTypingPanel: View {
             // a floating or hardware keyboard even when UIKit hides accessories.
             HStack(spacing: 0) {
                 DirectKeyboard(allowDeletion: remote.mode != .text, mac: remote.features?.macOS == true,
-                               systemPaste: remote.mode == .desktop && remote.features?.clipboard == true,
+                               pasteSource: remote.mode != .desktop ? .computer :
+                                  (remote.savesBinding && remote.features?.clipboard == true ? .local : .unavailable),
                                onFocusLost: { remote.endDirectTyping(generation: generation) }) { edit in
                     do {
                         guard try remote.sendDirect(edit, generation: generation) else {
@@ -82,12 +87,12 @@ struct DirectTypingPanel: View {
 private struct DirectKeyboard: UIViewRepresentable {
     let allowDeletion: Bool
     let mac: Bool
-    let systemPaste: Bool
+    let pasteSource: DirectPasteSource
     let onFocusLost: () -> Void
     let send: (DirectEdit) -> Bool
 
     func makeUIView(context: Context) -> DirectKeyboardRow {
-        DirectKeyboardRow(field: DirectTextField(allowDeletion: allowDeletion, mac: mac, systemPaste: systemPaste,
+        DirectKeyboardRow(field: DirectTextField(allowDeletion: allowDeletion, mac: mac, pasteSource: pasteSource,
                                                   onFocusLost: onFocusLost, send: send))
     }
 
@@ -135,7 +140,8 @@ private final class DirectKeyStrip: UIScrollView {
     private var composing = false
     private var rejected = false
 
-    init(mac: Bool, pasteTarget: DirectTextField?, press: @escaping (RemoteEditingKey) -> Void) {
+    init(mac: Bool, pasteTarget: DirectTextField, pasteSource: DirectPasteSource,
+         press: @escaping (RemoteEditingKey) -> Void) {
         super.init(frame: CGRect(x: 0, y: 0, width: 320, height: DirectTypingPanel.height))
         autoresizingMask = [.flexibleWidth]
         backgroundColor = typingColor(\.surface)
@@ -154,7 +160,7 @@ private final class DirectKeyStrip: UIScrollView {
             row.heightAnchor.constraint(equalToConstant: 44)
         ])
         for key in RemoteEditingKey.allCases {
-            if key == .paste, let pasteTarget, #available(iOS 16, macCatalyst 16, *),
+            if key == .paste, pasteSource == .local, #available(iOS 16, macCatalyst 16, *),
                !HandyLayout.exerciseIOS15 {
                 let config = UIPasteControl.Configuration()
                 config.displayMode = .iconOnly
@@ -164,6 +170,7 @@ private final class DirectKeyStrip: UIScrollView {
                 paste.target = pasteTarget
                 paste.accessibilityIdentifier = "directKey.paste"
                 paste.accessibilityLabel = "粘贴本机文字"
+                paste.accessibilityHint = "⌘V"
                 paste.widthAnchor.constraint(equalToConstant: 44).isActive = true
                 row.addArrangedSubview(paste)
                 continue
@@ -187,6 +194,9 @@ private final class DirectKeyStrip: UIScrollView {
             button.accessibilityIdentifier = "directKey." + key.rawValue
             button.accessibilityHint = hint
             switch key {
+            case .paste where pasteSource != .computer:
+                button.accessibilityLabel = "粘贴本机文字"
+                button.accessibilityHint = pasteSource == .local ? "⌘V" : "需要已配对且允许共享剪贴板的桌面"
             case .left: button.accessibilityLabel = "远端向左"
             case .right: button.accessibilityLabel = "远端向右"
             case .up: button.accessibilityLabel = "远端向上"
@@ -238,17 +248,18 @@ final class DirectTextField: UITextField, UITextFieldDelegate {
     private var finishing = false
     private var pending = false
     private var started = false
-    private let systemPaste: Bool
+    private let pasteSource: DirectPasteSource
 
     private(set) var keyStrip: UIScrollView?
 
-    init(allowDeletion: Bool, mac: Bool = false, systemPaste: Bool = false, onFocusLost: @escaping () -> Void,
+    init(allowDeletion: Bool, mac: Bool = false, pasteSource: DirectPasteSource = .computer,
+         onFocusLost: @escaping () -> Void,
          active: @escaping (UITextField) -> Bool = { field in
         field.isFirstResponder && field.window?.isKeyWindow == true &&
             field.window?.windowScene?.activationState == .foregroundActive
     }, send: @escaping (DirectEdit) -> Bool) {
         self.send = send
-        self.systemPaste = systemPaste
+        self.pasteSource = pasteSource
         self.onFocusLost = onFocusLost
         self.active = active
         super.init(frame: .zero)
@@ -272,8 +283,10 @@ final class DirectTextField: UITextField, UITextFieldDelegate {
             // actions. The row above it always targets the authenticated host.
             inputAssistantItem.leadingBarButtonGroups = []
             inputAssistantItem.trailingBarButtonGroups = []
-            if systemPaste { pasteConfiguration = UIPasteConfiguration(forAccepting: NSString.self) }
-            keyStrip = DirectKeyStrip(mac: mac, pasteTarget: systemPaste ? self : nil) { [weak self] key in self?.press(key) }
+            if pasteSource == .local { pasteConfiguration = UIPasteConfiguration(forAccepting: NSString.self) }
+            keyStrip = DirectKeyStrip(mac: mac, pasteTarget: self, pasteSource: pasteSource) { [weak self] key in
+                self?.press(key)
+            }
         }
         setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         delegate = self
@@ -295,7 +308,10 @@ final class DirectTextField: UITextField, UITextFieldDelegate {
     }
 
     override func paste(itemProviders: [NSItemProvider]) {
-        guard systemPaste else { return super.paste(itemProviders: itemProviders) }
+        guard keyStrip != nil else { return super.paste(itemProviders: itemProviders) }
+        // A system-supplied provider must never turn a denied Paste into
+        // plain keyboard typing via UITextField's default insertion.
+        guard pasteSource == .local else { return press(.paste) }
         guard !finishing, active(self), markedTextRange == nil, !rejected,
               let provider = itemProviders.first(where: { $0.canLoadObject(ofClass: NSString.self) }) else { return }
         provider.loadObject(ofClass: NSString.self) { [weak self] object, _ in

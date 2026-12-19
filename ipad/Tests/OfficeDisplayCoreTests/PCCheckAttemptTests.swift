@@ -7,7 +7,7 @@ final class PCCheckAttemptTests: XCTestCase {
         .hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!)
     }
 
-    func testDirectPreferenceOnlyForNumericLANAndLoopbackTargets() {
+    func testDirectPreferenceForLocalNamesNumericLANAndLoopbackTargets() {
         for (a, b, eligible) in [(10, 1, true), (127, 0, true), (172, 15, false), (172, 16, true),
                                  (172, 31, true), (172, 32, false), (192, 168, true), (192, 169, false),
                                  (100, 63, false), (100, 64, true), (100, 127, true), (100, 128, false)] {
@@ -16,10 +16,12 @@ final class PCCheckAttemptTests: XCTestCase {
             XCTAssertEqual(PCPathPreference.supportsDirect(address + ":47993"), eligible)
             XCTAssertEqual(PCPathPreference.preferDirect.parameters(host: address, tls: nil).preferNoProxies, eligible)
         }
-        for host in ["[::1]:47993", "fc00::1", "fd00::1"] {
+        for host in ["[::1]:47993", "fc00::1", "fd00::1", "pc.local", "BOOK.local.:47993", "Office-PC"] {
             XCTAssertTrue(PCPathPreference.supportsDirect(host))
+            XCTAssertTrue(PCPathPreference.preferDirect.parameters(host: host, tls: nil).preferNoProxies)
+            XCTAssertFalse(PCPathPreference.system.parameters(host: host, tls: nil).preferNoProxies)
         }
-        for host in ["::", "2001:db8::1", "fe80::1", "example.invalid", "pc.local", "127.0.0.1:1", ""] {
+        for host in ["::", "2001:db8::1", "fe80::1", "example.invalid", "pc.local.invalid", "127.0.0.1:1", ""] {
             XCTAssertFalse(PCPathPreference.supportsDirect(host))
             XCTAssertFalse(PCPathPreference.preferDirect.parameters(host: host, tls: nil).preferNoProxies)
         }

@@ -54,7 +54,7 @@ struct ComputerPanelContent: View {
     private var settings: some View {
         #if os(iOS)
         NavigationView {
-            settingsForm
+            mobileSettings
                 .pickerStyle(.menu)
                 .background(palette.canvas)
                 .navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
@@ -89,22 +89,119 @@ struct ComputerPanelContent: View {
         #endif
     }
 
+    #if os(iOS)
+    @State private var keyEditor: PhysicalKeyEditor.Destination?
+    var keyPreferences = PhysicalKeyPreferences()
+
+    private var mobileSettings: some View {
+        Form {
+            Section("本机与连接") {
+                DeviceNameButton(target: .local, title: "本机名称")
+                Toggle("短暂断线后自动重连", isOn: Binding(get: { remote.autoReconnect },
+                                                         set: remote.setAutoReconnect))
+                .accessibilityIdentifier("settings.reconnect")
+            }
+            Section("远程桌面") {
+                NavigationLink {
+                    pictureSettings
+                } label: {
+                    HStack {
+                        Label("画质与流量", systemImage: "display")
+                        Spacer()
+                        Text(verbatim: remote.strategy.title).font(.subheadline).foregroundStyle(palette.muted)
+                    }
+                }
+                .accessibilityIdentifier("settings.picture")
+                if UIDevice.current.userInterfaceIdiom == .phone {
+                    Picker("工作模式", selection: $remote.mode) {
+                        ForEach(PCMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                }
+            }
+            Section("输入与操作") {
+                NavigationLink { shortcutEditor } label: { Label("快捷操作", systemImage: "command") }
+                    .accessibilityIdentifier("settings.shortcuts")
+                NavigationLink { keyboardSettings } label: {
+                    Label("外接键盘", systemImage: "keyboard")
+                }.accessibilityIdentifier("settings.keyboard")
+            }
+            Section("关于") {
+                HStack {
+                    Label("Handy", systemImage: "info.circle")
+                    Spacer()
+                    if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                       let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
+                        Text(verbatim: "\(version) (\(build))").foregroundStyle(palette.muted)
+                    }
+                }
+            }
+        }
+        .handyForm()
+    }
+
+    private var pictureSettings: some View {
+        Form {
+            Section("默认画质") {
+                Picker("画面策略", selection: Binding(get: { remote.strategy }, set: remote.setDefaultStrategy)) {
+                    ForEach(PCStrategy.ordered, id: \.self) { strategy in
+                        Text(verbatim: strategy.title).tag(strategy)
+                    }
+                }
+                .pickerStyle(.menu).accessibilityIdentifier("connection.strategy")
+                if let hint = remote.displayHint {
+                    Text(hint).font(.caption).foregroundStyle(palette.muted)
+                }
+            }
+            Section("流量控制") {
+                Picker("码率上限", selection: Binding(get: { remote.displayRate }, set: remote.setDefaultRate)) {
+                    ForEach(PCDisplayRate.allCases, id: \.self) { rate in
+                        Text(verbatim: "\(rate.rawValue) kbps").tag(rate)
+                    }
+                }.pickerStyle(.menu).accessibilityIdentifier("connection.displayRate")
+                Text("下次连接时生效。只限制画面流量，短时可能超过上限，文件传输另计。")
+                    .font(.footnote).foregroundStyle(palette.muted)
+            }
+        }
+        .pickerStyle(.menu).handyForm().background(palette.canvas)
+        .navigationTitle("画质与流量").navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var keyboardSettings: some View {
+        Form {
+            Section("按被控电脑设置键位") {
+                ForEach(PhysicalKeyEditor.Destination.allCases) { target in
+                    Button { keyEditor = target } label: {
+                        HStack {
+                            Text(verbatim: target.rawValue)
+                            Spacer()
+                            Text(keyPreferences[target].changed.isEmpty ? "默认" : "已自定义")
+                                .font(.subheadline).foregroundStyle(palette.muted)
+                            Image(systemName: "chevron.right").font(.caption)
+                        }
+                    }
+                }
+            }
+            Section("转发按键") {
+                Text("连接桌面后，在「更多」里显示外接键盘开关。点「外接键」开始转发，再点「转发中」或按 ⌘. 退出。修改键位不会开启转发。")
+                Text("按 ⌘V 将本机文字粘贴到当前电脑。电脑需要允许控制和共享剪贴板。")
+            }
+        }
+        .handyForm().background(palette.canvas)
+        .navigationTitle("外接键盘").navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $keyEditor) { destination in
+            PhysicalKeyEditor(destination: destination, draft: keyPreferences[destination]) { layout in
+                keyPreferences[destination] = layout
+            }
+        }
+    }
+    #else
     private var settingsForm: some View {
         Form {
             Section("设备与连接") {
                 DeviceNameButton(target: .local, title: "本机名称")
-                #if os(iOS)
-                NavigationLink {
-                    shortcutEditor
-                } label: {
-                    Label("快捷操作", systemImage: "command")
-                }
-                .accessibilityIdentifier("settings.shortcuts")
-                #else
                 MacAction(title: "快捷操作", symbol: "command", id: "settings.shortcuts") {
                     editingShortcuts = true
                 }
-                #endif
             }
             Picker("工作模式", selection: $remote.mode) {
                 ForEach(PCMode.allCases, id: \.self) { Text($0.rawValue) }
@@ -133,6 +230,7 @@ struct ComputerPanelContent: View {
         }
         .handyForm()
     }
+    #endif
 }
 
 /// An address can be pinned, saved and discovered independently. None of
@@ -207,6 +305,7 @@ struct ComputerHome<Status: View>: View {
     #else
     #if HANDY_ENTRY_CHECK
     @Environment(\.tabletSamples) private var tabletSamples
+    @Environment(\.tabletWindow) private var tabletWindow
     #endif
     @State private var tabletFilter = TabletDeviceFilter.all
     @Environment(\.dynamicTypeSize) private var type
@@ -228,55 +327,40 @@ struct ComputerHome<Status: View>: View {
 
     var body: some View {
         GeometryReader { geo in
-            #if os(iOS)
-            let tablet = TabletHomeLayout(geo.size, largeType: stacked, bottomInset: geo.safeAreaInsets.bottom)
-            let tabBar = tablet == nil && geo.size.height >= 535 && !stacked
-            let inset = tablet?.railWidth ?? 0
-            let margin: CGFloat = tablet?.margin ?? (geo.size.width > 670 ? 28 : 14)
-            #else
-            let inset: CGFloat = 0
-            let margin: CGFloat = geo.size.width > 670 ? 28 : 14
-            #endif
-            let width = geo.size.width - inset
+            let width = geo.size.width
             let compact = geo.size.height < 535 || stacked
+            #if os(iOS)
+            #if targetEnvironment(macCatalyst) && HANDY_ENTRY_CHECK
+            let pad = tabletWindow
+            #elseif targetEnvironment(macCatalyst)
+            let pad = false
+            #else
+            let pad = UIDevice.current.userInterfaceIdiom == .pad
+            #endif
+            let tablet = TabletHomeLayout(geo.size, largeType: stacked, bottomInset: geo.safeAreaInsets.bottom,
+                                          tabletWindow: pad)
+            let tabBar = tablet == nil && geo.size.height >= 535 && !stacked
+            #endif
             ScrollViewReader { reader in
                 Group {
                     if browsingFiles, let workspace {
                         DeviceFileDirectory(files: workspace.filePage, close: workspace.showDevices,
                                             compact: width < 430 || stacked)
                     } else {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: compact ? 10 : 18) {
-                                #if os(iOS)
-                                if let tablet {
-                                    // With no anchor, an already visible card stays exactly where it is.
-                                    tabletHome(tablet, showTarget: { reader.scrollTo("tablet.target") },
-                                               reveal: { reader.scrollTo("tablet.list", anchor: .top) })
-                                } else {
-                                    standardHome(width: width, compact: compact) { reader.scrollTo("top", anchor: .top) }
-                                }
-                                #else
-                                standardHome(width: width, compact: compact) { reader.scrollTo("top", anchor: .top) }
-                                #endif
-                            }
-                            .padding(.horizontal, margin).padding(.vertical, compact ? 8 : 14)
-                            .frame(maxWidth: 1160, alignment: .leading)
-                            .frame(maxWidth: .infinity)
-                            .id("top") // Include the outer margin when returning to the top.
+                        #if os(iOS)
+                        if let tablet {
+                            tabletHome(tablet)
+                        } else {
+                            standardPage(width: width, compact: compact, reader: reader)
                         }
+                        #else
+                        standardPage(width: width, compact: compact, reader: reader)
+                        #endif
                     }
                 }
-                .padding(.leading, inset)
                 #if os(iOS)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if tabBar { navigation(vertical: false) { reader.scrollTo("top", anchor: .top) } }
-                }
-                .overlay(alignment: .leading) {
-                    if let tablet {
-                        navigation(vertical: true, railWidth: tablet.railWidth) {
-                            reader.scrollTo("top", anchor: .top)
-                        }
-                    }
+                    if tabBar { navigation { reader.scrollTo("top", anchor: .top) } }
                 }
                 #endif
             }
@@ -301,6 +385,17 @@ struct ComputerHome<Status: View>: View {
             Text("请打开至少两个已连接的窗口，退出全屏并关闭弹窗。")
         }
         #endif
+    }
+
+    private func standardPage(width: CGFloat, compact: Bool, reader: ScrollViewProxy) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: compact ? 10 : 18) {
+                standardHome(width: width, compact: compact) { reader.scrollTo("top", anchor: .top) }
+            }
+            .padding(.horizontal, width > 670 ? 28 : 14).padding(.vertical, compact ? 8 : 14)
+            .frame(maxWidth: 1160, alignment: .leading)
+            .frame(maxWidth: .infinity).id("top")
+        }
     }
 
     @ViewBuilder private func standardHome(width: CGFloat, compact: Bool, top: @escaping () -> Void) -> some View {
@@ -370,30 +465,19 @@ struct ComputerHome<Status: View>: View {
     }
 
     private var panelMenu: some View {
+        #if os(iOS)
+        Button { panel = .settings } label: {
+            Image(systemName: "gearshape").frame(width: 44, height: 44)
+        }.accessibilityLabel("设置").accessibilityIdentifier("home.settings")
+        #else
         Menu {
-            #if os(iOS)
-            if let workspace {
-                Button { workspace.showFiles() } label: { Label("文件传输", systemImage: "folder") }
-            }
-            Button { panel = .settings } label: { Label("设置", systemImage: "gearshape") }
-            #else
             Button { panel = .settings } label: { Label("连接设置", systemImage: "gearshape") }
             Button { panel = .shortcuts } label: { Label("快捷操作", systemImage: "command") }
-            #endif
-        } label: {
-            #if os(iOS)
-            Image(systemName: "gearshape").frame(width: 44, height: 44)
-            #else
-            Image(systemName: "ellipsis.circle")
-            #endif
-        }
+        } label: { Image(systemName: "ellipsis.circle") }
         .fixedSize()
-        #if os(iOS)
-        .accessibilityLabel("设置与文件传输")
-        #else
         .accessibilityLabel("设置与快捷操作")
-        #endif
         .accessibilityIdentifier("connection.tools")
+        #endif
     }
 
     @ViewBuilder private func destination(width: CGFloat, short: Bool) -> some View {
@@ -628,83 +712,104 @@ struct ComputerHome<Status: View>: View {
         .measuredForLayoutCheck("homeFiles")
     }
 
-    @ViewBuilder private func tabletHome(_ layout: TabletHomeLayout, showTarget: @escaping () -> Void,
-                                         reveal: @escaping () -> Void) -> some View {
-        let computers = TabletComputer.named(rows.map { row in
+    private var tabletRows: [ComputerRow] {
+        var entries = rows
+        if let host = selected, !entries.contains(where: { $0.id == host }) {
+            entries.append(ComputerRow(host: host, preferred: false, saved: false, nearby: false))
+        }
+        return entries
+    }
+
+    @ViewBuilder private func tabletHome(_ layout: TabletHomeLayout) -> some View {
+        let computers = TabletComputer.named(tabletRows.map { row in
             #if HANDY_ENTRY_CHECK
             if let sample = tabletSamples.first(where: { $0.id == row.host }) { return sample }
             #endif
             return TabletComputer(row: row, profile: row.saved ? book.profile(.host(row.host)) : .empty,
-                           look: remote.lastIllustration(row.host), lastSession: remote.lastSessions[row.host])
+                                  look: remote.lastIllustration(row.host), lastSession: remote.lastSessions[row.host])
         })
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let shared = tabletFilter == .all ? (book.list?.discovered ?? []).filter { term.isEmpty || $0.matches(term) } : []
-        TabletHeading(add: add, palette: palette)
-        if remote.certificateChange != nil || remote.occupancy != nil { statusBlock }
-        invitationNotice
-        TabletDestination(layout: layout, palette: palette, remote: remote, computers: computers, open: open) {
-            actions(wide: true)
+        let shared = tabletFilter == .all ? (book.list?.discovered ?? []).filter {
+            $0.host && (term.isEmpty || $0.matches(term))
+        } : []
+        let target = computers.first { $0.id == selected }
+        let detail = target != nil && (!layout.portrait || remote.tabletDetailVisible)
+        HStack(spacing: 0) {
+            if !layout.portrait || !detail {
+                TabletDirectory(palette: palette, computers: computers, selected: selected, portrait: layout.portrait,
+                                height: layout.window.height, search: search, query: $query, filter: $tabletFilter,
+                                hasShared: !shared.isEmpty,
+                                toggleSearch: toggleSearch, choose: remote.selectComputer,
+                                settings: { panel = .settings }, add: add, activity: { host in
+                    if let result = remote.occupancy, result.host == host { return result.label }
+                    return workspace?.existing(host, mode: .desktop) == nil ? nil : "已连接"
+                }) {
+                    sharedDevices(shared, top: {})
+                }
+                .frame(width: layout.directoryWidth)
+            }
+            if !layout.portrait { Divider() }
+            if let item = target, detail {
+                TabletDestination(layout: layout, palette: palette, remote: remote, item: item,
+                                  desktopOpen: remote.invitation == nil && workspace?.existing(item.id, mode: .desktop) != nil,
+                                  open: open, control: {
+                    if remote.invitation == nil, workspace?.openExisting(item.id, mode: .control) == true { return }
+                    remote.connectMouse()
+                }) {
+                    tabletOptions(item)
+                } status: {
+                    invitationNotice
+                    statusBlock
+                }
+                .id(item.id)
+            } else if !layout.portrait {
+                VStack(spacing: 18) {
+                    DeviceIllustration(look: nil, width: layout.pictureWidth)
+                    Text(computers.isEmpty ? "添加第一台电脑" : "选择一台电脑")
+                        .font(.title2.bold())
+                    Text(computers.isEmpty ? "从左下角添加，或搜索附近的 Handy 电脑。" : "在左侧点选电脑，查看可用操作。")
+                        .font(.callout).foregroundStyle(palette.muted)
+                }
+                .multilineTextAlignment(.center).padding(20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .measuredForLayoutCheck("tabletEmpty")
+            }
         }
-        .id("tablet.target")
-        routeOptions
-        TabletDirectory(layout: layout, palette: palette, computers: computers, selected: selected,
-                        search: search, query: $query, filter: $tabletFilter, hasShared: !shared.isEmpty,
-                        toggleSearch: toggleSearch, reveal: reveal, choose: { remote.selectComputer($0); showTarget() }) { row in
-            deviceMenu(row)
-        }
-        .padding(.top, 8).id("tablet.list")
-        .onChange(of: query) { filtering = !$0.isEmpty }
-        sharedDevices(shared, top: showTarget)
-        if remote.certificateChange == nil && remote.occupancy == nil { statusBlock }
+        .frame(width: layout.window.width, height: layout.window.height)
     }
 
-    private func navigation(vertical: Bool, railWidth: CGFloat = 184, top: @escaping () -> Void) -> some View {
-        @ViewBuilder func item(_ title: String, icon: String, active: Bool = false, action: @escaping () -> Void) -> some View {
-            Button(action: action) {
-                Group {
-                    if vertical {
-                        Label(title, systemImage: icon).font(.body.weight(active ? .semibold : .regular))
-                            .padding(.horizontal, 12)
-                    } else {
-                        VStack(spacing: 3) {
-                            Image(systemName: icon)
-                            Text(title).font(.caption).lineLimit(1)
-                        }
-                    }
-                }
-                .foregroundStyle(active ? palette.accent : palette.muted)
-                .frame(maxWidth: .infinity, minHeight: 48, alignment: vertical ? .leading : .center)
-                .background(active && vertical ? palette.tint : .clear, in: RoundedRectangle(cornerRadius: 10))
-                .contentShape(Rectangle())
+    @ViewBuilder private func tabletOptions(_ item: TabletComputer) -> some View {
+        Button { details = item.row } label: { Label("查看设备地址", systemImage: "network") }
+            .accessibilityIdentifier("connection.host")
+        if item.row.saved {
+            Button { nameEditor = .init(.host(item.id), item.profile, look: item.look) } label: {
+                Label("修改设备名称", systemImage: "pencil")
             }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(active ? .isSelected : [])
+            Button { nameEditor = .init(.host(item.id), item.profile, look: item.look, alias: true) } label: {
+                Label("本机备注", systemImage: "tag")
+            }
+            Button { nameEditor = .init(.host(item.id), item.profile, look: item.look, sharing: true) } label: {
+                Label("共享发现", systemImage: "person.2")
+            }
+            Button("重新请求授权") { if remote.selectedHost == item.id { remote.connect(renew: true) } }
+            Button("移除本地配对", role: .destructive) { forget = true }
         }
-        @ViewBuilder var buttons: some View {
-            item(vertical ? "我的电脑" : "电脑", icon: "display", active: !browsingFiles) {
+    }
+
+    private func navigation(top: @escaping () -> Void) -> some View {
+        HStack(spacing: 4) {
+            Button {
                 if browsingFiles { workspace?.showDevices() } else { top() }
+            } label: {
+                Label("电脑", systemImage: "display").frame(maxWidth: .infinity, minHeight: 48)
             }
-            item(vertical ? "文件传输" : "文件", icon: "folder", active: browsingFiles) { workspace?.showFiles() }
-                .accessibilityIdentifier("home.files")
-            if vertical { Spacer() }
-            item("设置", icon: "gearshape") { panel = .settings }
-                .accessibilityIdentifier("home.settings")
-        }
-        return Group {
-            if vertical {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack { HandyMark(side: 28); Text("Handy").font(.title2.bold()) }
-                        .padding(.leading, 12).padding(.bottom, 16)
-                    buttons
-                }
-                .padding(.horizontal, 12).padding(.vertical, 24)
-                .frame(width: railWidth).frame(maxHeight: .infinity)
-                .measuredForLayoutCheck("tabletRail")
-            } else {
-                HStack(spacing: 4) { buttons }.padding(4)
+            Button { panel = .settings } label: {
+                Label("设置", systemImage: "gearshape").frame(maxWidth: .infinity, minHeight: 48)
             }
+            .accessibilityIdentifier("home.settings")
         }
-        .background(palette.rail)
+        .font(.subheadline.weight(.medium))
+        .buttonStyle(.plain).padding(4).background(palette.rail)
     }
     #endif
 

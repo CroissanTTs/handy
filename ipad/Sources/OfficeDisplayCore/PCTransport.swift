@@ -3,7 +3,7 @@ import Foundation
 import Network
 import Security
 
-/// A foreground choice for one numeric LAN, virtual LAN or loopback destination. This never
+/// A foreground choice for one local host name, LAN, virtual LAN or loopback destination. This never
 /// changes the system configuration. Network.framework still decides the effective route.
 public enum PCPathPreference: Sendable {
     case system, preferDirect
@@ -20,7 +20,13 @@ public enum PCPathPreference: Sendable {
         case .ipv6(let ip):
             let bytes = ip.rawValue
             return bytes[0] & 0xfe == 0xfc || (bytes.last == 1 && bytes.dropLast().allSatisfy { $0 == 0 })
-        default: return false
+        case .name:
+            // Local Windows computer names and Bonjour names use the same
+            // explicit, per-address option. Leave public DNS names alone.
+            let name = host.hasSuffix(".") ? String(host.dropLast()) : host
+            return name.hasSuffix(".local") ||
+                (!name.contains(".") && name.contains(where: \.isLetter) && !name.hasPrefix("0x"))
+        @unknown default: return false
         }
     }
 

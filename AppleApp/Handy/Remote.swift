@@ -217,6 +217,9 @@ final class Remote: ObservableObject {
     func selectComputer(_ address: String) {
         guard !busy, fileTarget == nil, let host = PCDestination.validated(address) else { return }
         self.address = host
+        #if os(iOS)
+        tabletDetailVisible = true
+        #endif
         status = invitation == nil ? Self.initialNotice : "已填入二维码地址，请核对后连接"
     }
 
@@ -225,6 +228,9 @@ final class Remote: ObservableObject {
               let host = PCNearby.destination(host, port: Int(OfficeWire.port)) else { return }
         address = host
         invitation = nil
+        #if os(iOS)
+        tabletDetailVisible = true
+        #endif
         status = "已填入附近电脑地址，请核对后连接"
     }
 
@@ -232,6 +238,9 @@ final class Remote: ObservableObject {
         guard !busy, fileTarget == nil, let host = PCDestination.validated(host), !devices.contains(host) else { return }
         invitation = nil
         address = host
+        #if os(iOS)
+        tabletDetailVisible = true
+        #endif
         status = "已填入共享发现的地址，请核对后单独配对"
     }
 
@@ -240,6 +249,9 @@ final class Remote: ObservableObject {
         address = invite.host
         certificateChange = nil
         invitation = invite
+        #if os(iOS)
+        tabletDetailVisible = true
+        #endif
         status = "已填入二维码地址，请核对后连接"
     }
 
@@ -269,6 +281,39 @@ final class Remote: ObservableObject {
         return nil
     }
     #if os(iOS)
+    // A portrait detail belongs to its connection page, not a transient
+    // SwiftUI view that disappears during approval, transfer or recovery.
+    @Published var tabletDetailVisible = false
+
+    var tabletMessage: String? {
+        guard invitation == nil, certificateChange == nil, occupancy == nil,
+              ![Self.initialNotice, "已断开", ""].contains(status) else { return nil }
+        return status
+    }
+
+    /// Persist only explicit changes in Settings. Live rates, test fixtures
+    /// and a host's automatic fallback must not rewrite the next connection.
+    func setDefaultRate(_ value: PCDisplayRate) {
+        displayRate = value
+        preferences.set(value.rawValue, forKey: "mobile.displayRate")
+    }
+
+    func setDefaultStrategy(_ value: PCStrategy) {
+        strategy = value
+        preferences.set(value.rawValue, forKey: "mobile.strategy")
+    }
+
+    func setAutoReconnect(_ value: Bool) {
+        autoReconnect = value
+        preferences.set(value, forKey: "mobile.autoReconnect")
+    }
+
+    private func restoreDisplayDefaults() {
+        let name = preferences.string(forKey: "mobile.strategy")
+        strategy = name.flatMap(PCStrategy.init(rawValue:)) ?? .auto
+        displayRate = PCDisplayRate(rawValue: preferences.integer(forKey: "mobile.displayRate")) ?? .kbps4096
+    }
+
     @Published private(set) var mobilePointing = MobilePointing.mouse
     @Published private(set) var mouseHover = true
     @Published var floatingTablet = true
@@ -733,6 +778,9 @@ final class Remote: ObservableObject {
         self.port = port
         self.limits = limits
         #if os(iOS)
+        if let value = preferences.object(forKey: "mobile.autoReconnect") as? Bool {
+            _autoReconnect = Published(initialValue: value)
+        }
         if let value = preferences.string(forKey: "mobilePointing"), let saved = MobilePointing(rawValue: value) {
             _mobilePointing = Published(initialValue: saved)
         }
@@ -747,6 +795,9 @@ final class Remote: ObservableObject {
         // An address is only a form default. Never load credentials or dial on launch.
         devices = []
         preferredHost = nil
+        #if os(iOS)
+        restoreDisplayDefaults()
+        #endif
         refreshSavedHosts()
         address = preferredHost ?? devices.first ?? ""
     }
@@ -756,9 +807,11 @@ final class Remote: ObservableObject {
     func newPage() -> Remote {
         let page = Remote(store: store, preferences: preferences, port: port, limits: limits)
         page.mode = mode
+        #if os(macOS)
         page.strategy = strategy
         page.displayRate = displayRate
         page.autoReconnect = autoReconnect
+        #endif
         return page
     }
 
@@ -1326,6 +1379,7 @@ final class Remote: ObservableObject {
             refreshIllustrations(updating: (host, nil))
             #if os(iOS)
             updateLastSession(nil, for: host)
+            tabletDetailVisible = false
             #endif
             knownHintHost = nil
             devices.removeAll { $0 == host }
@@ -1343,6 +1397,7 @@ final class Remote: ObservableObject {
         clearOccupancy()
         #if os(iOS)
         cancelPaste()
+        if busy { restoreDisplayDefaults() }
         #endif
         releaseTask?.cancel()
         releaseTask = nil
@@ -1524,14 +1579,22 @@ final class Remote: ObservableObject {
 
     private func pasteAllowed(_ token: UUID) -> Bool {
         inputGeneration == token && currentTarget && interactive && mode == .desktop &&
-            savesBinding && actionToken == nil && (normalControls || typingDirectly)
+            actionToken == nil && (normalControls || typingDirectly)
     }
 
     /// Only called for an explicit Paste action. Never read on connect, copy,
     /// activation, polling or a stale callback. No clipboard text goes in UI state.
     @discardableResult
     func pasteLocal(generation: UUID, read: (() -> String?)? = nil) -> Bool {
-        guard pasteAllowed(generation), pasteTask == nil else { return false }
+        guard pasteAllowed(generation) else { return false }
+        guard pasteTask == nil else {
+            pasteStatus("上一条粘贴还在等待确认")
+            return false
+        }
+        guard savesBinding else {
+            pasteStatus("请在已配对的桌面粘贴本机文字")
+            return false
+        }
         guard features?.clipboard == true else {
             pasteStatus("未获准共享剪贴板，请在被控电脑开启")
             return false
@@ -1545,7 +1608,7 @@ final class Remote: ObservableObject {
             pasteStatus("未读取到本机文字，请检查复制内容和粘贴权限")
             return false
         }
-        guard pasteAllowed(generation), features?.clipboard == true else { return false }
+        guard pasteAllowed(generation), savesBinding, features?.clipboard == true else { return false }
         let value: PCClipboardValue
         do { value = try PCClipboardValue(text: text) }
         catch { pasteStatus(PCClipboardError.content.localizedDescription); return false }
@@ -1555,7 +1618,8 @@ final class Remote: ObservableObject {
         let current: @MainActor () -> Bool = { [weak self] in
             guard let self else { return false }
             return self.connectionID == connection && self.pasteID == operation &&
-                self.pasteAllowed(generation) && self.features?.clipboard == true && self.features?.macOS == mac
+                self.pasteAllowed(generation) && self.savesBinding &&
+                self.features?.clipboard == true && self.features?.macOS == mac
         }
         pasteStatus(nil)
         pasteTask = Task { [weak self] in
@@ -1570,6 +1634,7 @@ final class Remote: ObservableObject {
                 try await self.writePaste(value, current: current)
                 #endif
                 guard !Task.isCancelled, current(), let session = self.session else { return }
+                self.pasteStatus(nil)
                 PCKeys.chord(RemoteEditingKey.paste.codes(mac: mac)).forEach(session.input)
             } catch {
                 guard !Task.isCancelled, current() else { return }
