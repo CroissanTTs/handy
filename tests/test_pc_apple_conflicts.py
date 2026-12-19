@@ -318,6 +318,40 @@ def test_spotlight_reaches_the_synthetic_input_sink_in_order(service, monkeypatc
 
 
 @pytest.mark.parametrize('split', [False, True])
+def test_mac_menu_spotlight_and_spaces_over_tls(service, monkeypatch, split, tmp_path):
+    """Check the viewer menu independently of physical scans and saved buttons."""
+    from tests.test_pc_multi_windows import pair_of_windows
+    from windows import pc_keymap as km
+    from windows.pc_controls import Controls
+    from windows.pc_viewer import MAC_SHORTCUTS
+
+    host, _, _, _, inputs, *_ = service
+    setup_display(host)
+    advertise_mac(host, monkeypatch)
+    desk = Desktop(approved(service), ack_on_paint=True, split=split)
+    _, other, viewer = pair_of_windows(tmp_path)
+    viewer.desktop = desk
+    viewer.controls = Controls(desk.send, platform='macos', mapping={km.LEFT_CTRL: km.LEFT_WIN})
+    menu = {title.split()[0]: codes for title, codes in MAC_SHORTCUTS}
+    with ThreadPoolExecutor(1) as pool:
+        task = pool.submit(desk.run, configuration())
+        try:
+            assert desk.presented(desk.frames.get(timeout=5)[0])
+            assert desk.split_input == split and desk.receiver.platform == 'macos'
+            expected = []
+            for label, codes in (('聚焦搜索', (91, 32)), ('左侧桌面', (17, 37)), ('右侧桌面', (17, 39))):
+                viewer.chord(menu[label])
+                expected.extend(dict(type='key', code=code, down=down) for down in (True, False)
+                                for code in (codes if down else reversed(codes)))
+                wait_for(lambda: inputs and len(inputs[0].events) >= len(expected))
+                assert inputs[0].events == expected and not viewer.controls.keys
+            assert not other.desktop._take_commands() and not task.done()
+        finally:
+            desk.cancel()
+        task.result(timeout=4)
+
+
+@pytest.mark.parametrize('split', [False, True])
 def test_favorite_buttons_over_tls_do_not_apply_physical_remapping(service, monkeypatch, split, tmp_path):
     """Use the actual editor tokens, viewer and TLS send path, with a fake input sink."""
     from tests.test_pc_multi_windows import pair_of_windows
