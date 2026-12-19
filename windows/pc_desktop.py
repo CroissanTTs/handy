@@ -16,13 +16,14 @@ from windows.office_input import validate_input
 from windows.office_input_queue import LatestInputQueue
 from windows.pc_client import PeerError, ResumeBusy, SessionBusy, StreamLost, StreamWake, STREAM_TIMEOUT
 from windows.pc_controls import fit
+from windows.pc_ime import caret_hint
 
 
 MEDIA_PONG_INTERVAL = 3.0
 INPUT_FENCE_TIMEOUT = 15.0
 MEDIA_COMMANDS = frozenset(('ack', 'pong', 'video_error', 'stop', 'config', 'display_pause'))
 RETIRE_DECODER = object()
-CONTROL_FEATURES = frozenset(('input', 'input-v1', 'display-mode', 'viewport', 'clipboard-v1'))
+CONTROL_FEATURES = frozenset(('input', 'input-v1', 'display-mode', 'viewport', 'clipboard-v1', 'ime-caret-v1'))
 
 
 def configuration(strategy='auto', adapt=False, rate=4096):
@@ -418,6 +419,7 @@ class Desktop:
         self.commands = LatestInputQueue(256)
         self.frames = queue.Queue(1)
         self.status = {}
+        self.ime_hint = None
         self.receiver = ReceiverFeatures()
         self.codec = ''
         self.error = None
@@ -461,6 +463,19 @@ class Desktop:
         self._skipped = 0
         self.traffic = SessionTraffic()
         self._packets = None
+
+    def record_status(self, value):
+        # A second status with just traffic statistics can arrive before Tk
+        # paints the frame. Keep one immutable hint, never a queue of edits.
+        if 'caret' in value:
+            with self._lock:
+                if (not self._suspended() and not self.waiting_for_frame
+                        and self.receiver.supports('input') and self.receiver.supports('ime-caret-v1')):
+                    self.ime_hint = caret_hint(value)
+                else:
+                    self.ime_hint = None
+            value = {k: v for k, v in value.items() if k != 'caret'}
+        self.status = value
 
     def set_text_detail(self, enabled):
         """Local scaling preference, separate from the remote desktop config."""
@@ -737,6 +752,7 @@ class Desktop:
             return batch
 
     def _invalidate_locked(self, *, suspending=False):
+        self.ime_hint = None
         # A partially written TLS packet must finish. Release its held controls
         # without coordinates and discard stale actions still in our own queue.
         self.waiting_for_frame = True
@@ -1030,7 +1046,7 @@ class Desktop:
                         if value['type'] == 'ping':
                             self.send(dict(type='pong'))
                         elif value['type'] == 'status':
-                            self.status = value
+                            self.record_status(value)
                         elif value['type'] == 'state':
                             self._display_state(value)
                         elif value['type'] == 'display_paused':

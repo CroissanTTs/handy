@@ -10,6 +10,7 @@ from windows.office_budget import ALLOWED_RATES
 from windows.pc_client import Peer
 from windows.pc_controls import Controls, WindowMessages, fallback_vk, fit, map_point
 from windows.pc_desktop import scale_canvas, update_box
+from windows.pc_ime import CaretAnchor
 from windows.host_ui import FONT, LINE, SOFT, TINT
 from windows.pc_ui import BG, CARD, MINT, TEXT, Job, Reconnect, _theme
 from windows import visuals as v
@@ -164,6 +165,7 @@ class Viewer:
     _epoch = 0
     _return_generation = None
     _mac_copy_sequence = None
+    ime_anchor = None
 
     @property
     def pause_supported(self):
@@ -412,6 +414,7 @@ class Viewer:
             return
         self.foreground = active
         if not active:
+            self.ime_anchor = None
             self._epoch += 1
             self.lost_focus()
             self.hide_focus_tip()
@@ -665,6 +668,8 @@ class Viewer:
         self.native.win_shortcuts = self.win_option is not None and self.win_option.get()
         self.native.enabled = (self.engaged and self.keyboard.get() and self.frame is not None
                                and self.window.focus_get() == self.canvas and self.clip_job is None)
+        if self.native.enabled:
+            self.position_ime()
         if self.win_next or self.clip_job:
             return
         mode = '已启用自定义键位' if self.controls.mapping else '控制中'
@@ -686,6 +691,7 @@ class Viewer:
         if self.frame_wait or not self.desktop.waiting_for_frame:
             return
         self.frame_wait = True
+        self.ime_anchor = None
         if self.paint_ack is not None:
             self.window.after_cancel(self.paint_ack)
             self.paint_ack = None
@@ -831,6 +837,8 @@ class Viewer:
         if attach:
             self.win_next = False
         self.controls.key(vk, params, down, with_system=attach)
+        if down and self.ime_anchor and (vk in (8, 9, 13, 46) or 32 <= vk <= 40 or 48 <= vk <= 90):
+            self.ime_anchor.edited(time.monotonic())
 
     def fallback_key(self, event, down):
         if self.native.enabled:
@@ -876,6 +884,8 @@ class Viewer:
                 or self.clip_job is not None):
             return
         self.desktop.send(event)
+        if self.ime_anchor:
+            self.ime_anchor.edited(time.monotonic())
 
     def exchange(self, push, paste=False, copy=False, *, text_sequence=None):
         if (not self.foreground or not self.current() or not self.interactive or not self.job.peer.fingerprint
@@ -952,6 +962,18 @@ class Viewer:
             self.last_move = time.perf_counter()
             self.desktop.send(dict(type='move_abs', x=x, y=y))
 
+    def position_ime(self):
+        if (not self.foreground or not self.interactive or not self.engaged or not self.native.enabled
+                or not self.frame or self.resume_wait or self.clip_job or self.desktop.waiting_for_frame):
+            return
+        _, image, (x, y, visible) = self.frame
+        if self.ime_anchor is None:
+            point = (x, y) if visible else (image.width // 2, image.height // 2)
+            anchor = CaretAnchor(point, image.size)
+        else:
+            anchor = self.ime_anchor
+        self.native.position_ime(anchor.location(fit(image.size, self.bounds())))
+
     def click(self, event, number, down):
         if not self.foreground or not self.current() or self.over_chrome(event):
             return
@@ -975,6 +997,13 @@ class Viewer:
                 self.canvas.focus_set()
                 if not self.native.enabled and self.keyboard.get():
                     self.focused()
+            # FocusIn can arrive after both edges. Record the intended position
+            # now, but only update the OS caret once the canvas actually owns input.
+            if (number == 1 and self.engaged and self.keyboard.get()
+                    and (down or number in self.controls.buttons)):
+                self.ime_anchor = CaretAnchor(point, self.frame[1].size, sequence=self.frame[0],
+                                              previous_hint=self.desktop.ime_hint)
+                self.position_ime()
             self.pending_move = None
             self.dispatch_win_shortcuts()
             self.controls.button(number, down, point)
@@ -1045,10 +1074,21 @@ class Viewer:
                 self.canvas.itemconfigure(self.background, image=self.photo)
             if self.rendered is None or self.render_bounds != bounds or self.rendered.size != image.size:
                 self.canvas.coords(self.background, left, top)
+            if (received and self.ime_anchor and self.ime_anchor.until and self.native.enabled
+                    and not self.controls.buttons and not self.desktop.waiting_for_frame):
+                self.ime_anchor.observe(self.rendered, image, update_box(image, self.rendered, image.size),
+                                        time.monotonic())
             self.rendered, self.render_bounds = image, bounds
             new = True
         if new:
             self.cursor()
+        if self.ime_anchor and self.native.enabled and not self.desktop.waiting_for_frame:
+            # Metadata may arrive just after the associated frame. A late or
+            # malformed hint has no effect on input, focus or the video stream.
+            updated = (not self.controls.buttons
+                       and self.ime_anchor.feedback(self.desktop.ime_hint, sequence, image.size))
+            if new or updated:
+                self.position_ime()
         if received:
             self.active_until = time.perf_counter() + .08
             # Tk can combine several updates into one redraw. Only the newest

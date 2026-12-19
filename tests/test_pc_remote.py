@@ -93,6 +93,87 @@ def test_pc_file_roundtrip_and_collision(service):
         peer.connect('clipboard-v1')
 
 
+@pytest.mark.parametrize('split', [False, True])
+@pytest.mark.parametrize('advertise', [False, True])
+def test_local_ime_with_optional_mac_caret_over_tls(tmp_path, service, monkeypatch, split, advertise):
+    """Coalesced caret and traffic reports must not race the next Tk paint."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from tests.test_office_server import FakeCapture, FakeInput
+    from tests.test_pc_multi_windows import pair_of_windows
+    from windows.pc_ime import (CanvasComposition, WM_IME_STARTCOMPOSITION, WM_IME_COMPOSITION,
+                                GCS_COMPSTR, GCS_RESULTSTR)
+
+    host, _, _, _, inputs, *_ = service
+    setup_display(host)
+    edited = threading.Event()
+    apply, read, send = FakeInput.apply, FakeCapture.read, host._write
+
+    def receive(fake, value):
+        apply(fake, value)
+        if value['type'] == 'text':
+            edited.set()
+
+    async def pixels(fake):
+        image, pointer = await read(fake)
+        if edited.is_set():
+            image.paste('#ffff55', (47, 21, 48, 39))
+        return image, pointer
+
+    async def labelled(writer, lock, kind, value, *args, **kwargs):
+        if kind == b'J' and value.get('type') == 'ready':
+            caps = value.get('capabilities', []) + (['ime-caret-v1'] if advertise else [])
+            value = dict(value, platform='macos', capabilities=caps)
+        result = await send(writer, lock, kind, value, *args, **kwargs)
+        if kind == b'F' and value[1] & 2 and edited.is_set():
+            seq = int.from_bytes(value[2:6], 'big')
+            status = dict(type='status', role='display', width=80, height=80)
+            await send(writer, lock, b'J', dict(status, sequence=seq, caret=[47, 21, 18]))
+            await send(writer, lock, b'J', dict(status, fps=30))
+        return result
+
+    monkeypatch.setattr(FakeInput, 'apply', receive)
+    monkeypatch.setattr(FakeCapture, 'read', pixels)
+    monkeypatch.setattr(host, '_write', labelled)
+    desk = Desktop(approved(service), ack_on_paint=True, split=split)
+    _, other, viewer = pair_of_windows(tmp_path)
+    viewer.desktop = desk
+    viewer.controls = Controls(desk.send, platform='macos')
+    with ThreadPoolExecutor(1) as pool:
+        task = pool.submit(desk.run, configuration(strategy='office'))
+        try:
+            viewer.frame = desk.frames.get(timeout=5)
+            assert desk.presented(viewer.frame[0]) and desk.split_input == split
+            assert desk.receiver.platform == 'macos'
+            assert desk.receiver.supports('ime-caret-v1') is advertise
+            for down in (True, False):
+                viewer.click(SimpleNamespace(x=17, y=30), 1, down)
+            wait_for(lambda: inputs and sum(e['type'] == 'button' for e in inputs[0].events) == 2)
+            presses = list(inputs[0].events)
+            assert [e['down'] for e in presses if e['type'] == 'button'] == [True, False]
+            assert presses[0] == dict(type='move_abs', x=17, y=30)
+            viewer.native.position_ime.assert_called_with((17, 21, 18))
+            reader = Mock(return_value='合成输入')
+            ime = CanvasComposition(reader, viewer.commit, Mock())
+            ime.process(11, WM_IME_STARTCOMPOSITION, 0)
+            ime.process(11, WM_IME_COMPOSITION, GCS_COMPSTR)
+            assert not reader.called and not edited.is_set()
+            ime.process(11, WM_IME_COMPOSITION, GCS_RESULTSTR)
+            assert edited.wait(4)
+            viewer.frame = desk.frames.get(timeout=5)
+            if advertise:
+                wait_for(lambda: desk.ime_hint is not None)
+            assert desk.presented(viewer.frame[0])
+            viewer.rendered, viewer.render_bounds = viewer.frame[1], viewer.bounds()
+            viewer.paint()
+            viewer.native.position_ime.assert_called_with((47 if advertise else 17, 21, 18))
+            assert inputs[0].events == presses + [dict(type='text', text='合成输入')]
+            assert not other.desktop._take_commands() and not task.done()
+        finally:
+            desk.cancel()
+        task.result(timeout=4)
+
+
 def test_pc_desktop_inputs_clipboard_and_disconnect(service, monkeypatch):
     receiver, _, _, captures, inputs, _, data = service
     displays = setup_display(receiver)

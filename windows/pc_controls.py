@@ -4,8 +4,9 @@ import os
 
 from windows import pc_keymap as km, pc_win_shortcuts as win_keys
 from windows.pc_clipboard import paths_from_drop
-from windows.pc_ime import (CanvasComposition, CompositionReader, WM_IME_STARTCOMPOSITION,
-                            WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION)
+from windows.pc_ime import (CanvasComposition, CompositionReader, ImePlacement, GCS_COMPSTR,
+                            WM_IME_STARTCOMPOSITION, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
+                            WM_IME_NOTIFY, IMN_OPENCANDIDATE, IMN_CHANGECANDIDATE)
 
 
 _TK_SIDES = {
@@ -207,7 +208,8 @@ class WindowMessages:
     def __init__(self, window, drop, canvas=None, key=None, commit=None):
         self._enabled = self.win_shortcuts = False
         self.shortcut_gate = self.release_keys = self.can_forward = None
-        self.composition = None
+        self.composition = self.placement = None
+        self.canvas = canvas
         self.handles = []
         if os.name != 'nt':
             return
@@ -216,6 +218,10 @@ class WindowMessages:
                 self.composition = CanvasComposition(CompositionReader(), commit, drop)
             except (OSError, AttributeError):
                 drop('本机输入法暂不可用，仍可使用实体按键')
+            try:
+                self.placement = ImePlacement(canvas.winfo_id())
+            except (OSError, AttributeError):
+                pass  # Keep the Tk caret and the independent result reader.
         user = c.WinDLL('user32')
         user.GetAncestor.argtypes, user.GetAncestor.restype = [c.c_void_p, c.c_uint], c.c_void_p
         self.root = user.GetAncestor(window.winfo_id(), 2)
@@ -252,14 +258,25 @@ class WindowMessages:
                 return 0
             if self.composition is not None and msg == 0x0008:  # WM_KILLFOCUS
                 self.composition.reset()
+                self._clear_ime()
             if self.enabled and key:
                 if (self.shortcut_gate is not None and self.shortcut_gate.active
                         and msg in (0x0211, 0x0231, 0x001f, WM_IME_STARTCOMPOSITION)):
                     self.shortcut_gate.cancel()  # menu, move/size, cancel, IME
                 if self.composition is not None:
                     if msg in (WM_IME_STARTCOMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_COMPOSITION):
-                        if self.composition.process(hwnd, msg, lp):
+                        consumed = self.composition.process(hwnd, msg, lp)
+                        if self.placement and self.enabled:
+                            if self.composition.owner is None:
+                                self.placement.restore()
+                            elif self.composition.owner == hwnd and (
+                                    msg == WM_IME_STARTCOMPOSITION or lp & GCS_COMPSTR):
+                                self.placement.apply(hwnd)
+                        if consumed:
                             return 0
+                    if (msg == WM_IME_NOTIFY and wp in (IMN_OPENCANDIDATE, IMN_CHANGECANDIDATE)
+                            and self.placement and self.composition.owner == hwnd):
+                        self.placement.apply(hwnd, lp or 1)
                     if msg == 0x0286:  # WM_IME_CHAR, result already handled above
                         return 0
                     if msg in (0x100, 0x104) and self.composition.owner is not None:
@@ -289,6 +306,28 @@ class WindowMessages:
                 self.shortcut_gate = win_keys.WinShortcuts(
                     self.root, self.handles, key, allowed=self._shortcuts_allowed)
 
+    def position_ime(self, anchor):
+        # UI thread only. The window proc must never call Tk reentrantly.
+        if not self.enabled or self.composition is None:
+            return
+        if self.placement:
+            if self.placement.anchor == anchor:
+                return
+            self.placement.anchor = anchor
+        from tkinter import TclError
+        x, y, height = anchor
+        try:
+            self.canvas.tk.call('tk', 'caret', self.canvas, '-x', x, '-y', y, '-height', height)
+        except TclError:
+            pass
+        if self.placement and self.composition.owner in self.handles and self.enabled:
+            self.placement.apply(self.composition.owner)
+
+    def _clear_ime(self):
+        if self.placement:
+            self.placement.anchor = None
+            self.placement.restore()
+
     def _shortcuts_allowed(self):
         return (self.enabled and self.win_shortcuts and
                 (self.can_forward is None or self.can_forward()) and
@@ -308,6 +347,7 @@ class WindowMessages:
                 self.shortcut_gate.stop()
         if not value and self.composition is not None:
             self.composition.reset()
+            self._clear_ime()
 
     def close(self):
         self.enabled = False

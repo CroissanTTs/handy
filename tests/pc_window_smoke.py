@@ -350,11 +350,17 @@ def main():
         changed = desk.commands.get(timeout=1)
         assert changed['strategy'] == 'office' and changed['rate_kbps'] == 256
         assert hub.rate.get() == 256
-        # Real subclass on our hidden window, with the OS text reader replaced.
-        # Never query the system IME or send events to any other process.
-        from windows.pc_ime import GCS_RESULTSTR, WM_IME_COMPOSITION
+        # Exercise Tk's actual Win32 caret and the private window subclass.
+        # Fake the IME forms and text. Never send keys to another process.
+        from ctypes import wintypes
+        from tests.test_pc_ime import PositionImm
+        from windows.pc_ime import (GCS_RESULTSTR, GCS_COMPSTR, WM_IME_COMPOSITION, WM_IME_STARTCOMPOSITION,
+                                    WM_IME_ENDCOMPOSITION, WM_IME_NOTIFY, IMN_OPENCANDIDATE)
+        position = PositionImm()
+        position.ImmGetContext = lambda target: 21 if target == hwnd else None
         with patch.object(viewer.window, 'focus_get', return_value=viewer.canvas), \
                 patch.object(viewer, 'bounds', return_value=(320, 180)), \
+                patch.object(viewer.native.placement, 'imm', position), \
                 patch.object(viewer.native.composition, 'read', return_value='中文🙂') as read:
             viewer.focused()
             assert not viewer.native.enabled
@@ -362,7 +368,20 @@ def main():
                 viewer.click(SimpleNamespace(x=160, y=90), 1, down)
             assert [desk.commands.get(timeout=1)['down'] for _ in range(2)] == [True, False]
             assert viewer.native.enabled and viewer.engaged
+            expected = (160, 81, 18)
+            assert viewer.native.placement.anchor == expected
+            caret = wintypes.POINT()
+            assert c.WinDLL('user32').GetCaretPos(c.byref(caret))
+            assert (caret.x - viewer.canvas.winfo_x(), caret.y - viewer.canvas.winfo_y()) == expected[:2]
+            send(hwnd, WM_IME_STARTCOMPOSITION, 0, 0)
+            send(hwnd, WM_IME_COMPOSITION, 0, GCS_COMPSTR)
+            send(hwnd, WM_IME_NOTIFY, IMN_OPENCANDIDATE, 1)
+            assert position.windows[-2:] == [('compose', 2, 160, 81),
+                                            ('list', 0, 128, 160, 81, (160, 81, 161, 99))]
+            assert not read.called and not desk.commands.qsize()
             send(hwnd, WM_IME_COMPOSITION, 0, GCS_RESULTSTR)
+            send(hwnd, WM_IME_ENDCOMPOSITION, 0, 0)
+            assert position.windows[-1][2:5] == (0x40, 11, 12)
             send(hwnd, 0x286, ord('中'), 0)
             send(hwnd, 0x102, ord('中'), 0)
             read.assert_called_once_with(hwnd)
@@ -370,6 +389,7 @@ def main():
             viewer.lost_focus()
             viewer.focused()
             assert not viewer.native.enabled and not viewer.engaged and not desk.commands.qsize()
+            assert viewer.native.placement.anchor is None
         root.update()
         first = viewer
         remote = Peer(data, '192.0.2.2')
