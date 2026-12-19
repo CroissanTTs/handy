@@ -1,6 +1,16 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。主对照为 Apple 71，Windows 为 0.15 RC 20，Android 为 0.15 RC 9。保留 Android 0.15 RC 2 至 RC 8 和 Windows 0.15 RC 19、0.15 RC 18、0.15 RC 17、0.15 RC 16、0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。主对照为 Apple 72，Windows 为 0.15 RC 20，Android 为 0.15 RC 9。保留 Android 0.15 RC 2 至 RC 8 和 Windows 0.15 RC 19、0.15 RC 18、0.15 RC 17、0.15 RC 16、0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+
+## Apple 72 的连接与操作
+
+新版改动见[使用说明](apple-prototype.md)。还未升级两端时，可先选[移动 72 连 Mac 71](collaboration/handy-device-check.html#apple72mac71-pad)或[移动 71 连 Mac 72](collaboration/handy-device-check.html#apple71mac72-pad)。不同的控制方向、构建或主机请分开记录。Android 拖拽反馈和 Windows 登录启动另有候选补丁，请记录实际安装的版本，未合入的功能不要标为已通过。
+
+1. 用 [iPhone 连 Mac](collaboration/handy-device-check.html#apple72-phone)、[iPad 连 Mac](collaboration/handy-device-check.html#apple72-pad)、[iPhone 连 Windows](collaboration/handy-device-check.html#apple72-phonepc) 和 [iPad 连 Windows](collaboration/handy-device-check.html#apple72-padpc) 依次检查。尝试拖动空白测试窗口。鼠标模式先按稳再移动，触控模式直接拖。每次开始只提示一次，停住时气泡还在，松手后消失。长按准备、单击、滚动、缩放和拖动悬浮工具不能误报。再测增加一根手指、失焦、切到另一台电脑和改变桌面尺寸。核对键鼠都已释放。支持触感的手机分别测开、关系统触感。无马达的设备只验气泡。
+2. 切回远程桌面，等待新画面期间试点测试区，不能向远端发送操作。核对上次的缩放位置和快捷栏。主动断开后重新连接，不能看到前一台电脑的桌面。先在 iPad 复制新的无敏感文字，再切回对应的 Mac 桌面。在 Mac 本机按 ⌘V 应恰好一次。关闭 iPad 自动同步或收回电脑端剪贴板授权，结果应与新的授权范围一致。系统通用剪贴板另测，不记录文字。
+3. 在 [Mac 连 Windows](collaboration/handy-device-check.html#apple72-macpc) 和移动端对同一台电脑选不同分辨率与远程刷新率，检查重开应用、切换目标、仅查看、临时访问、主机本地改动和断开恢复。取消记忆后不再自动请求。控制 Mac 时隐藏分辨率入口。将本地设置、实际主机分辨率、收到的像素数、持续实显帧率分开报告。静帧或 60 帧/秒选项都不能证明视频达到 60 帧/秒。
+4. iPad 横屏核对图标网格、直连入口、诊断和左上工具组。工具组仅吸附上、左、下三边。竖屏和分屏复查。快捷键连续添加两项，编辑一项并左滑删除另一项。先取消，第二轮保存，然后重开验证。Windows 和 Mac 的列表必须独立。
+5. [Windows 连 Mac](collaboration/handy-device-check.html#apple72-pcmac) 与 [Android 连 Mac](collaboration/handy-device-check.html#apple72-androidmac) 复查旧版控制端兼容。Mac 登录项由机主自行开启，另择合适时机验证登录后唯一实例、手动停止接收、关闭开关及系统要求批准的情况。不要为了验证中断其他工作。
 
 ## Apple 71 的跨端交接与键盘
 

@@ -528,7 +528,7 @@ async function run(){
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
-  assert.equal(await page.inputValue("#build"),"71")
+  assert.equal(await page.inputValue("#build"),"72")
   assert.equal(await page.inputValue("#suite"),"rc20")
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{
@@ -541,7 +541,34 @@ async function run(){
     const appleViewer=!route.startsWith('android')&&route!=='pcmac'
     const host62=['phone','pad','pcmac','androidmac'].includes(route)
     const mobile69=['phone','phonepc','pad','padpc'].includes(route)
+    await pair('72',route)
+    assert.equal(await page.inputValue('#suite'),'rc20')
+    assert.equal(await row57('resume72').count(),Number(appleViewer))
+    assert.equal(await row57('profile72').count(),Number(appleViewer))
+    assert.equal(await row57('login72').count(),Number(host62||route==='macpc'))
+    assert.equal(await row57('drag72').count(),Number(mobile69))
+    assert.equal(await row57('edit72').count(),Number(mobile69))
+    assert.equal(await row57('options72').count(),Number(route.startsWith('pad')))
+    assert.equal(await row57('copy72').count(),Number(route==='pad'))
+    if(route.startsWith('pad')){
+      assert((await row57('signal70').innerText()).includes('只吸附上、左、下'))
+      assert((await row57('rail70').innerText()).includes('没有旋转按钮'))
+    }
+    if(route==='pad'){
+      await choose('drag72','pass')
+      await pair('72mac71',route)
+      assert.equal(await selectedStep('drag72'),'pending')
+      assert.equal(await row57('login72').count(),0)
+      await pair('71mac72',route)
+      assert.equal(await row57('login72').count(),1)
+      assert.equal(await row57('drag72').count(),0)
+      await pair('72',route)
+      assert.equal(await selectedStep('drag72'),'pass')
+      await choose('drag72','pending')
+    }
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Apple 72 overflow '+route)
     await pair('71',route)
+    assert.equal(await row57('drag72').count(),0)
     assert.equal(await page.inputValue('#suite'),'rc20')
     assert.equal(await row57("handoff71").count(),Number(!['phone','pad'].includes(route)))
     assert.equal(await row57("legacy71").count(),0)
