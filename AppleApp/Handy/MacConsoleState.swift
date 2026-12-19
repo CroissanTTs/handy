@@ -16,6 +16,7 @@ struct MacConsoleState {
         let lockReported: Bool
         var dataAvailable = true
         var foregroundActive = false
+        var systemLoginActive = false
 
         @MainActor
         static func current() -> Self {
@@ -24,10 +25,13 @@ struct MacConsoleState {
                 info?[kCGSessionLoginDoneKey] as? Bool == true &&
                 info?[kCGSessionUserIDKey] as? UInt32 == getuid()
             let app = NSWorkspace.shared.frontmostApplication
+            let login = app?.isActive == true && app?.bundleIdentifier == "com.apple.loginwindow" &&
+                app?.bundleURL?.path == "/System/Library/CoreServices/loginwindow.app"
             return Self(active: active, displayAsleep: CGDisplayIsAsleep(CGMainDisplayID()) != 0,
                         lockReported: info?["CGSSessionScreenIsLocked"] as? Bool == true,
                         dataAvailable: NSApplication.shared.isProtectedDataAvailable,
-                        foregroundActive: app?.isActive == true && app?.activationPolicy == .regular)
+                        foregroundActive: app?.isActive == true && app?.activationPolicy == .regular && !login,
+                        systemLoginActive: login)
         }
     }
 
@@ -36,12 +40,14 @@ struct MacConsoleState {
     private(set) var unlockPending = false
     private(set) var locked = false
     private var dataWasUnavailable = false
+    private var sawLoginWindow = false
     private var candidateSince: ContinuousClock.Instant?
     var confirmingReturn: Bool { candidateSince != nil }
 
     mutating func invalidateReturn() {
         unlockPending = false
         dataWasUnavailable = false
+        sawLoginWindow = false
         candidateSince = nil
     }
 
@@ -54,15 +60,19 @@ struct MacConsoleState {
             unlockPending = true
         }
         if state.lockReported { locked = true }
+        // A real GUI lock can leave protected data available throughout.
+        // Only count loginwindow in a positively locked owner session.
+        if !state.active { sawLoginWindow = false }
+        else if state.lockReported && state.systemLoginActive { sawLoginWindow = true }
         if locked && (!state.dataAvailable || signal == .dataUnavailable || signal == .dataAvailable) {
             dataWasUnavailable = true
         }
-        let accessible = state.active && state.dataAvailable && !state.lockReported &&
+        let accessible = state.active && state.dataAvailable && !state.lockReported && !state.systemLoginActive &&
             signal != .locked && signal != .dataUnavailable
         // Protected data alone describes the keybag, not the graphical login.
         // If the distributed unlock was lost, require a transition in this
         // lock cycle AND a stable return to the owner's active desktop.
-        let candidate = locked && accessible && dataWasUnavailable && !displayAsleep &&
+        let candidate = locked && accessible && (dataWasUnavailable || sawLoginWindow) && !displayAsleep &&
             !state.displayAsleep && state.foregroundActive
         if !candidate { candidateSince = nil }
         else if candidateSince == nil { candidateSince = now }
@@ -73,7 +83,7 @@ struct MacConsoleState {
         }
         // A session switch or unavailable console temporarily restricts access.
         // Neither is evidence of a lock that would require a new unlock event.
-        protected = locked || !state.active || !state.dataAvailable
+        protected = locked || !state.active || !state.dataAvailable || state.systemLoginActive
         return protected
     }
 }

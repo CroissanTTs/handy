@@ -5,28 +5,38 @@ import CryptoKit
 
 // App-owned host plus PCConnection on an ephemeral loopback port. Only
 // the host's console snapshots, storage, permissions, picture, input and
-// power effects are simulated. Neither side uses the owner's device data.
+// power effects are simulated. --observe-console uses actual console state
+// and notifications, keeping all capture, input, grants and power effects fake.
 @main
 @MainActor
 struct MacConsoleCheck {
     enum Failure: Error { case fixture, loopback, timeout, privateSource, unsafe, mismatch }
 
     enum Mode: String, CaseIterable {
-        case launchOff, launchLocked, retain, detectLater, backgroundUnlock, lateUnlock, missedUnlock
+        case launchOff, launchLocked, retain, detectLater, backgroundUnlock, lateUnlock, missedUnlock, loginWindow
     }
 
     @available(macOS 14, *)
-    static func run(_ mode: Mode) async throws {
+    static func run(_ mode: Mode, observe: Bool = false) async throws {
         typealias Snapshot = MacConsoleState.Snapshot
         let awake = Snapshot(active: true, displayAsleep: false, lockReported: false)
         let asleep = Snapshot(active: true, displayAsleep: true, lockReported: false)
-        let restricted = Snapshot(active: true, displayAsleep: true, lockReported: true, dataAvailable: false)
+        let restricted = Snapshot(active: true, displayAsleep: true, lockReported: true,
+                                  dataAvailable: mode == .loginWindow, systemLoginActive: mode == .loginWindow)
         var console: Snapshot
         switch mode {
         case .launchOff: console = asleep
         case .launchLocked, .backgroundUnlock: console = restricted
-        case .retain, .detectLater, .lateUnlock, .missedUnlock: console = awake
+        case .retain, .detectLater, .lateUnlock, .missedUnlock, .loginWindow: console = awake
         }
+        if observe {
+            console = .current()
+            guard mode == .launchLocked, console.active, console.lockReported else {
+                print("SKIP observation requires an already locked owner session")
+                exit(77)
+            }
+        }
+        func snapshot() -> Snapshot { observe ? .current() : console }
         let sleepScreen = try MacWaitingScreen.make(.wakeable)
         print("Starting isolated TLS case", mode.rawValue)
         // A static, distinct-sized base makes stale frames and unintended resends observable.
@@ -47,7 +57,7 @@ struct MacConsoleCheck {
         let power = MacHostPower(observeChanges: false, onDisplayRequest: { screenRequests += 1 }, begin: { {} })
         let tray = MacMenuBar()
         let session = MacSharingSession(preferences: defaults, power: power,
-            inspectConsole: { console }, reloadPairings: { host in
+            inspectConsole: { snapshot() }, reloadPairings: { host in
                 reloads += 1
                 if mode == .backgroundUnlock && reloads == 1 { throw Devices.Failure.keychain }
                 return try MacPairings(host: host, data: stored) { _, _ in throw Failure.unsafe }
@@ -60,8 +70,11 @@ struct MacConsoleCheck {
                         setup.onDisplayPause(paused)
                     }, capture: {
                         captures += 1
-                        if console.lockReported || !console.dataAvailable || !console.active { throw Failure.privateSource }
-                        return console.displayAsleep ? sleepScreen : picture
+                        let sample = snapshot()
+                        if sample.lockReported || !sample.dataAvailable || !sample.active || sample.systemLoginActive {
+                            throw Failure.privateSource
+                        }
+                        return sample.displayAsleep ? sleepScreen : picture
                     }, input: { input in
                         guard let input else { return }
                         if case .text("resumed") = input { events += 1 }
@@ -85,6 +98,7 @@ struct MacConsoleCheck {
                 try await Task.sleep(for: .milliseconds(50))
             }
         }
+        if observe { tray.observeConsoleForCheck(session) }
         session.launch(in: tray)
         defer { session.stop() }
         session.consoleChanged(.initial, snapshot: console)
@@ -113,7 +127,7 @@ struct MacConsoleCheck {
         viewer.start()
         try await wait { (cards + testScreens > 0 && !session.resizing) || closed || wrong }
         guard !closed && !wrong && admissions == 1 && sessions == 1 else { throw Failure.loopback }
-        let retained = mode == .retain || mode == .lateUnlock || mode == .missedUnlock
+        let retained = [.retain, .lateUnlock, .missedUnlock, .loginWindow].contains(mode)
         if retained {
             guard cards == 0, testScreens == 1, !session.protected else { throw Failure.mismatch }
             console = restricted
@@ -129,39 +143,70 @@ struct MacConsoleCheck {
                   screenRequests == 0, tray.state == .protected else { throw Failure.unsafe }
             viewer.input(.text("ignored"))
         }
-        if mode == .lateUnlock { session.consoleChanged(.unlocked, snapshot: console) }
-        // Stay past one keepalive interval. A still card is sent only once.
-        try await Task.sleep(for: .milliseconds(3_300))
-        guard !closed, !strayInput, events == 0, prior == testScreens, before == captures, cards == 1 else { throw Failure.unsafe }
-        if mode == .backgroundUnlock {
-            viewer.enterBackground()
-            try await wait { pauses == [true] }
-        }
-        switch mode {
-        case .missedUnlock:
-            // No activation of Handy, no wake or unlock notification. A
-            // return of protected data alone must not unblock the desktop.
-            console = awake
-            try await Task.sleep(for: .milliseconds(2_300))
-            guard session.protected, reloads == 0, !session.canReceiveInput, captures == before,
-                  prior == testScreens, !strayInput, !closed else { throw Failure.unsafe }
-            console.foregroundActive = true
-        case .lateUnlock:
-            console = awake
-        default:
-            console = awake
-            session.consoleChanged(mode == .launchOff ? .displayOn : .unlocked, snapshot: console)
-        }
-        if mode == .backgroundUnlock {
-            // A slow keychain must not reactivate a background tab.
-            guard session.protected, reloads == 1 else { throw Failure.unsafe }
-            try await wait { reloads == 2 && !session.protected }
-            viewer.input(.text("background"))
+        if observe {
+            // Observe only. The app must dispatch the real notifications and
+            // schedule its own checks. No synthetic unlock or display request.
+            let start = ContinuousClock.now
+            var reported = 0
+            while true {
+                let elapsed = Int((ContinuousClock.now - start).components.seconds)
+                guard !closed, !wrong, !strayInput, events == 0, admissions == 1, sessions == 1,
+                      disconnects == 0, reviews == 0 else { throw Failure.unsafe }
+                let state = snapshot()
+                if state.active && !state.lockReported && !state.systemLoginActive &&
+                    state.dataAvailable && !state.displayAsleep && (state.foregroundActive || !session.protected) {
+                    print("Observed local return after", elapsed, "seconds")
+                    break
+                }
+                guard cards == 1, captures == 0, reloads == 0, testScreens == 0, screenRequests == 0,
+                      session.protected, !session.canReceiveInput else { throw Failure.unsafe }
+                if elapsed >= 600 {
+                    print("HOLD ONLY 600 seconds protected, no local return observed. Recovery not tested.")
+                    return
+                }
+                if elapsed >= reported + 60 {
+                    reported = elapsed
+                    print("Protected for", elapsed, "seconds, one waiting frame, no capture or input")
+                }
+                try await Task.sleep(for: .seconds(1))
+            }
+        } else {
+            if mode == .lateUnlock { session.consoleChanged(.unlocked, snapshot: console) }
+            // Stay past one keepalive interval. A still card is sent only once.
             try await Task.sleep(for: .milliseconds(3_300))
-            guard captures == 0, testScreens == 0, events == 0, !strayInput,
-                  screenRequests == 0, pauses == [true] else { throw Failure.unsafe }
-            viewer.enterForeground()
-            try await wait { pauses == [true, false] }
+            guard !closed, !strayInput, events == 0, prior == testScreens, before == captures, cards == 1 else { throw Failure.unsafe }
+            if mode == .backgroundUnlock {
+                viewer.enterBackground()
+                try await wait { pauses == [true] }
+            }
+            switch mode {
+            case .missedUnlock, .loginWindow:
+                // No activation of Handy, no wake or unlock notification. A
+                // return of protected data alone must not unblock the desktop.
+                console = awake
+                console.systemLoginActive = mode == .loginWindow
+                try await Task.sleep(for: .milliseconds(2_300))
+                guard session.protected, reloads == 0, !session.canReceiveInput, captures == before,
+                      prior == testScreens, !strayInput, !closed else { throw Failure.unsafe }
+                console.systemLoginActive = false
+                console.foregroundActive = true
+            case .lateUnlock:
+                console = awake
+            default:
+                console = awake
+                session.consoleChanged(mode == .launchOff ? .displayOn : .unlocked, snapshot: console)
+            }
+            if mode == .backgroundUnlock {
+                // A slow keychain must not reactivate a background tab.
+                guard session.protected, reloads == 1 else { throw Failure.unsafe }
+                try await wait { reloads == 2 && !session.protected }
+                viewer.input(.text("background"))
+                try await Task.sleep(for: .milliseconds(3_300))
+                guard captures == 0, testScreens == 0, events == 0, !strayInput,
+                      screenRequests == 0, pauses == [true] else { throw Failure.unsafe }
+                viewer.enterForeground()
+                try await wait { pauses == [true, false] }
+            }
         }
         try await wait { closed || wrong || (testScreens > prior && !session.resizing) }
         let expectedReads = mode == .backgroundUnlock ? 2 : (mode == .launchOff ? 0 : 1)
@@ -187,7 +232,11 @@ struct MacConsoleCheck {
         NSApplication.shared.setActivationPolicy(.prohibited)
         Task { @MainActor in
             do {
-                for mode in Mode.allCases { try await run(mode) }
+                if CommandLine.arguments.contains("--observe-console") {
+                    try await run(.launchLocked, observe: true)
+                } else {
+                    for mode in Mode.allCases { try await run(mode) }
+                }
                 exit(0)
             } catch {
                 print("Mac console check failed", (error as? Failure).map(String.init(describing:)) ?? String(describing: type(of: error)))

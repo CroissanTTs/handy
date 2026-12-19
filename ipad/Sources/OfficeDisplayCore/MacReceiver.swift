@@ -81,7 +81,7 @@ public final class MacReceiver {
     private let onDesktopConflict: (PCDesktopConflict) -> Void
     private lazy var primary = MacPeer(
         allowDisplay: allowDisplay, allowInput: allowInput, files: shared?.legacy == true, fileBrowser: shared != nil,
-        clipboard: clipboard != nil, cadence: cadence,
+        clipboard: clipboard != nil, clipboardCopy: clipboard?.supportsCopy == true, cadence: cadence,
         controllerSize: controllerSize, readCursor: readCursor, capture: capture,
         allowDisplayPause: allowDisplayPause,
         pauseChanged: { [weak self] paused in
@@ -760,6 +760,7 @@ private struct MacDeviceExchange {
 private final class MacPeer {
     private var allowDisplay, allowInput, files, fileBrowser: Bool
     var clipboard: Bool
+    private let clipboardCopy: Bool
     private let controllerSize: MacReceiver.ControllerSize?
     private let readCursor: MacReceiver.ReadCursor?
     private let cadence: MacStreamCadence
@@ -818,7 +819,7 @@ private final class MacPeer {
     private var messageCount = 0
 
     init(allowDisplay: Bool, allowInput: Bool, files: Bool, fileBrowser: Bool = false, clipboard: Bool = false,
-         cadence: MacStreamCadence = .standard, controllerSize: MacReceiver.ControllerSize?,
+         clipboardCopy: Bool = false, cadence: MacStreamCadence = .standard, controllerSize: MacReceiver.ControllerSize?,
          readCursor: MacReceiver.ReadCursor? = nil,
          capture: @escaping MacReceiver.Capture, allowDisplayPause: Bool = false,
          pauseChanged: @escaping (Bool) -> Void = { _ in }, input: @escaping MacReceiver.Input,
@@ -828,6 +829,7 @@ private final class MacPeer {
         self.files = files
         self.fileBrowser = fileBrowser
         self.clipboard = clipboard
+        self.clipboardCopy = clipboardCopy
         self.cadence = cadence
         self.controllerSize = controllerSize
         self.readCursor = readCursor
@@ -855,7 +857,7 @@ private final class MacPeer {
     }
 
     var clipboardDisplay: NWConnection? {
-        guard clipboard, !displayPaused, !needsResumeAck, allowInput, displayedSize != nil,
+        guard clipboard, protectedSource == nil, !displayPaused, !needsResumeAck, allowInput, displayedSize != nil,
               !split.enabled || (split.control && inputLink != nil) else { return nil }
         return active
     }
@@ -1341,6 +1343,7 @@ private final class MacPeer {
             if split.enabled { result.append("input-v1") }
             if stage == .stream && clipboard {
                 result.append(contentsOf: ["clipboard-v1", "clipboard-runs-v1"])
+                if clipboardCopy { result.append("clipboard-copy-v1") }
             }
         }
         if files { result.append("files-v1") }

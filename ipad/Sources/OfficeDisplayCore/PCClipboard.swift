@@ -104,16 +104,87 @@ public final class PCClipboard {
 }
 
 #if os(macOS)
+/// A Windows copy request is valid for one foreground application and one
+/// posted Command-C. An unrelated pasteboard change cannot arm a request.
+@MainActor
+public final class MacClipboardCopy {
+    public typealias Snapshot = (revision: Int, focus: Int32)
+    private let snapshot: () -> Snapshot?
+    private let canRead: () -> Bool
+    @MainActor private final class Request {
+        let initial: Snapshot
+        var posted = false
+        var cancelled = false
+        init(_ initial: Snapshot) { self.initial = initial }
+    }
+    private var pending: Request?
+    var timeout = Duration.seconds(8)
+
+    public init(canRead: @escaping () -> Bool = { true }, snapshot: @escaping () -> Snapshot?) {
+        self.canRead = canRead
+        self.snapshot = snapshot
+    }
+
+    public func cancel() { pending = nil }
+
+    /// Called synchronously at the final dispatch site after input checks.
+    /// Without a request this never consults the pasteboard or active app.
+    public func willPost(_ key: MacKeyState.Transition) {
+        guard let request = pending, !request.cancelled, key.down else { return }
+        if key.key == 54 || key.key == 55 { return }
+        guard !request.posted, key.key == 8, key.modifiers == [54] || key.modifiers == [55],
+              let now = snapshot(), now == request.initial else {
+            request.cancelled = true
+            return
+        }
+        request.posted = true
+    }
+
+    fileprivate func selection(_ stream: PCStream, read: () throws -> String,
+                               current: () -> Bool) async throws -> Data {
+        guard let initial = snapshot() else { throw PCClipboardError.denied }
+        let request = Request(initial)
+        pending = request
+        defer { if pending === request { pending = nil } }
+        // There are no more client messages on this single-use channel.
+        // Observe EOF as well as revocation of the associated display.
+        stream.link.receive(minimumIncompleteLength: 1, maximumLength: 1) { [weak request] _, _, _, _ in
+            Task { @MainActor [weak request] in request?.cancelled = true }
+        }
+        let deadline = ContinuousClock.now + timeout
+        try await stream.message(["type": "copy_ready"])
+        while true {
+            try await Task.sleep(for: .milliseconds(40))
+            guard pending === request, !request.cancelled, current(),
+                  let now = snapshot(), now.focus == initial.focus else { throw PCClipboardError.denied }
+            guard ContinuousClock.now < deadline else { throw TransferError.timeout }
+            guard now.revision != initial.revision else { continue }
+            guard request.posted, canRead(), current(), let checked = snapshot(), checked == now else {
+                throw PCClipboardError.denied
+            }
+            let value = try PCClipboardValue(text: read())
+            guard current(), pending === request, !request.cancelled,
+                  let final = snapshot(), final == now else { throw PCClipboardError.denied }
+            guard ContinuousClock.now < deadline else { throw TransferError.timeout }
+            return try value.packet(allowStyled: false)
+        }
+    }
+}
+
 /// Injected by the sharing window only after explicit local consent.
 /// Tests supply an isolated in-memory implementation.
 @MainActor
 public struct MacClipboardAccess {
     private let read: () throws -> String
     private let write: (PCClipboardValue) throws -> Void
+    private let copy: MacClipboardCopy?
+    var supportsCopy: Bool { copy != nil }
 
-    public init(read: @escaping () throws -> String, write: @escaping (PCClipboardValue) throws -> Void) {
+    public init(read: @escaping () throws -> String, write: @escaping (PCClipboardValue) throws -> Void,
+                copy: MacClipboardCopy? = nil) {
         self.read = read
         self.write = write
+        self.copy = copy
     }
 
     func serve(_ stream: PCStream, current: () -> Bool) async throws {
@@ -126,7 +197,10 @@ public struct MacClipboardAccess {
         do {
             let fields = try clipboardFields(request)
             let type = fields["type"] as? String
-            if type == "get", fields.count == 1 {
+            if type == "copy", fields.count == 1 {
+                guard let copy else { throw PCClipboardError.denied }
+                reply = try await copy.selection(stream, read: read, current: current)
+            } else if type == "get", fields.count == 1 {
                 let text = try read()
                 reply = try PCClipboardValue(text: text).packet(allowStyled: false)
             } else {
@@ -136,6 +210,12 @@ public struct MacClipboardAccess {
                 }
                 reply = try OfficeWire.message(["type": "done"])
             }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch PCClipboardError.denied {
+            return try await stream.message(["type": "error", "code": -8])
+        } catch TransferError.timeout {
+            return try await stream.message(["type": "error", "code": -10])
         } catch {
             return try await stream.message(["type": "error", "code": -9])
         }

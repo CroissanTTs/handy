@@ -1885,6 +1885,7 @@ def test_windows_split_mac(monkeypatch):
 
     with TemporaryDirectory(prefix="handy-split-") as directory:
         folder = Path(directory)
+        rc16 = os.environ.get("HANDY_PC_RC16_FIXTURE") == "1"
         styled = os.environ.get("HANDY_PC_STYLED_FIXTURE") == "1"
         hints = os.environ.get("HANDY_PC_HINTS_FIXTURE") == "1"
         env = dict(os.environ, HANDY_RC_HOST_DIR=directory)
@@ -1971,6 +1972,9 @@ def test_windows_split_mac(monkeypatch):
                     for name in ("input", "input-v1", "clipboard-v1", "clipboard-runs-v1"):
                         assert features.supports(name) is control
                         assert (name in ready["capabilities"]) is control
+                    assert ("clipboard-copy-v1" in ready["capabilities"]) is (control and rc16)
+                    if rc16:
+                        assert features.supports("clipboard-copy-v1") is control
 
                 with display(first) as main:
                     assert main.dict_tiles
@@ -2003,6 +2007,31 @@ def test_windows_split_mac(monkeypatch):
                                 board.send(dict(type="styled", text=text, runs=[dict(start=3, length=1, style=1)]))
                                 with pytest.raises(PeerError, match="剪贴板忙或内容不支持"):
                                     board.receive("done")
+
+                        if rc16:
+                            from windows import pc_clipboard
+                            from windows.pc_viewer import MAC_SHORTCUTS
+
+                            pasted = []
+
+                            def memory_board(value=None, *, text_guard):
+                                text_guard()
+                                if value is None:
+                                    return "Windows 新选区🙂"
+                                pasted.append(value)
+
+                            controls = Controls(keys.send, platform="macos")
+                            modifier = controls.shortcut_modifier
+                            with monkeypatch.context() as isolated:
+                                isolated.setattr(pc_clipboard, "clipboard", memory_board)
+                                isolated.setattr(pc_clipboard, "sequence", lambda: 71)
+                                pc_clipboard.exchange(secondary(), True, None, text_sequence=71)
+                                controls.chord(modifier, 86)
+                                pc_clipboard.exchange(secondary(), False, None, lambda: controls.chord(modifier, 67),
+                                                      text_sequence=71)
+                            assert pasted == ["Mac 新选区🙂"]
+                            for label in ("左侧桌面", "右侧桌面", "聚焦搜索"):
+                                controls.chord(*next(codes for name, codes in MAC_SHORTCUTS if name.startswith(label)))
 
                         browser = secondary()
                         root = browser.browse()

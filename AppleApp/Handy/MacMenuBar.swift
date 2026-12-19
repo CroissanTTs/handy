@@ -74,6 +74,14 @@ final class MacMenuBar: ObservableObject {
         for (center, token) in observers { center.removeObserver(token) }
     }
 
+    #if HANDY_ENTRY_CHECK
+    @available(macOS 14, *)
+    func observeConsoleForCheck(_ session: MacSharingSession) {
+        precondition(applicationHost == nil && observers.isEmpty)
+        bind(session)
+    }
+    #endif
+
     @available(macOS 14, *)
     private func bind(_ session: MacSharingSession) {
         let workspace = NSWorkspace.shared.notificationCenter

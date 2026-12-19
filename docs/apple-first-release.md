@@ -1,6 +1,12 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Apple 主对照为构建 63，Windows 为 0.15 RC 14，Android 为 0.15 RC 7。保留 Android 0.15 RC 2 至 RC 6 和 Windows 0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Apple 主对照为构建 64，Windows 为 0.15 RC 16，Android 为 0.15 RC 8。保留 Android 0.15 RC 2 至 RC 7 和 Windows 0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+
+## 构建 64 的现场复测
+
+先在 [Windows](collaboration/handy-device-check.html#apple64-pcmac)、[Android](collaboration/handy-device-check.html#apple64-androidmac) 或 [iPad 63](collaboration/handy-device-check.html#apple63mac64-pad) 打开已配对的 Mac 64 桌面。让 Handy 留在菜单栏，Mac 本地停在另一应用。正常解锁后，确认远端从等待画面回到当前桌面。检查连接有无重新建立、能否立即移动鼠标、等待期间的动作有无重放。另测控制端切走后解锁，回到前台时再接收新画面。系统登录、实际解锁和真实桌面操作由机主在场确认。
+
+在 [iPad 64](collaboration/handy-device-check.html#apple64-pad) 横竖屏分别从列表与标题菜单切换长短设备名。切换不能触发连接，已经完整显示的卡片应保持原位。再检查 [iPhone 64](collaboration/handy-device-check.html#apple64-phone) 和 iPad 上的「设置 → 快捷操作 → 快捷按钮」。试存右 Ctrl 加左方向键，重开后应仍为右 Ctrl。Mac 的「连接设置」和侧栏都能进入编辑。系统桌面切换、反向复制及撤权步骤见[双向控制](collaboration/apple-windows-controls.md)。
 
 ## 构建 63 的睡眠恢复
 

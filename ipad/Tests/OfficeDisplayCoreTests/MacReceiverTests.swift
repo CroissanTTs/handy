@@ -404,7 +404,13 @@ final class MacReceiverTests: XCTestCase {
         let hints = ProcessInfo.processInfo.environment["HANDY_PC_HINTS_FIXTURE"] == "1"
         var seen = [PCDeviceKind]()
         let done = expectation(description: "Reconnected with an independent viewer")
-        let board = MacClipboardAccess(read: { reads += 1; return "SYNTHETIC" }, write: { copied.append($0) })
+        let rc16 = ProcessInfo.processInfo.environment["HANDY_PC_RC16_FIXTURE"] == "1"
+        var revision = 0, copyKeys = MacKeyState()
+        let selection = MacClipboardCopy { (revision, 17) }
+        let board = MacClipboardAccess(read: {
+            reads += 1
+            return revision == 0 ? "SYNTHETIC" : "Mac 新选区🙂"
+        }, write: { copied.append($0) }, copy: rc16 ? selection : nil)
         let server = try MacReceiver(identity: MacHostIdentity(), loopback: true, sharedFolder: shared,
                                      fileWrite: true, allowInput: true, clipboard: board,
                                      deviceKind: hints ? .air : nil, recognized: { _, kind, secondary in
@@ -424,6 +430,14 @@ final class MacReceiverTests: XCTestCase {
             guard let event else { releases += 1; return }
             XCTAssertEqual(sessions, 1)
             inputs.append(event)
+            if rc16, case .key(let code, let down) = event,
+               let key = copyKeys.apply(code: code, down: down) {
+                selection.willPost(key)
+                if down && key.modifiers == [55] {
+                    if key.key == 9 { XCTAssertEqual(copied.last?.text, "Windows 新选区🙂") }
+                    if key.key == 8 { revision += 1 }
+                }
+            }
             if case .text = event { signal("input") }
             if event == .key(65, true) { signal("held") }
         }, event: { event in
@@ -459,8 +473,13 @@ final class MacReceiverTests: XCTestCase {
         XCTAssertEqual(acknowledgments, [1, 2])
         XCTAssertEqual(seen, hints ? [.tower, .tower] : [])
         let rc9 = ProcessInfo.processInfo.environment["HANDY_PC_RC9_FIXTURE"] == "1"
-        var expectedKeys: [PCInput] = [
-            .click(37, 12, 1, true), .click(37, 12, 1, false), .text("更新🙂"),
+        var expectedKeys: [PCInput] = [.click(37, 12, 1, true), .click(37, 12, 1, false), .text("更新🙂")]
+        if rc16 {
+            for keys in [[91, 86], [91, 67], [17, 37], [17, 39], [91, 32]] {
+                expectedKeys += PCKeys.chord(keys)
+            }
+        }
+        expectedKeys += [
             .key(0x11d, true), .key(0x19d, true), .key(0x11d, false), .key(0x19d, false),
             .key(0x12a, true), .key(0x136, true), .key(0x136, false), .key(0x12a, false)
         ]
@@ -481,14 +500,17 @@ final class MacReceiverTests: XCTestCase {
             guard case .key(let code, let down) = event else { return nil }
             return keyboard.apply(code: code, down: down)?.key
         }
-        var expectedPositions: [UInt16] = [59, 62, 59, 62, 56, 60, 60, 56]
+        var expectedPositions: [UInt16] = rc16 ? [
+            55, 9, 9, 55, 55, 8, 8, 55, 59, 123, 123, 59, 59, 124, 124, 59, 55, 49, 49, 55
+        ] : []
+        expectedPositions += [59, 62, 59, 62, 56, 60, 60, 56]
         if rc9 { expectedPositions += [58, 61, 58, 61] }
         expectedPositions += [55, 55, 54, 54]
         if rc9 { expectedPositions += [54, 53, 53, 54, 55, 55] }
         XCTAssertEqual(positions, expectedPositions + [55, 55, 54, 54, 0, 0])
         XCTAssertTrue(keyboard.release().isEmpty)
         XCTAssertTrue(keyboard.modifiers.isEmpty)
-        XCTAssertEqual(reads, 1)
+        XCTAssertEqual(reads, rc16 ? 2 : 1)
         var expected = [try PCClipboardValue(text: "本机回环🙂")]
         if ProcessInfo.processInfo.environment["HANDY_PC_STYLED_FIXTURE"] == "1" {
             expected.append(try PCClipboardValue(text: "A中🙂<&>\n混排Z", runs: [
@@ -496,6 +518,7 @@ final class MacReceiverTests: XCTestCase {
                 .init(start: 8, length: 2, style: 7)
             ]))
         }
+        if rc16 { expected.append(try PCClipboardValue(text: "Windows 新选区🙂")) }
         XCTAssertEqual(copied, expected)
     }
 

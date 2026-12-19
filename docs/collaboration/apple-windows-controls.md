@@ -1,6 +1,8 @@
 # Windows 与 Mac 双向控制
 
-## Apple 64 与 Windows 0.15 RC 15、Android 0.15 RC 8
+## Apple 64 与 Windows 0.15 RC 16、Android 0.15 RC 8
+
+Apple 64 仍能配合 Windows RC 15 进行 W-038、W-039 和本机解锁测试。W-040 需要 [Windows RC 16](https://github.com/CroissanTTs/handy/blob/943599c1d7a7fec15a3fde19fe42f8af0797dca3/docs/release-0.15.0-rc.16.md) 的控制端。可分别打开 [Windows 控制 Mac](handy-device-check.html#apple64-pcmac)、[iPad 63 控制 Mac 64](handy-device-check.html#apple63mac64-pad) 和 [Android 控制 Mac](handy-device-check.html#apple64-androidmac)。
 
 **W-038**　已核对 [Windows 端的复现步骤](https://github.com/CroissanTTs/handy/blob/b9a6485704db371d32a4b7922abb49eb1b95fc53/docs/collaboration/windows-apple-spaces.md)。Mac 接收端和测试共用 `MacKeyboardButton.remoteKeyEvent`。四个方向键按下和松开都保留 Control 的左右侧，另带 `maskNumericPad` 和 `maskSecondaryFn`。鼠标、修饰键本身、空格和 Tab 都不附加方向键标志。合成事件检查覆盖 Set 1 和 VK、连续切换、失焦释放及左右 Win 对应的 Command。没有向本机投递事件。
 
@@ -8,11 +10,19 @@
 
 **W-039**　移动端进「设置 → 快捷操作 → 快捷按钮」，Mac 在「连接设置 → 快捷操作 → 快捷按钮」或侧栏「快捷操作 → 快捷按钮」选择 Windows 或 Mac。选键只编辑本机收藏，独立于实体键映射和多步组合。连上对应目标后，从「快捷键」点收藏。请分别对照右 Control 加左方向键，以及左 Command 加空格。仅有当前获准的前台控制连接可以执行，后台标签、过期待处理操作和只读会话应被拦截。
 
+### W-040　Windows 取回 Mac 选区
+
+已获键鼠和剪贴板权限的主桌面，在具备复制确认能力时才附加 `clipboard-copy-v1`。现有 `clipboard-v1` 通道收到 `copy` 后记录当前应用和剪贴板变更计数，回复 `copy_ready`。Windows 使用原输入连接投递 ⌘C。Mac 在按键通过本机输入检查、即将投递时核对初始状态，随后等待新计数，读取前后再次核对前台应用、连接和计数。最多等 8 秒，仅回传至多 16 KiB 的 UTF-8 纯文字。未发生变化时不返回旧值。文件、标记为保密、临时或自动生成的数据不会作为快捷复制的文字发送。切走前台、停止控制、锁定、撤权、断开或存在第二控制器时停止该操作。手动 `get`、`text` 和 `styled` 保持原有语义。
+
+用 `nice -n 19 .venv/apple/bin/python -I -B scripts/check-apple-windows.py --rc15 --rc15-16 --input-only` 复测。RC 16 的 `Peer`、`Controls` 和 `pc_clipboard.exchange` 通过本机 TLS 接入 Swift 接收端。Windows 和 Mac 剪贴板均由内存提供。四项测试通过，覆盖送出文字并确认后粘贴、准备后取回新选区、方向键和聚焦搜索。真实跨机验收请用独立测试文字，检查 Win + V 及 Win + C，另测没有选区、失焦和收回权限。不要记录剪贴板原文或真实桌面。
+
+### 早期版本
+
 Apple 构建 59 已对接 [Windows 0.15 RC 9（08b897e）](https://github.com/CroissanTTs/handy/blob/08b897e55afd3f2f39945bca4f0f6354eff9b4d5/docs/collaboration/windows-apple-rc9.md) 的正式控制端和接收端代码。沿用 PC v3/v4 键码和通道。下方 RC 8 补丁仅供历史对照，RC 9 无需应用。
 
 ## A-031　Mac 熄屏与锁屏时的已配对桌面
 
-Apple 64 用 `nice -n 19 .venv/apple/bin/python -I -B scripts/check-apple-windows.py --rc15 --rc15-15 --sessions-only lock` 加载 [RC 15](https://github.com/CroissanTTs/handy/tree/3a1c91f9a1e8d08d69e8fb0255a7c10e143fa88f) 的查看器代码。本机 TLS 回环保持单条签名连接，保护画面等待 16 秒，完成两轮恢复，未回放旧输入。另用 Apple 应用级测试模拟通知提前或缺失，确认无需切回 Handy。两项均使用替代画面和模拟锁屏状态。实机请额外覆盖 Mac 本地解锁后继续使用其他应用的情况。协议不变。
+Apple 64 用 `nice -n 19 .venv/apple/bin/python -I -B scripts/check-apple-windows.py --rc15 --rc15-15 --sessions-only lock` 加载 [RC 15](https://github.com/CroissanTTs/handy/tree/3a1c91f9a1e8d08d69e8fb0255a7c10e143fa88f) 的查看器代码。改用 `--rc15-16` 已通过同一检查。本机 TLS 回环保持单条签名连接，保护画面等待 16 秒，完成两轮恢复，未回放旧输入。另用 Apple 应用级测试模拟通知提前或缺失，以及锁定期间受保护数据一直可用的系统登录窗口。恢复无需切回 Handy。两项均使用替代画面和模拟锁屏状态。实机请额外覆盖 Mac 本地解锁后继续使用其他应用的情况。协议不变。
 
 Apple 63 兼容本项的 62 测试流程，协议与任务版本保持不变。新增检查仅涉及 Mac 唤醒后的静默重试和接入记录。已在 Mac 上用 Windows RC 14 的 `Peer` 和 `Desktop` 连接 Apple 63 隔离接收端，临时身份、测试图和模拟系统事件。收到等待画面后前台 16 秒新增媒体 0 字节，切走后 16 秒新增媒体 0 字节。期间模拟系统解锁与首次读取钥匙串失败。切回后收到新画面，再锁定和解锁一次。两个阶段只接受各自恢复后的新输入。此次测量未含网络心跳，也未使用真实 Windows 设备。
 

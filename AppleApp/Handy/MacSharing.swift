@@ -274,6 +274,16 @@ final class MacSharingSession: ObservableObject {
     private var displayID: CGDirectDisplayID?
     private var controllerOnly = false
     private var keys = MacKeyState()
+    private lazy var selectionCopy = MacClipboardCopy(canRead: {
+        DeviceClipboard.allowsSelection(NSPasteboard.general.types ?? [])
+    }) { [weak self] in
+        guard let self, self.clipboard, self.approved, self.streaming, self.canReceiveInput,
+              !self.synthetic, !self.protected, !self.displayAsleep, !self.displayPaused,
+              self.review == nil, self.companion == .closed, self.temporaryAccess == nil,
+              let app = NSWorkspace.shared.frontmostApplication, app.isActive,
+              app.processIdentifier != getpid() else { return nil }
+        return (NSPasteboard.general.changeCount, app.processIdentifier)
+    }
     private var buttons = Set<Int>()
     private let open: @MainActor (MacHostSetup) throws -> any MacListener
     private let checkPermissions: @MainActor () -> MacSharingPermissions
@@ -396,7 +406,10 @@ final class MacSharingSession: ObservableObject {
     /// wake, transport ping or remote action into an authenticated unlock.
     func consoleChanged(_ event: MacConsoleState.Signal, snapshot: MacConsoleState.Snapshot? = nil) {
         guard appOwned else { return }
-        if event == .foregroundChanged && !console.protected { return }
+        if event == .foregroundChanged {
+            selectionCopy.cancel()
+            if !console.protected { return }
+        }
         let wasAsleep = displayAsleep, wasProtected = protected
         let restricted = console.update(event, snapshot ?? inspectConsole?() ?? .current())
         if wasAsleep != console.displayAsleep {
@@ -825,7 +838,8 @@ final class MacSharingSession: ObservableObject {
                                      allowDisplay: synthetic || display,
                                      allowInput: synthetic || control,
                                      clipboard: clipboard ? MacClipboardAccess(read: DeviceClipboard.read,
-                                                                              write: DeviceClipboard.write) : nil,
+                                                                              write: DeviceClipboard.write,
+                                                                              copy: selectionCopy) : nil,
                                      controllerSize: { [weak self] in self?.controllerSize() },
                                      readCursor: { [weak self] in self?.readCursor() },
                                      cadence: synthetic ? .standard : cadence,
@@ -1163,6 +1177,7 @@ final class MacSharingSession: ObservableObject {
     }
 
     private func releaseHeldInputs() {
+        selectionCopy.cancel()
         for transition in keys.release() { keyboard(transition) }
         for button in buttons.sorted() { mouse(button, false, CGEvent(source: nil)?.location ?? .zero) }
     }
@@ -1252,7 +1267,9 @@ final class MacSharingSession: ObservableObject {
     }
 
     private func keyboard(_ transition: MacKeyState.Transition) {
-        MacKeyboardButton.remoteKeyEvent(transition)?.post(tap: .cghidEventTap)
+        guard let event = MacKeyboardButton.remoteKeyEvent(transition) else { return }
+        if clipboard { selectionCopy.willPost(transition) }
+        event.post(tap: .cghidEventTap)
     }
 
     private func pointer(_ event: CGEvent?) {

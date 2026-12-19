@@ -479,6 +479,114 @@ final class TransferPermissionTests: XCTestCase {
         }
     }
 
+    func testWindowsCopyWaitsForNewSelection() async throws {
+        let picture = try SyntheticDesktop(compact: true).capture()
+        var acknowledged = false, reads = 0, revision = 0
+        var keyboard = MacKeyState(), pressed = false
+        let copy = MacClipboardCopy { (revision, 42) }
+        let board = MacClipboardAccess(read: {
+            reads += 1
+            return revision == 0 ? "old" : "选区🙂"
+        }, write: { _ in XCTFail("Copy must not write") }, copy: copy)
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true,
+            clipboard: board, capture: { picture }, input: { input in
+                if case .key(let code, let down) = input, let event = keyboard.apply(code: code, down: down) {
+                    copy.willPost(event)
+                    if event.key == 8 && down { pressed = true }
+                }
+            }, observe: { event in
+                if case .metrics(let metrics) = event { acknowledged = metrics.firstAckMS != nil }
+            })
+        defer { receiver.stop() }
+        let display = try await startDisplay(key, port, pin, expectingCopy: true)
+        defer { display.link.cancel() }
+        try await waitForHost { acknowledged }
+        let link = try await channel(.clipboard, key: key, port: port, pin: pin)
+        defer { link.link.cancel() }
+        _ = try await controllerReply(link, "clipboard")
+        try await link.message(["type": "copy"])
+        let ready = try clipboardFields(await link.json(timeout: 2))
+        guard ready["type"] as? String == "copy_ready" else { return XCTFail("Expected copy_ready") }
+        XCTAssertEqual(reads, 0)
+        for input in PCKeys.chord([91, 67]) { try await display.send(input.packet(.desktop)) }
+        try await waitForHost { pressed }
+        try await Task.sleep(for: .milliseconds(60))
+        XCTAssertEqual(reads, 0)
+        revision = 1
+        let result = try await controllerReply(link, "text")
+        XCTAssertEqual(result["text"] as? String, "选区🙂")
+        XCTAssertEqual(reads, 1)
+    }
+
+    func testWindowsCopyRefusesStaleOrUnrelatedText() async throws {
+        enum End: CaseIterable {
+            case unsupported, timeout, noCommand, wrongKey, lostFocus, cancel, concealed, changedDuringRead
+            case revoke, closeClipboard, closeDisplay
+        }
+        let picture = try SyntheticDesktop(compact: true).capture()
+        for end in End.allCases {
+            var acknowledged = false, reads = 0, revision = 0, focus: Int32 = 42
+            var keyboard = MacKeyState(), keys = 0, closed = false
+            let copy = MacClipboardCopy(canRead: { end != .concealed }) { (revision, focus) }
+            if end == .timeout { copy.timeout = .milliseconds(350) }
+            let board = MacClipboardAccess(read: {
+                reads += 1
+                if end == .changedDuringRead { revision += 1 }
+                return "never return this"
+            }, write: { _ in XCTFail("Copy must not write") }, copy: end == .unsupported ? nil : copy)
+            let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true,
+                clipboard: board, capture: { picture }, input: { input in
+                    if case .key(let code, let down) = input, let event = keyboard.apply(code: code, down: down) {
+                        copy.willPost(event)
+                        keys += 1
+                    }
+                }, observe: { event in
+                    if case .metrics(let metrics) = event { acknowledged = metrics.firstAckMS != nil }
+                    if case .disconnected = event { closed = true }
+                })
+            defer { receiver.stop() }
+            let display = try await startDisplay(key, port, pin, expectingCopy: end != .unsupported)
+            defer { display.link.cancel() }
+            try await waitForHost { acknowledged }
+            let link = try await channel(.clipboard, key: key, port: port, pin: pin)
+            defer { link.link.cancel() }
+            _ = try await controllerReply(link, "clipboard")
+            try await link.message(["type": "copy"])
+            if end != .unsupported {
+                _ = try await controllerReply(link, "copy_ready")
+                if end != .noCommand {
+                    for input in PCKeys.chord([92, end == .wrongKey ? 86 : 67]) {
+                        try await display.send(input.packet(.desktop))
+                    }
+                    try await waitForHost { keys == 4 }
+                }
+                switch end {
+                case .lostFocus: focus += 1
+                case .cancel: copy.cancel()
+                case .revoke: receiver.revokeClipboard()
+                case .closeClipboard:
+                    link.link.cancel()
+                    try await Task.sleep(for: .milliseconds(100))
+                case .closeDisplay:
+                    display.link.cancel()
+                    try await waitForHost { closed }
+                default: break
+                }
+                if end != .timeout { revision += 1 }
+            }
+            if [.revoke, .closeClipboard, .closeDisplay].contains(end) {
+                try await Task.sleep(for: .milliseconds(120))
+                if let data = try? await link.json(timeout: 1) {
+                    XCTAssertEqual(try clipboardFields(data)["type"] as? String, "error")
+                }
+            } else {
+                let reply = try await controllerReply(link, "error")
+                XCTAssertEqual(clipboardInteger(reply["code"]), end == .timeout ? -10 : -8, "\(end)")
+            }
+            XCTAssertEqual(reads, end == .changedDuringRead ? 1 : 0, "\(end)")
+        }
+    }
+
     func testClipboardRequiresSameLiveControllingDisplayAndExplicitPermission() async throws {
         let picture = try SyntheticDesktop(compact: true).capture()
         var reads = 0
@@ -774,10 +882,16 @@ final class TransferPermissionTests: XCTestCase {
     }
 
     private func startDisplay(_ key: Curve25519.Signing.PrivateKey, _ port: UInt16, _ pin: String,
+                              expectingCopy: Bool? = nil,
                               beforeACK: () -> Void = {}) async throws -> PCStream {
         let display = try await channel(.desktop, key: key, port: port, pin: pin)
         try await display.send(PCMode.desktop.configuration())
-        _ = try await controllerReply(display, "ready")
+        let ready = try await controllerReply(display, "ready")
+        if let expectingCopy {
+            let capabilities = try XCTUnwrap(ready["capabilities"] as? [String])
+            XCTAssertTrue(capabilities.contains("input") && capabilities.contains("clipboard-v1"))
+            XCTAssertEqual(capabilities.contains("clipboard-copy-v1"), expectingCopy)
+        }
         _ = try await controllerReply(display, "state")
         let header = try OfficeWire.header(await display.read(5, timeout: 3))
         _ = try await display.read(header.payloadBytes, timeout: 3)
