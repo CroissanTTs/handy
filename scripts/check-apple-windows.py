@@ -74,6 +74,25 @@ def mobile_peer(folder):
             os.environ.pop("HANDY_PC_CLIENT_KIND", None)
 
 
+def limit_rc20_codecs(peer, reviewed):
+    """Only the reviewed private functional fixture can use the one-worker codecs."""
+    if reviewed != REVIEWED_015_RC20:
+        raise ValueError("A single codec worker requires the reviewed RC 20 fixture")
+    for filename, old, new, expected in (
+        ("office_video.py", "self.workers = 4 if width * height >= 1280 * 720 and (os.cpu_count() or 1) >= 8 else 2",
+         "self.workers = 1", 1),
+        ("pc_desktop.py", "threads=2", "threads=1", 2),
+    ):
+        source = peer / "windows" / filename
+        if source.resolve() != source or not source.is_file():
+            raise ValueError("Missing private RC 20 codec source")
+        original = source.read_text(encoding="utf-8")
+        if original.count(old) != expected:
+            raise ValueError("Unexpected RC 20 codec configuration")
+        source.write_text(original.replace(old, new), encoding="utf-8")
+    print("RC 20 private copy uses one codec worker. Functional checks only.", flush=True)
+
+
 def main():
     if sys.platform != "darwin":
         raise SystemExit("Requires macOS with Xcode")
@@ -151,6 +170,8 @@ def main():
                            help="W-031, fixed experimental peer and prepared mobile video only")
     parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "caret", "handoff", "both"), const="both",
                         help="test isolated TLS desktops with Windows RC 12 or RC 14–20")
+    parser.add_argument("--low-load-interop", action="store_true",
+                        help="extend RC 20 desktop checks using one video worker in the disposable copy")
     parser.add_argument("--paste-only", action="store_true",
                         help="exercise explicit mobile Paste against the in-memory 0.15 RC 19 or 20 receiver")
     parser.add_argument("--input-only", action="store_true",
@@ -164,6 +185,8 @@ def main():
     parser.add_argument("--prepared-motion", action="store_true",
                         help="use the 16-frame ping-pong source from Windows video_path_probe")
     args = parser.parse_args()
+    if args.low_load_interop and (not args.rc15 or not args.rc15_20 or args.input_only or args.sessions_only):
+        parser.error("--low-load-interop requires the full --rc15 --rc15-20 desktop checks")
     full_keys = args.rc15_19 or args.rc15_20
     caret_peer = args.rc15_17 or args.rc15_18 or full_keys
     pause_peer = args.rc15_12 or args.rc15_14 or args.rc15_15 or args.rc15_16 or caret_peer
@@ -295,6 +318,8 @@ def main():
                 if not entry.isfile() or not (entry.name.endswith(".py") or entry.name in design):
                     raise ValueError("Unexpected receiver archive entry")
                 archive.extract(entry, peer, filter="data")
+        if args.low_load_interop:
+            limit_rc20_codecs(peer, reviewed)
         (peer / "tests/__init__.py").touch()
         sys.path[:0] = [str(peer), str(ROOT)]
         from tests import pc_synthetic_host, test_office_server, test_office_session_v3
@@ -441,6 +466,13 @@ def main():
             elif args.sessions_only == "handoff":
                 sessions += ["-k", "handoff"]
             cases = sessions if args.sessions_only else cases + sessions
+        if args.low_load_interop:
+            for name in ("test_swift_files", "test_swift_file_recovery", "test_swift_hello_only",
+                         "test_windows_mac_video", "test_windows_mac_live_video", "test_windows_mac_edit",
+                         "test_windows_mac_preview"):
+                extra = "scripts/test_apple_loopback.py::" + name
+                if extra not in cases:
+                    cases.append(extra)
         scratch = peer / "test-data"
         if scratch.exists() or scratch.is_symlink():
             raise RuntimeError("Test data path must be fresh")
