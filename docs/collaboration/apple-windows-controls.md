@@ -2,11 +2,13 @@
 
 ## Apple 72 开发对接
 
-**A-041 第 2 版**　[Android RC 9 拖拽提示候选补丁](android-rc9-drag.patch) 基于 Windows 分支 78d30fd，在独立目录验证过两层补丁。请对照当前 Windows 分支审阅。外层应用于仓库根目录，修改 `patches/android.patch` 和 `tests/java/MouseActivityLifecycleTest.java`。内层应用于原 Android 工程。已有更新时按逻辑合并，不要覆盖本地改动。
+**A-041 第 3 版**　[Android RC 9 拖拽提示候选补丁](android-rc9-drag.patch) 基于 Windows 分支 78d30fd，在独立目录验证过两层补丁。请对照当前 Windows 分支审阅。外层应用于仓库根目录，修改 `patches/android.patch` 和 `tests/java/MouseActivityLifecycleTest.java`。内层应用于原 Android 工程。已有更新时按逻辑合并，不要覆盖本地改动。
 
 - 复用 `TrackpadInput.syncButtons` 发出拖拽状态变更。全屏长按到点仅保留准备圆环。实际接管左键后，`TrackpadTouch` 只请求一次系统触感。直接触控、专用触控区域和显式拖拽锁定共用此路径。专用区域原有 500 ms 长按会直接按下左键，提示随实际按键同时出现。
+- 独立鼠标里的手动左键需要等 `LocalPointer` 报告实际移动才提示。按住左键，用触控板移动后先松开触控板，气泡应持续到左键松开。手动左键与拖拽锁定交接时不应闪烁、重复振动或提前消失。右键移动不能误报。
 - `DragBadge` 放在本窗口内容层，以窗口尺寸定位，不依赖触控区域宽高。通过系统的窗口内覆盖层绘制，无需悬浮窗权限。窗口失焦或视图移除时取消输入。手动关闭、失去连接和模式变化沿用原有按键释放路径。
-- Mac 上使用 Android SDK 35 和 JDK 21 编译实际输入、触控、气泡与主题类。原有 40 项手势检查及增加气泡状态、取消、触控、失焦和拒绝振动场景的鼠标页 JVM 生命周期检查通过。JVM 用替身观察气泡状态。未打包 APK 或验证 Android 实际渲染和马达。
+- Mac 上使用 Android SDK 35 和 JDK 21 编译实际输入、触控、气泡与主题类。原有 40 项手势检查及增加气泡状态、取消、触控、失焦和拒绝振动场景的鼠标页 JVM 生命周期检查通过。该生命周期检查用替身记录气泡状态。
+- 另提供可选的 [Android 气泡组件测试](android-review/DragBadgeUiTest.java)。独立 JVM 测试目录使用 JDK 21、JUnit 4.13.2 和 Robolectric 4.14.1，把该文件放到测试源码的 `com.limelight.control` 包，将 `docs/handy-design/tokens.json` 作为测试资源根目录的 `tokens.json`。以补丁后的 `DragBadge`、`TrackpadInput`、`TrackpadTouch` 和原有 `HandyUi` 运行。API 21、28、34、35 共 12 项通过，实际组件覆盖手机、平板、横竖屏、窄窗口、点透、失焦移除和触感请求成功与失败。没有打包 APK 或验证 Android 真机渲染和马达。
 
 Android 手机和平板请在鼠标、触控两种模式实际开始远程拖拽时，在远程画面横向居中、距顶约 20% 的位置显示不拦截点击的「拖拽中」气泡。使用现有按键状态。长按准备、指针移动、滚动、缩放、本地拖动悬浮工具时不出现。按下并拖动后持续显示，停止移动但未松手时也保留。设备支持触感且系统允许时，每次开始只反馈一次，尊重系统触感设置。松手、取消、多指中断、失焦、切后台、切设备、撤权或断开要收起并释放按键。请分别核对 Android 手机、有振动与无振动平板，以及 Windows 和 Mac 两类目标。
 

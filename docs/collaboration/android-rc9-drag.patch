@@ -1,5 +1,5 @@
 diff --git a/patches/android.patch b/patches/android.patch
-index df3c5751699e..5ed719205183 100644
+index df3c5751699e..96011b33b7a6 100644
 --- a/patches/android.patch
 +++ b/patches/android.patch
 @@ -7005,4 +7005,99 @@
@@ -102,18 +102,39 @@ index df3c5751699e..5ed719205183 100644
 ++}
  diff --git a/app/src/main/java/com/limelight/control/FileBrowser.java b/app/src/main/java/com/limelight/control/FileBrowser.java
  new file mode 100644
-@@ -26787,8 +26882,8 @@
+@@ -13297,8 +13392,8 @@
+ diff --git a/app/src/main/java/com/limelight/control/MouseActivity.java b/app/src/main/java/com/limelight/control/MouseActivity.java
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..82a7330f53ddd602c258e8dad6b2fb95e9599ced
++index 0000000000000000000000000000000000000000..a339a0dec50f335a3d0e228ce35ca07e1ccb5909
+ --- /dev/null
+ +++ b/app/src/main/java/com/limelight/control/MouseActivity.java
+-@@ -0,0 +1,492 @@
++@@ -0,0 +1,495 @@
+ +package com.limelight.control;
+ +
+@@ -13389,5 +13484,8 @@
+ +            }
+ +            public void scroll(int v,int h){if(connection!=null&&state.inputAllowed()){if(v!=0)connection.sendMouseHighResScroll((short)v);if(h!=0)connection.sendMouseHighResHScroll((short)h);}}
+-+        },(x,y)->{});
+++        },(x,y)->{
+++            // LocalPointer also reports its initial position during construction.
+++            if(trackpad!=null)trackpad.pointerMoved();
+++        });
+ +        pointer.setHover(true);
+ +        trackpad=new TrackpadInput(new TrackpadInput.Sink(){
+@@ -26787,8 +26885,8 @@
  diff --git a/app/src/main/java/com/limelight/control/TrackpadInput.java b/app/src/main/java/com/limelight/control/TrackpadInput.java
  new file mode 100644
 -index 0000000000000000000000000000000000000000..092e98cf1a3d86f9af451a8258e138aad8ddf968
-+index 0000000000000000000000000000000000000000..a491e73670f674df2bb46a03dc2602be2964e3cf
++index 0000000000000000000000000000000000000000..65f81426361287ae75138875feb3075b52aa94f5
  --- /dev/null
  +++ b/app/src/main/java/com/limelight/control/TrackpadInput.java
 -@@ -0,0 +1,352 @@
-+@@ -0,0 +1,363 @@
++@@ -0,0 +1,370 @@
  +package com.limelight.control;
  +
-@@ -26810,4 +26905,9 @@
+@@ -26810,4 +26908,9 @@
  +    private static final float SCROLL_SLOP_DP = 2f;
  +    private static final double WHEEL_PER_DP = 120.0 / 20;
 ++    interface DragListener { void changed(boolean active); }
@@ -123,18 +144,25 @@ index df3c5751699e..5ed719205183 100644
 ++
  +    private final Sink sink;
  +    private final Pinch pinch;
-@@ -27114,4 +27214,10 @@
+@@ -27114,4 +27217,17 @@
  +        if (sentLeft != left) { sentLeft = left; sink.button(LEFT, left); }
  +        if (sentRight != manualRight) { sentRight = manualRight; sink.button(RIGHT, manualRight); }
-++        // Only a drag owner can raise the indicator. Tap, scroll, pinch,
-++        // pointer movement and the armed-but-stationary state do not.
-++        if (announced != isDragging()) {
-++            announced = isDragging();
-++            if (listener != null) listener.changed(announced);
-++        }
+++        // A transfer to a still-held left button must not flicker or pulse twice.
+++        if (!sentLeft || isDragging()) reportDrag(sentLeft);
+++    }
+++
+++    /** A manually held LEFT is a drag only when the pointer actually changes pixel. */
+++    void pointerMoved() {
+++        if (manualLeft && sentLeft) reportDrag(true);
+++    }
+++
+++    private void reportDrag(boolean dragging) {
+++        if (announced == dragging) return;
+++        announced = dragging;
+++        if (listener != null) listener.changed(dragging);
  +    }
  +
-@@ -27145,8 +27251,8 @@
+@@ -27145,8 +27261,8 @@
  diff --git a/app/src/main/java/com/limelight/control/TrackpadTouch.java b/app/src/main/java/com/limelight/control/TrackpadTouch.java
  new file mode 100644
 -index 0000000000000000000000000000000000000000..fc3a9293b34e451d3baa3f37d2a34034b3913c63
@@ -145,7 +173,7 @@ index df3c5751699e..5ed719205183 100644
 +@@ -0,0 +1,210 @@
  +package com.limelight.control;
  +
-@@ -27182,4 +27288,12 @@
+@@ -27182,4 +27298,12 @@
  +        density = view.getResources().getDisplayMetrics().density;
  +        paint.setStrokeCap(Paint.Cap.ROUND);
 ++        DragBadge badge = new DragBadge(view, this::cancel);
@@ -158,7 +186,7 @@ index df3c5751699e..5ed719205183 100644
 ++        });
  +        longPress = () -> {
  +            long now = SystemClock.uptimeMillis();
-@@ -27192,6 +27306,5 @@
+@@ -27192,6 +27316,5 @@
  +        if (signalled || !input.holdRecognized(time)) return;
  +        signalled = true;
 -+        // Use the platform preference. Do not retry when haptics are disabled.
@@ -167,7 +195,7 @@ index df3c5751699e..5ed719205183 100644
  +        view.invalidate();
  +    }
 diff --git a/tests/java/MouseActivityLifecycleTest.java b/tests/java/MouseActivityLifecycleTest.java
-index d6074cb3e7c5..545066cc8d50 100644
+index d6074cb3e7c5..48983af64b29 100644
 --- a/tests/java/MouseActivityLifecycleTest.java
 +++ b/tests/java/MouseActivityLifecycleTest.java
 @@ -10,4 +10,13 @@
@@ -223,3 +251,31 @@ index d6074cb3e7c5..545066cc8d50 100644
 +                        "focus loss or permission withdrawal left drag latched");
                }
                static android.graphics.Canvas frame(MousePadView pad){
+@@ -332,4 +365,27 @@
+                 check(DeviceNames.started==beforeNames+1,"mouse starts a single exchange once ready");
+                 touchFeedback(pad,c);
++                DragBadge.transitions.clear();
++                int beforeManual=pad.haptics;
++                t.setManualButton(1,true);
++                pad.onTouchEvent(new MotionEvent(MotionEvent.ACTION_DOWN,48,50));
++                check(DragBadge.transitions.isEmpty()&&pad.haptics==beforeManual,
++                        "holding the left key without cursor movement is not a drag");
++                pad.onTouchEvent(new MotionEvent(MotionEvent.ACTION_MOVE,73,50));
++                pad.onTouchEvent(new MotionEvent(MotionEvent.ACTION_MOVE,85,55));
++                pad.onTouchEvent(new MotionEvent(MotionEvent.ACTION_UP,85,55));
++                check(pointer.isHeld()&&pad.haptics==beforeManual+1&&
++                        DragBadge.transitions.equals(java.util.List.of(true)),
++                        "manual left + motion must show a single badge until left is released");
++                t.toggleDrag();t.toggleDrag();
++                t.setManualButton(1,false);
++                check(!pointer.isHeld()&&pad.haptics==beforeManual+1&&
++                        DragBadge.transitions.equals(java.util.List.of(true,false)),
++                        "transfer between latch and manual cannot retrigger or hide before final release");
++                t.setManualButton(3,true);sensors.relative.move(32,0);t.setManualButton(3,false);
++                check(pad.haptics==beforeManual+1&&DragBadge.transitions.size()==2,"right-button move is not a left drag");
++                t.setManualButton(1,true);sensors.relative.move(32,0);DragBadge.loseFocus.run();
++                check(!pointer.isHeld()&&pad.haptics==beforeManual+2&&
++                        DragBadge.transitions.equals(java.util.List.of(true,false,true,false)),
++                        "focus loss must end a manually held drag and release its button");
+                 sensors.absolute.absolute(3000,1000);t.click(1);check(pointer.getX()==3000&&pointer.getY()==1000,"remote point and common clicks share one position");
+                 check(c.inputs.get(c.inputs.size()-4).equals("absolute:1054,220")&&c.inputs.get(c.inputs.size()-2).equals("absolute:1054,220"),"clicks map virtual point to announced 1440x900 physical pixels");
