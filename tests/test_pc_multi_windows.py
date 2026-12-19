@@ -191,7 +191,8 @@ def test_clipboard_is_bound_to_one_desktop_until_the_worker_ends(tmp_path, monke
     hub, left, right = pair_of_windows(tmp_path)
     called, ready, finish = [], threading.Event(), threading.Event()
 
-    def fake(peer, push, progress, trigger):
+    def fake(peer, push, progress, trigger, *, text_sequence=None):
+        assert text_sequence is None  # Manual exchange still supports file selections.
         called.append((peer.address, peer.expected_pin))
         ready.set()
         assert finish.wait(4)

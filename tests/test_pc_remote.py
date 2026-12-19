@@ -346,6 +346,7 @@ def test_windows_clipboard_layout_in_private_memory(monkeypatch, tmp_path):
     user.EmptyClipboard.side_effect = empty
     user.SetClipboardData.side_effect = publish
     user.GetClipboardData.side_effect = values.get
+    user.IsClipboardFormatAvailable.side_effect = lambda fmt: fmt in values
     def private(name, **opts):
         if name == 'user32':
             return user
@@ -355,6 +356,19 @@ def test_windows_clipboard_layout_in_private_memory(monkeypatch, tmp_path):
     try:
         for value in ('中文 😀\r\nCopy', [tmp_path/'测试文件.txt', tmp_path/'123.bin']):
             pc_clipboard.clipboard(value)
+            assert pc_clipboard.clipboard() == value
+            user.GetClipboardData.reset_mock()
+            guard = Mock()
+            if isinstance(value, str):
+                assert pc_clipboard.clipboard(text_guard=guard) == value
+                user.GetClipboardData.assert_called_once_with(13)
+            else:
+                with pytest.raises(ValueError, match='文件传输'):
+                    pc_clipboard.clipboard(text_guard=guard)
+                user.GetClipboardData.assert_not_called()
+            guard.assert_called_once_with()
+            with pytest.raises(ValueError, match='changed'):
+                pc_clipboard.clipboard('newer', text_guard=Mock(side_effect=ValueError('changed')))
             assert pc_clipboard.clipboard() == value
         from windows.mobile_paste import prepare
         data = prepare('私有测试😀'.encode(), '<b>私有测试😀</b>'.encode())

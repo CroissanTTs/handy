@@ -16,6 +16,12 @@ from windows import visuals as v
 
 EXIT_IMMERSIVE = object()
 
+
+def clipboard_default(features, resume=None):
+    # Older receivers may assume v3 support without advertising a grant.
+    return (features.features is not None and features.supports('input')
+            and features.supports('clipboard-v1') and getattr(resume, 'cross_keys', True))
+
 SHORTCUTS = (
     ('开始菜单', (0x5b,)), ('切换窗口    Alt + Tab', (0x12, 9)),
     ('显示桌面    Win + D', (0x5b, 68)), ('资源管理器    Win + E', (0x5b, 69)),
@@ -156,6 +162,8 @@ class Viewer:
     win_option = None
     _minimized = False
     _epoch = 0
+    _return_generation = None
+    _mac_copy_sequence = None
 
     @property
     def pause_supported(self):
@@ -219,9 +227,9 @@ class Viewer:
         if self.resume_wait:
             self.note.set('画面已恢复  ·  点击画面继续控制')
         self.clip_job = self.pending_clipboard = None
-        self.cross_keys = False
+        self.cross_keys = clipboard_default(features, resume)
         self.win_next = False
-        self.clip_option = tk.BooleanVar(self.window, False)
+        self.clip_option = tk.BooleanVar(self.window, self.cross_keys)
         self.events = queue.SimpleQueue()
         self.last_status = 0
         self.paint_ack = None
@@ -270,13 +278,17 @@ class Viewer:
         for platform, shortcuts in (('Windows 快捷键', SHORTCUTS), ('Mac 快捷键', MAC_SHORTCUTS)):
             group = tk.Menu(keys, tearoff=False, font=('Segoe UI', 10))
             keys.add_cascade(label=platform, menu=group)
+            send = self.mac_shortcut if shortcuts is MAC_SHORTCUTS else self.chord
             for title, codes in shortcuts:
-                group.add_command(label=title, command=lambda seq=codes: self.chord(seq))
+                group.add_command(label=title, command=lambda seq=codes, action=send: action(seq))
         clip = header.menu('剪贴板')
         self.clip_keys = '⌘C / ⌘V' if target == 'macos' else 'Ctrl+C / Ctrl+V'
-        clip.add_checkbutton(label='跨机 ' + self.clip_keys, variable=self.clip_option, command=self.toggle_clipboard)
+        if target == 'macos' and not features.supports('clipboard-copy-v1'):
+            self.clip_keys = '⌘V'
+        clip.add_checkbutton(label='跨机文字 ' + self.clip_keys, variable=self.clip_option, command=self.toggle_clipboard)
         clip.add_separator()
-        clip.add_command(label='复制远端选中内容到本机', command=lambda: self.exchange(False, copy=True))
+        if target != 'macos' or features.supports('clipboard-copy-v1'):
+            clip.add_command(label='复制远端选中内容到本机', command=lambda: self.exchange(False, copy=True))
         clip.add_command(label='发送并粘贴到远端', command=lambda: self.exchange(True, True))
         clip.add_command(label='本机复制内容 → 远端剪贴板', command=lambda: self.exchange(True))
         clip.add_command(label='远端复制内容 → 本机剪贴板', command=lambda: self.exchange(False))
@@ -290,8 +302,11 @@ class Viewer:
         if not self.interactive:
             keys.master.configure(state='disabled')
             self.note.set(self.view_only_note())
-        if not self.interactive or not features.supports('clipboard-v1'):
             clip.master.configure(state='disabled')
+        elif not features.supports('clipboard-v1'):
+            clip.delete(0, 'end')
+            clip.add_command(label='对端未开放剪贴板', state='disabled')
+            clip.add_command(label='请在被控端允许后重新连接', state='disabled')
         if not (features.supports('files-v1') or features.supports('files-v2')):
             file_button.configure(state='disabled')
         self.footer = footer = tk.Frame(self.window, bg=CARD, padx=10, pady=5)
@@ -337,8 +352,8 @@ class Viewer:
         if self.tab_bar is not None:
             self.window.bind('<Unmap>', self.unmapped, add='+')
             self.window.bind('<Map>', self.mapped, add='+')
-        self.canvas.bind('<FocusIn>', lambda e: self.focused())
-        self.canvas.bind('<FocusOut>', lambda e: self.lost_focus())
+        self.canvas.bind('<FocusIn>', lambda e: self.canvas_focus_in())
+        self.canvas.bind('<FocusOut>', lambda e: self.canvas_focus_out())
         self.canvas.bind('<KeyPress>', lambda e: self.fallback_key(e, True))
         self.canvas.bind('<KeyRelease>', lambda e: self.fallback_key(e, False))
         self.canvas.bind('<Motion>', self.move)
@@ -441,7 +456,8 @@ class Viewer:
         return Reconnect(self.address, self.job.peer.fingerprint, config,
                          self.keyboard.get(), self.mac_keys.get(), attempts,
                          '' if self.full else self.window.geometry(), self.job.peer.public_id,
-                         win_shortcuts=self.win_option is None or self.win_option.get())
+                         win_shortcuts=self.win_option is None or self.win_option.get(),
+                         cross_keys=self.cross_keys)
 
     def reconnect_legacy(self):
         if (self.foreground and self.current() and self.desktop.legacy_wait
@@ -677,7 +693,28 @@ class Viewer:
         self.canvas.itemconfigure(self.marker, state='hidden')
         self.focused()
 
+    def canvas_focus_out(self):
+        # WM_KILLFOCUS may already have disabled the native filter. Remember only
+        # the previously armed canvas when another application takes focus.
+        restore = (self.engaged and self.foreground and self.cross_keys and self.keyboard.get()
+                   and not self.clip_job and not self.resume_wait and not self.controls.buttons
+                   and self.window.focus_get() is None)
+        self.lost_focus()
+        if restore:
+            self._return_generation = self.desktop.input_generation
+
+    def canvas_focus_in(self):
+        generation, self._return_generation = self._return_generation, None
+        if (generation is not None and self.current() and self.foreground and self.interactive
+                and self.keyboard.get() and self.cross_keys and self.frame and not self.resume_wait
+                and not self.clip_job and not self.desktop.legacy_wait and not self.desktop.waiting_for_frame
+                and self.window.focus_get() == self.canvas and generation == self.desktop.input_generation):
+            self.hub.release_others(self)
+            self.engaged = True
+        self.focused()
+
     def lost_focus(self, *, keep_canvas=False):
+        self._return_generation = None
         if not keep_canvas:
             self.engaged = False
         self.release()
@@ -758,9 +795,12 @@ class Viewer:
 
     def toggle_clipboard(self):
         self.cross_keys = self.clip_option.get()
+        self._mac_copy_sequence = None
+        if not self.cross_keys:
+            self.cancel_clip()
         self.canvas.focus_set()
         self.route()
-        self.note.set('已启用跨机复制粘贴' if self.cross_keys else self.clip_keys + ' 仅操作远端剪贴板')
+        self.note.set('已启用跨机文字 ' + self.clip_keys if self.cross_keys else self.clip_keys + ' 仅操作远端剪贴板')
 
     def key(self, vk, params, down):
         # Invoked inside a Windows message dispatch. Defer Tk operations until poll().
@@ -797,6 +837,28 @@ class Viewer:
             self.key(fallback_vk(event), 0, down)
             return 'break'
 
+    def mac_shortcut(self, codes):
+        if self.cross_keys and self.controls.platform == 'macos' and codes in ((91, 67), (91, 86)):
+            self.clipboard_shortcut(codes[1])
+        else:
+            self.chord(codes)
+
+    def clipboard_shortcut(self, action):
+        if (not self.cross_keys or not self.foreground or not self.current() or not self.interactive
+                or self.resume_wait or self.desktop.waiting_for_frame or self.clip_job
+                or not self.desktop.receiver.supports('clipboard-v1')):
+            return
+        revision = pc_clipboard.sequence()
+        if self.controls.platform == 'macos' and not self.desktop.receiver.supports('clipboard-copy-v1'):
+            # Mac 63 accepts text and get, but cannot confirm a new selection.
+            # Keep native Cmd+C/V intact until Windows has a newer clipboard.
+            if action == 67 or revision == self._mac_copy_sequence:
+                self._mac_copy_sequence = revision
+                self.chord((91, action))
+                return
+        self._mac_copy_sequence = None
+        self.exchange(action == 86, paste=action == 86, copy=action == 67, text_sequence=revision)
+
     def chord(self, codes):
         if (not self.foreground or not self.current() or not self.interactive or self.clip_job
                 or self.resume_wait or self.desktop.waiting_for_frame):
@@ -815,7 +877,7 @@ class Viewer:
             return
         self.desktop.send(event)
 
-    def exchange(self, push, paste=False, copy=False):
+    def exchange(self, push, paste=False, copy=False, *, text_sequence=None):
         if (not self.foreground or not self.current() or not self.interactive or not self.job.peer.fingerprint
                 or not self.desktop.receiver.supports('clipboard-v1')
                 or self.resume_wait or self.desktop.waiting_for_frame):
@@ -831,28 +893,31 @@ class Viewer:
         self.release()
         self.paste, self.copy = paste, copy
         desktop = self.desktop
-        generation = desktop.input_generation
+        self.clip_generation = generation = desktop.input_generation
         modifier = self.controls.shortcut_modifier
-        peer = self.job.peer.visit.borrow() if self.temporary else Peer(self.hub.data, self.address)
-        peer.expected_pin = self.job.peer.fingerprint
-        peer.expected_public_id = self.job.peer.public_id
 
         def trigger():
-            if not peer.cancelled.is_set():
-                events = []
-                Controls(events.append).chord(modifier, 67)
-                desktop.send_actions(events, generation=generation)
+            events = []
+            Controls(events.append).chord(modifier, 67)
+            if peer.cancelled.is_set() or not desktop.send_actions(events, generation=generation):
+                raise ValueError('输入目标已变化，未发送复制指令')
 
         def exchange(job):
             try:
-                return pc_clipboard.exchange(peer, push, job.progress, trigger if copy else None)
+                return pc_clipboard.exchange(peer, push, job.progress, trigger if copy else None,
+                                             text_sequence=text_sequence)
             finally:
                 lock.release()
 
         try:
+            primary = self.job.peer
+            peer = primary.visit.borrow() if self.temporary else Peer(self.hub.data, self.address, primary.port)
+            peer.expected_pin = primary.fingerprint
+            peer.expected_public_id = primary.public_id
             self.clip_job = Job(peer, exchange)
         except Exception:
             lock.release()
+            self.route()
             raise
 
     def cancel_clip(self):
@@ -1038,7 +1103,7 @@ class Viewer:
                 if (item is self.pending_clipboard and self.engaged and self.cross_keys
                         and self.native.enabled and self.window.focus_get() == self.canvas):
                     self.pending_clipboard = None
-                    self.exchange(item[1] == 86, paste=item[1] == 86, copy=item[1] == 67)
+                    self.clipboard_shortcut(item[1])
             elif isinstance(item, str):
                 self.note.set(item)
             elif self.desktop.receiver.supports('files-v1') or self.desktop.receiver.supports('files-v2'):
@@ -1052,11 +1117,20 @@ class Viewer:
             self.note.set(job.note)
             if job.done.is_set():
                 self.clip_job = None
-                if self.paste and not job.error and self.window.focus_get() == self.canvas:
-                    self.chord((self.controls.shortcut_modifier,86))
-                else:
-                    self.route()
-                self.note.set(job.error or '剪贴板已同步')
+                cancelled = job.peer.cancelled.is_set()
+                note = job.error or ('已取消剪贴板传输' if cancelled else '剪贴板已同步')
+                if self.paste and not job.error and not cancelled:
+                    # Only the same live input generation may paste a confirmed
+                    # write. Queue all four edges together, never recurse through
+                    # the user-facing shortcut or replay a partial chord.
+                    events = []
+                    Controls(events.append).chord(self.controls.shortcut_modifier, 86)
+                    if (not self.current() or self.window.focus_get() != self.canvas or self.resume_wait
+                            or not self.interactive or not self.desktop.receiver.supports('clipboard-v1')
+                            or not self.desktop.send_actions(events, generation=self.clip_generation)):
+                        note = '剪贴板已发送，目标已变化或忙，未粘贴'
+                self.route()
+                self.note.set(note)
         if self.frame and time.monotonic() - self.last_status > .5:
             status = self.desktop.status
             width, height = self.frame[1].size

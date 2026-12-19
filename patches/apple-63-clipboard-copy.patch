@@ -1,0 +1,149 @@
+diff --git a/AppleApp/Handy/MacSharing.swift b/AppleApp/Handy/MacSharing.swift
+--- a/AppleApp/Handy/MacSharing.swift
++++ b/AppleApp/Handy/MacSharing.swift
+@@ -793,7 +793,8 @@
+                                      allowDisplay: synthetic || display,
+                                      allowInput: synthetic || control,
+                                      clipboard: clipboard ? MacClipboardAccess(read: DeviceClipboard.read,
+-                                                                              write: DeviceClipboard.write) : nil,
++                                                                              write: DeviceClipboard.write,
++                                                                              changeCount: { NSPasteboard.general.changeCount }) : nil,
+                                      controllerSize: { [weak self] in self?.controllerSize() },
+                                      readCursor: { [weak self] in self?.readCursor() },
+                                      cadence: synthetic ? .standard : cadence,
+diff --git a/ipad/Sources/OfficeDisplayCore/PCClipboard.swift b/ipad/Sources/OfficeDisplayCore/PCClipboard.swift
+--- a/ipad/Sources/OfficeDisplayCore/PCClipboard.swift
++++ b/ipad/Sources/OfficeDisplayCore/PCClipboard.swift
+@@ -111,9 +111,14 @@
+     private let read: () throws -> String
+     private let write: (PCClipboardValue) throws -> Void
+ 
+-    public init(read: @escaping () throws -> String, write: @escaping (PCClipboardValue) throws -> Void) {
++    private let changeCount: (() -> Int)?
++    var supportsCopy: Bool { changeCount != nil }
++
++    public init(read: @escaping () throws -> String, write: @escaping (PCClipboardValue) throws -> Void,
++                changeCount: (() -> Int)? = nil) {
+         self.read = read
+         self.write = write
++        self.changeCount = changeCount
+     }
+ 
+     func serve(_ stream: PCStream, current: () -> Bool) async throws {
+@@ -126,7 +131,23 @@
+         do {
+             let fields = try clipboardFields(request)
+             let type = fields["type"] as? String
+-            if type == "get", fields.count == 1 {
++            if type == "copy", fields.count == 1, let changeCount {
++                // Arm before the controller sends Cmd+C on its existing input link.
++                // No pasteboard reads until a change, no previous-value fallback.
++                let initial = changeCount()
++                try await stream.message(["type": "copy_ready"])
++                let deadline = ContinuousClock.now + .seconds(8)
++                while true {
++                    try await Task.sleep(nanoseconds: 40_000_000)
++                    guard current() else { return try await stream.message(["type": "error", "code": -8]) }
++                    guard ContinuousClock.now < deadline else {
++                        return try await stream.message(["type": "error", "code": -10])
++                    }
++                    if changeCount() != initial { break }
++                }
++                try Task.checkCancellation()
++                reply = try PCClipboardValue(text: read()).packet(allowStyled: false)
++            } else if type == "get", fields.count == 1 {
+                 let text = try read()
+                 reply = try PCClipboardValue(text: text).packet(allowStyled: false)
+             } else {
+diff --git a/ipad/Sources/OfficeDisplayCore/MacReceiver.swift b/ipad/Sources/OfficeDisplayCore/MacReceiver.swift
+--- a/ipad/Sources/OfficeDisplayCore/MacReceiver.swift
++++ b/ipad/Sources/OfficeDisplayCore/MacReceiver.swift
+@@ -81,7 +81,7 @@
+     private let onDesktopConflict: (PCDesktopConflict) -> Void
+     private lazy var primary = MacPeer(
+         allowDisplay: allowDisplay, allowInput: allowInput, files: shared?.legacy == true, fileBrowser: shared != nil,
+-        clipboard: clipboard != nil, cadence: cadence,
++        clipboard: clipboard != nil, clipboardCopy: clipboard?.supportsCopy == true, cadence: cadence,
+         controllerSize: controllerSize, readCursor: readCursor, capture: capture,
+         allowDisplayPause: allowDisplayPause,
+         pauseChanged: { [weak self] paused in
+@@ -760,6 +760,7 @@
+ private final class MacPeer {
+     private var allowDisplay, allowInput, files, fileBrowser: Bool
+     var clipboard: Bool
++    private let clipboardCopy: Bool
+     private let controllerSize: MacReceiver.ControllerSize?
+     private let readCursor: MacReceiver.ReadCursor?
+     private let cadence: MacStreamCadence
+@@ -818,7 +819,7 @@
+     private var messageCount = 0
+ 
+     init(allowDisplay: Bool, allowInput: Bool, files: Bool, fileBrowser: Bool = false, clipboard: Bool = false,
+-         cadence: MacStreamCadence = .standard, controllerSize: MacReceiver.ControllerSize?,
++         clipboardCopy: Bool = false, cadence: MacStreamCadence = .standard, controllerSize: MacReceiver.ControllerSize?,
+          readCursor: MacReceiver.ReadCursor? = nil,
+          capture: @escaping MacReceiver.Capture, allowDisplayPause: Bool = false,
+          pauseChanged: @escaping (Bool) -> Void = { _ in }, input: @escaping MacReceiver.Input,
+@@ -828,6 +829,7 @@
+         self.files = files
+         self.fileBrowser = fileBrowser
+         self.clipboard = clipboard
++        self.clipboardCopy = clipboardCopy
+         self.cadence = cadence
+         self.controllerSize = controllerSize
+         self.readCursor = readCursor
+@@ -1341,6 +1343,7 @@
+             if split.enabled { result.append("input-v1") }
+             if stage == .stream && clipboard {
+                 result.append(contentsOf: ["clipboard-v1", "clipboard-runs-v1"])
++                if clipboardCopy { result.append("clipboard-copy-v1") }
+             }
+         }
+         if files { result.append("files-v1") }
+diff --git a/ipad/Tests/OfficeDisplayCoreTests/TransferPermissionTests.swift b/ipad/Tests/OfficeDisplayCoreTests/TransferPermissionTests.swift
+--- a/ipad/Tests/OfficeDisplayCoreTests/TransferPermissionTests.swift
++++ b/ipad/Tests/OfficeDisplayCoreTests/TransferPermissionTests.swift
+@@ -476,6 +476,43 @@
+             client.stop()
+             try await waitForHost { !connected }
+             XCTAssertEqual(inputs, mode == .desktop ? [.key(65, true), .key(65, false)] : [])
++        }
++    }
++
++    func testWindowsCopyWaitsForChangedTextAndStopsOnRevoke() async throws {
++        let picture = try SyntheticDesktop(compact: true).capture()
++        var acknowledged = false, reads = 0, revision = 0
++        let board = MacClipboardAccess(read: {
++            reads += 1
++            return revision == 0 ? "old" : "选区🙂"
++        }, write: { _ in XCTFail("Copy must not write") }, changeCount: { revision })
++        XCTAssertTrue(board.supportsCopy)
++        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true,
++            clipboard: board, capture: { picture }, input: { _ in }, observe: { event in
++                if case .metrics(let metrics) = event { acknowledged = metrics.firstAckMS != nil }
++            })
++        defer { receiver.stop() }
++        let display = try await startDisplay(key, port, pin)
++        defer { display.link.cancel() }
++        try await waitForHost { acknowledged }
++        for revoke in [false, true] {
++            let link = try await channel(.clipboard, key: key, port: port, pin: pin)
++            defer { link.link.cancel() }
++            _ = try await controllerReply(link, "clipboard")
++            try await link.message(["type": "copy"])
++            _ = try await controllerReply(link, "copy_ready")
++            try await Task.sleep(nanoseconds: 100_000_000)
++            XCTAssertEqual(reads, revoke ? 1 : 0)
++            if revoke { receiver.revokeClipboard() }
++            revision += 1
++            if revoke {
++                try await Task.sleep(nanoseconds: 100_000_000)
++                XCTAssertEqual(reads, 1)
++            } else {
++                let result = try await controllerReply(link, "text")
++                XCTAssertEqual(result["text"] as? String, "选区🙂")
++                XCTAssertEqual(reads, 1)
++            }
+         }
+     }
+ 

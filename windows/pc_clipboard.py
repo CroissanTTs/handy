@@ -1,4 +1,4 @@
-"""Explicit clipboard exchange during an approved Windows display session."""
+"""On-demand clipboard exchange during an approved desktop session."""
 import asyncio
 import ctypes as c
 from html import escape
@@ -131,7 +131,7 @@ def _write_styled(value, check):
         _publish(desktop.user, desktop.kernel, formats, strict_check=check)
 
 
-def clipboard(value=None):
+def clipboard(value=None, *, text_guard=None):
     """CF_UNICODETEXT, CF_HDROP or a write-only mobile paste with optional HTML."""
     u, k = c.WinDLL('user32', use_last_error=True), c.WinDLL('kernel32', use_last_error=True)
     for fn, args, result in (
@@ -165,8 +165,14 @@ def clipboard(value=None):
         else:
             raise OSError('剪贴板忙，请重试')
         try:
+            if text_guard is not None:
+                # Check under OpenClipboard, not just before the network round
+                # trip. Never enumerate file names on an automatic text action.
+                text_guard()
             if value is None:
-                handle = u.GetClipboardData(15)
+                if text_guard is not None and u.IsClipboardFormatAvailable(15):
+                    raise ValueError('快捷粘贴仅传文字，文件请使用「文件传输」')
+                handle = u.GetClipboardData(15) if text_guard is None else None
                 if handle:
                     return paths_from_drop(handle)
                 handle = u.GetClipboardData(13)
@@ -268,10 +274,19 @@ async def serve(data, writer, receive, send, authorize, *, check_active=None, au
         await send(dict(type='error', code=-9))
 
 
-def exchange(peer, push, progress, copy=None):
+def exchange(peer, push, progress, copy=None, *, text_sequence=None):
+    def check():
+        if peer.cancelled.is_set() or sequence() != text_sequence:
+            raise ValueError('本机剪贴板已变化或操作已取消，请重新复制粘贴')
+
+    automatic = text_sequence is not None
     with peer.connect('clipboard-v1') as channel:
         if push:
-            value = clipboard()
+            value = clipboard(text_guard=check) if automatic else clipboard()
+            if peer.cancelled.is_set():
+                return
+            if automatic and not isinstance(value, str):
+                raise ValueError('快捷粘贴仅传文字，文件请使用「文件传输」')
             if isinstance(value, str):
                 channel.send(dict(type='text', text=text_value(value)))
                 channel.receive('done')
@@ -290,11 +305,16 @@ def exchange(peer, push, progress, copy=None):
             result = channel.receive('text', 'names')
             if result['type'] == 'text':
                 value = text_value(result['text'])
+            elif automatic:
+                raise ValueError('快捷复制仅传文字，文件请使用「文件传输」')
             else:
                 folder = files.transfer_folder(peer.data)
                 value = [peer.read_file(channel, name, folder, progress) for name in names_value(result['names'])]
             if not peer.cancelled.is_set():
-                clipboard(value)
+                if automatic:
+                    clipboard(value, text_guard=check)
+                else:
+                    clipboard(value)
             return
     names_value([p.name for p in value])
     names = [peer.upload(path, progress) for path in value]

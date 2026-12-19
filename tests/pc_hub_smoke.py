@@ -103,6 +103,7 @@ def session_layout(hub, screen, suffix):
         desk.status['remote_cursor'] = True
         with patch.object(pc_viewer, 'WindowMessages'), patch.object(pc_viewer.Viewer, 'poll'):
             viewer = pc_viewer.Viewer(hub, desk, SimpleNamespace(peer=peer), configuration())
+            assert viewer.cross_keys == viewer.clip_option.get() == control
             viewer.window.deiconify()
             viewer.frame = (1, Image.new('RGB', (1280, 720), '#243744'), (672, 355, True))
             viewer.info.set('1280 × 720    PNG    显示 30 fps  ▴')

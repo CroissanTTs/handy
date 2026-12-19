@@ -397,6 +397,7 @@ class Reconnect:
     geometry: str = ''
     public_id: str = None
     win_shortcuts: bool = True
+    cross_keys: bool = True
     delays = (800, 1800, 4000)
 
 
@@ -598,7 +599,8 @@ class Hub:
 
     def release_others(self, keep=None):
         for view in tuple(self.viewers.values()):
-            if view is not keep and (view.engaged or view.native.enabled or view.clip_job):
+            if view is not keep and (view.engaged or view.native.enabled or view.clip_job
+                                     or getattr(view, '_return_generation', None) is not None):
                 view.lost_focus()
 
     def switch(self, viewer):
