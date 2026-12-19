@@ -23,6 +23,7 @@ public final class PCConnection {
     private var supportsRateChanges = false
     private var supportsDisplayPause = false
     private var supportsStrategyChanges = false
+    private var supportsResolutionChanges = false
     private let preference: PCPathPreference
     private let split: Bool
     private let deviceKind: PCDeviceKind?
@@ -127,6 +128,16 @@ public final class PCConnection {
         return true
     }
 
+    /// A resize is local to this authenticated desktop. Recovery always
+    /// starts at the host's current size and negotiates permissions anew.
+    @discardableResult
+    public func requestDisplayResolution(_ value: PCDisplayResolution) -> Bool {
+        guard backgroundSince == nil, ready, !stopped, !pair, !guestPair, pin != nil, !inputPaused,
+              mode == .desktop, supportsResolutionChanges, let session else { return false }
+        session.requestDisplayRate(rate, resolution: value)
+        return true
+    }
+
     public func releaseInputs() { session?.releaseInputs() }
 
     /// Keep the authenticated channel and any pending approval. No background
@@ -199,6 +210,7 @@ public final class PCConnection {
         supportsRateChanges = false
         supportsDisplayPause = false
         supportsStrategyChanges = false
+        supportsResolutionChanges = false
         display?.close()
         display = nil
         session?.stop()
@@ -262,6 +274,7 @@ public final class PCConnection {
             if supportsDisplayPause, backgroundSince != nil { display?.suspend(true) }
             supportsRateChanges = features.canReconfigure == true
             supportsStrategyChanges = features.canChangeStrategy
+            supportsResolutionChanges = features.canChangeResolution
             event(value)
         case .metrics(let metrics):
             if metrics.videoFallback { supportsStrategyChanges = false }

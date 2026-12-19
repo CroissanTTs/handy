@@ -11,6 +11,44 @@ public enum PCDisplayRate: Int, CaseIterable, Sendable {
     case kbps256 = 256, kbps512 = 512, kbps1024 = 1024, kbps2048 = 2048, kbps4096 = 4096
 }
 
+/// Explicit desktop-size requests for a Windows host offering both display
+/// mode control and viewport matching. Never derived from a window resize.
+public enum PCDisplayResolution: CaseIterable, Equatable, Sendable {
+    case original, hd, laptop, tablet, fullHD
+
+    public var pixels: (width: Int, height: Int)? {
+        switch self {
+        case .original: return nil
+        case .hd: return (1280, 720)
+        case .laptop: return (1600, 900)
+        case .tablet: return (1440, 1080)
+        case .fullHD: return (1920, 1080)
+        }
+    }
+}
+
+/// The actual desktop returned in state. A host can select another supported
+/// size, preserve a local user's adjustment, or decline a requested change.
+public struct PCDisplayResult: Equatable, Sendable {
+    public enum Reason: String, Sendable {
+        case adapted, unchanged, disabled
+        case matched = "exact_mode", nearest = "nearest_mode", rejected = "exact_rejected"
+        case noMatch = "no_matching_mode", unavailable = "display_unavailable"
+        case failed = "display_failed", local = "user_changed"
+    }
+
+    public let width, height: Int
+    public let adapted: Bool?
+    public let reason: Reason?
+
+    init(width: Int, height: Int, adapted: Bool?, reason: String?) {
+        self.width = width
+        self.height = height
+        self.adapted = adapted
+        self.reason = reason.flatMap(Reason.init(rawValue:))
+    }
+}
+
 /// Optional PC ready hints. The host still checks the signed identity on every channel.
 public struct PCFeatures {
     public let macOS, input, files: Bool
@@ -26,6 +64,7 @@ public struct PCFeatures {
     /// Nil when the host predates capability announcements.
     public let canReconfigure: Bool?
     public let canChangeStrategy: Bool
+    public let canChangeResolution: Bool
     public let canPauseDisplay: Bool
     let displayPhase: Bool
     public let hostKind: PCDeviceKind?
@@ -59,6 +98,8 @@ public struct PCFeatures {
         files = fileBrowser || (capabilities?.contains("files-v1") ?? !splitDesktop)
         canReconfigure = capabilities?.contains("reconfigure")
         canChangeStrategy = canReconfigure == true && capabilities?.contains("h264") == true
+        canChangeResolution = input && platform == "windows" && canReconfigure == true &&
+            capabilities?.contains("display-mode") == true && capabilities?.contains("viewport") == true
         displayPhase = dictionary && capabilities?.contains("h264") == true &&
             capabilities?.contains(OfficeWire.displayPhaseCapability) == true
     }
@@ -71,12 +112,14 @@ public enum PCMode: String, CaseIterable {
     func offersSplit(enabled: Bool, pair: Bool) -> Bool { enabled && !pair && displays }
 
     func configuration(_ strategy: PCStrategy = .office, rate: PCDisplayRate = .kbps4096,
-                       split: Bool = false, dictionary: Bool = false, deviceKind: PCDeviceKind? = nil) throws -> Data {
+                       split: Bool = false, dictionary: Bool = false, deviceKind: PCDeviceKind? = nil,
+                       resolution: PCDisplayResolution = .original) throws -> Data {
+        guard resolution == .original || self == .desktop else { throw OfficeWire.Failure.invalidConfiguration }
         guard !dictionary || (split && displays) else { throw OfficeWire.Failure.invalidConfiguration }
         if displays {
             return try OfficeWire.displayConfiguration(rateKbps: rate.rawValue, strategy: strategy,
                                                        input: split ? self == .desktop : nil, dictionary: dictionary,
-                                                       deviceKind: deviceKind)
+                                                       deviceKind: deviceKind, resolution: resolution)
         }
         guard !split else { throw OfficeWire.Failure.invalidConfiguration }
         var values: [String: Any] = ["type": "config", "width": 1920, "height": 1080,
@@ -178,6 +221,8 @@ public struct PCMetrics {
     public internal(set) var reportedRate: PCDisplayRate?
     public internal(set) var requestedStrategy: PCStrategy?
     public internal(set) var reportedStrategy: PCStrategy?
+    public internal(set) var requestedResolution: PCDisplayResolution = .original
+    public internal(set) var reportedResolution: PCDisplayResult?
     public internal(set) var presentation = PCPresentationStats()
     public internal(set) var transport = PCTransportTiming()
     /// Time between submission and UI acceptance of a subsequent pixel update.
@@ -256,6 +301,7 @@ public final class PCSession {
     private var legacyMacKeyboard = false
     private var supportsRateChanges = false
     private var supportsStrategyChanges = false
+    private var supportsResolutionChanges = false
     private var reportsDisplayPhase = false
     private var held = PCHeldInputs()
     private var presentation = PCPresentation()
@@ -425,19 +471,29 @@ public final class PCSession {
 
     /// Reuse the display stream. Omit the immutable v4 input grant even when
     /// the original request asked for more control than the host approved.
-    func requestDisplayRate(_ value: PCDisplayRate, strategy choice: PCStrategy? = nil) {
+    func requestDisplayRate(_ value: PCDisplayRate, strategy choice: PCStrategy? = nil,
+                            resolution target: PCDisplayResolution? = nil) {
         queue.async {
             guard self.stage == .streaming, !self.inBackground, !self.displayPause.blocksMedia, self.supportsRateChanges,
+                  target == nil || self.supportsResolutionChanges,
                   choice == nil || (self.supportsStrategyChanges && !self.metrics.videoFallback) else { return }
             let strategy = self.metrics.videoFallback ? .office : (choice ?? self.metrics.requestedStrategy ?? self.strategy)
-            guard value != self.metrics.requestedRate || strategy != self.metrics.requestedStrategy else { return }
+            // A rate or codec change must not reset a Windows desktop that
+            // the user explicitly resized earlier in this same connection.
+            let resolution = target ?? self.metrics.requestedResolution
+            guard value != self.metrics.requestedRate || strategy != self.metrics.requestedStrategy ||
+                    resolution != self.metrics.requestedResolution else { return }
             do {
-                let config = try self.mode.configuration(strategy, rate: value)
+                let config = try self.mode.configuration(strategy, rate: value, resolution: resolution)
                 if strategy != .office && self.supportsStrategyChanges {
                     self.mediaStream.allowRequestedVideo()
                 }
                 self.write(config)
                 guard self.stage == .streaming else { return }
+                if resolution != self.metrics.requestedResolution {
+                    self.metrics.requestedResolution = resolution
+                    self.metrics.reportedResolution = nil
+                }
                 self.metrics.requestedRate = value
                 self.metrics.reportedRate = nil
                 self.metrics.requestedStrategy = strategy
@@ -750,6 +806,7 @@ public final class PCSession {
         let host, nonce, codec, role, platform, strategy, fence: String?
         let status_codec, reason, release: Diagnostic<String>?
         let fps: Diagnostic<Int>?
+        let adapted: Diagnostic<Bool>?
         let device_kind: PCDeviceHint?
         let capabilities: [String]?
         let width, height, tile, code, encode_ms, rate_kbps: Int?
@@ -762,6 +819,8 @@ public final class PCSession {
         inputResume = PCInputResume(features)
         supportsRateChanges = mode.displays && !pair && features.canReconfigure == true
         supportsStrategyChanges = supportsRateChanges && features.canChangeStrategy
+        supportsResolutionChanges = supportsRateChanges && mode == .desktop && features.canChangeResolution &&
+            signedName != PCProof.appleGuestName
         reportsDisplayPhase = features.displayPhase
         supportsDisplayPause = mode.displays && features.canPauseDisplay
         event(.features(features))
@@ -944,6 +1003,13 @@ public final class PCSession {
                 if firstFrameDeadline == nil { firstFrameDeadline = .now() + .seconds(limits.firstFrame) }
             }
             geometry = updated
+            if supportsResolutionChanges {
+                let result = PCDisplayResult(width: updated.0, height: updated.1,
+                                             adapted: value.adapted?.value, reason: value.reason?.value)
+                if result.reason == .local { metrics.requestedResolution = .original }
+                metrics.reportedResolution = result
+                report()
+            }
             stage = .streaming
             try updateDisplayPause()
             startSampling()

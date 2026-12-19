@@ -75,13 +75,15 @@ public enum OfficeWire {
     public static func displayConfiguration(width: Int = 1920, height: Int = 1080,
                                             rateKbps: Int = 2048, strategy: PCStrategy = .office,
                                             input: Bool? = nil, dictionary: Bool = false,
-                                            deviceKind: PCDeviceKind? = nil) throws -> Data {
+                                            deviceKind: PCDeviceKind? = nil,
+                                            resolution: PCDisplayResolution = .original) throws -> Data {
         struct Config: Encodable {
             let type = "config"
             let role = "display"
             let strategy: String
             let display = true
-            let adapt = false
+            let adapt: Bool
+            let display_target: String?
             let video: Bool
             let width: Int
             let height: Int
@@ -94,8 +96,12 @@ public enum OfficeWire {
               PCDisplayRate(rawValue: rateKbps) != nil else {
             throw Failure.invalidConfiguration
         }
-        return try jsonPacket(Config(strategy: strategy.rawValue, video: strategy != .office,
-                                     width: width, height: height, rate_kbps: rateKbps, input: input,
+        let target = resolution.pixels
+        guard target == nil || input != false else { throw Failure.invalidConfiguration }
+        return try jsonPacket(Config(strategy: strategy.rawValue, adapt: target != nil,
+                                     display_target: target == nil ? nil : "viewport", video: strategy != .office,
+                                     width: target?.width ?? width, height: target?.height ?? height,
+                                     rate_kbps: rateKbps, input: input,
                                      tile_codec: dictionary ? PCTileCodec.name : nil,
                                      device_kind: deviceKind?.rawValue))
     }

@@ -144,6 +144,11 @@ private final class TouchInputRecorder: DesktopInputLink, ObservableObject {
         return true
     }
     @Published var requested: PCDisplayRate?
+    @Published var resolution: PCDisplayResolution?
+    func requestDisplayResolution(_ value: PCDisplayResolution) -> Bool {
+        resolution = value
+        return true
+    }
     func requestDisplayRate(_ value: PCDisplayRate) -> Bool {
         requested = value
         return true
@@ -211,6 +216,9 @@ private struct RateFixture: View {
                 Text(verbatim: "\(sink.pointerEvents)").accessibilityIdentifier("fixture.events").allowsHitTesting(false)
             } else if sink.pasted {
                 Text("OK").accessibilityIdentifier("fixture.pasteShortcut").allowsHitTesting(false)
+            } else if let resolution = sink.resolution, let target = resolution.pixels {
+                Text(verbatim: "\(target.width)x\(target.height)").accessibilityIdentifier("fixture.resolution")
+                    .allowsHitTesting(false)
             } else if sink.copied {
                 Text("OK").accessibilityIdentifier("fixture.copyShortcut").allowsHitTesting(false)
             } else if let requested = sink.requested {
@@ -229,6 +237,7 @@ private struct RateFixture: View {
             remote.mode = mode
             let mac = controller || CommandLine.arguments.contains("--mac-peer")
             var capabilities = controller ? ["input"] : ["input", "files-v1", "reconfigure", "h264"]
+            if !mac && !controller { capabilities += ["display-mode", "viewport"] }
             if CommandLine.arguments.contains("--local-paste") {
                 capabilities.append("clipboard-v1")
                 remote.testClipboardRead = { "Handy🙂" }

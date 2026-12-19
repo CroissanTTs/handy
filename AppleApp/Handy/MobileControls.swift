@@ -993,19 +993,62 @@ struct MobileControls<Stats: View, Sender: View>: View {
     }
 
     @ViewBuilder private func pictureItems(_ generation: UUID) -> some View {
-        SessionPictureOptions(remote: remote, generation: generation)
-        Divider()
-        Button(stretch ? "保持比例" : "铺满画面") {
-            guard generation == remote.inputGeneration else { return }
-            remote.releaseInputs()
-            stretch.toggle()
+        SessionPictureOptions(remote: remote, generation: generation, showRate: !quickKeyboard)
+        if remote.canChangeDisplayResolution {
+            Divider()
+            Menu {
+                Text("临时调整 Windows 桌面，断开后由电脑恢复")
+                ForEach(PCDisplayResolution.allCases, id: \.self) { value in
+                    Button { remote.changeDisplayResolution(value, generation: generation) } label: {
+                        let title = resolutionLabel(value)
+                        if value == (remote.metrics?.requestedResolution ?? .original) {
+                            Label(title, systemImage: "checkmark")
+                        } else { Text(verbatim: title) }
+                    }
+                    .accessibilityIdentifier("desktop.resolution." + String(value.pixels?.width ?? 0))
+                }
+            } label: {
+                Label("分辨率", systemImage: "display")
+            }
+            .accessibilityIdentifier("desktop.resolution")
+            Text(verbatim: resolutionStatus)
+        } else if remote.metrics?.reportedResolution?.reason == .local {
+            Text("电脑已在本地调整分辨率")
         }
-        Button(remote.desktopZoom.scale > 1 ? "平移与缩放" : "浏览与缩放") {
-            remote.beginZoom(generation: generation)
+        if !quickKeyboard {
+            Divider()
+            Button(stretch ? "保持比例" : "铺满画面") {
+                guard generation == remote.inputGeneration else { return }
+                remote.releaseInputs()
+                stretch.toggle()
+            }
+            Button(remote.desktopZoom.scale > 1 ? "平移与缩放" : "浏览与缩放") {
+                remote.beginZoom(generation: generation)
+            }
+            .accessibilityIdentifier("desktop.zoom")
         }
-        .accessibilityIdentifier("desktop.zoom")
         if remote.desktopZoom.scale > 1 {
             Button("还原画面") { remote.zoomFromTouch(DesktopZoom(), generation: generation) }
+        }
+    }
+
+    private func resolutionLabel(_ value: PCDisplayResolution) -> String {
+        guard let target = value.pixels else { return "电脑原始分辨率" }
+        return "\(target.width) × \(target.height)" + (value == .tablet ? " · 4∶3" : "")
+    }
+
+    private var resolutionStatus: String {
+        guard let result = remote.metrics?.reportedResolution else { return "等待电脑确认分辨率" }
+        let dimensions = "\(result.width) × \(result.height)"
+        let target = remote.metrics?.requestedResolution.pixels
+        switch result.reason {
+        case .failed, .unavailable, .noMatch, .rejected: return "未能切换 · 当前 \(dimensions)"
+        case .nearest: return "就近匹配 · 实际 \(dimensions)"
+        default:
+            if let target, target.width != result.width || target.height != result.height {
+                return "请求 \(target.width) × \(target.height) · 实际 \(dimensions)"
+            }
+            return "当前 \(dimensions)"
         }
     }
 

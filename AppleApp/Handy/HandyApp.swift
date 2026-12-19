@@ -1067,6 +1067,7 @@ extension PCStrategy {
 struct SessionPictureOptions: View {
     @ObservedObject var remote: Remote
     let generation: UUID
+    var showRate = true
 
     var body: some View {
         if let warning = remote.activeRateLabels?.hostWarning, remote.metrics?.videoFallback != true {
@@ -1088,14 +1089,16 @@ struct SessionPictureOptions: View {
                 Text("视频已回退，重新连接后可再试")
             } else if remote.strategy == .office {
                 Text("播放视频请在连接前改选\(PCStrategy.auto.title)或视频优先")
-            } else {
+            } else if showRate {
                 Text("当前连接仅能调整流量上限")
             }
-            Picker("画面流量上限", selection: Binding(get: { remote.displayRate }, set: {
-                remote.changeDisplayRate($0, generation: generation)
-            })) {
-                ForEach(PCDisplayRate.allCases, id: \.self) { rate in
-                    Text(verbatim: "\(rate.rawValue) kbps").tag(rate)
+            if showRate {
+                Picker("画面流量上限", selection: Binding(get: { remote.displayRate }, set: {
+                    remote.changeDisplayRate($0, generation: generation)
+                })) {
+                    ForEach(PCDisplayRate.allCases, id: \.self) { rate in
+                        Text(verbatim: "\(rate.rawValue) kbps").tag(rate)
+                    }
                 }
             }
         } else if remote.waitingForDisplay {

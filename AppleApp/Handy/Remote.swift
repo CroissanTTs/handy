@@ -23,6 +23,7 @@ protocol DesktopInputLink: AnyObject {
     func input(_ value: PCInput)
     func requestDisplayRate(_ value: PCDisplayRate) -> Bool
     func requestDisplayStrategy(_ value: PCStrategy) -> Bool
+    func requestDisplayResolution(_ value: PCDisplayResolution) -> Bool
     func releaseInputs()
     func resumeInput()
     func enterBackground()
@@ -1441,6 +1442,19 @@ final class Remote: ObservableObject {
 
     var canChangeDisplayStrategy: Bool {
         canChangeDisplayRate && features?.canChangeStrategy == true && metrics?.videoFallback != true
+    }
+
+    var canChangeDisplayResolution: Bool {
+        canChangeDisplayRate && savesBinding && mode == .desktop && acceptsInput &&
+            features?.canChangeResolution == true && metrics?.reportedResolution?.reason != .local
+    }
+
+    @discardableResult
+    func changeDisplayResolution(_ value: PCDisplayResolution, generation: UUID) -> Bool {
+        guard generation == inputGeneration, canChangeDisplayResolution,
+              (metrics?.requestedResolution ?? .original) != value else { return false }
+        releaseInputs()
+        return session?.requestDisplayResolution(value) == true
     }
 
     @discardableResult

@@ -410,7 +410,7 @@ def main():
         if modern and mobile is None:
             cases.append("scripts/test_apple_loopback.py::test_windows_approval_and_lock")
             if args.rc15_19:
-                cases.append("scripts/test_apple_keyboard.py")
+                cases.extend(["scripts/test_apple_keyboard.py", "scripts/test_apple_resolution.py"])
             if not args.input_only:
                 cases.extend(["scripts/test_apple_diagnostics.py::test_two_way_saved_apple_pairing",
                               "scripts/test_apple_diagnostics.py::test_guest_selected_key",

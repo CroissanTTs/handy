@@ -110,6 +110,52 @@ final class PCSessionTests: XCTestCase {
         XCTAssertThrowsError(try PCFeatures(platform: "windows", capabilities: ["input", "input-v1"], splitMode: .text))
     }
 
+    func testResolutionRequiresWindowsInputAndBothDisplayCapabilities() throws {
+        let required = ["input", "input-v1", "reconfigure", "display-mode", "viewport"]
+        func offered(_ platform: String?, _ fields: [String]?, _ mode: PCMode?) throws -> Bool {
+            try PCFeatures(platform: platform, capabilities: fields, splitMode: mode).canChangeResolution
+        }
+        XCTAssertTrue(try offered("windows", required, .desktop))
+        XCTAssertTrue(try offered("windows", required, nil))
+        XCTAssertFalse(try offered("windows", required, .view))
+        XCTAssertFalse(try offered("windows", nil, nil))
+        XCTAssertFalse(try offered("macos", required, .desktop))
+        XCTAssertFalse(try offered(nil, required, nil))
+        for remove in required {
+            XCTAssertFalse(try offered("windows", required.filter { $0 != remove }, .desktop))
+        }
+    }
+
+    func testExplicitDesktopPresetsPreserveStreamOptionsAndDefaultToNoResize() throws {
+        func fields(_ data: Data) throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: data.dropFirst(5)) as? [String: Any])
+        }
+        for split in [true, false] {
+            let baseline = try fields(PCMode.desktop.configuration(.auto, split: split))
+            XCTAssertNil(baseline["display_target"])
+            XCTAssertEqual(baseline["adapt"] as? Bool, false)
+            for resolution in PCDisplayResolution.allCases {
+                let config = try fields(PCMode.desktop.configuration(.auto, rate: .kbps2048, split: split,
+                                                                     resolution: resolution))
+                XCTAssertEqual(config["input"] as? Bool, split ? true : nil)
+                XCTAssertEqual(config["rate_kbps"] as? Int, 2048)
+                XCTAssertEqual(config["strategy"] as? String, "auto")
+                XCTAssertEqual(config["video"] as? Bool, true)
+                XCTAssertEqual(config["adapt"] as? Bool, resolution != .original)
+                guard let size = resolution.pixels else { XCTAssertNil(config["display_target"]); continue }
+                XCTAssertEqual(config["display_target"] as? String, "viewport")
+                XCTAssertEqual(config["width"] as? Int, size.width)
+                XCTAssertEqual(config["height"] as? Int, size.height)
+                XCTAssertGreaterThanOrEqual(min(size.width, size.height), 600)
+                XCTAssertLessThanOrEqual(size.width * size.height, 8_847_360)
+                for mode in [PCMode.view, .control, .text] {
+                    XCTAssertThrowsError(try mode.configuration(split: split, resolution: resolution))
+                }
+            }
+        }
+        XCTAssertThrowsError(try OfficeWire.displayConfiguration(input: false, resolution: .hd))
+    }
+
     func testDisplayRateOnlyChangesTheDisplayBudget() throws {
         XCTAssertEqual(PCDisplayRate.allCases.map(\.rawValue), [256, 512, 1024, 2048, 4096])
         func fields(_ wire: Data) throws -> NSDictionary {
@@ -291,6 +337,55 @@ final class PCSessionTests: XCTestCase {
         try await received(positions.count * 2 + 9)
         session.stop()
         await fulfillment(of: [closed], timeout: 3)
+    }
+
+    @MainActor
+    func testWindowsResolutionAndRestoration() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["HANDY_PC_RC19_FIXTURE"] == "1", let lane = env["HANDY_RESOLUTION_SPLIT"] else {
+            throw XCTSkip("Use scripts/check-apple-windows.py --rc15 --rc15-19 --input-only")
+        }
+        let (port, key, pin) = try pairForPython()
+        let split = lane == "1"
+        var latest: PCMetrics?, width: Int?, verified = false, ended = false
+        let client = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+                                  mode: .desktop, pair: false, split: split, autoReconnect: false) { update in
+            switch update {
+            case .features(let features):
+                verified = features.canChangeResolution && features.splitInput == split
+            case .metrics(let metrics): latest = metrics
+            case .frame(let frame): width = frame.image.width
+            case .displayPending: width = nil
+            case .closed: ended = true
+            default: break
+            }
+        }
+        func wait(_ condition: () -> Bool) async throws {
+            for _ in 0..<400 {
+                if condition() { return }
+                if ended { break }
+                try await Task.sleep(nanoseconds: 20_000_000)
+            }
+            throw CocoaError(.fileReadUnknown)
+        }
+        XCTAssertFalse(client.requestDisplayResolution(.hd))
+        client.start()
+        defer { client.stop() }
+        try await wait { verified && width == 80 && latest?.reportedResolution?.width == 80 }
+        XCTAssertEqual(latest?.requestedResolution, .original)
+        XCTAssertTrue(client.requestDisplayResolution(.tablet))
+        try await wait { width == 800 && latest?.reportedResolution?.reason == .nearest }
+        XCTAssertEqual(latest?.reportedResolution?.height, 600)
+        XCTAssertEqual(latest?.reportedResolution?.adapted, true)
+        XCTAssertEqual(latest?.requestedResolution, .tablet)
+        XCTAssertTrue(client.requestDisplayRate(.kbps2048))
+        try await wait { latest?.reportedRate == .kbps2048 }
+        XCTAssertEqual(latest?.requestedResolution, .tablet)
+        XCTAssertTrue(client.requestDisplayResolution(.original))
+        try await wait { width == 80 && latest?.reportedResolution?.adapted == false }
+        XCTAssertEqual(latest?.requestedResolution, .original)
+        client.stop()
+        XCTAssertFalse(client.requestDisplayResolution(.tablet))
     }
 
     func testPythonLoopback() throws {

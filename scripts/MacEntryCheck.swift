@@ -1865,6 +1865,7 @@ struct MacEntryCheck {
         func enterForeground() { changes.append(false) }
         func requestDisplayRate(_ value: PCDisplayRate) -> Bool { false }
         func requestDisplayStrategy(_ value: PCStrategy) -> Bool { false }
+        func requestDisplayResolution(_ value: PCDisplayResolution) -> Bool { false }
         func resumeInput() {}
         func stop() { stops += 1 }
         func input(_ value: PCInput) {

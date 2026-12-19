@@ -39,6 +39,11 @@ private final class LayoutInput: DesktopInputLink {
         return true
     }
     var changes: [PCDisplayRate] = []
+    var resolutions: [PCDisplayResolution] = []
+    func requestDisplayResolution(_ value: PCDisplayResolution) -> Bool {
+        resolutions.append(value)
+        return true
+    }
     func requestDisplayRate(_ value: PCDisplayRate) -> Bool {
         changes.append(value)
         return true
@@ -124,6 +129,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         if !CommandLine.arguments.contains("--home-only") {
             try checkSlowPointer()
             try checkDesktopPaste()
+            try checkWindowsResolution()
             try checkTabletSessionModes()
         }
         if CommandLine.arguments.contains("--tablet-only") {
@@ -468,6 +474,44 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             }
         }
         print("Explicit local paste, confirmation, keyboard pointer, revocation and delayed replies passed")
+    }
+
+    private static func checkWindowsResolution() throws {
+        let suite = "HandyWindowsSize." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No resize domain") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let remote = Remote(preferences: defaults), sink = LayoutInput()
+        remote.attachFixture(sink)
+        let caps = ["input", "input-v1", "reconfigure", "display-mode", "viewport"]
+        let windows = try PCFeatures(platform: "windows", capabilities: caps, splitMode: .desktop)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 144, height: 108)).image { _ in }
+        guard let cg = image.cgImage else { throw Failure(detail: "No resize sample") }
+        remote.fixtureEvent(.features(try PCFeatures(platform: "macos", capabilities: caps, splitMode: .desktop)))
+        remote.fixtureEvent(.frame(PCFrame(sequence: 1, image: cg, x: 1, y: 2, visible: true)))
+        let old = remote.inputGeneration
+        guard !remote.changeDisplayResolution(.hd, generation: old) else { throw Failure(detail: "Mac resized") }
+        remote.fixtureEvent(.features(windows))
+        guard remote.changeDisplayResolution(.tablet, generation: old),
+              !remote.changeDisplayResolution(.hd, generation: old),
+              remote.beginDirectTyping(generation: remote.inputGeneration),
+              !remote.changeDisplayResolution(.hd, generation: remote.inputGeneration) else {
+            throw Failure(detail: "Resolution accepted a stale choice")
+        }
+        remote.endDirectTyping(generation: remote.inputGeneration)
+        var metrics = PCMetrics()
+        metrics.requestedResolution = .tablet
+        metrics.reportedResolution = PCDisplayResult(width: 1280, height: 960, adapted: true, reason: "nearest_mode")
+        remote.fixtureEvent(.metrics(metrics))
+        guard !remote.changeDisplayResolution(.tablet, generation: remote.inputGeneration),
+              remote.changeDisplayResolution(.original, generation: remote.inputGeneration) else {
+            throw Failure(detail: "Could not restore the desktop")
+        }
+        metrics.reportedResolution = PCDisplayResult(width: 1920, height: 1080, adapted: false, reason: "user_changed")
+        remote.fixtureEvent(.metrics(metrics))
+        guard !remote.canChangeDisplayResolution, sink.resolutions == [.tablet, .original] else {
+            throw Failure(detail: "Remote desktop overrode a local change")
+        }
+        print("Resolution menu, stale input, local changes and restore passed")
     }
 
     private static func checkPointingAndZoom() throws {
