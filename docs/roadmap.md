@@ -4,6 +4,8 @@
 
 [Apple 75 候选功能与跨端验收](collaboration/apple-windows-controls.md#apple-75-候选功能与跨端验收) 跟进移动端滚动流畅度、系统粘贴保留空白、Mac／Windows 两套自带键盘布局、键盘打开时操作桌面的本机偏好与侧栏定位。具体进度见 [Apple 协作状态](collaboration/apple-status.json)。
 
+[Apple 76 与第一版交互统一](collaboration/apple-windows-controls.md#apple-76-与第一版交互统一) 跟进常用设备文件权限、临时会话、远程粘贴、连接过渡和自带键盘。Windows 与 Android 请分别回报 A-048 至 A-050。
+
 ## 1. 连接与传输
 
 每一行都以左侧设备发起连接。**上传**从控制端发往被控端，**下载**从被控端取回控制端。每个方向都需验证。Windows 和 Mac 均可扮演两种角色，两台同系统电脑也需要互测。

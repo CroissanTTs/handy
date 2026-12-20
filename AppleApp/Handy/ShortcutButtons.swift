@@ -14,6 +14,13 @@ struct SavedShortcut: Codable, Equatable, Identifiable {
         keys.map { PhysicalKeyEditor.name($0, windows: target == .windows) }.joined(separator: " + ")
     }
     var title: String { name.isEmpty ? summary : name }
+    /// Only the destination's plain Paste command has local clipboard
+    /// semantics. Keep Shift+V recipes and the other platform's keys literal.
+    var isPaste: Bool {
+        guard keys.count == 2, keys[1] == 9 else { return false }
+        return target == .mac ? keys[0] == 55 || keys[0] == 54 : keys[0] == 59 || keys[0] == 62
+    }
+
     var valid: Bool {
         (1...5).contains(keys.count) && Set(keys).count == keys.count &&
             keys.allSatisfy(PCKeyLayout.supports) && keys.dropLast().allSatisfy(PCKeyLayout.modifiers.contains) &&

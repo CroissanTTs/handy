@@ -1892,7 +1892,7 @@ final class Remote: ObservableObject {
 
     private func pasteAllowed(_ token: UUID) -> Bool {
         inputGeneration == token && currentTarget && interactive && mode == .desktop &&
-            actionToken == nil && (normalControls || typingDirectly)
+            actionToken == nil && (normalControls || typingDirectly || showingShortcuts)
     }
 
     /// Explicit paste can join a pending write of the same clipboard revision.
@@ -2031,6 +2031,11 @@ final class Remote: ObservableObject {
               actionToken == nil, mode == .desktop || mode == .control,
               let session, let features, button.available(legacyMac: features.legacyMacKeyboard),
               let events = button.events(mac: features.macOS) else { return false }
+        #if os(iOS)
+        if mode == .desktop && button.isPaste {
+            return pasteLocal(generation: generation)
+        }
+        #endif
         events.forEach(session.input)
         return true
     }

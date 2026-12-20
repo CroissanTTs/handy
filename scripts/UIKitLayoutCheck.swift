@@ -770,7 +770,57 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             remote.testClipboardWrite = { value in writes.append(value.text) }
             guard !remote.pasteLocal(generation: remote.inputGeneration, read: read), reads == 0,
                   remote.pasteNotice != nil else { throw Failure(detail: "Unapproved clipboard read") }
+            // These buttons all represent the same user intent as system ⌘V.
+            // Test the actual key paths, not just the paste helper.
+            let mac = platform == "macos"
+            let chord = PCKeys.chord([mac ? 91 : 17, 86])
+            let paste = SavedShortcut(target: mac ? .mac : .windows, keys: [mac ? 55 : 59, 9])
+            remote.testClipboardRead = read
+            guard remote.beginDirectTyping(generation: remote.inputGeneration),
+                  remote.setKeyboardDock(.computer, generation: remote.inputGeneration),
+                  !remote.sendKeyboardKey(paste, generation: remote.inputGeneration),
+                  sink.edits == [], reads == 0 else {
+                throw Failure(detail: "Virtual paste sent remote keys without clipboard permission on " + platform)
+            }
             remote.fixtureEvent(.features(clipboard))
+            for side in [true, false] {
+                var button = paste
+                if !side { button.keys[0] = mac ? 54 : 62 }
+                guard remote.sendKeyboardKey(button, generation: remote.inputGeneration),
+                      sink.edits == [] else { throw Failure(detail: "Virtual paste raced the write on " + platform) }
+                waitFor { sink.edits?.isEmpty == false }
+                guard sink.edits == chord, writes.last?.utf8.elementsEqual(sample.utf8) == true else {
+                    throw Failure(detail: "Virtual keyboard did not paste the local text on " + platform)
+                }
+                sink.edits = []
+            }
+            guard remote.setKeyboardDock(.bar, generation: remote.inputGeneration),
+                  remote.sendKeyboardKey(paste, generation: remote.inputGeneration), sink.edits == [] else {
+                throw Failure(detail: "Shortcut bar used the remote clipboard on " + platform)
+            }
+            waitFor { sink.edits?.isEmpty == false }
+            guard sink.edits == chord else { throw Failure(detail: "Shortcut bar missed the paste receipt") }
+            sink.edits = []
+            guard remote.beginShortcuts(generation: remote.inputGeneration),
+                  remote.sendSavedShortcut(paste, generation: remote.inputGeneration), sink.edits == [] else {
+                throw Failure(detail: "Saved paste bypassed the local clipboard on " + platform)
+            }
+            waitFor { sink.edits?.isEmpty == false }
+            guard sink.edits == chord, reads == 4, writes == Array(repeating: sample, count: 4) else {
+                throw Failure(detail: "Saved paste missed a receipt or duplicated input on " + platform)
+            }
+            sink.edits = []
+            var modified = paste
+            modified.keys.insert(56, at: 1)
+            guard remote.sendSavedShortcut(modified, generation: remote.inputGeneration),
+                  sink.edits == modified.events(mac: mac), reads == 4 else {
+                throw Failure(detail: "Modified V chord was intercepted on " + platform)
+            }
+            remote.endShortcuts(generation: remote.inputGeneration)
+            remote.testClipboardRead = nil
+            writes = []
+            reads = 0
+            sink.edits = []
             let initial = remote.inputGeneration
             guard !remote.pasteLocal(generation: initial, read: { nil }),
                   !remote.pasteLocal(generation: initial, read: { String(repeating: "a", count: 16_385) }),
@@ -778,7 +828,6 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                   !remote.pasteLocal(generation: initial, read: read),
                   sink.edits == [], reads == 1, writes.isEmpty else { throw Failure(detail: "Bad paste gate") }
             waitFor { sink.edits?.isEmpty == false }
-            let chord = PCKeys.chord([platform == "macos" ? 91 : 17, 86])
             guard sink.edits == chord, writes == [sample], remote.pasteNotice == nil else {
                 throw Failure(detail: "Clipboard receipt did not trigger exactly one paste on " + platform)
             }
@@ -2554,7 +2603,62 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         guard badges().isEmpty else { throw Failure(detail: "Deactivation left a drag indicator") }
     }
 
+    /// Drive the real root across split video/input activation, an initial
+    /// resize and the first interactive frame. No saved credentials or links.
+    private static func checkMobileHandoff() throws {
+        let suite = "HandyHandoff." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No transition domain") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let size = CGSize(width: 1080, height: 810)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 90)).image { _ in }
+        guard let cg = image.cgImage else { throw Failure(detail: "No transition image") }
+        for os in ["windows", "macos"] {
+            let remote = Remote(preferences: defaults), sink = LayoutInput()
+            sink.edits = []
+            remote.attachFixture(sink)
+            remote.busy = true
+            let workspace = ControllerWorkspace(initial: remote)
+            let host = UIHostingController(rootView: Home(rendering: workspace)
+                .environment(\.scenePhase, .active).defaultAppStorage(defaults)
+                .environment(\.horizontalSizeClass, .regular)
+                .frame(width: size.width, height: size.height).ignoresSafeArea())
+            let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+            window.rootViewController = host
+            guard let root = host.view else { throw Failure(detail: "No transition root") }
+            if root.superview == nil { window.addSubview(root) }
+            root.frame = window.bounds
+            host.beginAppearanceTransition(true, animated: false)
+            host.endAppearanceTransition()
+            defer { window.rootViewController = nil }
+            let features = try PCFeatures(platform: os, capabilities: ["input","input-v1"], splitMode: .desktop)
+            remote.fixtureEvent(.features(features))
+            let frame = PCFrame(sequence: 1, image: cg, x: 2, y: 3, visible: false)
+            func check(_ step: String, loading: Bool, enabled: Bool) throws {
+                let controls = controlFrames("", in: root)
+                guard (controls["transitionCancel"] != nil) == loading, controls["toolbar"] == nil,
+                      (controls["collapse"] != nil) != loading, remote.desktopPointerEnabled == enabled,
+                      sink.edits == [] else {
+                    throw Failure(detail: "Legacy or missing UI during \(os) \(step): \(controls.keys.sorted())")
+                }
+            }
+            try check("approval", loading: true, enabled: false)
+            remote.fixtureEvent(.waitingForInput(true))
+            remote.fixtureEvent(.frame(frame))
+            try check("video before input", loading: false, enabled: false)
+            remote.fixtureEvent(.waitingForInput(false))
+            try check("ready", loading: false, enabled: true)
+            remote.fixtureEvent(.displayPending)
+            try check("initial display resize", loading: true, enabled: false)
+            remote.fixtureEvent(.frame(frame))
+            try check("replacement", loading: false, enabled: true)
+            remote.fixtureEvent(.features(try PCFeatures(platform: os, capabilities: [], splitMode: .desktop)))
+            try check("view-only grant", loading: false, enabled: false)
+        }
+        print("Connection and tablet tools remain consistent across split input, first frames and resize")
+    }
+
     private static func checkTabletSessionModes() throws {
+        try checkMobileHandoff()
         try checkTabletKeyboardViewport()
         for mac in [true, false] {
             let keys = RemoteShortcut.tablet(mac: mac)

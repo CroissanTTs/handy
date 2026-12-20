@@ -385,12 +385,20 @@ private struct WorkspacePage: View {
         }
     }
 
-    private var presentsDesktop: Bool { remote.ready || remote.pausedPicture != nil }
+    private var presentsDesktop: Bool {
+        #if os(iOS)
+        // A display-mode change can invalidate the first frame after approval.
+        // Keep the transition, or the frozen session, until video is available.
+        remote.pausedPicture != nil || (remote.ready && !remote.waitingForDisplay)
+        #else
+        remote.ready || remote.pausedPicture != nil
+        #endif
+    }
 
     @ViewBuilder private var clientPage: some View {
         if presentsDesktop {
             Desktop(remote: remote)
-        } else if remote.busy {
+        } else if remote.busy || remote.waitingForDisplay {
             #if os(iOS)
             MobileConnectionTransition(remote: remote)
             #else
@@ -1507,7 +1515,9 @@ struct Desktop: View {
               let image = remote.frame?.image else { return nil }
         let interactive = remote.canInput && remote.mode == .desktop
         let floating = remote.floatingTablet && PCMobileStage.isTablet(size)
-        guard interactive || (floating && remote.mode == .view) else { return nil }
+        // Split streams have a valid picture before input is attached.
+        // Keep the tablet chrome stable without enabling pointer events.
+        guard interactive || (floating && remote.mode.displays) else { return nil }
         return PCMobileStage(size: size, width: image.width, height: image.height,
                              expanded: floating ? floatingExpanded : expanded,
                              allowPortrait: !stretch && remote.mobilePointing == .mouse,
