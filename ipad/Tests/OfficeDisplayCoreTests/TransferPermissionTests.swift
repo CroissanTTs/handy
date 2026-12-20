@@ -1511,6 +1511,32 @@ final class TransferPermissionTests: XCTestCase {
         try await transport.message(["type": "stop"])
     }
 
+    func testFineWheelValuesStayOrderedAcrossReversals() async throws {
+        let pattern = SyntheticDesktop(compact: true)
+        var inputs = [PCInput]()
+        var displayed = false
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true,
+            capture: { try pattern.capture() }, input: { input in
+                if let input { inputs.append(input) }
+            }, observe: { event in
+                if case .metrics(let m) = event { displayed = m.firstAckMS != nil }
+            })
+        defer { receiver.stop() }
+        let link = try await startDisplay(key, port, pin)
+        defer { link.link.cancel() }
+        try await waitForHost { displayed }
+        let path = [40] + Array(repeating: 10, count: 52) + Array(repeating: -10, count: 56)
+        let relative: [PCInput] = path.map { .scroll($0, 0) }
+        let anchored: [PCInput] = [1, 2, 3, -2, -3, -1].map {
+            .scrollAt(x: 83, y: 42, vertical: 0, horizontal: $0)
+        }
+        let expected = relative + anchored + [.move(12, 16)]
+        for event in expected { try await link.send(event.packet(.desktop)) }
+        try await waitForHost { inputs.last == .move(12, 16) }
+        XCTAssertEqual(inputs, expected)
+        try await link.message(["type": "stop"])
+    }
+
     func testWeakPreviewKeepsInputLiveAndSamplesOnlyTheLatestCursor() async throws {
         let image = try MacTestPicture.texture(1920, 1080).image
         var cursor = CGPoint(x: 0, y: 0), captures = 0, reads = 0, events = [PCInput]()
