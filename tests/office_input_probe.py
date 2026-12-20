@@ -41,6 +41,7 @@ class InputFixture(Loopback):
     def __init__(self, root, mac_keyboard=False):
         super().__init__(root, 'static', fixed_pointer=True)
         self.mac_keyboard = mac_keyboard
+        self.multiline = []
         self.capture_factory = typing_target
         self.batch = []
         self.attempts = 0
@@ -54,6 +55,8 @@ class InputFixture(Loopback):
         request = await super()._read(reader)
         if request['type'] in ('auth','pc_auth'):
             self.channels.append(request['codec'])
+        if request['type'] == 'text' and '\n' in request['text']:
+            self.multiline.append(request['text'])
         # Atomic clicks themselves position the synthetic cursor. Count wire
         # movement separately so those positions cannot mask a broken trackpad.
         if request['type'] in MOUSE_COMMANDS:
@@ -233,22 +236,35 @@ def scroll_receipt(host, info, setup, pattern, refresh):
                 presented=len(times), tls_bytes=sum(n for _,n in packets), peak_tls_kB_s=peak_kb(packets))
 
 
-def check_side_rail(host, info, mac):
+def check_side_rail(host, info, mac, pointer):
     if (info.get('surface') != 'side-rail' or info.get('complete') != 'true'
             or info.get('macKeyboard') != str(mac).lower() or not host.packets or not host.feedback
             or host.modes != [True] or host.channels != ['adaptive-v4', 'input-v1']
-            or host.attempts or host.mouse_packets):
+            or host.attempts or (host.mouse_packets and not pointer) or info.get('typingPointer') != pointer):
         raise RuntimeError('Incomplete side-rail input receipt or unexpected channel.')
-    keys, text = [], []
+    keys, text, mouse = [], [], []
     for event in host.keys.events:
         if event['type'] == 'key':
             keys.append((event['code'], event['down']))
         elif event['type'] == 'text' and not keys:
             text.append(event['text'])
+        elif pointer and event['type'] in ('move_abs', 'button', 'wheel'):
+            mouse.append(event)
         else:
             raise RuntimeError('Unexpected side-rail event or late text.')
-    if ''.join(text) != '汉字A🙂':
-        raise RuntimeError('Unexpected IME commits.')
+    sample = '  甲\t  🙂\n\n乙\n\n\n' + '丙\n\n\n\n\n\n\n\n' * 16 + '丁\n  '
+    # The command must be atomic on the wire. The Windows input arbiter
+    # deliberately applies up to 64 characters at a time to bound cancellation.
+    if ''.join(text) != '汉字A🙂' + sample or host.multiline != [sample] or sample.count('\n') != 134:
+        counts = [(len(s), s.count('\n'), s.count('\r'), s.count('\t')) for s in text]
+        raise RuntimeError(f'Unexpected synthetic IME commits mac={mac} mode={pointer}: '
+                           f'(chars,LF,CR,TAB)={counts[:8]} joined={("".join(text) == "汉字A🙂" + sample)}')
+    if pointer:
+        buttons = [(e['button'], e['down']) for e in mouse if e['type'] == 'button']
+        wheel = [e['vertical'] for e in mouse if e['type'] == 'wheel']
+        if (buttons != [(1, True), (1, False)] * 4 or len(wheel) != 2 or min(wheel) <= 0
+                or not any(e['type'] == 'move_abs' for e in mouse)):
+            raise RuntimeError(f'Bad synthetic {pointer} input: buttons={buttons[:12]}, wheel={wheel[:6]}')
     # Preserve physical scan codes including the extended Enter and right
     # Control. Cancelling Shift must not send any key or modify the next one.
     chords = [(91 if mac else 0x11d, 0x12e), (0x147,), (0x19c,), (0x19d, 0x11e)]
@@ -256,11 +272,12 @@ def check_side_rail(host, info, mac):
                 for k in (chord if down else reversed(chord))]
     if keys != expected:
         raise RuntimeError(f'Synthetic physical key sequence mismatch: {keys[:16]}')
-    return dict(surface='side-rail', target='mac' if mac else 'windows',
-                key_events=len(keys), committed=len(''.join(text)), acks=len(host.feedback))
+    return dict(surface='side-rail', target='mac' if mac else 'windows', pointer=pointer,
+                key_events=len(keys), committed=len(''.join(text)), linefeeds=134, acks=len(host.feedback))
 
 
-def run(lab, *, rotate=False, rail_only=False, view_only=False, scroll=None, refresh=0, keyboard=None):
+def run(lab, *, rotate=False, rail_only=False, view_only=False, scroll=None, refresh=0,
+        keyboard=None, pointer=None, stored=False):
     if view_only and not rail_only:
         raise ValueError('View-only verification requires the isolated rotation scenario.')
     if lab.execute('shell','getprop','ro.boot.qemu.avd_name') not in ('HandyPure013', 'HandyPerf014'):
@@ -305,9 +322,10 @@ def run(lab, *, rotate=False, rail_only=False, view_only=False, scroll=None, ref
                     info = lab.instrument('scroll', mode=0, pattern=scroll, refresh=refresh, target=setup[2],
                                           hostTestPublic=public)
                 else:
+                    touch = dict(typingPointer=pointer, typingStored=str(stored).lower()) if pointer else {}
                     info = lab.instrument('rotation' if rail_only else 'input', mode=4,
                                           readonly=str(view_only).lower(), rotate=str(rotate).lower(),
-                                          hostTestPublic=public, **peer)
+                                          hostTestPublic=public, **peer, **touch)
             except RuntimeError as exc:
                 raise RuntimeError(f'{exc}  Phases: {host.events[:8]}') from None
             finally:
@@ -336,7 +354,7 @@ def run(lab, *, rotate=False, rail_only=False, view_only=False, scroll=None, ref
             return dict(view_only=view_only, rotated_twice=True, acknowledgements=len(host.feedback),
                         inputs=len(host.keys.events), configs=host.commands['config'], channels=host.channels)
         if keyboard or info.get('surface') == 'side-rail':
-            return dict(rotated=rotate, **check_side_rail(host, info, keyboard == 'mac'))
+            return dict(rotated=rotate, **check_side_rail(host, info, keyboard == 'mac', pointer))
         return dict(rotated=rotate, portrait_rows=int(info.get("portraitRows", 0)), **check(host, info))
 
 
@@ -371,6 +389,8 @@ if __name__ == '__main__':
     rotation.add_argument('--rotation-only', action='store_true', help='Hit the visible rail twice in both desktop roles')
     rotation.add_argument('--desktop-keys', action='store_true',
                           help='Exercise IME and physical keys through the current rail for both keyboard targets')
+    rotation.add_argument('--keyboard-touch', action='store_true',
+                          help='Fresh test copy only. Verify desktop gestures with both keyboards, peers and modes')
     rotation.add_argument('--scroll', choices=('first','slow','fast','reverse','all'),
                           help='Send two-finger gestures through the installed synthetic desktop')
     parser.add_argument('--refresh', type=int, choices=(0,30,60), default=0)
@@ -385,6 +405,11 @@ if __name__ == '__main__':
         results['rotation'] = [run(lab, rail_only=True, view_only=only) for only in (False, True)]
     elif args.desktop_keys:
         results['keyboards'] = [run(lab, rotate=True, keyboard=target) for target in ('windows','mac')]
+    elif args.keyboard_touch:
+        results['typing'] = []
+        for pointer in ('mouse', 'direct'):
+            for target in ('windows', 'mac'):
+                results['typing'].append(run(lab, keyboard=target, pointer=pointer, stored=bool(results['typing'])))
     else:
         results.update(run(lab, rotate=args.rotate))
     print(json.dumps(results))

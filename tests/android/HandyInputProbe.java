@@ -358,10 +358,69 @@ final class HandyInputProbe {
         SystemClock.sleep(125);
     }
 
-    private void railInput(boolean rotateScreen) throws Exception {
+    private void typingGestures(boolean physical,boolean allow) throws Exception {
+        String tag=(physical?"board":"ime")+(allow?"Allowed":"Blocked");
+        onUi(tag+"Preference",()->{
+            android.content.SharedPreferences prefs=activity.getSharedPreferences("handy_appearance_v2",0);
+            if(!prefs.edit().putBoolean("touch_while_typing",allow).commit())throw new IllegalStateException("Setting");
+            return true;
+        });
+        SystemClock.sleep(170);
+        onUi(tag+"Surface",()->{
+            View desk=(View)get(activity,"desktop"),pad=(View)get(get(activity,"overlay"),"pad");
+            if(!desk.isShown()||!activity.hasWindowFocus()||pad.isShown()!=allow)return false;
+            View keys=(View)get(dock,"dock");
+            Rect a=new Rect(),b=new Rect();
+            if(!desk.getGlobalVisibleRect(a)||!keys.getGlobalVisibleRect(b))return false;
+            if(Rect.intersects(a,b))throw new IllegalStateException("Keys overlap the viewport");
+            int[] origin=new int[2];
+            root.getLocationInWindow(origin);
+            float x=a.exactCenterX()-origin[0],y=a.exactCenterY()-origin[1];
+            float r=Math.min(a.width()*.09f,getDp(30)),dx=getDp(16),dy=getDp(16);
+            output.putString("geometry",a.toShortString()+" / "+b.toShortString());
+            if(a.height()<dy*2||a.width()<getDp(100))throw new IllegalStateException("No usable preview");
+            // One tap, a hold and drag, parallel scroll, then a local pinch.
+            long t=SystemClock.uptimeMillis()-1200;
+            touch(root,t,0,MotionEvent.ACTION_DOWN,0,x,y);
+            touch(root,t,50,MotionEvent.ACTION_UP,0,x,y);
+            t+=180;
+            touch(root,t,0,MotionEvent.ACTION_DOWN,0,x,y);
+            touch(root,t,290,MotionEvent.ACTION_MOVE,0,x+dx,y);
+            touch(root,t,305,MotionEvent.ACTION_UP,0,x+dx,y);
+            t+=400;
+            touch(root,t,0,MotionEvent.ACTION_DOWN,0,x-r,y);
+            touch(root,t,16,SECOND_DOWN,0,x-r,y,x+r,y);
+            touch(root,t,70,MotionEvent.ACTION_MOVE,0,x-r,y+dy,x+r,y+dy);
+            touch(root,t,90,SECOND_UP,0,x-r,y+dy,x+r,y+dy);
+            touch(root,t,100,MotionEvent.ACTION_UP,0,x-r,y+dy);
+            t+=220;
+            float start=(float)call(call(desk,"viewport"),"factor");
+            float end=start>3?r*.55f:r*1.7f;
+            touch(root,t,0,MotionEvent.ACTION_DOWN,0,x-r,y);
+            touch(root,t,15,SECOND_DOWN,0,x-r,y,x+r,y);
+            touch(root,t,60,MotionEvent.ACTION_MOVE,0,x-end,y,x+end,y);
+            touch(root,t,85,SECOND_UP,0,x-end,y,x+end,y);
+            touch(root,t,110,MotionEvent.ACTION_UP,0,x-end,y);
+            float after=(float)call(call(desk,"viewport"),"factor");
+            if((Math.abs(after-start)>.01f)!=allow)
+                throw new IllegalStateException("Pinch gate");
+            return true;
+        });
+        SystemClock.sleep(280);
+        onUi(tag+"StillOpen",()->{
+            View input=(View)get(dock,physical?"computer":"ime");
+            return input.isShown()&&(physical||input.isFocused())&&(Boolean)call(dock,"typing");
+        });
+    }
+    private void railInput(boolean rotateScreen,String pointer,boolean stored) throws Exception {
         if(rotateScreen) {
             rotationOnly(false);
             output.remove("complete");
+        }
+        if(!pointer.isEmpty()) {
+            if((boolean)get(activity,"directTouch")!="direct".equals(pointer)||
+                    activity.getSharedPreferences("handy_appearance_v2",0).getBoolean("touch_while_typing",false)!=stored)
+                throw new IllegalStateException("Pointer or controller setting");
         }
         railTap("输入",false);
         onUi("railIME",()->{
@@ -371,9 +430,16 @@ final class HandyInputProbe {
             if(ime==null||!ime.setComposingText("han",1)||!ime.setComposingText("hanzi",1)
                     ||!ime.commitText("汉字",1)||!ime.finishComposingText()||!ime.commitText("A🙂",1))
                 throw new IllegalStateException("Rail composition failed");
+            StringBuilder block=new StringBuilder("  甲\t  🙂\n\n乙\n\n\n");
+            for(int row=0;row<16;row++)block.append("丙\n\n\n\n\n\n\n\n");
+            if(!ime.commitText(block.append("丁\n  ").toString(),1))throw new IllegalStateException("Block insertion");
             return true;
         });
         SystemClock.sleep(500);
+        if(!pointer.isEmpty()) {
+            typingGestures(false,false);
+            typingGestures(false,true);
+        }
         railTap("打开电脑键盘",false);
         onUi("railBoard",()->{
             if(!((View)get(dock,"computer")).isShown())return false;
@@ -392,6 +458,11 @@ final class HandyInputProbe {
         railTap("RCTRL",true);
         railTap("主键盘",false);
         railTap("A",true);
+        if(!pointer.isEmpty()) {
+            typingGestures(true,false);
+            typingGestures(true,true);
+            output.putString("typingPointer",pointer);
+        }
         SystemClock.sleep(500);
         output.putString("surface","side-rail");
         output.putBoolean("macKeyboard",mac);
@@ -590,7 +661,7 @@ final class HandyInputProbe {
         });
     }
 
-    void run(boolean rotateScreen,boolean pcPeer) throws Exception {
+    void run(boolean rotateScreen,boolean pcPeer,String pointer,boolean stored) throws Exception {
         onUi("ready",()->{
             Object session=get(activity,"session");
             if(session==null||!activity.hasWindowFocus()||!(Boolean)get(session,"controlsEnabled"))return false;
@@ -612,7 +683,7 @@ final class HandyInputProbe {
             return modern[0] || ((View)get(activity,"toolbarScroll")).isShown();
         });
         if(modern[0]) {
-            railInput(rotateScreen);
+            railInput(rotateScreen,pointer,stored);
             return;
         }
         if(pcPeer)throw new IllegalStateException("Missing PC input rail");

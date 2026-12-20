@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..d9cdd82f202f578ab25d011abc761ccbc53403ad 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..6ee0805674b3ebf446092a10ca62b2d2c96445d9 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,47 @@
@@ -58,8 +58,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..d9cdd82f202f578ab25d011abc761ccb
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.15.0-rc.12"
-+        versionCode = 51
++        versionName "0.15.0-rc.13"
++        versionCode = 52
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -15662,10 +15662,10 @@ index 0000000000000000000000000000000000000000..90c0e5a18f0cd6fefffee32f3cb60983
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeActivity.java b/app/src/main/java/com/limelight/control/OfficeActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..5303890569461ef0e1612296f1c5eb97a4850527
+index 0000000000000000000000000000000000000000..a5f91c553974a5eaa843ba61412550cca1825084
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeActivity.java
-@@ -0,0 +1,2393 @@
+@@ -0,0 +1,2394 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -16145,6 +16145,7 @@ index 0000000000000000000000000000000000000000..5303890569461ef0e1612296f1c5eb97
 +            }
 +            public void typing(boolean value) {
 +                if(session!=current || overlay==null || toolbarScroll==null)return;
++                overlay.keyboardOpen(value&&purpose==Purpose.DISPLAY&&!controllerOnly,desktop);
 +                toolbarScroll.typing(value);
 +            }
 +        },pcClient==null?connection:null,pcClient!=null&&!temporaryRoute&&!controllerOnly?connection:null);
@@ -20025,10 +20026,10 @@ index 0000000000000000000000000000000000000000..3c1b457e5028dde8fc28081edb791181
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeDesktopView.java b/app/src/main/java/com/limelight/control/OfficeDesktopView.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..63466221b14f082e2d25c82b528516f63de3b93c
+index 0000000000000000000000000000000000000000..6638264918b3a71a6b00a0b2c1a0348649572ff6
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeDesktopView.java
-@@ -0,0 +1,614 @@
+@@ -0,0 +1,625 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -20066,6 +20067,7 @@ index 0000000000000000000000000000000000000000..63466221b14f082e2d25c82b528516f6
 +    private int width, height;
 +    private float lastX, lastY;
 +    private int pointer = -1, cursorX, cursorY;
++    private boolean gesturesBlocked, waitForNewContact;
 +    private boolean cursorVisible, showCursor, desktopJpeg, regionalJpeg;
 +    private boolean contentVisible = true;
 +    private boolean completeComposite;
@@ -20217,7 +20219,17 @@ index 0000000000000000000000000000000000000000..63466221b14f082e2d25c82b528516f6
 +
 +    @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) { resize(w, h); }
 +
++    // When the mouse layer is hidden this surface still owns browse zoom.
++    // Reject the tail of a gesture spanning either edge of the keyboard lock.
++    void blockGestures(boolean value) {
++        if(gesturesBlocked==value)return;
++        gesturesBlocked=value;
++        waitForNewContact=true;
++        pointer=-1;
++    }
 +    @Override public boolean onTouchEvent(MotionEvent event) {
++        if(gesturesBlocked || waitForNewContact && event.getActionMasked()!=MotionEvent.ACTION_DOWN)return true;
++        waitForNewContact=false;
 +        scaleGesture.onTouchEvent(event);
 +        switch (event.getActionMasked()) {
 +            case MotionEvent.ACTION_DOWN:
@@ -24956,10 +24968,10 @@ index 0000000000000000000000000000000000000000..e7b3f4f71fbb712a2b0a81bd85c1b08f
 +}
 diff --git a/app/src/main/java/com/limelight/control/SessionOverlay.java b/app/src/main/java/com/limelight/control/SessionOverlay.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..3678ae6deafe1eff6950a210d76f82259310a192
+index 0000000000000000000000000000000000000000..c77daca0e6c8754bcb36a99cdcf4570e9b547452
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/SessionOverlay.java
-@@ -0,0 +1,497 @@
+@@ -0,0 +1,534 @@
 +package com.limelight.control;
 +
 +import com.limelight.ui.HandyUi;
@@ -25004,6 +25016,14 @@ index 0000000000000000000000000000000000000000..3678ae6deafe1eff6950a210d76f8225
 +    private int keyboardBottom,keyboardEnd;
 +    private final boolean customStats;
 +    private boolean ready, paused, hidden, editing, started, controlOnly, padHidden;
++    static final String KEYBOARD_TOUCH="touch_while_typing";
++    private OfficeDesktopView typingSurface;
++    private boolean keyboardLocked;
++    private final android.content.SharedPreferences.OnSharedPreferenceChangeListener keyboardChanges=
++            (prefs,name)->{
++                if(typingSurface!=null&&(name==null||KEYBOARD_TOUCH.equals(name)))
++                    updateKeyboardLock(!prefs.getBoolean(KEYBOARD_TOUCH,false));
++            };
 +    private String info="",transportInfo="",summary="",trafficInfo="";
 +    interface Delivery { String sample(); }
 +    private Delivery delivery;
@@ -25238,8 +25258,33 @@ index 0000000000000000000000000000000000000000..3678ae6deafe1eff6950a210d76f8225
 +    }
 +    Button mouseSwitch() { return mouseSwitch; }
 +    boolean fullMouse() { return fullMode; }
++    // The local keyboard and the editor dialog have independent lifetimes.
++    // Toggling this preference must neither close the IME nor grant control.
++    void keyboardOpen(boolean open,OfficeDesktopView surface) {
++        if(closed||!customStats)return;
++        padTouch.cancel();
++        if(typingSurface!=null) {
++            HandyUi.preferences(activity).unregisterOnSharedPreferenceChangeListener(keyboardChanges);
++            typingSurface.blockGestures(false);
++            typingSurface=null;
++        }
++        boolean lock=false;
++        if(open) {
++            typingSurface=surface;
++            android.content.SharedPreferences prefs=HandyUi.preferences(activity);
++            prefs.registerOnSharedPreferenceChangeListener(keyboardChanges);
++            lock=!prefs.getBoolean(KEYBOARD_TOUCH,false);
++        }
++        updateKeyboardLock(lock);
++    }
++    private void updateKeyboardLock(boolean locked) {
++        padTouch.cancel();
++        keyboardLocked=locked;
++        if(typingSurface!=null)typingSurface.blockGestures(locked);
++        applyInputState();
++    }
 +    private boolean inputActive() {
-+        return ready&&!paused&&!hidden&&!padHidden&&!editing&&!closed&&(fullMode||controlOnly);
++        return ready&&!paused&&!hidden&&!padHidden&&!editing&&!keyboardLocked&&!closed&&(fullMode||controlOnly);
 +    }
 +    public void refreshLayout() {
 +        if (closed) return;
@@ -25270,7 +25315,7 @@ index 0000000000000000000000000000000000000000..3678ae6deafe1eff6950a210d76f8225
 +        if (!active) padTouch.cancel();
 +        pad.setVisibility(active?View.VISIBLE:View.GONE);
 +        mouseSwitch.setVisibility(!hidden&&!padHidden&&!controlOnly?View.VISIBLE:View.GONE);
-+        mouseSwitch.setEnabled(ready&&!paused&&!editing&&!closed);
++        mouseSwitch.setEnabled(ready&&!paused&&!editing&&!keyboardLocked&&!closed);
 +        if(customStats)ConnectionScreen.styleTool(mouseSwitch,fullMode);
 +        else ConnectionScreen.styleAction(mouseSwitch,fullMode);
 +        labelSwitch();
@@ -25450,6 +25495,10 @@ index 0000000000000000000000000000000000000000..3678ae6deafe1eff6950a210d76f8225
 +    }
 +    public void close() {
 +        if (closed) return;
++        if(typingSurface!=null) {
++            HandyUi.preferences(activity).unregisterOnSharedPreferenceChangeListener(keyboardChanges);
++            typingSurface=null;
++        }
 +        tabletMeter=null;
 +        resetStreamZoom();
 +        beginPinch=null;pinch=null;
@@ -29230,10 +29279,10 @@ index 0000000000000000000000000000000000000000..a857db893dd1c078a65a31b43591d011
 +}
 diff --git a/app/src/main/java/com/limelight/control/TabletSessionTools.java b/app/src/main/java/com/limelight/control/TabletSessionTools.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..fe4a79c44d1c0e42e5ebd2fdbe59ca1ab06482c9
+index 0000000000000000000000000000000000000000..4cd27a1be235250669c9c259bfe0d40b7b0d96a2
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/TabletSessionTools.java
-@@ -0,0 +1,412 @@
+@@ -0,0 +1,414 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -29594,7 +29643,10 @@ index 0000000000000000000000000000000000000000..fe4a79c44d1c0e42e5ebd2fdbe59ca1a
 +            float x=edge?1:state.toolEdge==1?0:state.toolFraction;
 +            float y=edge?state.railY:state.toolEdge==1?state.toolFraction:state.toolEdge==2?1:0;
 +            setTranslationX(ui.dp(8)+roomX()*x);
-+            setTranslationY(top()+roomY()*y);
++            // Preserve the handle's saved fraction. Centre the expanded set
++            // in the visible viewport, clamped clear of hangup and restore.
++            float offset=edge&&!state.toolsCollapsed?(height()-getHeight())*.5f-top():roomY()*y;
++            setTranslationY(top()+Math.max(0,Math.min(roomY(),offset)));
 +        }
 +        private float unit(float position,int room) {return room==0?0:Math.min(1,Math.max(0,position/room));}
 +        private void snap() {
@@ -29618,8 +29670,7 @@ index 0000000000000000000000000000000000000000..fe4a79c44d1c0e42e5ebd2fdbe59ca1a
 +                dragging=blocked=false;
 +                downX=event.getRawX();downY=event.getRawY();
 +                startX=getTranslationX()-ui.dp(8);startY=getTranslationY()-top();
-+                grab=!edge||(event.getX()>=secondary.getLeft()&&event.getX()<secondary.getRight()&&
-+                        event.getY()>=secondary.getTop()+fold.getTop()&&event.getY()<secondary.getTop()+fold.getBottom());
++                grab=!edge||state.toolsCollapsed;
 +            } else if(action==MotionEvent.ACTION_POINTER_DOWN||action==MotionEvent.ACTION_CANCEL) {
 +                if(!blocked&&!dragging)cancelButton(event);
 +                blocked=true;dragging=false;place();
@@ -31183,10 +31234,10 @@ index 0000000000000000000000000000000000000000..42cfb79cbe1fefe7b9852082cf28b33b
 +}
 diff --git a/app/src/main/java/com/limelight/control/WorkspaceTools.java b/app/src/main/java/com/limelight/control/WorkspaceTools.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..f57e3ea525cbd6ba19c3795494dc50eb1556636f
+index 0000000000000000000000000000000000000000..769b219b497d98e2e1af3e0b443b279acaad32a6
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/WorkspaceTools.java
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,222 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -31342,7 +31393,8 @@ index 0000000000000000000000000000000000000000..f57e3ea525cbd6ba19c3795494dc50eb
 +        page.addView(system,ui.box(FILL,48));
 +        page.addView(ui.line());
 +        page.addView(new LauncherIconPicker(ui).row(),ui.box(FILL,WRAP));
-+        title("远程桌面");
++        title("输入与操作");
++        keyboardTouch();
 +        profile("keyboard","在桌面显示外接键盘开关",
 +                ()->preferences(context).getBoolean(ExternalKeys.VISIBLE,false)?"显示 · 连接后点「外接键」才转发":"隐藏 · 保留本机按键",
 +                ()->{
@@ -31351,6 +31403,7 @@ index 0000000000000000000000000000000000000000..f57e3ea525cbd6ba19c3795494dc50eb
 +                    profileChanged();
 +                    if(!show)android.widget.Toast.makeText(context,"点「转发中」或按 Win + . 停止转发",android.widget.Toast.LENGTH_LONG).show();
 +                });
++        title("远程桌面");
 +        profile("monitor","普通桌面画质",()->StreamProfiles.desktopSummary(context,false),
 +                ()->StreamProfiles.desktop(ui,false,refresh));
 +        profile("monitor-smartphone","Mac / Handy PC 画面",()->StreamProfiles.desktopSummary(context,true),
@@ -31375,6 +31428,31 @@ index 0000000000000000000000000000000000000000..f57e3ea525cbd6ba19c3795494dc50eb
 +        View bar=new View(context);
 +        bar.setBackground(ui.shape(color,3,0));
 +        parent.addView(bar,ui.box(w,h));
++    }
++    private void keyboardTouch() {
++        String title="键盘打开时允许操作桌面";
++        Switch toggle=new Switch(context);
++        toggle.setText(title);
++        toggle.setTextSize(14);
++        toggle.setTextColor(ui.ink);
++        toggle.setSwitchPadding(ui.dp(12));
++        toggle.setBackground(ui.touch(0,9,0));
++        toggle.setMinimumHeight(ui.dp(48));
++        toggle.setChecked(preferences(context).getBoolean(SessionOverlay.KEYBOARD_TOUCH,false));
++        toggle.setOnCheckedChangeListener((button,on)->{
++            preferences(context).edit().putBoolean(SessionOverlay.KEYBOARD_TOUCH,on).apply();
++            tint(toggle);
++        });
++        tint(toggle);
++        page.addView(toggle,ui.box(FILL,WRAP));
++        note("系统键盘和电脑键盘都适用，对本机连接的所有电脑生效。");
++        page.addView(ui.line());
++    }
++    private void tint(Switch toggle) {
++        if(android.os.Build.VERSION.SDK_INT>=23) {
++            toggle.setThumbTintList(android.content.res.ColorStateList.valueOf(toggle.isChecked()?ui.accent:ui.second));
++            toggle.setTrackTintList(android.content.res.ColorStateList.valueOf(toggle.isChecked()?ui.accentLine:ui.control));
++        }
 +    }
 +    private void theme(String value) {
 +        preferences(context).edit().putString("theme",value).apply();

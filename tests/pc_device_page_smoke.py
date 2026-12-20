@@ -166,7 +166,50 @@ def verify_mobile12(page):
     verify_mobile11(page)
 
 
-def run(path, channel=None, mobile11=False, mobile12=False):
+def verify_mobile13(page):
+    page.set_default_timeout(4000)
+    build, route, suite = (page.locator('#'+name) for name in ('build', 'route', 'suite'))
+    assert build.input_value() == '74' and suite.input_value() == 'rc22a13'
+    directions = ('phone', 'pad', 'padpc', 'phonepc', 'macpc', 'pcmac', 'androidpc', 'androidmac')
+    base = page.url.split('#')[0]
+    for apple in ('75', '74mac75', '75mac74'):
+        build.select_option(apple)
+        suite.select_option('rc22')
+        previous = {name: page.evaluate('n=>storeKey(n)', name) for name in directions}
+        suite.select_option('rc22a13')
+        for name in directions:
+            route.select_option(name)
+            android = name.startswith('android')
+            apple75 = name.startswith(('phone','pad')) and apple.startswith('75')
+            assert page.url.endswith(f'#apple{apple}-{name}-rc22a13')
+            assert (page.evaluate('n=>storeKey(n)', name) != previous[name]) == android
+            assert ('Android 0.15 RC 13' in page.evaluate('n=>version(n)', name)) == android
+            rows = page.locator('#list [data-id]').evaluate_all('a=>a.map(n=>n.dataset.id)')
+            assert len(set(rows)) == len(rows)
+            for item in ('androidTouch13','androidRail13','androidIme13','androidKeys22','androidRail21'):
+                assert (item in rows) == android, (apple, name, item)
+            for item in ('touch75','paste75','layout75'):
+                assert (item in rows) == apple75, (apple, name, item)
+            for width, height in ((390,844),(844,390),(1024,768),(768,1024)):
+                page.set_viewport_size(dict(width=width, height=height))
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (name, width)
+    route.select_option('androidpc')
+    item = page.locator('[data-id="androidTouch13"] [data-status="pass"]')
+    item.click()
+    page.reload()
+    assert item.get_attribute('aria-pressed') == 'true'
+    suite.select_option('rc22')
+    assert not item.count()
+    suite.select_option('rc22a13')
+    assert item.get_attribute('aria-pressed') == 'true'
+    route.select_option('androidmac')
+    assert item.get_attribute('aria-pressed') == 'false'
+    page.goto(base+'#apple74-androidpc-rc22')
+    page.reload()
+    verify_mobile12(page)
+
+
+def run(path, channel=None, mobile11=False, mobile12=False, mobile13=False):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True, **({'channel': channel} if channel else {}))
         try:
@@ -175,14 +218,16 @@ def run(path, channel=None, mobile11=False, mobile12=False):
             page.on('pageerror', lambda e: errors.append(str(e)))
             page.on('request', lambda r: outside.append(r.url) if not r.url.startswith('file:') else None)
             page.goto(path.resolve(strict=True).as_uri())
-            if mobile12:
+            if mobile13:
+                verify_mobile13(page)
+            elif mobile12:
                 verify_mobile12(page)
             elif mobile11:
                 verify_mobile11(page)
             else:
                 verify(page)
             assert not errors and not outside, (errors, outside)
-            print(('32 routes, 112 layouts' if mobile12 else '16 routes, 48 layouts' if mobile11 else '8 routes, 24 layouts') +
+            print(('56 routes, 208 layouts' if mobile13 else '32 routes, 112 layouts' if mobile12 else '16 routes, 48 layouts' if mobile11 else '8 routes, 24 layouts') +
                   ', old links, scoped local results, no network')
         finally:
             browser.close()
@@ -194,5 +239,6 @@ if __name__ == '__main__':
     parser.add_argument('--channel', choices=['msedge', 'chrome'])
     parser.add_argument('--mobile11', action='store_true', help='Verify the Apple 73 + Android RC 11 candidate')
     parser.add_argument('--mobile12', action='store_true', help='Verify the Apple 74 + Windows RC 22 + Android RC 12 candidate')
+    parser.add_argument('--mobile13', action='store_true', help='Verify Apple 74/75 and the Android RC 13 overlay')
     args = parser.parse_args()
-    run(args.page, args.channel, args.mobile11, args.mobile12)
+    run(args.page, args.channel, args.mobile11, args.mobile12, args.mobile13)

@@ -640,6 +640,13 @@ public final class HandyAppProbe extends Instrumentation {
         if(!options.containsKey("testPcPublic"))ctx.getSharedPreferences("office_policy",Context.MODE_PRIVATE).edit()
                 .putString("strategy", mode==4 ? "office" : "auto")
                 .putInt("rate_kbps",rate).putInt("scale_mode",mode%4).commit();
+        String pointer=options.getString("typingPointer","");
+        if(!pointer.isEmpty()) {
+            if(!"input".equals(options.getString("fixture"))||only||
+                    !("mouse".equals(pointer)||"direct".equals(pointer)))throw new IllegalArgumentException();
+            ctx.getSharedPreferences("remote_panel",Context.MODE_PRIVATE).edit()
+                    .putBoolean("full_mouse_office",true).putBoolean("desktop_touch","direct".equals(pointer)).commit();
+        }
         boolean scroll="scroll".equals(options.getString("fixture"));
         int limit=Integer.parseInt(options.getString("refresh","0"));
         if(scroll) {
@@ -674,7 +681,7 @@ public final class HandyAppProbe extends Instrumentation {
         }
         if("input".equals(options.getString("fixture"))) {
             new HandyInputProbe(this,view,output).run(Boolean.parseBoolean(options.getString("rotate","false")),
-                    options.containsKey("testPcPublic"));
+                    options.containsKey("testPcPublic"),pointer,Boolean.parseBoolean(options.getString("typingStored","false")));
             return;
         }
         final boolean[] state={false,false,false};

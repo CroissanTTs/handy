@@ -32,6 +32,7 @@ docs/collaboration/mobile-appearance-73.md
 docs/collaboration/windows-apple-rc20.md
 docs/collaboration/windows-apple-rc21.md
 docs/collaboration/windows-apple-rc22.md
+docs/collaboration/mobile-keyboard-75.md
 docs/collaboration/windows-apple-rc9.md
 docs/collaboration/windows-bonjour.md
 docs/collaboration/windows-cadence-015.md

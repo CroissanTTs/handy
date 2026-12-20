@@ -161,6 +161,7 @@ def test_reviewed_source_list_matches_product_inputs():
             'docs/collaboration/mobile-appearance-73.md',
             'docs/collaboration/windows-apple-rc21.md',
             'docs/collaboration/windows-apple-rc22.md', 'docs/release-0.15.0-rc.22.md',
+            'docs/collaboration/mobile-keyboard-75.md',
             'patches/apple-75-same-size-state.patch', 'tests/test_pc_mac_surfaces.py',
             'patches/apple-75-mobile-check.patch',
             'tests/pc_scroll_smoke.py', 'tests/test_pc_scroll_smoke.py',
@@ -243,7 +244,7 @@ def test_names_and_transport_compatibility():
     assert release.product_name(release.BUILD, True)+'.zip' in intro
     assert release.android_filename(release.BUILD) in intro
     assert release.BUILD == '0.15.0-rc.22'
-    assert release.ANDROID_BUILD == '0.15.0-rc.12'
+    assert release.ANDROID_BUILD == '0.15.0-rc.13'
     assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.22'
     assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.22'
     with pytest.raises(TypeError):
@@ -408,7 +409,7 @@ def test_unified_android_apk_is_independent_of_windows_voice(tmp_path, include_v
                 release.copy_apk(tmp_path, stage, release.BUILD, include_voice)
             assert not stage.exists()
     standalone = release.copy_apk(tmp_path, stage, release.BUILD, include_voice)
-    assert standalone.name == 'Handy-Android-0.15.0-rc.12.apk'
+    assert standalone.name == 'Handy-Android-0.15.0-rc.13.apk'
     assert 'docs/handy-design/assets/brand/android/res/mipmap-anydpi-v26/ic_handy.xml' in set(
         release.source_paths(release.ROOT, release.BUILD))
     assert (stage/'Android'/standalone.name).read_bytes() == standalone.read_bytes() == apk.read_bytes()

@@ -462,6 +462,8 @@ public final class OfficeActivityLifecycleTest {
         sources.compute("com/limelight/control/SessionOverlay.java",(key,s)->s
                 .replace("public void close()", "interface Zoom{void zoom(float x,float y,float u,float v,float k);} Zoom pinch;Runnable beginPinch;void setPinchListener(Runnable begin,Zoom z){beginPinch=begin;pinch=z;}public void pause(){}public void resume(){}public void close()"));
         sources.compute("com/limelight/control/SessionOverlay.java",(key,s)->s.replace("public String info;",
+                "void keyboardOpen(boolean open,OfficeDesktopView surface){}public String info;"));
+        sources.compute("com/limelight/control/SessionOverlay.java",(key,s)->s.replace("public String info;",
                 "public String info,summary=\"\";public void setStreamStatus(String label,String detail){summary=label;info=detail;}public String statusSummary(){return summary;}public String technicalDetails(){return info+transport;}public String details(){return summary+info+transport;}"));
         sources.put("android/content/ComponentCallbacks2.java","package android.content;public interface ComponentCallbacks2{int TRIM_MEMORY_UI_HIDDEN=20;}");
         sources.compute("android/app/Activity.java",(key,s)->s.replace("public void onCreate(",

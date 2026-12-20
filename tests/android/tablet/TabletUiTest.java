@@ -156,7 +156,8 @@ public class TabletUiTest {
         assertTrue(group.getX()+group.getWidth()<rail.getX());
         float first=rail.getY();
         drag(host,rail.getX()+26,rail.getY()+rail.getHeight()-22,-20,-110);
-        assertTrue(rail.getY()<first-80);
+        assertEquals("expanded tools stay centred",first,rail.getY(),1);
+        assertEquals(384,rail.getY()+rail.getHeight()/2f,1);
         assertTrue(y(required(host,"画面"))<y(required(host,"操作方式，鼠标")));
         assertTrue(y(required(host,"操作方式，鼠标"))<y(required(host,"输入")));
         assertTrue(y(required(host,"输入"))<y(required(host,"收起工具栏")));
@@ -172,8 +173,15 @@ public class TabletUiTest {
         assertNull(find(host,"断开"));assertNull(find(host,"输入"));
         assertNull(find(host,"旋转"));
         drag(host,rail.getX()+24,rail.getY()+26,-50,110);
+        float saved=rail.getY();
+        assertTrue(saved>420);
         assertNotNull(find(host,"展开工具栏"));
         assertEquals(2,invoked[0]);
+        click(host,"展开工具栏");
+        layout(host,1024,768);
+        assertEquals(384,rail.getY()+rail.getHeight()/2f,1);
+        click(host,"收起工具栏");layout(host,1024,768);
+        assertEquals("folded position restored",saved,rail.getY(),1);
         click(host,"展开工具栏");
         assertTrue(controls.show("画面",new String[]{"浏览画面"},new Runnable[]{count},null));
         layout(host,1024,768);
@@ -335,6 +343,99 @@ public class TabletUiTest {
         public void sendMouseHighResHScroll(short amount){events.add("wheel");}
         public void sendKeyboardInput(short k,byte d,byte m,byte f){events.add("key");}
         public void sendUtf8Text(String text){events.add("text");}
+    }
+
+    @Config(instrumentedPackages="com.limelight.nvstream.jni",shadows=LauncherIconUiTest.NoNativeAudio.class)
+    @Test public void keyboardTouchIsOneLocalSettingAndSurvivesWorkspaceChanges() {
+        Activity first=Robolectric.buildActivity(Activity.class).create().get();
+        String title="键盘打开时允许操作桌面";
+        String key="touch_while_typing";
+        HandyUi.preferences(first).edit().remove(key).commit();
+        for(boolean expected:new boolean[]{false,true}) {
+            Activity device=Robolectric.buildActivity(Activity.class).create().get();
+            HandyUi ui=HandyUi.of(device);
+            android.widget.LinearLayout body=ui.column();
+            new WorkspaceTools(ui,new HandyDevices(device),(a,t,v)->{},()->{}).populate(body,true,false,null);
+            layout(body,360,1800);
+            required(body,"输入与操作");
+            View toggle=required(body,title);
+            assertTrue(toggle.getHeight()>=48);
+            assertEquals(expected,((android.widget.Switch)toggle).isChecked());
+            assertEquals(expected,HandyUi.preferences(first).getBoolean(key,false));
+            assertTrue(toggle.isClickable());
+            toggle.performClick();
+            assertEquals(!expected,((android.widget.Switch)toggle).isChecked());
+            assertEquals(!expected,HandyUi.preferences(first).getBoolean(key,false));
+        }
+    }
+
+    private static void finger(View host,int action,long elapsed,float x,float y) {
+        MotionEvent e=MotionEvent.obtain(0,elapsed,action,x,y,0);
+        try {host.dispatchTouchEvent(e);} finally {e.recycle();}
+    }
+    @Test public void keyboardLockStopsGesturesWithoutGrantingInputOrReplayingAnOldPress() {
+        Activity activity=Robolectric.buildActivity(Activity.class).create().get();
+        android.content.SharedPreferences prefs=HandyUi.preferences(activity);
+        String name=SessionOverlay.KEYBOARD_TOUCH;
+        prefs.edit().remove(name).commit();
+        FrameLayout host=new FrameLayout(activity);
+        OfficeDesktopView surface=new OfficeDesktopView(activity);
+        host.addView(surface);
+        surface.setDesktopSize(1024,768);
+        Input remote=new Input();
+        SessionOverlay overlay=new SessionOverlay(activity,host,remote,()->{});
+        overlay.setReady(true);overlay.setStatsVisible(false);
+        overlay.desktopMode(()->{},false,null);
+        layout(host,1024,768);
+        overlay.keyboardOpen(true,surface);
+        layout(host,1024,768);
+        drag(host,350,350,0,0);
+        assertTrue("default blocks mouse",remote.events.isEmpty());
+        surface.beginPinch();surface.pinch(512,384,512,384,2);
+        float left=surface.screenX(0);
+        drag(host,350,350,100,0);
+        assertEquals("browse behind pad locked",left,surface.screenX(0),.1f);
+        prefs.edit().putBoolean(name,true).commit();
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
+        layout(host,1024,768);
+        drag(host,350,350,0,0);
+        assertEquals(List.of("down","up"),remote.events);
+        remote.events.clear();
+        overlay.desktopMode(()->{},false,(x,y)->true);
+        finger(host,MotionEvent.ACTION_DOWN,0,350,350);
+        finger(host,MotionEvent.ACTION_MOVE,50,400,350);
+        assertEquals(List.of("down"),remote.events);
+        prefs.edit().putBoolean(name,false).commit();
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
+        assertEquals(List.of("down","up"),remote.events);
+        prefs.edit().putBoolean(name,true).commit();
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
+        layout(host,1024,768);
+        finger(host,MotionEvent.ACTION_MOVE,100,430,330);
+        finger(host,MotionEvent.ACTION_UP,140,430,330);
+        assertEquals("retired contact",List.of("down","up"),remote.events);
+        remote.events.clear();
+        overlay.setReady(false);
+        drag(host,350,350,0,0);
+        assertTrue("missing control permission",remote.events.isEmpty());
+        overlay.setReady(true);
+        overlay.setEditing(true);
+        drag(host,350,350,0,0);
+        assertTrue("modal editor",remote.events.isEmpty());
+        overlay.setEditing(false);
+        prefs.edit().putBoolean(name,false).commit();
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
+        drag(host,350,350,0,0);
+        assertTrue("direct touch locked",remote.events.isEmpty());
+        overlay.keyboardOpen(false,surface);
+        layout(host,1024,768);
+        drag(host,350,350,0,0);
+        assertEquals("parked strip restores direct touch",List.of("down","up"),remote.events);
+        overlay.keyboardOpen(true,surface);
+        overlay.close();surface.close();
+        prefs.edit().remove(name).commit();
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
+        assertEquals(List.of("down","up"),remote.events);
     }
 
     @Test public void keyboardAndSurfaceShareOneViewportEvenInShortLandscape() throws Exception {

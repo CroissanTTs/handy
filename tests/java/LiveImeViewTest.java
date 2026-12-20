@@ -76,6 +76,12 @@ public final class LiveImeViewTest {
         check(r.errors == 1 && context.clipboard.reads == 0);
         check(!view.requestPaste());
         check(r.errors == 2);
+        // One system keyboard insertion, with 134 LF. It must not become
+        // a run of Enter/Tab shortcuts or a sequence of separate words.
+        String sample="  甲\t  🙂\n\n乙\n\n\n"+"丙\n\n\n\n\n\n\n\n".repeat(16)+"丁\n  ";
+        check(c.commitText(sample,1));
+        r.expect(":"+sample);
+        check(context.clipboard.reads==1);
         String block="  甲  乙\n\n\n\t丙  \r\n\r\n丁　e\u0301🙂\n\n";
         context.clipboard.data = new ClipData(block);
         check(c.performContextMenuAction(android.R.id.paste));
