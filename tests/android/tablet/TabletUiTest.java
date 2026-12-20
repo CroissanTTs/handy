@@ -138,7 +138,7 @@ public class TabletUiTest {
         desktop.setOnTouchListener((v,e)->{invoked[0]+=100;return true;});
         host.addView(desktop);
         OfficeActivity.Session.ToolState placement=new OfficeActivity.Session.ToolState();
-        TabletSessionTools controls=new TabletSessionTools(activity,host,placement,count,count,count,count,count,count,false,null);
+        TabletSessionTools controls=new TabletSessionTools(activity,host,placement,count,count,count,count,count,count,count,null);
         controls.render(true,"鼠标",true);
         controls.rate("↓ 190KB/s","累计 10 KB");
         layout(host,1024,768);
@@ -161,13 +161,16 @@ public class TabletUiTest {
         assertTrue(y(required(host,"操作方式，鼠标"))<y(required(host,"输入")));
         assertTrue(y(required(host,"输入"))<y(required(host,"收起工具栏")));
         assertTrue(y(required(host,"断开"))<y(rail));
-        assertNull(find(host,"旋转"));assertNull(find(host,"文件"));
+        assertTrue(y(required(host,"输入"))<y(required(host,"旋转")));
+        assertTrue(y(required(host,"旋转"))<y(required(host,"收起工具栏")));
+        assertNull(find(host,"文件"));
         assertEquals(0,invoked[0]);
         click(host,"切换电脑");click(host,"输入");
         assertEquals(2,invoked[0]);
         click(host,"收起工具栏");
         layout(host,1024,768);
         assertNull(find(host,"断开"));assertNull(find(host,"输入"));
+        assertNull(find(host,"旋转"));
         drag(host,rail.getX()+24,rail.getY()+26,-50,110);
         assertNotNull(find(host,"展开工具栏"));
         assertEquals(2,invoked[0]);
@@ -209,6 +212,80 @@ public class TabletUiTest {
         assertEquals(1,host.getChildCount());
     }
 
+    @Test public void rotateIsDirectForViewerAndControllerAndClearsTheShortcutBar() throws Exception {
+        // Attach the Activity only, without creating a session or connecting.
+        OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
+        for(boolean viewer:new boolean[]{true,false}) {
+            FrameLayout host=new FrameLayout(activity);
+            host.setBackgroundColor(0xff415064);
+            View desktop=new View(activity);
+            desktop.setOnTouchListener((v,e)->{fail("rotation must never reach the desktop");return true;});
+            host.addView(desktop);
+            Runnable unrelated=()->fail("rotation must not invoke other tools");
+            TabletSessionTools controls=new TabletSessionTools(activity,host,new OfficeActivity.Session.ToolState(),
+                    unrelated,unrelated,unrelated,unrelated,unrelated,unrelated,activity::rotate,null);
+            controls.render(true,"鼠标",!viewer);
+            View rail=host.getChildAt(2);
+            for(int[] bounds:new int[][]{{1024,768,0},{768,1024,0},{390,844,0},{640,320,0},
+                    {640,320,54},{568,280,54},{568,240,0}}) {
+                int w=bounds[0],h=bounds[1],bottom=bounds[2];
+                controls.reserve(bottom);
+                layout(host,w,h);
+                View turn=required(host,"旋转"),end=required(host,"断开");
+                assertTrue(y(end)+end.getHeight()<y(rail));
+                assertTrue("toolbar above shortcuts at "+w+" × "+h,y(rail)+rail.getHeight()<=h-bottom);
+                assertTrue("rotation target",turn.isClickable()&&turn.getWidth()>=40&&turn.getHeight()>=36);
+                assertTrue(x(turn)>=0&&x(turn)+turn.getWidth()<=w&&y(turn)>=y(rail));
+                assertTrue("leave the hidden strip's restore button reachable",bottom>0
+                        ||x(rail)>=w-74||y(rail)+rail.getHeight()<=h-52);
+                assertTrue("keep signal strip out of the right rail",
+                        x(host.getChildAt(1))+host.getChildAt(1).getWidth()<x(rail));
+                if(viewer)assertNull(find(host,"输入"));else assertNotNull(find(host,"输入"));
+                if(!viewer&&h<=320)render(host,"rotate-"+h+"-"+bottom);
+                activity.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER);
+                // A detached View has no ViewRootImpl to post performClick().
+                // Check hit testing at the rendered target, then invoke its actual click.
+                boolean[] hit={false};
+                turn.setOnTouchListener((v,e)->{hit[0]|=e.getActionMasked()==MotionEvent.ACTION_DOWN;return false;});
+                for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_CANCEL}) {
+                    MotionEvent e=MotionEvent.obtain(0,0,action,x(turn)+turn.getWidth()/2f,
+                            y(turn)+turn.getHeight()/2f,0);
+                    try {assertTrue(host.dispatchTouchEvent(e));} finally {e.recycle();}
+                }
+                assertTrue("rotation receives the tap",hit[0]);
+                turn.setOnTouchListener(null);
+                click(host,"旋转");
+                assertEquals(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
+                        activity.getRequestedOrientation());
+            }
+            controls.close();
+        }
+    }
+    @Test @Config(qualifiers="sw390dp-w390dp-h844dp-port-mdpi")
+    public void portraitRotationAndFoldChoiceSurviveReattachingTheToolbar() {
+        OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
+        assertEquals(Configuration.ORIENTATION_PORTRAIT,activity.getResources().getConfiguration().orientation);
+        FrameLayout host=new FrameLayout(activity);
+        OfficeActivity.Session.ToolState state=new OfficeActivity.Session.ToolState();
+        Runnable unrelated=()->fail("local rotation should not invoke a remote operation");
+        for(boolean resumed:new boolean[]{false,true}) {
+            TabletSessionTools controls=new TabletSessionTools(activity,host,state,unrelated,unrelated,
+                    unrelated,unrelated,unrelated,unrelated,activity::rotate,null);
+            controls.render(true,"触控",true);
+            layout(host,390,844);
+            if(resumed) {
+                assertNull(find(host,"旋转"));assertNull(find(host,"断开"));
+                click(host,"展开工具栏");
+                layout(host,390,844);
+            }
+            activity.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER);
+            click(host,"旋转");
+            assertEquals(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
+                    activity.getRequestedOrientation());
+            click(host,"收起工具栏");
+            controls.close();
+        }
+    }
     @Test public void desktopSignalGradesOnlyLivePrimarySamples() {
         DesktopTiming clock=new DesktopTiming();
         assertEquals(0,clock.bars(0));

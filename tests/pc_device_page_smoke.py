@@ -1,4 +1,4 @@
-"""Offline Apple 72 verification. Use only a fresh, disposable browser context."""
+"""Offline Apple 72 or 73 verification. Use only a fresh, disposable browser context."""
 import argparse
 from pathlib import Path
 
@@ -67,7 +67,57 @@ def verify(page):
     assert page.evaluate('storeKey("androidmac")') == 'handy-check-w21a10-71-androidmac'
 
 
-def run(path, channel=None):
+def verify_mobile11(page):
+    page.set_default_timeout(4000)
+    build, route, suite = (page.locator('#'+name) for name in ('build', 'route', 'suite'))
+    assert suite.locator('option[value="rc21a11"]').count() == 1
+    for apple in ('72', '73'):
+        build.select_option(apple)
+        suite.select_option('rc21')
+        old = {}
+        directions = ('phone', 'pad', 'padpc', 'phonepc', 'macpc', 'pcmac', 'androidpc', 'androidmac')
+        for name in directions:
+            route.select_option(name)
+            old[name] = page.evaluate('name=>storeKey(name)', name)
+        suite.select_option('rc21a11')
+        for name in directions:
+            route.select_option(name)
+            android = name.startswith('android')
+            key = page.evaluate('name=>storeKey(name)', name)
+            assert (key != old[name]) == android
+            assert ('w21a11' in key) == android
+            assert ('Android 0.15 RC 11' in page.evaluate('name=>version(name)', name)) == android
+            assert ('Android 0.15 RC 11' in page.locator('#guide').inner_text()) == android
+            assert page.url.endswith(f'#apple{apple}-{name}-rc21a11')
+            rows = page.locator('#list [data-id]').evaluate_all('a=>a.map(n=>n.dataset.id)')
+            assert len(set(rows)) == len(rows)
+            assert ('androidIcon11' in rows) == android
+            if android:
+                rail = page.locator('[data-id="androidRail21"]').inner_text()
+                assert '旋转' in rail and '仅显示' in rail and '没有旋转键' not in rail
+            for width, height in ((390, 844), (844, 390), (1024, 768)):
+                page.set_viewport_size(dict(width=width, height=height))
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (name, width)
+    route.select_option('androidpc')
+    test = page.locator('[data-id="androidIcon11"] [data-status="pass"]')
+    test.click()
+    page.reload()
+    assert test.get_attribute('aria-pressed') == 'true'
+    assert suite.input_value() == 'rc21a11'
+    suite.select_option('rc21')
+    assert not test.count()
+    assert '没有旋转键' in page.locator('[data-id="androidRail21"]').inner_text()
+    assert page.url.endswith('#apple73-androidpc-rc21')
+    suite.select_option('rc21a11')
+    assert test.get_attribute('aria-pressed') == 'true'
+    route.select_option('androidmac')
+    assert test.get_attribute('aria-pressed') == 'false'
+    page.goto(page.url.split('#')[0]+'#apple73-androidpc')
+    page.reload()
+    assert suite.input_value() == 'rc20'
+
+
+def run(path, channel=None, mobile11=False):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True, **({'channel': channel} if channel else {}))
         try:
@@ -76,9 +126,13 @@ def run(path, channel=None):
             page.on('pageerror', lambda e: errors.append(str(e)))
             page.on('request', lambda r: outside.append(r.url) if not r.url.startswith('file:') else None)
             page.goto(path.resolve(strict=True).as_uri())
-            verify(page)
+            if mobile11:
+                verify_mobile11(page)
+            else:
+                verify(page)
             assert not errors and not outside, (errors, outside)
-            print('8 routes, 24 layouts, old links, scoped local results, no network')
+            print(('16 routes, 48 layouts' if mobile11 else '8 routes, 24 layouts') +
+                  ', old links, scoped local results, no network')
         finally:
             browser.close()
 
@@ -87,5 +141,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('page', type=Path)
     parser.add_argument('--channel', choices=['msedge', 'chrome'])
+    parser.add_argument('--mobile11', action='store_true', help='Verify the Apple 73 + Android RC 11 candidate')
     args = parser.parse_args()
-    run(args.page, args.channel)
+    run(args.page, args.channel, args.mobile11)

@@ -1,31 +1,69 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..bc9b1546613b00384b2ab232d4533e3ee0336382 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..0f6ae5b22b1cb8f617d8a143f5237878bf626239 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
-@@ -1,9 +1,9 @@
+@@ -1,9 +1,47 @@
  apply plugin: 'com.android.application'
  
-+// One Android build. Whisper weights are optional and imported by the user.
- android {
+-android {
 -    ndkVersion "29.0.14206865"
--
++// Keep one source of truth for the Handy mark at both launcher sizes.
++// Only the two paints change. No bitmap downloads or runtime shortcuts.
++abstract class HandyLauncherResources extends DefaultTask {
++    @InputDirectory @PathSensitive(PathSensitivity.RELATIVE)
++    abstract DirectoryProperty getBrand()
++    @OutputDirectory abstract DirectoryProperty getOutputDir()
++    @Inject abstract FileSystemOperations getFiles()
++
++    @TaskAction void generate() {
++        def source = brand.get()
++        def destination = outputDir.get()
++        files.sync {
++            into destination
++            filteringCharset = 'UTF-8'
++            ['graphite', 'clay', 'blue', 'jade', 'violet'].each { shade ->
++                from(source) {
++                    include 'drawable/handy_foreground.xml', 'mipmap-anydpi-v*/ic_handy.xml'
++                    rename { name -> name.replace('.xml', '_' + shade + '.xml') }
++                    filter { String line ->
++                        line.replace('@color/handy_icon_background', '@color/handy_tile_' + shade)
++                            .replace('#FFB45F', '@color/handy_mark_' + shade)
++                            .replace('@drawable/handy_foreground', '@drawable/handy_foreground_' + shade)
++                    }
++                }
++            }
++        }
++    }
++}
+ 
++androidComponents {
++    onVariants(selector().all()) { variant ->
++        def icons = tasks.register('handyLauncher' + variant.name.capitalize(), HandyLauncherResources) {
++            brand.set(layout.projectDirectory.dir('../../docs/handy-design/assets/brand/android/res'))
++        }
++        variant.sources.res.addGeneratedSourceDirectory(icons, { it.outputDir })
++    }
++}
++
++// One Android build. Whisper weights are optional and imported by the user.
++android {
      compileSdk 37
 +    buildToolsVersion "36.1.0"
  
      namespace 'com.limelight'
  
-@@ -11,8 +11,8 @@ android {
+@@ -11,8 +49,8 @@ android {
          minSdk 21
          targetSdk 36
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.15.0-rc.10"
-+        versionCode = 49
++        versionName "0.15.0-rc.11"
++        versionCode = 50
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
-@@ -31,30 +31,29 @@ android {
+@@ -31,30 +69,29 @@ android {
              // version to devices running O on the Play Store.
              maxSdk 25
  
@@ -69,7 +107,7 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..bc9b1546613b00384b2ab232d4533e3e
      compileOptions {
          encoding "UTF-8"
          sourceCompatibility JavaVersion.VERSION_17
-@@ -84,8 +83,8 @@ android {
+@@ -84,8 +121,8 @@ android {
      buildTypes {
          debug {
              applicationIdSuffix ".debug"
@@ -80,7 +118,7 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..bc9b1546613b00384b2ab232d4533e3e
          }
          release {
              // To whomever is releasing/using an APK in release mode with
-@@ -127,12 +126,6 @@ android {
+@@ -127,12 +164,6 @@ android {
          }
      }
  
@@ -93,7 +131,7 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..bc9b1546613b00384b2ab232d4533e3e
      packaging {
          resources {
              // BouncyCastle includes duplicate LICENSE.md files
-@@ -141,9 +134,26 @@ android {
+@@ -141,9 +172,26 @@ android {
      }
  }
  
@@ -138,7 +176,7 @@ index d43398660ee5e15e7958c254e06728fd3844a2c2..b7355652777e1331b4f03ad16834991a
  -keep class sun.misc.Unsafe {*;}
  -dontwarn java.nio.file.*
 diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
-index d916899e6bb498cdeba8987ffa9d4ff85bc4a366..63d025d08d224120738298da8a02dd46327261b5 100644
+index d916899e6bb498cdeba8987ffa9d4ff85bc4a366..8f1127f57b048edbe26b50e00099c87653e5573b 100644
 --- a/app/src/main/AndroidManifest.xml
 +++ b/app/src/main/AndroidManifest.xml
 @@ -2,6 +2,15 @@
@@ -202,7 +240,69 @@ index d916899e6bb498cdeba8987ffa9d4ff85bc4a366..63d025d08d224120738298da8a02dd46
          <activity
              android:name=".PcView"
              android:exported="true"
-@@ -129,7 +159,7 @@
+@@ -99,12 +129,60 @@
+             <intent-filter>
+                 <action android:name="android.intent.action.MAIN" />
+ 
+-                <category android:name="android.intent.category.LAUNCHER" />
+                 <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                 <category android:name="tv.ouya.intent.category.APP" />
+             </intent-filter>
+         </activity>
++        <!-- The real home and its TV/DeX entries always remain enabled. -->
++        <activity-alias android:name="com.limelight.launcher.Amber"
++            android:targetActivity=".PcView" android:enabled="true" android:exported="true"
++            android:icon="@mipmap/ic_handy">
++            <intent-filter>
++                <action android:name="android.intent.action.MAIN" />
++                <category android:name="android.intent.category.LAUNCHER" />
++            </intent-filter>
++        </activity-alias>
++        <activity-alias android:name="com.limelight.launcher.Graphite"
++            android:targetActivity=".PcView" android:enabled="false" android:exported="true"
++            android:icon="@mipmap/ic_handy_graphite">
++            <intent-filter>
++                <action android:name="android.intent.action.MAIN" />
++                <category android:name="android.intent.category.LAUNCHER" />
++            </intent-filter>
++        </activity-alias>
++        <activity-alias android:name="com.limelight.launcher.Clay"
++            android:targetActivity=".PcView" android:enabled="false" android:exported="true"
++            android:icon="@mipmap/ic_handy_clay">
++            <intent-filter>
++                <action android:name="android.intent.action.MAIN" />
++                <category android:name="android.intent.category.LAUNCHER" />
++            </intent-filter>
++        </activity-alias>
++        <activity-alias android:name="com.limelight.launcher.Blue"
++            android:targetActivity=".PcView" android:enabled="false" android:exported="true"
++            android:icon="@mipmap/ic_handy_blue">
++            <intent-filter>
++                <action android:name="android.intent.action.MAIN" />
++                <category android:name="android.intent.category.LAUNCHER" />
++            </intent-filter>
++        </activity-alias>
++        <activity-alias android:name="com.limelight.launcher.Jade"
++            android:targetActivity=".PcView" android:enabled="false" android:exported="true"
++            android:icon="@mipmap/ic_handy_jade">
++            <intent-filter>
++                <action android:name="android.intent.action.MAIN" />
++                <category android:name="android.intent.category.LAUNCHER" />
++            </intent-filter>
++        </activity-alias>
++        <activity-alias android:name="com.limelight.launcher.Violet"
++            android:targetActivity=".PcView" android:enabled="false" android:exported="true"
++            android:icon="@mipmap/ic_handy_violet">
++            <intent-filter>
++                <action android:name="android.intent.action.MAIN" />
++                <category android:name="android.intent.category.LAUNCHER" />
++            </intent-filter>
++        </activity-alias>
+         <!-- Small hack to support launcher shortcuts without relaunching over and over again when the back button is pressed -->
+         <activity
+             android:name=".ShortcutTrampoline"
+@@ -129,7 +207,7 @@
              android:resizeableActivity="true"
              android:enableOnBackInvokedCallback="true"
              android:configChanges="mcc|mnc|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|screenSize|smallestScreenSize|layoutDirection"
@@ -211,7 +311,7 @@ index d916899e6bb498cdeba8987ffa9d4ff85bc4a366..63d025d08d224120738298da8a02dd46
              <meta-data android:name="WindowManagerPreference:FreeformWindowSize" android:value="system-default" />
              <meta-data android:name="WindowManagerPreference:FreeformWindowOrientation" android:value="landscape" />
          </activity>
-@@ -139,7 +169,7 @@
+@@ -139,7 +217,7 @@
              android:windowSoftInputMode="stateVisible"
              android:enableOnBackInvokedCallback="true"
              android:configChanges="mcc|mnc|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|screenSize|smallestScreenSize|layoutDirection"
@@ -220,7 +320,7 @@ index d916899e6bb498cdeba8987ffa9d4ff85bc4a366..63d025d08d224120738298da8a02dd46
              <meta-data android:name="WindowManagerPreference:FreeformWindowSize" android:value="system-default" />
              <meta-data android:name="WindowManagerPreference:FreeformWindowOrientation" android:value="landscape" />
          </activity>
-@@ -170,13 +200,13 @@
+@@ -170,13 +248,13 @@
  
          <service
              android:name=".discovery.DiscoveryService"
@@ -237,7 +337,7 @@ index d916899e6bb498cdeba8987ffa9d4ff85bc4a366..63d025d08d224120738298da8a02dd46
  
          <activity
              android:name=".HelpActivity"
-@@ -188,4 +218,4 @@
+@@ -188,4 +266,4 @@
          </activity>
      </application>
  
@@ -12092,6 +12192,233 @@ index 0000000000000000000000000000000000000000..3f08ca616ab35e3c3a7d61b366f8940c
 +        }
 +    }
 +}
+diff --git a/app/src/main/java/com/limelight/control/LauncherIcon.java b/app/src/main/java/com/limelight/control/LauncherIcon.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..22ade34608fefe69842d24b2e606dd043ffba0f4
+--- /dev/null
++++ b/app/src/main/java/com/limelight/control/LauncherIcon.java
+@@ -0,0 +1,109 @@
++package com.limelight.control;
++
++import android.annotation.TargetApi;
++import android.content.ComponentName;
++import android.content.Context;
++import android.content.pm.PackageManager;
++import android.os.Build;
++
++import com.limelight.R;
++
++import java.util.ArrayList;
++import java.util.EnumSet;
++
++/** The package manager, not a second preference, owns the current home screen icon. */
++enum LauncherIcon {
++    AMBER("Amber","琥珀白",R.mipmap.ic_handy),
++    GRAPHITE("Graphite","石墨",R.mipmap.ic_handy_graphite),
++    CLAY("Clay","陶橙",R.mipmap.ic_handy_clay),
++    BLUE("Blue","海蓝",R.mipmap.ic_handy_blue),
++    JADE("Jade","松绿",R.mipmap.ic_handy_jade),
++    VIOLET("Violet","鸢尾",R.mipmap.ic_handy_violet);
++
++    final String label;
++    final int preview;
++    final String alias;
++
++    LauncherIcon(String id,String label,int preview) {
++        this.label=label;
++        this.preview=preview;
++        alias="com.limelight.launcher."+id;
++    }
++
++    private ComponentName component(Context context) {
++        // The debug and release application IDs differ from the Java namespace.
++        return new ComponentName(context.getPackageName(),alias);
++    }
++
++    private boolean active(Context context) {
++        int mode=context.getPackageManager().getComponentEnabledSetting(component(context));
++        return mode==PackageManager.COMPONENT_ENABLED_STATE_ENABLED
++                || (mode==PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && this==AMBER);
++    }
++
++    private static EnumSet<LauncherIcon> enabled(Context context) {
++        EnumSet<LauncherIcon> active=EnumSet.noneOf(LauncherIcon.class);
++        for(LauncherIcon icon:values()) if(icon.active(context))active.add(icon);
++        return active;
++    }
++
++    static LauncherIcon current(Context context) {
++        try {
++            for(LauncherIcon icon:values()) if(icon.active(context))return icon;
++        } catch (RuntimeException unavailable) {
++            // Managed devices may deny component access. Settings must still open.
++        }
++        return null;
++    }
++
++    private int state(boolean on) {
++        if (on==(this==AMBER))return PackageManager.COMPONENT_ENABLED_STATE_DEFAULT;
++        return on?PackageManager.COMPONENT_ENABLED_STATE_ENABLED:PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
++    }
++
++    private void set(Context context,boolean on) {
++        context.getPackageManager().setComponentEnabledSetting(component(context),state(on),PackageManager.DONT_KILL_APP);
++    }
++
++    boolean apply(Context context) {
++        try {
++            EnumSet<LauncherIcon> before=enabled(context);
++            EnumSet<LauncherIcon> desired=EnumSet.of(this);
++            if (before.equals(desired))return true;
++            if (Build.VERSION.SDK_INT>=33) {
++                Batch.select(context,before,this);
++            } else {
++                // Never remove the last working entry. Recover if an older launcher
++                // rejects the second change, and consolidate duplicates on next apply.
++                if (!before.contains(this)) set(context,true);
++                if (!active(context))return false;
++                try {
++                    for(LauncherIcon old:before) if(old!=this)old.set(context,false);
++                } catch(RuntimeException denied) {
++                    if (!before.isEmpty() && !before.contains(this)) {
++                        LauncherIcon old=before.iterator().next();
++                        if (!old.active(context)) old.set(context,true);
++                        if (old.active(context)) set(context,false);
++                    }
++                    return false;
++                }
++            }
++            return enabled(context).equals(desired);
++        } catch(RuntimeException denied) {
++            return false;
++        }
++    }
++
++    @TargetApi(33)
++    private static final class Batch {
++        static void select(Context context,EnumSet<LauncherIcon> before,LauncherIcon next) {
++            ArrayList<PackageManager.ComponentEnabledSetting> changes=new ArrayList<>();
++            for(LauncherIcon item:values()) {
++                if (before.contains(item)==(item==next))continue;
++                changes.add(new PackageManager.ComponentEnabledSetting(item.component(context),
++                        item.state(item==next),PackageManager.DONT_KILL_APP));
++            }
++            context.getPackageManager().setComponentEnabledSettings(changes);
++        }
++    }
++}
+diff --git a/app/src/main/java/com/limelight/control/LauncherIconPicker.java b/app/src/main/java/com/limelight/control/LauncherIconPicker.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..938424bc5c64ddd5fa69c420791148978aec7ea4
+--- /dev/null
++++ b/app/src/main/java/com/limelight/control/LauncherIconPicker.java
+@@ -0,0 +1,106 @@
++package com.limelight.control;
++
++import android.app.AlertDialog;
++import android.view.Gravity;
++import android.view.View;
++import android.widget.ImageView;
++import android.widget.LinearLayout;
++import android.widget.TextView;
++import android.widget.Toast;
++
++import com.limelight.ui.HandyUi;
++
++import static com.limelight.ui.HandyUi.*;
++
++/** Local choice only. The remote desktop, interface theme and peer identity stay untouched. */
++final class LauncherIconPicker {
++    private final HandyUi ui;
++    private final ImageView preview;
++    private final TextView value;
++    private final LinearLayout row;
++    private LauncherIcon selected;
++
++    LauncherIconPicker(HandyUi ui) {
++        this.ui=ui;
++        row=ui.row();
++        preview=new ImageView(ui.context);
++        row.addView(preview,ui.box(32,32));
++        ui.gap(row,12);
++        row.addView(ui.label("应用图标",14,ui.ink,false),ui.weight(1,WRAP));
++        value=ui.label("",13,ui.second,false);
++        row.addView(value);
++        ui.gap(row,8);
++        row.addView(ui.icon("chevron-right",16,ui.muted));
++        row.setBackground(ui.touch(0,9,0));
++        row.setMinimumHeight(ui.dp(56));
++        refresh();
++    }
++
++    View row() { return row; }
++
++    private void refresh() {
++        LauncherIcon current=LauncherIcon.current(ui.context);
++        preview.setImageResource(current==null?LauncherIcon.AMBER.preview:current.preview);
++        value.setText(current==null?"未获取":current.label);
++        ui.click(row,"应用图标，"+value.getText(),this::open);
++    }
++
++    private void open() {
++        selected=LauncherIcon.current(ui.context);
++        if(selected==null)selected=LauncherIcon.AMBER;
++        boolean compact=ui.height()<420;
++        LinearLayout body=ui.column();
++        ui.pad(body,18,compact?8:12);
++        body.addView(ui.label("应用图标",compact?16:18,ui.ink,true));
++        if(!compact){
++            ui.gap(body,6);
++            body.addView(ui.label("只更改本机桌面图标。部分桌面需要一点时间刷新。",13,ui.second,false));
++            ui.gap(body,6);
++        }
++
++        LauncherIcon[] choices=LauncherIcon.values();
++        LinearLayout[] cards=new LinearLayout[choices.length];
++        TextView[] names=new TextView[choices.length];
++        Runnable update=()->{
++            for(int i=0;i<choices.length;i++){
++                boolean active=selected==choices[i];
++                cards[i].setSelected(active);
++                cards[i].setBackground(ui.touch(active?ui.tint:ui.well,12,active?ui.accent:ui.thin));
++                names[i].setText((active?"✓ ":"")+choices[i].label);
++                names[i].setTextColor(active?ui.accent:ui.ink);
++            }
++        };
++        int columns=ui.context.getResources().getConfiguration().fontScale>1.25f||ui.width()<330?2:3;
++        LinearLayout line=null;
++        for(int i=0;i<choices.length;i++){
++            if(i%columns==0){
++                line=ui.row();
++                ui.gap(body,compact?6:9);
++                body.addView(line,ui.box(FILL,WRAP));
++            } else ui.gap(line,8);
++            LauncherIcon choice=choices[i];
++            LinearLayout card=cards[i]=ui.column();
++            card.setGravity(Gravity.CENTER);
++            ui.pad(card,2,compact?5:10);
++            ImageView image=new ImageView(ui.context);
++            image.setImageResource(choice.preview);
++            int iconSize=compact?36:46;
++            card.addView(image,ui.box(iconSize,iconSize));
++            ui.gap(card,compact?4:6);
++            TextView name=names[i]=ui.label(choice.label,13,ui.ink,false);
++            name.setGravity(Gravity.CENTER);
++            card.addView(name,ui.box(FILL,WRAP));
++            ui.click(card,choice.label,()->{selected=choice;update.run();});
++            line.addView(card,ui.weight(1,WRAP));
++        }
++        update.run();
++        AlertDialog dialog=ui.dialog().setView(ui.scroll(body))
++                .setNegativeButton("取消",null)
++                .setPositiveButton("应用",(d,which)->{
++                    boolean success=selected.apply(ui.context);
++                    refresh();
++                    if(!success)Toast.makeText(ui.context,"未能切换图标，请检查系统桌面限制后重试",Toast.LENGTH_LONG).show();
++                }).show();
++        ui.styleDialog(dialog);
++    }
++}
 diff --git a/app/src/main/java/com/limelight/control/LearnedVideoShader.java b/app/src/main/java/com/limelight/control/LearnedVideoShader.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..c99be51d92b33c1b573324d483c4751df7a3725d
@@ -15036,10 +15363,10 @@ index 0000000000000000000000000000000000000000..90c0e5a18f0cd6fefffee32f3cb60983
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeActivity.java b/app/src/main/java/com/limelight/control/OfficeActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..f0ac3ec82f3ebf358d5419da592af534cfac9335
+index 0000000000000000000000000000000000000000..aa9fa87c667f9100edb71e855772c93b32c92c78
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeActivity.java
-@@ -0,0 +1,2359 @@
+@@ -0,0 +1,2360 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -15598,7 +15925,8 @@ index 0000000000000000000000000000000000000000..f0ac3ec82f3ebf358d5419da592af534
 +        if (!controllerOnly) layout.topMargin = dp(ConnectionScreen.barDp(this));
 +        return layout;
 +    }
-+    private void rotate() {
++    // Local viewer rotation is available even for a display-only desktop.
++    void rotate() {
 +        cancelInput();
 +        sessionOrientation=getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE ?
 +                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
@@ -21207,7 +21535,7 @@ index 0000000000000000000000000000000000000000..b31be8869ccf13f0e7c1645d16354819
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeToolbar.java b/app/src/main/java/com/limelight/control/OfficeToolbar.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..dc757e38363b7314021a71766f2a5023d47d08fe
+index 0000000000000000000000000000000000000000..0d1489dc7782af536cb35487cf44cef6ce3a458b
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeToolbar.java
 @@ -0,0 +1,490 @@
@@ -21293,7 +21621,7 @@ index 0000000000000000000000000000000000000000..dc757e38363b7314021a71766f2a5023
 +
 +    // One familiar icon and the full label at regular widths, just the label in
 +    // a narrow split. Avoid changing the actual action, text or accessible name.
-+    private static final class ToolMark extends android.graphics.drawable.Drawable {
++    static final class ToolMark extends android.graphics.drawable.Drawable {
 +        private final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
 +        private final android.graphics.Path path=new android.graphics.Path();
 +        private final int pixels;
@@ -21534,7 +21862,7 @@ index 0000000000000000000000000000000000000000..dc757e38363b7314021a71766f2a5023
 +            }
 +            tablet=new TabletSessionTools(activity,host,activity.toolState(),activity::showOfficeExplanation,activity::showSessions,
 +                    activity::showPointerSettings,()->{if(panel!=null)panel.showTextInput();},
-+                    activity::showDisplaySettings,activity::showTabletSettings,viewOnly,panel);
++                    activity::showDisplaySettings,activity::showTabletSettings,activity::rotate,panel);
 +            overlay.setTabletMeter(tablet::rate);
 +        }
 +        bars(!typing);
@@ -28496,10 +28824,10 @@ index 0000000000000000000000000000000000000000..a857db893dd1c078a65a31b43591d011
 +}
 diff --git a/app/src/main/java/com/limelight/control/TabletSessionTools.java b/app/src/main/java/com/limelight/control/TabletSessionTools.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..db6d8cf0fcaf0ca03d2733350c6f5ff5efca49ac
+index 0000000000000000000000000000000000000000..fe4a79c44d1c0e42e5ebd2fdbe59ca1ab06482c9
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/TabletSessionTools.java
-@@ -0,0 +1,392 @@
+@@ -0,0 +1,412 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -28530,8 +28858,10 @@ index 0000000000000000000000000000000000000000..db6d8cf0fcaf0ca03d2733350c6f5ff5
 +    private final HandyUi ui;
 +    private final OfficeActivity.Session.ToolState state;
 +    private final Strip group,rail;
++    private final LinearLayout primary,secondary;
++    private boolean twoColumns;
 +    private final TextView meter,pointer;
-+    private final View input,mouse,signal,hangup;
++    private final View display,input,mouse,rotation,signal,hangup;
 +    private final ImageView fold;
 +    private final DesktopTiming timing=new DesktopTiming();
 +    private final SignalBars bars;
@@ -28547,10 +28877,12 @@ index 0000000000000000000000000000000000000000..db6d8cf0fcaf0ca03d2733350c6f5ff5
 +
 +    TabletSessionTools(Activity activity,FrameLayout host,OfficeActivity.Session.ToolState state,
 +                       Runnable status,Runnable sessions,Runnable pointing,Runnable keyboard,
-+                       Runnable display,Runnable settings,boolean viewOnly,ControlPanel panel) {
++                       Runnable display,Runnable settings,Runnable rotate,ControlPanel panel) {
 +        this.activity=activity;this.host=host;this.state=state;this.settings=settings;
 +        ui=HandyUi.of(activity);
-+        if(!state.initialized){state.initialized=true;state.toolsCollapsed=viewOnly;}
++        // Make rotation immediately available to viewers too. A resumed
++        // desktop still respects the user's explicit choice to fold its rail.
++        if(!state.initialized){state.initialized=true;state.toolsCollapsed=false;}
 +
 +        group=new Strip(false);
 +        LinearLayout summary=ui.row();
@@ -28570,12 +28902,18 @@ index 0000000000000000000000000000000000000000..db6d8cf0fcaf0ca03d2733350c6f5ff5
 +        group.addView(ui.tool("columns-2","切换电脑",ui.ink,()->run(sessions)),ui.box(48,46));
 +
 +        rail=new Strip(true);
-+        action("monitor","画面",ui.ink,display);
-+        mouse=action("mouse","鼠标",ui.ink,pointing);
++        primary=ui.column();secondary=ui.column();
++        rail.addView(primary,ui.box(WRAP,WRAP));
++        rail.addView(secondary,ui.box(WRAP,WRAP));
++        this.display=action(primary,ui.icon("monitor",18,ui.ink),"画面",ui.ink,display);
++        mouse=action(primary,ui.icon("mouse",18,ui.ink),"鼠标",ui.ink,pointing);
 +        pointer=(TextView)((LinearLayout)mouse).getChildAt(2);
-+        input=action("keyboard","输入",ui.accent,keyboard);
++        input=action(primary,ui.icon("keyboard",18,ui.accent),"输入",ui.accent,keyboard);
++        ImageView mark=new ImageView(activity);
++        mark.setImageDrawable(new OfficeToolbar.ToolMark("旋转",ui.dp(18),ui.ink));
++        rotation=action(secondary,mark,"旋转",ui.ink,rotate);
 +        fold=ui.tool("chevron-right","收起工具栏",ui.accent,this::toggle);
-+        rail.addView(fold,ui.box(50,48));
++        secondary.addView(fold,ui.box(50,48));
 +
 +        hangup=ui.tool("power-off","断开",ui.red,this::disconnect);
 +        hangup.setBackground(ui.touch(ui.glass,14,ui.border));
@@ -28590,17 +28928,17 @@ index 0000000000000000000000000000000000000000..db6d8cf0fcaf0ca03d2733350c6f5ff5
 +        if(external!=null)external.cancel();
 +        command.run();
 +    }
-+    private View action(String icon,String title,int color,Runnable run) {
++    private View action(LinearLayout column,ImageView icon,String title,int color,Runnable run) {
 +        LinearLayout slot=ui.column();
 +        slot.setGravity(Gravity.CENTER);
 +        slot.setBackground(ui.touch(0,10,0));
-+        slot.addView(ui.icon(icon,18,color));
++        slot.addView(icon,ui.box(18,18));
 +        ui.gap(slot,2);
 +        TextView text=ui.single(title,11,color,true);
 +        text.setGravity(Gravity.CENTER);
 +        slot.addView(text);
 +        ui.click(slot,title,()->run(run));
-+        rail.addView(slot,ui.box(50,50));
++        column.addView(slot,ui.box(50,50));
 +        return slot;
 +    }
 +
@@ -28624,10 +28962,10 @@ index 0000000000000000000000000000000000000000..db6d8cf0fcaf0ca03d2733350c6f5ff5
 +        boolean folded=state.toolsCollapsed;
 +        fold.setImageDrawable(ui.glyph(folded?"chevron-left":"chevron-right",22,ui.accent));
 +        ui.click(fold,folded?"展开工具栏":"收起工具栏",this::toggle);
-+        for(int i=0;i<rail.getChildCount()-1;i++) {
-+            View slot=rail.getChildAt(i);
-+            slot.setVisibility(!folded&&slot.isEnabled()?View.VISIBLE:View.GONE);
-+        }
++        primary.setVisibility(folded?View.GONE:View.VISIBLE);
++        mouse.setVisibility(mouse.isEnabled()?View.VISIBLE:View.GONE);
++        input.setVisibility(input.isEnabled()?View.VISIBLE:View.GONE);
++        rotation.setVisibility(folded?View.GONE:View.VISIBLE);
 +        hangup.setVisibility(active&&!folded?View.VISIBLE:View.GONE);
 +        fit();
 +    }
@@ -28637,6 +28975,9 @@ index 0000000000000000000000000000000000000000..db6d8cf0fcaf0ca03d2733350c6f5ff5
 +    private int rightReserve() {
 +        return external!=null&&external.visible()&&!state.toolsCollapsed?144:136;
 +    }
++    // A hidden shortcut strip leaves a 48 × 44 restore control immediately
++    // left of the normal rail. The wider layout must stay above its slot.
++    private int restoreSpace() {return twoColumns&&bottom==0?ui.dp(52):0;}
 +    private void fit() {
 +        if(!active)return;
 +        int w=width(),h=height();
@@ -28650,12 +28991,17 @@ index 0000000000000000000000000000000000000000..db6d8cf0fcaf0ca03d2733350c6f5ff5
 +        FrameLayout.LayoutParams stop=(FrameLayout.LayoutParams)hangup.getLayoutParams();
 +        stop.topMargin=ui.dp(8);stop.rightMargin=ui.dp(8);
 +        if(hangup.getTop()!=host.getPaddingTop()+stop.topMargin)hangup.setLayoutParams(stop);
-+        int count=state.toolsCollapsed?1:2+(input.isEnabled()?1:0)+(mouse.isEnabled()?1:0);
-+        int room=Math.max(0,h-ui.dp(state.toolsCollapsed?16:76));
-+        int cell=Math.min(ui.dp(50),Math.max(ui.dp(36),room/count));
-+        for(int i=0;i<rail.getChildCount();i++) {
-+            View child=rail.getChildAt(i);
-+            if(child==fold||child.getVisibility()!=View.GONE) {
++        int count=state.toolsCollapsed?1:3+(input.isEnabled()?1:0)+(mouse.isEnabled()?1:0);
++        int room=Math.max(0,h-ui.dp(state.toolsCollapsed?22:76));
++        // A very short landscape window may also contain a parked keyboard
++        // strip. Keep usable targets by splitting the rail into two columns.
++        twoColumns=count>3&&room<count*ui.dp(37);
++        rail.setOrientation(twoColumns?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
++        int rows=twoColumns?Math.max(2,count-2):count;
++        int cell=Math.min(ui.dp(50),Math.max(ui.dp(24),(room-restoreSpace())/rows));
++        ui.pad(fold,12,cell<ui.dp(42)?8:12);
++        for(View child:new View[]{display,mouse,input,rotation,fold}) {
++            if(child.getVisibility()!=View.GONE) {
 +                LinearLayout.LayoutParams row=(LinearLayout.LayoutParams)child.getLayoutParams();
 +                if(row.height!=cell){row.height=cell;child.setLayoutParams(row);}
 +                if(child instanceof LinearLayout slot) {
@@ -28727,9 +29073,10 @@ index 0000000000000000000000000000000000000000..db6d8cf0fcaf0ca03d2733350c6f5ff5
 +        }
 +        ScrollView scroll=ui.scroll(content);
 +        scroll.setClickable(true);
++        int rightMargin=ui.dp(twoColumns?122:72);
 +        FrameLayout.LayoutParams box=new FrameLayout.LayoutParams(
-+                Math.max(ui.dp(122),Math.min(ui.dp(328),width()-ui.dp(86))),WRAP,Gravity.RIGHT|Gravity.CENTER_VERTICAL);
-+        box.rightMargin=ui.dp(72);box.leftMargin=ui.dp(8);
++                Math.max(ui.dp(122),Math.min(ui.dp(328),width()-rightMargin-ui.dp(14))),WRAP,Gravity.RIGHT|Gravity.CENTER_VERTICAL);
++        box.rightMargin=rightMargin;box.leftMargin=ui.dp(8);
 +        box.topMargin=ui.dp(8);box.bottomMargin=ui.dp(8)+bottom;
 +        layer.addView(scroll,box);
 +        host.addView(layer,new FrameLayout.LayoutParams(FILL,FILL));
@@ -28835,7 +29182,7 @@ index 0000000000000000000000000000000000000000..db6d8cf0fcaf0ca03d2733350c6f5ff5
 +            return ui.dp(edge&&!state.toolsCollapsed?62:8);
 +        }
 +        private int roomY() {
-+            return Math.max(0,height()-getHeight()-top()-ui.dp(8));
++            return Math.max(0,height()-getHeight()-top()-ui.dp(8)-(edge?restoreSpace():0));
 +        }
 +        void place() {
 +            float x=edge?1:state.toolEdge==1?0:state.toolFraction;
@@ -28865,7 +29212,8 @@ index 0000000000000000000000000000000000000000..db6d8cf0fcaf0ca03d2733350c6f5ff5
 +                dragging=blocked=false;
 +                downX=event.getRawX();downY=event.getRawY();
 +                startX=getTranslationX()-ui.dp(8);startY=getTranslationY()-top();
-+                grab=!edge||event.getY()>=fold.getTop();
++                grab=!edge||(event.getX()>=secondary.getLeft()&&event.getX()<secondary.getRight()&&
++                        event.getY()>=secondary.getTop()+fold.getTop()&&event.getY()<secondary.getTop()+fold.getBottom());
 +            } else if(action==MotionEvent.ACTION_POINTER_DOWN||action==MotionEvent.ACTION_CANCEL) {
 +                if(!blocked&&!dragging)cancelButton(event);
 +                blocked=true;dragging=false;place();
@@ -30429,10 +30777,10 @@ index 0000000000000000000000000000000000000000..42cfb79cbe1fefe7b9852082cf28b33b
 +}
 diff --git a/app/src/main/java/com/limelight/control/WorkspaceTools.java b/app/src/main/java/com/limelight/control/WorkspaceTools.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..f2eb8855c2b7b720e3811884358c5585bcb69288
+index 0000000000000000000000000000000000000000..f57e3ea525cbd6ba19c3795494dc50eb1556636f
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/WorkspaceTools.java
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,195 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -30586,6 +30934,8 @@ index 0000000000000000000000000000000000000000..f2eb8855c2b7b720e3811884358c5585
 +        system.setBackground(ui.touch(0,9,0));
 +        ui.click(system,"跟随系统",()->theme(follow.isChecked()?(ui.dark?"dark":"light"):"system"));
 +        page.addView(system,ui.box(FILL,48));
++        page.addView(ui.line());
++        page.addView(new LauncherIconPicker(ui).row(),ui.box(FILL,WRAP));
 +        title("远程桌面");
 +        profile("keyboard","在桌面显示外接键盘开关",
 +                ()->preferences(context).getBoolean(ExternalKeys.VISIBLE,false)?"显示 · 连接后点「外接键」才转发":"隐藏 · 保留本机按键",
@@ -34320,6 +34670,24 @@ index 00a68f423eb901fc1534c28276126149886abde1..506d5eb05f8e93cd8a9b195d7a5398ee
          <item>English</item>
          <item>Italiano</item>
          <item>日本語</item>
+diff --git a/app/src/main/res/values/handy_launcher.xml b/app/src/main/res/values/handy_launcher.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..0f16c79e0c7a2742a164d716675a08fd768dbbb1
+--- /dev/null
++++ b/app/src/main/res/values/handy_launcher.xml
+@@ -0,0 +1,12 @@
++<resources>
++    <color name="handy_tile_graphite">#1B1C1E</color>
++    <color name="handy_mark_graphite">#FFB45F</color>
++    <color name="handy_tile_clay">#FFF5EA</color>
++    <color name="handy_mark_clay">#A6421D</color>
++    <color name="handy_tile_blue">#EAF3FF</color>
++    <color name="handy_mark_blue">#2356B7</color>
++    <color name="handy_tile_jade">#E3F6EF</color>
++    <color name="handy_mark_jade">#116956</color>
++    <color name="handy_tile_violet">#F2ECFF</color>
++    <color name="handy_mark_violet">#6842AB</color>
++</resources>
 diff --git a/app/src/main/res/values/remote_ui.xml b/app/src/main/res/values/remote_ui.xml
 new file mode 100644
 index 0000000000000000000000000000000000000000..266b892d1270086f6c4d3b433c65d4e11f7ebb95

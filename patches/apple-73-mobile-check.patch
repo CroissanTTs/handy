@@ -1,0 +1,141 @@
+diff --git a/docs/collaboration/handy-device-check.html b/docs/collaboration/handy-device-check.html
+index 9c1b2f8cd5464678407950831913c680ee170ff8..83217b5bbf88cfe5029f20fe4c37c081133a0d00 100644
+--- a/docs/collaboration/handy-device-check.html
++++ b/docs/collaboration/handy-device-check.html
+@@ -110,6 +110,7 @@ footer{padding:20px 2px}
+  <option value="70">Apple 70</option><option value="70mac65">移动 70 · Mac 65</option><option value="69mac70">移动 69 · Mac 70</option><option value="69">Apple 69</option><option value="69mac65">移动 69 · Mac 65</option><option value="64mac69">移动 64 · Mac 69</option><option value="68">Apple 68</option><option value="64mac68">移动 64 · Mac 68</option><option value="68mac65">移动 68 · Mac 65</option><option value="67">Apple 67</option><option value="64mac67">移动 64 · Mac 67</option><option value="67mac65">移动 67 · Mac 65</option><option value="64mac66">移动 64 · Mac 66</option><option value="64mac65">移动 64 · Mac 65</option><option value="64">Apple 64</option><option value="63mac64">移动 63 · Mac 64</option><option value="64mac63">移动 64 · Mac 63</option><option value="63">Apple 63</option><option value="55mac63">移动 55 · Mac 63</option><option value="58mac63">移动 58 · Mac 63</option><option value="59mac63">移动 59 · Mac 63</option><option value="60mac63">移动 60 · Mac 63</option><option value="62mac63">移动 62 · Mac 63</option><option value="63mac62">移动 63 · Mac 62</option><option value="63mac60">移动 63 · Mac 60</option><option value="63mac59">移动 63 · Mac 59</option><option value="63mac58">移动 63 · Mac 58</option><option value="62">Apple 62</option><option value="55mac62">移动 55 · Mac 62</option><option value="58mac62">移动 58 · Mac 62</option><option value="59mac62">移动 59 · Mac 62</option><option value="60mac62">移动 60 · Mac 62</option><option value="62mac60">移动 62 · Mac 60</option><option value="62mac59">移动 62 · Mac 59</option><option value="62mac58">移动 62 · Mac 58</option><option value="60">Apple 60</option><option value="55mac60">移动 55 · Mac 60</option><option value="58mac60">移动 58 · Mac 60</option><option value="59mac60">移动 59 · Mac 60</option><option value="60mac59">移动 60 · Mac 59</option><option value="60mac58">移动 60 · Mac 58</option><option value="59">Apple 59</option><option value="55mac59">移动 55 · Mac 59</option><option value="58mac59">移动 58 · Mac 59</option><option value="59mac58">移动 59 · Mac 58</option><option value="58">Apple 58</option><option value="55mac58">移动 55 · Mac 58</option><option value="57mac58">移动 57 · Mac 58</option><option value="58mac57">移动 58 · Mac 57</option><option value="58mac56">移动 58 · Mac 56</option><option value="57">Apple 57</option><option value="55mac57">移动 55 · Mac 57</option><option value="57mac56">移动 57 · Mac 56</option><option value="56">Apple 56</option><option value="55mac56">移动 55 · Mac 56</option><option value="55">Apple 55</option><option value="53mac55">移动 53 · Mac 55</option><option value="47mac55">移动 47 · Mac 55</option><option value="54">Apple 54</option><option value="53mac54">移动 53 · Mac 54</option><option value="52mac54">移动 52 · Mac 54</option><option value="47mac54">移动 47 · Mac 54</option><option value="53">Apple 53</option><option value="52mac53">移动 52 · Mac 53</option><option value="47mac53">移动 47 · Mac 53</option><option value="52">Apple 52</option><option value="51mac52">移动 51 · Mac 52</option><option value="47mac52">移动 47 · Mac 52</option><option value="51">Apple 51</option><option value="50mac51">移动 50 · Mac 51</option><option value="49mac51">移动 49 · Mac 51</option><option value="47mac51">移动 47 · Mac 51</option><option value="50">Apple 50</option><option value="49mac50">移动 49 · Mac 50</option><option value="47mac50">移动 47 · Mac 50</option><option value="49">Apple 49</option><option value="47mac49">移动 47 · Mac 49</option><option value="48">Apple 48</option><option value="47mac48">移动 47 · Mac 48</option><option value="47">Apple 47</option><option value="46">Apple 46</option><option value="45">Apple 45</option><option value="44">Apple 44</option><option value="43">Apple 43</option><option value="42">Apple 42</option></select>
+  <select id="route" aria-label="连接方向"></select>
+  <select id="suite" aria-label="Windows 和 Android 对照版本">
++  <option value="rc21a11">Windows 0.15 RC 21 · Android 0.15 RC 11</option>
+   <option value="rc21">Windows 0.15 RC 21 · Android 0.15 RC 10</option>
+   <option value="rc20">Windows 0.15 RC 20 · Android 0.15 RC 9</option>
+   <option value="rc19">Windows 0.15 RC 19 · Android 0.15 RC 8</option>
+@@ -239,7 +240,8 @@ const defaultPC=()=>{
+  const newest=Math.max(...$('build').value.split('mac').map(Number))
+  return newest>=72?'rc21':newest>=71?'rc20':newest>=68?'rc19':newest>=66?'rc18':newest>=65?'rc17':newest>=64?'rc16':newest>=62?'rc14':newest>=58?'rc9':'rc8'
+ }
+-const suite21=()=>supportsRC8()&&$('suite').value==='rc21'
++const android11=()=>supportsRC8()&&$('suite').value==='rc21a11'
++const suite21=()=>android11()||supportsRC8()&&$('suite').value==='rc21'
+ const suite20=()=>suite21()||supportsRC8()&&$('suite').value==='rc20'
+ const suite19=()=>suite20()||supportsRC8()&&$('suite').value==='rc19'
+ const suite18=()=>suite19()||supportsRC8()&&$('suite').value==='rc18'
+@@ -250,8 +252,8 @@ const suite14=()=>suite15()||supportsRC8()&&$('suite').value==='rc14'
+ const suite12=()=>suite14()||supportsRC8()&&$('suite').value==='rc12'
+ const suite9=()=>suite12()||supportsRC8()&&$('suite').value==='rc9'
+ const suite8=()=>supportsRC8()&&$('suite').value==='rc8'
+-const suite7=()=>supportsRC8()&&['rc7','rc8','rc9','rc12','rc14','rc15','rc16','rc17','rc18','rc19','rc20','rc21'].includes($('suite').value)
+-const suite6=()=>supportsRC8()&&['rc6','rc7','rc8','rc9','rc12','rc14','rc15','rc16','rc17','rc18','rc19','rc20','rc21'].includes($('suite').value)
++const suite7=()=>supportsRC8()&&['rc7','rc8','rc9','rc12','rc14','rc15','rc16','rc17','rc18','rc19','rc20','rc21','rc21a11'].includes($('suite').value)
++const suite6=()=>supportsRC8()&&['rc6','rc7','rc8','rc9','rc12','rc14','rc15','rc16','rc17','rc18','rc19','rc20','rc21','rc21a11'].includes($('suite').value)
+ const windows5=id=>currentBuilds()&&$('suite').value==='rc5'&&id.includes('pc')
+ function currentSuite(id){
+  const build=buildKey(id)
+@@ -262,7 +264,7 @@ function storeKey(id){
+  if(currentSuite(id)&&!['phone','pad'].includes(id)){
+   // Share measurements only where the actual endpoints stay the same.
+   // Android to Mac has no Windows peer. Android to Windows has no Apple peer.
+-  const suite=suite21()?'w21a10':suite20()?'w20a9':suite19()&&id!=='androidmac'?'w19a8':suite18()&&id!=='androidmac'?'w18a8':suite17()&&id!=='androidmac'?'w17a8':suite16()?'w16a8':suite15()?'w15a8':suite14()?'w14a7':suite12()?'w12a6':suite9()?'w9a5':suite8()&&id!=='androidmac'?'w8a4':suite7()&&id!=='androidmac'?'w7a4':suite6()?'w6a4':windows5(id)?'w5a3':'w4a3'
++  const suite=android11()&&id.startsWith('android')?'w21a11':suite21()?'w21a10':suite20()?'w20a9':suite19()&&id!=='androidmac'?'w19a8':suite18()&&id!=='androidmac'?'w18a8':suite17()&&id!=='androidmac'?'w17a8':suite16()?'w16a8':suite15()?'w15a8':suite14()?'w14a7':suite12()?'w12a6':suite9()?'w9a5':suite8()&&id!=='androidmac'?'w8a4':suite7()&&id!=='androidmac'?'w7a4':suite6()?'w6a4':windows5(id)?'w5a3':'w4a3'
+   return 'handy-check-'+suite+'-'+(build!=='49'&&id!=='androidpc'?build+'-':'')+id
+  }
+  if(id==='androidmac')return 'handy-check-android-mac-'+build
+@@ -272,7 +274,7 @@ function storeKey(id){
+ function version(id){
+  const build=buildKey(id)
+  const windows=suite21()?'Windows 0.15 RC 21':suite20()?'Windows 0.15 RC 20':suite19()?'Windows 0.15 RC 19':suite18()?'Windows 0.15 RC 18':suite17()?'Windows 0.15 RC 17':suite16()?'Windows 0.15 RC 16':suite15()?'Windows 0.15 RC 15':suite14()?'Windows 0.15 RC 14':suite12()?'Windows 0.15 RC 12':suite9()?'Windows 0.15 RC 9':suite8()?'Windows 0.15 RC 8':suite7()?'Windows 0.15 RC 7':suite6()?'Windows 0.15 RC 6':windows5(id)?'Windows 0.15 RC 5':currentSuite(id)?'Windows 0.15 RC 4':build==='49'?'Windows 0.15 RC 1':'Windows 0.14 RC 1'
+- const android=suite21()?'Android 0.15 RC 10':suite20()?'Android 0.15 RC 9':suite15()?'Android 0.15 RC 8':suite14()?'Android 0.15 RC 7':suite12()?'Android 0.15 RC 6':suite9()?'Android 0.15 RC 5':suite6()?'Android 0.15 RC 4':currentSuite(id)?'Android 0.15 RC 3':'Android 0.14 RC 2'
++ const android=android11()?'Android 0.15 RC 11':suite21()?'Android 0.15 RC 10':suite20()?'Android 0.15 RC 9':suite15()?'Android 0.15 RC 8':suite14()?'Android 0.15 RC 7':suite12()?'Android 0.15 RC 6':suite9()?'Android 0.15 RC 5':suite6()?'Android 0.15 RC 4':currentSuite(id)?'Android 0.15 RC 3':'Android 0.14 RC 2'
+  if(id==='androidpc')return android+' · '+windows
+  if(id==='androidmac')return android+' · Mac '+build
+  if(mixedBuild(build))return (id==='pad'?'iPad':'iPhone')+' '+build.slice(0,2)+' · Mac '+build.slice(-2)
+@@ -280,7 +282,7 @@ function version(id){
+ }
+ const mobileRoute=id=>!['macpc','pcmac'].includes(id)
+ for(const [id,text] of Object.entries(routes))$('route').add(new Option(text,id))
+-function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=suite7(),rc9=suite9(),rc12=suite12(),rc14=suite14(),rc15=suite15(),rc16=suite16(),rc17=suite17(),rc19=suite19(),rc20=suite20(),rc21=suite21()) {
++function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=suite7(),rc9=suite9(),rc12=suite12(),rc14=suite14(),rc15=suite15(),rc16=suite16(),rc17=suite17(),rc19=suite19(),rc20=suite20(),rc21=suite21(),a11=android11()) {
+  const mobile=mobileRoute(id),android=id.startsWith('android')
+  const macHost=['phone','pad','pcmac','androidmac'].includes(id)
+  const pair=buildKey(id,selection)
+@@ -320,7 +322,10 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
+   ['picture21','每台电脑的画面设置','在「我的电脑 → 更多 → 画面」修改策略。在更多设置中分别选自动、30 和 60 帧/秒。重连后核对实显与上限，另一控制端保持独立。'+(macHost?'控制 Mac 时不应看到调整系统分辨率的入口。':'仅在机主允许时验证 Windows 桌面尺寸。分别记录请求尺寸、实际桌面和接收尺寸。仅查看不能调整。原始尺寸可清除记忆，本机手动改动优先。安卓普通桌面旧通道仅提供原始和 1080p。'),true]
+  ]:[]),
+  ...(rc21&&android?[
+-  ['androidRail21','拖动信号与操作栏','手机和平板分别试横竖屏。信号与切换设备一起拖动，松手只靠上、左或下边。检查右栏的画面、鼠标、输入、收起，以及展开时右上角的断开按钮。没有旋转键。',true],
++  ...(a11?[
++   ['androidIcon11','桌面图标与外观','在设置的「外观 → 应用图标」预览并取消，确认原图标保留。应用其他配色后从系统应用列表重新打开，核对只有一个入口，主题及设备记录不变。最后恢复原配色。',true]
++  ]:[]),
++  ['androidRail21','拖动信号与操作栏',a11?'手机和平板各试「仅显示」和「显示与控制」。点右栏旋转键切到另一方向再切回。连接保持，电脑分辨率不变，没有误触。短横屏检查双列，收起再展开。信号与切换设备一起移动，避开断开和输入。':'手机和平板分别试横竖屏。信号与切换设备一起拖动，松手只靠上、左或下边。检查右栏的画面、鼠标、输入、收起，以及展开时右上角的断开按钮。没有旋转键。',true],
+   ['androidDrag21','拖拽提示和触感','在测试画面试鼠标、触控和独立鼠标。按稳待移动与长按拖动分开核对。按住独立左键移动后，上方应出现「拖拽中」，停住保留到松手。转交拖拽锁定不闪、不重复反馈。有马达且系统允许时，每次仅振动一次。无马达或系统关闭触感时仍显示气泡。失焦、切换桌面或多指取消应立即消失并松键。',true],
+   ['androidKeys21','电脑键盘与组合','从输入栏打开电脑键盘。先在空白文档核对左右 Ctrl、方向键和两种回车，焦点切走不粘键。快捷操作中切换 Windows 和 Mac 分组，编辑、左滑删除，最后统一保存。',true]
+  ]:[]),
+@@ -628,7 +633,7 @@ function saved(key) {
+  try{raw=JSON.parse(localStorage.getItem(key)||'{}')}catch{raw={}}
+  const clean={}
+  for(const id of Object.keys(routes)){
+-  const current=key.match(/^handy-check-(?:w[45]a3|w[678]a4|w9a5|w12a6|w14a7|w1[56789]a8|w20a9|w21a10)-(?:(47|[5-9][0-9])-)?([a-z]+)$/)
++  const current=key.match(/^handy-check-(?:w[45]a3|w[678]a4|w9a5|w12a6|w14a7|w1[56789]a8|w20a9|w21a1[01])-(?:(47|[5-9][0-9])-)?([a-z]+)$/)
+   if(current){
+    if(current[2]!==id)continue
+   }else{
+@@ -639,7 +644,7 @@ function saved(key) {
+   // cached Windows direction. Decode every row using its own saved schema.
+   const schema=current?.[1]??(current||key.endsWith('windows015')?'49':key.replace(/^handy-check-(windows015-|android-mac-)?/,''))
+   const rc=current?Number(/^handy-check-w(\d+)a/.exec(key)[1]):0
+-  const {required,extra}=steps(id,schema,rc===5,rc>=6,rc>=7,rc>=9,rc>=12,rc>=14,rc>=15,rc>=16,rc>=17,rc>=19,rc>=20,rc>=21)
++  const {required,extra}=steps(id,schema,rc===5,rc>=6,rc>=7,rc>=9,rc>=12,rc>=14,rc>=15,rc>=16,rc>=17,rc>=19,rc>=20,rc>=21,key.startsWith('handy-check-w21a11-'))
+   const row={}
+   for(const [step] of [...required,...extra]){
+    const val=raw?.[id]?.[step]
+@@ -775,7 +780,7 @@ function render(previousPeer=null){
+  const legacyChoice=['49','47mac49'].includes($('build').value)
+  $('suite').hidden=!legacyChoice&&!currentBuilds()
+  for(const choice of $('suite').options){
+-  choice.disabled=choice.hidden=['rc6','rc7','rc8','rc9','rc12','rc14','rc15','rc16','rc17','rc18','rc19','rc20','rc21'].includes(choice.value)?!supportsRC8():choice.value==='rc5'?!currentBuilds():choice.value==='previous'&&!legacyChoice
++  choice.disabled=choice.hidden=['rc6','rc7','rc8','rc9','rc12','rc14','rc15','rc16','rc17','rc18','rc19','rc20','rc21','rc21a11'].includes(choice.value)?!supportsRC8():choice.value==='rc5'?!currentBuilds():choice.value==='previous'&&!legacyChoice
+  }
+  refreshPeers(id,previousPeer)
+  const trial=macTrials[id],mobilePC=id==='phonepc'||id==='padpc'
+@@ -809,7 +814,7 @@ function render(previousPeer=null){
+   '在 Windows 0.14 RC 1 完整版点「开始接收」。'
+  const autoReceive=Number(currentBuild.slice(-2))>=55
+  const mac=autoReceive?'在 Mac 的「共享本机」确认自动接收与系统权限。若已手动停止，请重新开始接收。':'在 Mac 的「'+(newMac?'共享本机':'共享此 Mac')+'」中按需开启主屏幕与键鼠。'
+- const androidSteps='在 Android '+(suite21()?'0.15 RC 10':suite20()?'0.15 RC 9':suite15()?'0.15 RC 8':suite14()?'0.15 RC 7':suite12()?'0.15 RC 6':suite9()?'0.15 RC 5':suite6()?'0.15 RC 4':currentSuite(id)?'0.15 RC 3':'0.14 RC 2')+' 的「我的电脑」选择测试主机，点「'+(suite21()?'连接桌面':'桌面')+'」。使用常规连接，保持主机分辨率。'
++ const androidSteps='在 Android '+(android11()?'0.15 RC 11':suite21()?'0.15 RC 10':suite20()?'0.15 RC 9':suite15()?'0.15 RC 8':suite14()?'0.15 RC 7':suite12()?'0.15 RC 6':suite9()?'0.15 RC 5':suite6()?'0.15 RC 4':currentSuite(id)?'0.15 RC 3':'0.14 RC 2')+' 的「我的电脑」选择测试主机，点「'+(suite21()?'连接桌面':'桌面')+'」。使用常规连接，保持主机分辨率。'
+  if(android){
+   $('guide').textContent=(id==='androidpc'?windows:autoReceive?mac:mac+'点「开始接收」。')+androidSteps
+  }else if(id.endsWith('pc')){
+@@ -881,12 +886,13 @@ $('videoMode').onchange=()=>{
+  report()
+ }
+ function openBuild(){
+- const match=location.hash.match(/^#apple(\d{2}(?:mac\d{2})?)(?:-(phone|pad|phonepc|padpc|macpc|pcmac|androidpc|androidmac))?(-previous|-rc4|-rc5|-rc6|-rc7|-rc8|-rc9|-rc12|-rc14|-rc15|-rc16|-rc17|-rc18|-rc19|-rc20|-rc21)?$/)
++ const match=location.hash.match(/^#apple(\d{2}(?:mac\d{2})?)(?:-(phone|pad|phonepc|padpc|macpc|pcmac|androidpc|androidmac))?(-previous|-rc4|-rc5|-rc6|-rc7|-rc8|-rc9|-rc12|-rc14|-rc15|-rc16|-rc17|-rc18|-rc19|-rc20|-rc21|-rc21a11)?$/)
+  const requested=match&&availableBuilds.has(match[1])?match:null
+  if(requested)$('build').value=requested[1]
+  else if(!location.hash)$('build').selectedIndex=0
+  $('suite').value=supportsRC8()&&requested?.[3]==='-rc6'?'rc6':
+   supportsRC8()&&requested?.[3]==='-rc7'?'rc7':
++  supportsRC8()&&requested?.[3]==='-rc21a11'?'rc21a11':
+   supportsRC8()&&requested?.[3]==='-rc21'?'rc21':
+   // Apple 72 and 73 links without a suffix predate RC 21. Keep their saved endpoint versions.
+   requested&&!requested[3]&&[72,73].includes(Math.max(...requested[1].split('mac').map(Number)))?'rc20':
+@@ -910,7 +916,7 @@ window.addEventListener('hashchange',openBuild)
+ function selectGroup(previous=null){
+  // Keep the tested pair in the local link. Measurements never go in the URL.
+  const prior=['49','47mac49'].includes($('build').value)&&$('suite').value==='previous'
+- const suffix=suite21()?'-rc21':prior?'-previous':(suite9()||suite8())&&$('suite').value!==defaultPC()?'-'+$('suite').value:supportsRC8()&&$('suite').value==='rc7'?'-rc7':supportsRC8()&&$('suite').value==='rc6'?'-rc6':supportsRC8()&&$('suite').value==='rc5'?'-rc5':currentBuilds()&&$('suite').value==='current'?'-rc4':''
++ const suffix=android11()?'-rc21a11':suite21()?'-rc21':prior?'-previous':(suite9()||suite8())&&$('suite').value!==defaultPC()?'-'+$('suite').value:supportsRC8()&&$('suite').value==='rc7'?'-rc7':supportsRC8()&&$('suite').value==='rc6'?'-rc6':supportsRC8()&&$('suite').value==='rc5'?'-rc5':currentBuilds()&&$('suite').value==='current'?'-rc4':''
+  const link='#apple'+$('build').value+'-'+$('route').value+suffix
+  try{history.replaceState(null,'',link)}catch{}
+  render(previous)
+@@ -919,7 +925,7 @@ $('suite').onchange=()=>selectGroup($('peer').value)
+ $('build').onchange=()=>{
+  if(supportsRC8())$('suite').value=defaultPC()
+  else if(release51())$('suite').value='rc5'
+- else if(['rc5','rc6','rc7','rc8','rc9','rc12','rc14','rc15','rc16','rc17','rc18','rc19','rc20','rc21'].includes($('suite').value)||!['49','47mac49'].includes($('build').value))$('suite').value='current'
++ else if(['rc5','rc6','rc7','rc8','rc9','rc12','rc14','rc15','rc16','rc17','rc18','rc19','rc20','rc21','rc21a11'].includes($('suite').value)||!['49','47mac49'].includes($('build').value))$('suite').value='current'
+  selectGroup($('peer').value)
+ }
+ $('swap').onclick=()=>{

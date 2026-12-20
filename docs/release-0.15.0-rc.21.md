@@ -1,5 +1,7 @@
 # Handy Windows 0.15.0 RC 21 · Android 0.15.0 RC 10
 
+后续配套版本为 [Handy-Android-0.15.0-rc.11.apk](release-android-0.15.0-rc.11.md)，版本号 50。只更新移动端即可。
+
 将 `Handy-Windows-0.15.0-rc.21.zip` 解压到新目录，保留 `_internal`、`Sunshine` 和 `voice`。打开 `Handy.exe` 后可选择是否关闭旧版。关闭旧版会结束原有连接与传输。安卓手机和平板使用 `Handy-Android-0.15.0-rc.10.apk`，版本号 49。
 
 ## 给不同的电脑选画面设置

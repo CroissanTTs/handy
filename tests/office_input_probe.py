@@ -44,9 +44,12 @@ class InputFixture(Loopback):
         self.mobile_clipboard = object()  # No OS backend in this fixture.
         self.declined = 0
         self.mouse_packets = []
+        self.channels = []
 
     async def _read(self, reader):
         request = await super()._read(reader)
+        if request['type'] == 'auth':
+            self.channels.append(request['codec'])
         # Atomic clicks themselves position the synthetic cursor. Count wire
         # movement separately so those positions cannot mask a broken trackpad.
         if request['type'] in MOUSE_COMMANDS:
@@ -168,7 +171,9 @@ def check(host, info):
                 committed=5, zoom_percent=int(info['zoomPercent']), key_events=len(keys), batches=len(host.batch), declined=host.declined)
 
 
-def run(lab, *, rotate=False):
+def run(lab, *, rotate=False, rail_only=False, view_only=False):
+    if view_only and not rail_only:
+        raise ValueError('View-only verification requires the isolated rotation scenario.')
     if lab.execute('shell','getprop','ro.boot.qemu.avd_name') not in ('HandyPure013', 'HandyPerf014'):
         raise ValueError('Requires a disposable HandyPure013 or HandyPerf014 emulator.')
     with tempfile.TemporaryDirectory(prefix='handy-input-avd-') as folder:
@@ -193,16 +198,30 @@ def run(lab, *, rotate=False):
                 raise RuntimeError('Loopback unavailable.')
             lab.execute('reverse','--no-rebind',OFFICE,'tcp:'+str(host.port))
             try:
-                info = lab.instrument('input', mode=4, rotate=str(rotate).lower(), hostTestPublic=base64.b64encode(
-                    cert.public_bytes(encoding.DER)).decode('ascii'))
+                info = lab.instrument('rotation' if rail_only else 'input', mode=4,
+                                      readonly=str(view_only).lower(), rotate=str(rotate).lower(),
+                                      hostTestPublic=base64.b64encode(cert.public_bytes(encoding.DER)).decode('ascii'))
             except RuntimeError as exc:
                 raise RuntimeError(f'{exc}  Phases: {host.events[:8]}') from None
             finally:
                 lab.execute('reverse','--remove',OFFICE)
         finally:
             host.stop()
-        if rotate and info.get('rotation') != 'true':
+        if (rotate or rail_only) and info.get('rotation') != 'true':
             raise RuntimeError('No round trip rotation')
+        if rail_only:
+            if (info.get('complete') != 'true' or info.get('readonly') != str(view_only).lower()
+                    or not host.packets or not host.feedback):
+                raise RuntimeError('No verified frame and round trip rotation receipt.')
+            # A desktop with control also authenticates the dedicated input channel.
+            expected = ['adaptive-v4'] if view_only else ['adaptive-v4', 'input-v1']
+            if (host.channels != expected or host.modes != [True]
+                    or host.keys.events or host.mouse_packets or host.attempts):
+                raise RuntimeError(f'Rotation verification failed for readonly={view_only}: '
+                                   f'channels={host.channels}, commands={dict(host.commands)}, inputs={len(host.keys.events)}, '
+                                   f'mouse={len(host.mouse_packets)}, attempts={host.attempts}, roles={host.modes}')
+            return dict(view_only=view_only, rotated_twice=True, acknowledgements=len(host.feedback),
+                        inputs=len(host.keys.events), configs=host.commands['config'], channels=host.channels)
         return dict(rotated=rotate, portrait_rows=int(info.get("portraitRows", 0)), **check(host, info))
 
 
@@ -232,10 +251,15 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--serial', required=True)
     parser.add_argument('--port','--server-port', type=int, required=True)
-    parser.add_argument('--rotate', action='store_true')
+    rotation = parser.add_mutually_exclusive_group()
+    rotation.add_argument('--rotate', action='store_true')
+    rotation.add_argument('--rotation-only', action='store_true', help='Hit the visible rail twice in both desktop roles')
     parser.add_argument('--layouts', action='store_true', help='Also cover home and mouse layout sizes at 340 dpi.')
     args = parser.parse_args()
     lab = Lab(args.serial, args.port)
     results = check_layouts(lab) if args.layouts else {}
-    results.update(run(lab, rotate=args.rotate))
+    if args.rotation_only:
+        results['rotation'] = [run(lab, rail_only=True, view_only=only) for only in (False, True)]
+    else:
+        results.update(run(lab, rotate=args.rotate))
     print(json.dumps(results))

@@ -155,6 +155,10 @@ def test_reviewed_source_list_matches_product_inputs():
             'tests/android/tablet/DragBadgeUiTest.java', 'tests/android/tablet/PictureSettingsUiTest.java',
             'tests/java/OfficeRecoveryUiTest.java', 'tests/recovery_ui_smoke.py',
             'patches/apple-72-device-check.patch', 'tests/pc_device_page_smoke.py',
+            'patches/apple-73-mobile-appearance.patch', 'tests/test_mobile_appearance.py',
+            'patches/apple-73-mobile-check.patch',
+            'tests/android/tablet/LauncherIconUiTest.java', 'docs/release-android-0.15.0-rc.11.md',
+            'docs/collaboration/mobile-appearance-73.md',
             'docs/collaboration/windows-apple-rc21.md',
             'docs/handy-design/assets/brand/android/res/mipmap-anydpi-v21/ic_handy.xml'} <= wanted
     for setting in ('receiver-manual', 'network-manual', 'pc-picture.json'):
@@ -234,7 +238,7 @@ def test_names_and_transport_compatibility():
     assert release.product_name(release.BUILD, True)+'.zip' in intro
     assert release.android_filename(release.BUILD) in intro
     assert release.BUILD == '0.15.0-rc.21'
-    assert release.ANDROID_BUILD == '0.15.0-rc.10'
+    assert release.ANDROID_BUILD == '0.15.0-rc.11'
     assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.21'
     assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.21'
     with pytest.raises(TypeError):
@@ -399,7 +403,7 @@ def test_unified_android_apk_is_independent_of_windows_voice(tmp_path, include_v
                 release.copy_apk(tmp_path, stage, release.BUILD, include_voice)
             assert not stage.exists()
     standalone = release.copy_apk(tmp_path, stage, release.BUILD, include_voice)
-    assert standalone.name == 'Handy-Android-0.15.0-rc.10.apk'
+    assert standalone.name == 'Handy-Android-0.15.0-rc.11.apk'
     assert 'docs/handy-design/assets/brand/android/res/mipmap-anydpi-v26/ic_handy.xml' in set(
         release.source_paths(release.ROOT, release.BUILD))
     assert (stage/'Android'/standalone.name).read_bytes() == standalone.read_bytes() == apk.read_bytes()

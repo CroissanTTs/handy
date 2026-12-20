@@ -651,6 +651,10 @@ public final class HandyAppProbe extends Instrumentation {
         long before=SystemClock.elapsedRealtime();
         view=startActivitySync(i);
         output.putString("activity",view.getClass().getSimpleName());
+        if ("rotation".equals(options.getString("fixture"))) {
+            new HandyInputProbe(this, view, output).rotationOnly(only);
+            return;
+        }
         if("input".equals(options.getString("fixture"))) {
             new HandyInputProbe(this,view,output).run(Boolean.parseBoolean(options.getString("rotate","false")));
             return;

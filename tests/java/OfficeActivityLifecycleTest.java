@@ -119,6 +119,7 @@ public final class OfficeActivityLifecycleTest {
                 public static android.content.DialogInterface.OnClickListener selection;
                 public static android.content.DialogInterface.OnClickListener positive,neutral,negative;
                 public static int selected;
+                public static String[] options;
                 public static void choose(int n){selection.onClick(new AlertDialog(),n);}
                 public void show(){}public void dismiss(){}
                 public static class Builder {
@@ -126,7 +127,7 @@ public final class OfficeActivityLifecycleTest {
                     public Builder setPositiveButton(String t,android.content.DialogInterface.OnClickListener l){positive=l;return this;}
                     public Builder setNegativeButton(String t,android.content.DialogInterface.OnClickListener l){negative=l;return this;}
                     public Builder setNeutralButton(String t,android.content.DialogInterface.OnClickListener l){neutral=l;return this;}
-                    public Builder setSingleChoiceItems(String[] t,int n,android.content.DialogInterface.OnClickListener l){selected=n;selection=l;return this;}
+                    public Builder setSingleChoiceItems(String[] t,int n,android.content.DialogInterface.OnClickListener l){options=t;selected=n;selection=l;return this;}
                     public Builder setOnCancelListener(android.content.DialogInterface.OnCancelListener l){return this;}
                     public AlertDialog create(){return new AlertDialog();}public AlertDialog show(){return create();}
                 }
@@ -442,7 +443,7 @@ public final class OfficeActivityLifecycleTest {
         sources.put("com/limelight/control/DesktopTiming.java","package com.limelight.control;final class DesktopTiming{static int sample(java.net.Socket peer){return -1;}}");
         sources.compute("com/limelight/control/OfficeConnection.java",(key,s)->s.replace("public class OfficeConnection implements RemoteInput {",
                 "public class OfficeConnection implements RemoteInput { boolean supportsKeyboard104(){return true;} int desktopRtt(java.util.function.ToIntFunction<java.net.Socket> read){return -1;}"));
-        sources.compute("android/content/res/Configuration.java",(key,s)->s.replace("public int orientation=2;","public int orientation=2; public static int smallestScreenWidthDp;"));
+        sources.compute("android/content/res/Configuration.java",(key,s)->s.replace("public int orientation=2;","public static int direction=2,smallestScreenWidthDp;public int orientation=direction;"));
         sources.compute("android/content/pm/ActivityInfo.java",(key,s)->s.replace("public static final int SCREEN_ORIENTATION_PORTRAIT","public static final int SCREEN_ORIENTATION_USER=2,SCREEN_ORIENTATION_PORTRAIT"));
         sources.compute("com/limelight/control/SessionOverlay.java",(key,s)->s.replace("boolean fullMouse(){return true;}",
                 "TrackpadInput.Direct direct;boolean browse;void desktopMode(Runnable choose,boolean b,TrackpadInput.Direct d){direct=d;browse=b;}void reserveKeyboard(int bottom,int end){}boolean fullMouse(){return !browse;}"));
@@ -684,6 +685,29 @@ public final class OfficeActivityLifecycleTest {
                 static Object get(Object o,String n)throws Exception{Field f=o.getClass().getDeclaredField(n);f.setAccessible(true);return f.get(o);}
                 static void set(Object o,String n,Object v)throws Exception{Field f=o.getClass().getDeclaredField(n);f.setAccessible(true);f.set(o,v);}
                 static void call(Object o,String n)throws Exception{Method m=o.getClass().getDeclaredMethod(n);m.setAccessible(true);m.invoke(o);}
+                static void localRotation(OfficeActivity a,OfficeConnection connection)throws Exception {
+                    int inputs=connection.inputs.size(),configs=connection.configs.size(),resizes=connection.resolutionCalls;
+                    Object desktop=get(a,"session");
+                    try {
+                        android.content.res.Configuration.direction=2;
+                        a.rotate();
+                        check(a.requested==1,"landscape desktop rotates to portrait");
+                        android.content.res.Configuration.direction=1;
+                        a.onConfigurationChanged(new android.content.res.Configuration());
+                        a.rotate();
+                        check(a.requested==6,"portrait desktop rotates to either landscape orientation");
+                        android.content.res.Configuration.direction=2;
+                        a.onConfigurationChanged(new android.content.res.Configuration());
+                        a.showTabletSettings();
+                        int auto=java.util.Arrays.asList(android.app.AlertDialog.options).indexOf("跟随设备旋转");
+                        check(auto>=0,"settings must still let the user follow device rotation");
+                        android.app.AlertDialog.choose(auto);
+                        check(a.requested==2,"re-enable user orientation after a manual turn");
+                        check(get(a,"session")==desktop&&get(desktop,"connection")==connection&&!connection.closed
+                                &&connection.inputs.size()==inputs&&connection.configs.size()==configs&&
+                                connection.resolutionCalls==resizes,"local rotation must not affect PC input, geometry or transport");
+                    } finally {android.content.res.Configuration.direction=2;}
+                }
                 static void purpose(OfficeActivity a,String name)throws Exception{
                     Class<?> p=Class.forName("com.limelight.control.OfficeActivity$Purpose");
                     Method m=OfficeActivity.class.getDeclaredMethod("changePurpose",p);m.setAccessible(true);
@@ -1131,6 +1155,7 @@ public final class OfficeActivityLifecycleTest {
                     android.os.Build.VERSION.SDK_INT=33;
                     OfficeFrame upper=new OfficeFrame(70,true,true);upper.cursorX=0;upper.cursorY=0;
                     reader(()->viewEvents.onFrame(upper));Handler.drain();viewPng.paint();
+                    localRotation(viewer,viewConnection);
                     check(viewOverlay.summary.contains("键鼠 关闭"),"view-only card must not imply input permission");
                     check(viewCursor.active&&viewCursor.edgeMarker&&viewCursor.shown&&viewCursor.x==0&&viewCursor.y==0,"viewer shows the top-left cursor on the first frame");
                     check(viewConnection.acks.equals(java.util.List.of(70L))&&!viewOverlay.ready&&!viewOverlay.statsVisible,"first painted frame is acknowledged and leaves the calibration corners clear");
@@ -1179,6 +1204,7 @@ public final class OfficeActivityLifecycleTest {
                         OfficeDesktopView view=(OfficeDesktopView)get(tablet,"desktop");
                         reader(()->target.onFrame(new OfficeFrame(1,true,true)));Handler.drain();view.paint();
                         SessionOverlay pad=(SessionOverlay)get(tablet,"overlay");
+                        localRotation(tablet,link);
                         check(link.resolutionCalls==0&&tablet.tabletControl(),"tablet starts with the actual computer size");
                         for(int guard=0;guard<5;guard++){
                             link.resolution=guard!=0;link.pcWindows=guard!=1;link.pcInput=guard!=2;
@@ -1338,6 +1364,7 @@ public final class OfficeActivityLifecycleTest {
                             check(peer.inputs.equals(java.util.List.of("absolute:15,27")),"ready PC input moves the host once from its first cursor");
                             check(card.summary.contains("键鼠 独立")&&card.info.contains("独立连接"),"PC v4 must show the actual channel");
                         } else check(card.summary.contains("未授权")&&card.info.contains("Mac v3"),"Legacy Mac viewer must report missing input permission");
+                        localRotation(mac,peer);
                         check(peer.pc&&controls.mac&&controls.ready==inputAllowed&&controls.hidden!=inputAllowed,"PC capabilities must drive visible and usable inputs");
                         if(inputAllowed) {
                             OfficeVideoSurface macSurface=(OfficeVideoSurface)get(mac,"video");

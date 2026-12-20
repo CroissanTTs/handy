@@ -308,6 +308,68 @@ final class HandyInputProbe {
         });
     }
 
+    private static View rotationButton(View view) {
+        if (view==null || !view.isShown())return null;
+        if (view.isClickable() && view.isEnabled() && "旋转".contentEquals(String.valueOf(view.getContentDescription())))
+            return view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group=(ViewGroup)view;
+            for(int n=0;n<group.getChildCount();n++){
+                View button=rotationButton(group.getChildAt(n));
+                if(button!=null)return button;
+            }
+        }
+        return null;
+    }
+
+    // Hit the visible rail through the root dispatch path, not an internal
+    // rotation callback. This also catches an overlay covering the icon.
+    void rotationOnly(boolean only) throws Exception {
+        onUi("railReady",()->{
+            Object session=get(activity,"session");
+            root=(View)get(activity,"root");
+            return session!=null && (Boolean)get(session,"firstRendered") && (only || (Boolean)get(session,"controlsEnabled"))
+                    && activity.hasWindowFocus() && rotationButton(root)!=null;
+        });
+        final Object original=get(activity,"session");
+        final Object link=get(original,"connection");
+        final boolean initial=root.getWidth()>root.getHeight();
+        for(int n=0;n<2;n++){
+            boolean target=n==0?!initial:initial;
+            onUi("tapRotation"+n,()->{
+                View button=rotationButton(root);
+                Rect area=new Rect();
+                if (button==null || !button.getGlobalVisibleRect(area) || !activity.hasWindowFocus())return false;
+                // Fractional rail translation can extend the integer visible
+                // bounds by one pixel. Fail only for a genuinely clipped target.
+                output.putString("geometry",area.toShortString()+" button "+button.getWidth()+"x"+button.getHeight()+
+                        " root "+root.getWidth()+"x"+root.getHeight());
+                if (area.width()<button.getWidth() || area.height()<button.getHeight()) return false;
+                int[] offset=new int[2];
+                root.getLocationInWindow(offset);
+                float x=area.exactCenterX()-offset[0], y=area.exactCenterY()-offset[1];
+                long now=SystemClock.uptimeMillis();
+                touch(root,now,0,MotionEvent.ACTION_DOWN,0,x,y);
+                touch(root,now,40,MotionEvent.ACTION_UP,0,x,y);
+                return true;
+            });
+            onUi("verifyRotation"+n,()->{
+                if(get(activity,"session")!=original || get(original,"connection")!=link)
+                    throw new IllegalStateException("Session replaced");
+                if ((Boolean)get(activity,"displayOnly")!=only || (Boolean)get(original,"controlsEnabled")==only)
+                    throw new IllegalStateException("Unexpected role");
+                boolean wide=activity.getResources().getConfiguration().orientation==
+                        android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+                return wide==target && (root.getWidth()>root.getHeight())==target &&
+                        activity.hasWindowFocus() && rotationButton(root)!=null;
+            });
+            SystemClock.sleep(350);
+        }
+        output.putBoolean("rotation",true);
+        output.putBoolean("readonly",only);
+        output.putBoolean("complete",true);
+    }
+
     private void rotate(boolean toWide, Object originalSession) throws Exception {
         String stage=toWide?"landscape":"portrait";
         onUi(stage+"Click",()->activity.hasWindowFocus()&&toolbarAction("旋转"));
