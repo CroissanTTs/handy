@@ -146,6 +146,7 @@ final class MacMenuBar: ObservableObject {
         #if !HANDY_ENTRY_CHECK
         if ownsReceiver, #available(macOS 14, *) {
             let session = MacSharingSession(power: MacHostPower(), inspectConsole: MacConsoleState.Snapshot.current,
+                                            makeLoginStream: { MacSystemLoginStream() },
                                             open: { try $0.open() })
             applicationHost = session
             bind(session)

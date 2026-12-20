@@ -68,8 +68,8 @@ public final class MacReceiver {
         guard !stopped, temporaryAccess == nil, admission?.display == true, let allowed else { return false }
         return pairings?.peer(allowed)?.display == true && primary.hasDisplay
     }
-    /// A protected session can request display power, never control the
-    /// console. Require the saved grant, current scope and negotiated role.
+    /// Require the saved grant, current scope and negotiated role for wake
+    /// and any separately enabled system login view.
     public var primaryHasPairedControl: Bool {
         guard primaryIsPairedViewer, admission?.input == true, let allowed else { return false }
         return pairings?.peer(allowed)?.input == true && primary.configuredForControl
@@ -95,6 +95,7 @@ public final class MacReceiver {
     private let allowDisplayPause: Bool
     private let onDisplayPause: (Bool) -> Void
     private let onDisplayWake: () -> Void
+    private let onLoginInput: (UUID, PCInput) -> Void
     private let onDesktopConflict: (PCDesktopConflict) -> Void
     private lazy var primary = MacPeer(
         allowDisplay: allowDisplay, allowInput: allowInput, files: shared?.legacy == true, fileBrowser: shared != nil,
@@ -130,6 +131,7 @@ public final class MacReceiver {
                 deviceNames: PCDeviceNames? = nil, pairings: MacPairings? = nil,
                 allowDisplayPause: Bool = true, onDisplayPause: @escaping (Bool) -> Void = { _ in },
                 onDisplayWake: @escaping () -> Void = {},
+                onLoginInput: @escaping (UUID, PCInput) -> Void = { _, _ in },
                 onDesktopConflict: @escaping (PCDesktopConflict) -> Void = { _ in },
                 capture: @escaping Capture, input: @escaping Input,
                 event: @escaping (MacHostEvent) -> Void) throws {
@@ -139,6 +141,7 @@ public final class MacReceiver {
         self.allowDisplayPause = allowDisplayPause
         self.onDisplayPause = onDisplayPause
         self.onDisplayWake = onDisplayWake
+        self.onLoginInput = onLoginInput
         self.onDesktopConflict = onDesktopConflict
         if sharedFolder != nil || deviceFiles {
             shared = try MacFileShare(folder: sharedFolder, device: deviceFiles, writable: fileWrite ?? !deviceFiles)
@@ -717,9 +720,14 @@ public final class MacReceiver {
     private func route(_ value: PCInput?, from owner: MacInputOwnership.Owner) {
         if let value {
             if primary.protectedSource != nil {
-                // A deliberate press on the acknowledged cover may wake the panel.
-                // Never forward the event, record ownership, or queue it for unlock.
-                guard owner == .primary, primaryHasPairedControl, primary.canWakeFromCover else { return }
+                guard owner == .primary, primaryHasPairedControl else { return }
+                // Login input has no path to the ordinary desktop handler, clipboard
+                // or input ownership queue. It must name the still-current source.
+                if let session = primary.presentedLogin {
+                    onLoginInput(session, value)
+                    return
+                }
+                guard primary.canWakeFromCover else { return }
                 switch value {
                 case .click(_, _, _, true), .button(_, true): onDisplayWake()
                 default: break
@@ -753,8 +761,10 @@ public final class MacReceiver {
     /// A stale or suspended SCStream must not tear down a signed transport.
     /// Require a new base and input fence, even for identical output sizes.
     public func refreshDesktop() {
-        guard !stopped, primary.protectedSource == nil else { return }
-        primary.replaceSource(nil)
+        guard !stopped else { return }
+        // Waking a display invalidates the waiting card too. A refresh can
+        // only re-sample the current source, never lift console protection.
+        primary.replaceSource(primary.protectedSource)
     }
 
     /// Keep only a previously approved display. Even on a live connection
@@ -772,7 +782,16 @@ public final class MacReceiver {
             clearAdmission()
             primary.close()
         }
-        primary.replaceSource(capture)
+        primary.replaceSource { [weak self] in
+            let picture = try await capture()
+            // Revalidate the negotiated grant at the transport boundary as
+            // well as in the app. A buggy provider must fail closed.
+            if picture.loginSession != nil {
+                guard let self, self.primary.protectedSource != nil, self.primaryHasPairedControl
+                else { throw TransferError.permission }
+            }
+            return picture
+        }
         return true
     }
 
@@ -885,6 +904,7 @@ private final class MacPeer {
     private var geometry: (Int, Int)?
     private var capturedSource: MacCaptureGeometry?
     private var waitingScreenSent = false
+    private var protectedUpdate = false
     private enum Resize: Equatable { case idle, resampling, awaiting(UInt32), awaitingInput(String) }
     private var resize = Resize.idle {
         didSet {
@@ -975,13 +995,20 @@ private final class MacPeer {
     private(set) var protectedSource: MacReceiver.Capture?
     var hasDisplay: Bool { active != nil && stage == .stream }
     var configuredForControl: Bool { hasDisplay && allowInput && (!split.enabled || split.control) }
+    private var sentLogin: UUID?
+    var presentedLogin: UUID? {
+        guard protectedSource != nil, !displayPaused, !needsResumeAck, displayedSize != nil else { return nil }
+        return sentLogin
+    }
     var canWakeFromCover: Bool {
-        waitingScreenSent && !displayPaused && !needsResumeAck && displayedSize != nil && frames.count == 0
+        sentLogin == nil && waitingScreenSent && !displayPaused && !needsResumeAck && displayedSize != nil && frames.count == 0
     }
 
     func replaceSource(_ source: MacReceiver.Capture?) {
         caret?.reset()
         protectedSource = source
+        sentLogin = nil
+        protectedUpdate = false
         waitingScreenSent = false
         guard hasDisplay, !displayPaused else { return }
         // Cancel suspended sampling and invalidate even a same-size image.
@@ -1067,7 +1094,9 @@ private final class MacPeer {
 
     func displayChanged() {
         guard stage == .stream, !displayPaused, !waitingForInput else { return }
-        if frames.noteDisplayChange(at: ProcessInfo.processInfo.systemUptime) { idleTimer?.cancel() }
+        let interrupted = frames.noteDisplayChange(at: ProcessInfo.processInfo.systemUptime)
+        if protectedSource != nil { protectedUpdate = true }
+        if interrupted || protectedUpdate { idleTimer?.cancel() }
     }
 
     func noteInput(_ input: PCInput, primary: Bool) {
@@ -1141,6 +1170,8 @@ private final class MacPeer {
         pending = nil
         geometry = nil
         capturedSource = nil
+        sentLogin = nil
+        protectedUpdate = false
         waitingScreenSent = false
         resize = .idle
         awaitingControllerPong = false
@@ -1324,6 +1355,7 @@ private final class MacPeer {
                         }
                         guard resize == .awaitingInput(fence) else { return }
                         resize = .idle
+                        if protectedUpdate { idleTimer?.cancel() }
                         event(.resizing(false))
                         nextFrame()
                     } else { awaitingInputPong = false }
@@ -1554,6 +1586,8 @@ private final class MacPeer {
         }
         displayPaused = true
         caret?.reset()
+        sentLogin = nil
+        protectedUpdate = false
         waitingScreenSent = false
         needsResumeAck = true
         continueInputRead()
@@ -1666,10 +1700,19 @@ private final class MacPeer {
                 while self.active === current, self.stage == .stream, !self.displayPaused, !self.waitingForInput, self.frames.canSample {
                     try Task.checkCancellation()
                     let now = ProcessInfo.processInfo.systemUptime
+                    // Coalesce login-window changes. Drain the previous display ACK
+                    // and any split input fence before advancing the protected frame.
+                    if self.protectedUpdate && self.resize == .idle && self.frames.count == 0 {
+                        self.waitingScreenSent = false
+                    }
                     if self.waitingScreenSent && self.pendingQuality == nil {
                         guard self.frames.count == 0 else { return self.frames.waitForDrain() }
                         if self.frames.idlePing(at: now) { self.send(["type": "ping"]) }
-                        try await Task.sleep(for: .seconds(3))
+                        let timer = Task<Void, Never> { try? await Task.sleep(for: .seconds(3)) }
+                        self.idleTimer = timer
+                        await timer.value
+                        guard self.active === current else { return }
+                        self.idleTimer = nil
                         continue
                     }
                     let remaining = self.frames.remaining(at: now)
@@ -1759,6 +1802,7 @@ private final class MacPeer {
 
     private func sample(_ current: NWConnection, started: TimeInterval = ProcessInfo.processInfo.systemUptime,
                         editLimit: Int? = nil) async throws {
+        protectedUpdate = false
         let picture = try await (protectedSource ?? capture)()
         let captured = ProcessInfo.processInfo.systemUptime
         try Task.checkCancellation()
@@ -1769,7 +1813,8 @@ private final class MacPeer {
         }
         // A native display mode change can keep every output pixel identical.
         // Still drain stale inputs and obtain a fresh full-frame acknowledgment.
-        let sourceChanged = capturedSource != picture.captureGeometry
+        let sourceChanged = capturedSource != picture.captureGeometry ||
+            (geometry != nil && sentLogin != picture.loginSession)
         if let geometry, geometry != (w, h) || sourceChanged, resize == .idle {
             resize = .resampling
             event(.resizing(true))
@@ -1811,6 +1856,7 @@ private final class MacPeer {
         if editLimit != nil, encoded == nil { return frames.cursorUnchanged(at: now) }
         let report = metrics.record(encoded, began: started, captured: captured, now: now)
         guard let encoded else {
+            if protectedSource != nil { waitingScreenSent = true }
             if try frames.skipped(start: started, now: now) { send(["type": "ping"]) }
             if report { event(.metrics(metrics)) }
             return
@@ -1823,6 +1869,7 @@ private final class MacPeer {
             send(["type": "state", "width": w, "height": h, "display": true,
                   "adapted": false, "reason": "disabled"])
         }
+        sentLogin = protectedSource == nil ? nil : picture.loginSession
         waitingScreenSent = protectedSource != nil || picture.isWaitingScreen
         try write(encoded, to: current, number: number, started: started, now: now,
                   report: report || (encoded.early == .edit && metrics.earlyEditFrames == 1))

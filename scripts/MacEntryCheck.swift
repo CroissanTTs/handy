@@ -427,8 +427,9 @@ struct MacEntryCheck {
             throw Failure("A display wake bypassed system lock or tore down a trusted listener")
         }
         host.consoleChanged(.displayOff, snapshot: off)
+        guard listener.refreshes == 3 else { throw Failure("Protected display kept the awake surface") }
         listener.setup?.input(.button(1, true))
-        guard wakes == 2, listener.refreshes == 2 else { throw Failure("Protected screen leaked input") }
+        guard wakes == 2, listener.refreshes == 3 else { throw Failure("Protected screen leaked input") }
         host.consoleChanged(.unlocked, snapshot: locked)
         guard host.protected, checks == 0 else { throw Failure("Early unlock won against current state") }
         host.consoleChanged(.displayOn, snapshot: on)
@@ -541,22 +542,25 @@ struct MacEntryCheck {
         }
         do {
             let picture = try MacPrivacyFrame.make()
-            guard picture.cursor == nil, picture.captureGeometry == nil,
+            guard picture.isWaitingScreen, picture.cursor == nil, picture.captureGeometry == nil,
                   picture.image.width == 960, picture.image.height == 540 else { throw Failure("Waiting screen") }
-            // Every pixel must be opaque black. A glyph, icon, cursor or an old
-            // desktop pixel anywhere on the surface breaks silent protection.
+            // A self-contained, opaque fallback with a visible central affordance.
+            // No pixels from the prior desktop, system prompt or account data.
             let w = picture.image.width, h = picture.image.height
             var pixels = [UInt32](repeating: .max, count: w * h)
-            let silent = pixels.withUnsafeMutableBytes { data -> Bool in
+            let visible = pixels.withUnsafeMutableBytes { data -> Bool in
                 guard let surface = CGContext(data: data.baseAddress, width: w, height: h,
                     bitsPerComponent: 8, bytesPerRow: 4 * w, space: CGColorSpaceCreateDeviceRGB(),
                     bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
                 else { return false }
                 surface.setBlendMode(.copy)
                 surface.draw(picture.image, in: CGRect(x: 0, y: 0, width: w, height: h))
-                return data.bindMemory(to: UInt32.self).allSatisfy { $0 == 0xff000000 }
+                let rgb = data.bindMemory(to: UInt32.self)
+                guard rgb.allSatisfy({ $0 >> 24 == 255 }), rgb[0] != 0xff000000 else { return false }
+                let center = rgb[(w * h / 4)..<(w * h * 3 / 4)]
+                return center.lazy.filter { ($0 & 0x00ffffff) > 0x00aaaaaa }.prefix(200).count == 200
             }
-            guard silent else { throw Failure("A protected or sleeping desktop still displayed a full-screen message") }
+            guard visible else { throw Failure("Sleeping or unavailable lock surface is featureless black") }
             if let dir = try sampleDirectory() {
                 let file = dir.appendingPathComponent("mac-privacy.png")
                 let image = NSBitmapImageRep(cgImage: picture.image)
@@ -820,7 +824,35 @@ struct MacEntryCheck {
     }
 
     @available(macOS 14, *)
+    private static func checkLoginEvents() throws {
+        guard let mapping = MacCaptureGeometry(displayID: 1, bounds: CGRect(x: 0, y: 0, width: 1600, height: 900),
+                                                pixelWidth: 3200, pixelHeight: 1800, limit: .hd)
+        else { throw Failure("Test login geometry") }
+        var events = MacLoginEvents()
+        var sent: [CGEvent] = []
+        func test(_ input: PCInput) { events.apply(input, geometry: mapping) { sent.append($0) } }
+        test(.click(640, 360, 1, true))
+        test(.click(640, 360, 1, false))
+        test(.click(-1, 0, 1, true))
+        test(.button(1, false))
+        test(.click(0, 0, 3, true))
+        test(.key(9, true))
+        test(.key(9, false))
+        test(.key(91, true))
+        test(.key(91, false))
+        test(.text("two\nlines"))
+        test(.text("示"))
+        guard sent.map(\.type) == [.leftMouseDown, .leftMouseUp, .keyDown, .keyUp, .keyDown, .keyUp],
+              sent[0].location == CGPoint(x: 800, y: 450),
+              sent[2].getIntegerValueField(.keyboardEventKeycode) == 48 else {
+            throw Failure("Login-only pointer and keyboard routing")
+        }
+        print("Isolated login events, coordinate mapping, shortcut and multiline rejection passed")
+    }
+
+    @available(macOS 14, *)
     private static func checkAppReceiver() throws {
+        try checkLoginEvents()
         // Exercise the privacy filter without asking any application for AX data.
         let field = CGRect(x: -20, y: 5, width: 240, height: 120)
         let bar = CGRect(x: 0, y: 19, width: 0, height: 13)

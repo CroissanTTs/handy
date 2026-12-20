@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 check="${1:-}"
 entry=scripts/MacEntryCheck.swift
 # Only this opt-in mode opens a loopback listener. The UI suite stays offline.
-if [[ "$check" == --console || "$check" == --observe-console ]]; then entry=scripts/MacConsoleCheck.swift; fi
+if [[ "$check" == --console || "$check" == --login || "$check" == --observe-console ]]; then entry=scripts/MacConsoleCheck.swift; fi
 nice -n 15 swift build -j 1 --package-path ipad --target OfficeDisplayCore
 bin="$(nice -n 15 swift build -j 1 --package-path ipad --show-bin-path)"
 mkdir -p .tmp
@@ -31,4 +31,4 @@ while IFS= read -r file; do core+=("$file"); done <<< "$objects"
 nice -n 15 xcrun swiftc -j 1 -num-threads 1 -target "$(uname -m)-apple-macosx$minimum" -parse-as-library -whole-module-optimization \
     -D HANDY_ENTRY_CHECK -I "$bin/Modules" "${core[@]}" \
     "$@" AppleApp/Handy/*.swift "$entry" -o "$probe"
-if [[ "$check" == --receiver || "$check" == --observe-console ]]; then "$probe" "$check"; else "$probe"; fi
+if [[ "$check" == --receiver || "$check" == --login || "$check" == --observe-console ]]; then "$probe" "$check"; else "$probe"; fi

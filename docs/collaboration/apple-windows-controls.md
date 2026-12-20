@@ -1,5 +1,15 @@
 # Windows 与 Mac 双向控制
 
+## A-043　Android 和 Windows 连接锁屏中的 Mac
+
+Mac 71 至 73 锁屏后只发送一次静态黑图。用户反馈 Android 在 Mac 自然闲置后连入时看不到系统锁屏。Mac 74 保留主连接并隔离普通桌面，增加机主在「共享本机」选择锁屏范围的选项。系统能提供登录窗口时才允许已配对且获准控制的主会话取得它。系统限制、仅唤醒和等待时的提示卡都不能算真实锁屏通过。
+
+接收端复用原有 `state`、完整替换画面、`ack` 和独立输入通道的 `ping` / `pong` 屏障。请先用合成测试图在 Android RC 10、RC 11 和 Windows RC 21 核对以下顺序。无需增加协议字段。
+
+1. 休眠提示卡 → 登录画面 → 休眠提示卡 → 新桌面。分别使用相同尺寸和不同尺寸的画面。收到新状态时清除旧手势和快捷键，首帧显示前不转发输入。确认旧缓存不能覆盖新帧，输入通道只回送本次标记。
+2. 在锁屏前后各试一次后台暂停与恢复。分别检查连接、完整新帧、点击、Tab 和解锁后的新输入。临时设备、只读会话和未配对设备均不可获取登录画面。
+3. 真机仅在机主在场且已选择相应范围时进行。只反馈版本、能否显示系统窗口、能否操作、能否在原连接恢复和是否重放旧输入。不要记录口令、账户、通知、截图或原始会话。验收页可选 [Android RC 10](handy-device-check.html#apple73mac74-androidmac-rc21)、[Android RC 11](handy-device-check.html#apple73mac74-androidmac-rc21a11) 或 [Windows RC 21](handy-device-check.html#apple73mac74-pcmac-rc21)。
+
 ## A-042　Windows 控制端定时偏移
 
 [RC 21 候选补丁](windows-rc21-picture-clock.patch)基于 Windows 分支 `99c65b4`。对照的 `4c69b6d` 没有改动补丁涉及的两个文件。只涉及 `windows/pc_picture.py` 和 `tests/test_picture_profiles.py`。Windows 端可在独立工作区审阅。已交付的 RC 21 不包含此补丁。

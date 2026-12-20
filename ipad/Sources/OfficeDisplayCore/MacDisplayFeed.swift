@@ -41,12 +41,21 @@ private final class DisplayOutput: NSObject, SCStreamOutput, SCStreamDelegate, @
     let samples = MacLatestSurface<CVPixelBuffer>()
     let changed: @MainActor @Sendable () -> Void
 
-    init(changed: @escaping @MainActor @Sendable () -> Void) {
+    private let notifyOnStop: Bool
+
+    init(notifyOnStop: Bool, changed: @escaping @MainActor @Sendable () -> Void) {
+        self.notifyOnStop = notifyOnStop
         self.changed = changed
     }
 
-    func stream(_ stream: SCStream, didStopWithError error: Error) {
+    private func invalidate() {
         samples.close()
+        // A protected viewer has no polling loop to detect an invalid frame.
+        if notifyOnStop { DispatchQueue.main.async { [changed] in changed() } }
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        invalidate()
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -62,8 +71,8 @@ private final class DisplayOutput: NSObject, SCStreamOutput, SCStreamDelegate, @
             guard CMSampleBufferDataIsReady(sample), let pixels = sample.imageBuffer else { return }
             if samples.offer(pixels) { DispatchQueue.main.async { [changed] in changed() } }
         case .blank, .suspended, .stopped:
-            samples.close()
-        @unknown default: samples.close()
+            invalidate()
+        @unknown default: invalidate()
         }
     }
 }
@@ -79,7 +88,8 @@ public final class MacDisplayFeed {
     private var last: CGImage?
     private var stopped = false
 
-    static func configuration(width: Int, height: Int, cadence: MacStreamCadence) -> SCStreamConfiguration {
+    static func configuration(width: Int, height: Int, cadence: MacStreamCadence,
+                              loginWindow: Bool = false) -> SCStreamConfiguration {
         let config = SCStreamConfiguration()
         config.width = width
         config.height = height
@@ -88,17 +98,17 @@ public final class MacDisplayFeed {
         config.capturesAudio = false
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.colorSpaceName = CGColorSpace.sRGB
-        config.queueDepth = 4
-        config.minimumFrameInterval = CMTime(value: 1, timescale: Int32(cadence.rawValue))
+        config.queueDepth = loginWindow ? 3 : 4
+        config.minimumFrameInterval = CMTime(value: 1, timescale: loginWindow ? 6 : Int32(cadence.rawValue))
         return config
     }
 
     public init(filter: SCContentFilter, width: Int, height: Int, cadence: MacStreamCadence,
-                changed: @escaping @MainActor @Sendable () -> Void) throws {
+                loginWindow: Bool = false, changed: @escaping @MainActor @Sendable () -> Void) throws {
         self.width = width
         self.height = height
-        output = DisplayOutput(changed: changed)
-        let config = Self.configuration(width: width, height: height, cadence: cadence)
+        output = DisplayOutput(notifyOnStop: loginWindow, changed: changed)
+        let config = Self.configuration(width: width, height: height, cadence: cadence, loginWindow: loginWindow)
         stream = SCStream(filter: filter, configuration: config, delegate: output)
         try stream.addStreamOutput(output, type: .screen,
                                    sampleHandlerQueue: DispatchQueue(label: "Handy.DisplayCapture"))

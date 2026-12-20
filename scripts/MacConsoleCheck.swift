@@ -12,9 +12,34 @@ import CryptoKit
 struct MacConsoleCheck {
     enum Failure: Error { case fixture, loopback, timeout, privateSource, unsafe, mismatch, missingDisplayWake }
 
+    @available(macOS 14, *)
+    @MainActor
+    final class LoginStream: MacLoginStream {
+        var handler: (@MainActor (CGImage?) -> Void)?
+        var stopped = false
+        var failure: MacLoginResult = .interrupted
+        var inputs: [PCInput] = []
+        func start(_ receive: @escaping @MainActor (CGImage?) -> Void) { handler = receive }
+        func stop() { stopped = true } // Keep the callback to deliberately race old frames.
+        func send(_ input: PCInput) { inputs.append(input) }
+
+        func emit(_ color: CGFloat = 1) throws {
+            guard let context = CGContext(data: nil, width: 480, height: 270, bitsPerComponent: 8,
+                                          bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue)
+            else { throw Failure.fixture }
+            context.setFillColor(gray: 0, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: 480, height: 270))
+            context.setFillColor(gray: color, alpha: 1)
+            context.fill(CGRect(x: 100, y: 68, width: 280, height: 134))
+            guard let image = context.makeImage() else { throw Failure.fixture }
+            handler?(image)
+        }
+    }
+
     enum Mode: String, CaseIterable {
         case launchOff, launchLocked, retain, detectLater, backgroundUnlock, lateUnlock, missedUnlock, loginWindow
-        case pausedLockedReturn, readOnlyLocked
+        case pausedLockedReturn, readOnlyLocked, visibleLogin, interactiveLogin, retainedLogin
     }
 
     @available(macOS 14, *)
@@ -27,8 +52,8 @@ struct MacConsoleCheck {
         var console: Snapshot
         switch mode {
         case .launchOff: console = asleep
-        case .launchLocked, .backgroundUnlock, .readOnlyLocked: console = restricted
-        case .retain, .detectLater, .lateUnlock, .missedUnlock, .loginWindow, .pausedLockedReturn: console = awake
+        case .launchLocked, .backgroundUnlock, .readOnlyLocked, .visibleLogin, .interactiveLogin: console = restricted
+        case .retain, .detectLater, .lateUnlock, .missedUnlock, .loginWindow, .pausedLockedReturn, .retainedLogin: console = awake
         }
         if observe {
             console = .current()
@@ -60,20 +85,26 @@ struct MacConsoleCheck {
             holds += 1
             return { holds -= 1 }
         }, begin: { {} })
+        var loginStreams = [LoginStream]()
         let tray = MacMenuBar()
         let session = MacSharingSession(preferences: defaults, power: power,
             inspectConsole: { snapshot() }, reloadPairings: { host in
                 reloads += 1
                 if mode == .backgroundUnlock && reloads == 1 { throw Devices.Failure.keychain }
                 return try MacPairings(host: host, data: stored) { _, _ in throw Failure.unsafe }
-            }, checkPermissions: { MacSharingPermissions(screen: true, input: true) }) { setup in
+            }, checkPermissions: { MacSharingPermissions(screen: true, input: true) },
+            makeLoginStream: {
+                let stream = LoginStream()
+                loginStreams.append(stream)
+                return stream
+            }) { setup in
                 // Deliberately ignore production identity, desktop and input closures.
                 try MacReceiver(identity: identity, loopback: true, allowDisplay: true, allowInput: true,
                     controllerSize: { nil }, pairings: ledger,
                     onDisplayPause: { paused in
                         pauses.append(paused)
                         setup.onDisplayPause(paused)
-                    }, onDisplayWake: setup.onDisplayWake, capture: {
+                    }, onDisplayWake: setup.onDisplayWake, onLoginInput: setup.onLoginInput, capture: {
                         captures += 1
                         let sample = snapshot()
                         if sample.lockReported || !sample.dataAvailable || !sample.active || sample.systemLoginActive {
@@ -103,6 +134,8 @@ struct MacConsoleCheck {
                 try await Task.sleep(for: .milliseconds(50))
             }
         }
+        if mode == .visibleLogin { session.loginAccess = .view }
+        if [.interactiveLogin, .readOnlyLocked, .retainedLogin].contains(mode) { session.loginAccess = .control }
         if observe { tray.observeConsoleForCheck(session) }
         session.launch(in: tray)
         defer { session.stop() }
@@ -110,6 +143,7 @@ struct MacConsoleCheck {
         try await wait { session.listening }
         guard let port, port != 0, port != OfficeWire.port,
               session.protected == console.lockReported else { throw Failure.loopback }
+        var loginFrames = 0
         var cards = 0, testScreens = 0, wrong = false, closed = false
         let viewer = PCConnection(host: "127.0.0.1", port: port, pin: identity.fingerprint,
             identity: privateKey, mode: .desktop, pair: false, autoReconnect: false) {
@@ -118,6 +152,7 @@ struct MacConsoleCheck {
                     switch (frame.image.width, frame.image.height) {
                     case (960, 540): cards += 1
                     case (128, 64): testScreens += 1
+                    case (480, 270): loginFrames += 1
                     default: wrong = true
                     }
                 case .closed: closed = true
@@ -132,7 +167,7 @@ struct MacConsoleCheck {
         viewer.start()
         try await wait { (cards + testScreens > 0 && !session.resizing) || closed || wrong }
         guard !closed && !wrong && admissions == 1 && sessions == 1 else { throw Failure.loopback }
-        let retained = [.retain, .lateUnlock, .missedUnlock, .loginWindow, .pausedLockedReturn].contains(mode)
+        let retained = [.retain, .lateUnlock, .missedUnlock, .loginWindow, .pausedLockedReturn, .retainedLogin].contains(mode)
         if retained {
             guard cards == 0, testScreens == 1, !session.protected, holds == 1 else { throw Failure.mismatch }
             if mode == .pausedLockedReturn {
@@ -142,7 +177,10 @@ struct MacConsoleCheck {
                 guard holds == 1, screenRequests == 0, testScreens == 1, captures == 1 else { throw Failure.unsafe }
             }
             console = restricted
-            session.consoleChanged(.locked, snapshot: console)
+            // The distributed lock notification can be lost. A transition
+            // to the system login owner must still fence the old desktop.
+            session.consoleChanged(mode == .retainedLogin ? .foregroundChanged : .locked, snapshot: console)
+            guard session.protected else { throw Failure.privateSource }
             if mode == .pausedLockedReturn {
                 guard holds == 0, screenRequests == 0, cards == 0, session.protected else { throw Failure.unsafe }
                 viewer.enterForeground()
@@ -153,11 +191,13 @@ struct MacConsoleCheck {
         let prior = testScreens, before = captures
         guard !wrong, !closed, session.listening, cards == 1, reloads == 0, events == 0 else { throw Failure.unsafe }
         if mode == .readOnlyLocked {
+            console = Snapshot(active: true, displayAsleep: false, lockReported: true, systemLoginActive: true)
+            session.consoleChanged(.displayOn, snapshot: console)
             viewer.input(.click(40, 40, 1, true))
             viewer.input(.click(40, 40, 1, false))
             try await Task.sleep(for: .milliseconds(300))
             guard session.protected, holds == 0, screenRequests == 0, !strayInput,
-                  !closed, captures == 0, events == 0 else { throw Failure.unsafe }
+                  !closed, captures == 0, events == 0, loginStreams.isEmpty else { throw Failure.unsafe }
             print("OK readOnlyLocked no wake, display assertion, input or capture")
             return
         }
@@ -170,10 +210,78 @@ struct MacConsoleCheck {
                   tray.state == .protected else { throw Failure.unsafe }
             viewer.input(.text("ignored"))
         }
-        if observe {
+        if mode == .retainedLogin {
+            guard loginStreams.isEmpty else { throw Failure.unsafe }
+            console = Snapshot(active: true, displayAsleep: false, lockReported: true)
+            session.consoleChanged(.displayOn, snapshot: console)
+            try await wait { cards == 2 && !session.resizing }
+            guard let first = loginStreams.first else { throw Failure.unsafe }
+            try first.emit()
+            try await wait { loginFrames == 1 && !session.resizing }
+            guard session.lastLoginResult == .captured else { throw Failure.mismatch }
+            try first.emit(0) // WindowServer delivered an opaque black replacement.
+            guard session.lastLoginResult == .blank else { throw Failure.mismatch }
+            try await wait { cards == 3 && !session.resizing }
+            viewer.input(.key(9, true))
+            viewer.input(.key(9, false))
+            try first.emit() // A late callback must not expose a discarded source.
+            try await Task.sleep(for: .milliseconds(850))
+            guard first.stopped, first.inputs.isEmpty, loginFrames == 1,
+                  loginStreams.count == 1, screenRequests == 0 else { throw Failure.unsafe }
+            viewer.input(.click(50, 50, 1, true))
+            viewer.input(.click(50, 50, 1, false))
+            try await wait { loginStreams.count == 2 }
+            guard screenRequests == 1 else { throw Failure.missingDisplayWake }
+            let second = loginStreams[1]
+            try second.emit()
+            try await wait { loginFrames == 2 && !session.resizing }
+            viewer.enterBackground()
+            try await wait { pauses == [true] }
+            try second.emit(0.55)
+            guard second.stopped else { throw Failure.unsafe }
+            viewer.enterForeground()
+            try await wait { pauses == [true, false] && loginStreams.count == 3 }
+            try await wait { cards == 4 && !session.resizing }
+            let third = loginStreams[2]
+            try third.emit()
+            try await wait { loginFrames == 3 && !session.resizing }
+            // A positive local unlock takes precedence, even before the app
+            // receives its notification. No key may enter either desktop.
+            console = awake
+            viewer.input(.key(9, true))
+            viewer.input(.key(9, false))
+            try await Task.sleep(for: .milliseconds(120))
+            session.consoleChanged(.unlocked, snapshot: console)
+            guard loginStreams.allSatisfy({ $0.stopped && $0.inputs.isEmpty }),
+                  captures == before, !strayInput else { throw Failure.unsafe }
+        } else if mode == .visibleLogin || mode == .interactiveLogin {
+            console = Snapshot(active: true, displayAsleep: false, lockReported: true, systemLoginActive: true)
+            session.consoleChanged(.displayOn, snapshot: console)
+            try await wait { cards >= 2 || closed || wrong }
+            guard loginStreams.count == 1, let stream = loginStreams.first else { throw Failure.unsafe }
+            try stream.emit()
+            try await wait { loginFrames == 1 && !session.resizing }
+            let keys: [PCInput] = [.click(90, 68, 1, true), .click(90, 68, 1, false),
+                                   .key(9, true), .key(9, false)]
+            keys.forEach(viewer.input)
+            if mode == .interactiveLogin {
+                try await wait { stream.inputs.count >= keys.count }
+                guard stream.inputs == keys else { throw Failure.unsafe }
+            }
+            try stream.emit(0.55)
+            try await wait { loginFrames == 2 && !session.resizing }
+            guard stream.inputs == (mode == .interactiveLogin ? keys : []) else { throw Failure.unsafe }
+            guard session.protected, !closed, !wrong, captures == 0, !strayInput else { throw Failure.privateSource }
+            console = awake
+            session.consoleChanged(.unlocked, snapshot: console)
+            guard stream.stopped, session.lastLoginResult == .captured else { throw Failure.unsafe }
+            try stream.emit()
+        } else if observe {
             // Observe only. The app must dispatch the real notifications and
             // schedule its own checks. No synthetic unlock or display request.
             let start = ContinuousClock.now
+            let requested = Int(ProcessInfo.processInfo.environment["HANDY_OBSERVE_SECONDS"] ?? "") ?? 600
+            let limit = max(16, min(600, requested))
             var reported = 0
             while true {
                 let elapsed = Int((ContinuousClock.now - start).components.seconds)
@@ -185,15 +293,18 @@ struct MacConsoleCheck {
                     print("Observed local return after", elapsed, "seconds")
                     break
                 }
-                guard cards == 1, captures == 0, reloads == 0, testScreens == 0, screenRequests == connectionWake,
+                // Sleep and wake have distinct cards while this viewer stays
+                // in wake-only mode. Neither is a login or a desktop frame.
+                guard cards >= 1, loginStreams.isEmpty, loginFrames == 0, captures == 0,
+                      reloads == 0, testScreens == 0, screenRequests == connectionWake,
                       session.protected, !session.canReceiveInput else { throw Failure.unsafe }
-                if elapsed >= 600 {
-                    print("HOLD ONLY 600 seconds protected, no local return observed. Recovery not tested.")
+                if elapsed >= limit {
+                    print("HOLD ONLY", elapsed, "seconds protected, no local return observed. Recovery not tested.")
                     return
                 }
                 if elapsed >= reported + 60 {
                     reported = elapsed
-                    print("Protected for", elapsed, "seconds, one waiting frame, no capture or input")
+                    print("Protected for", elapsed, "seconds, waiting frames", cards, "no capture or input")
                 }
                 try await Task.sleep(for: .seconds(1))
             }
@@ -261,7 +372,7 @@ struct MacConsoleCheck {
         viewer.stop()
         try await wait { disconnects == 1 }
         guard !strayInput, events == 1, holds == 0 else { throw Failure.unsafe }
-        print("OK", mode.rawValue, "one signed connection, one privacy frame and fresh synthetic input")
+        print("OK", mode.rawValue, "one signed connection, covers", cards, "login frames", loginFrames, "fresh synthetic input")
     }
 
     static func main() {
@@ -272,6 +383,11 @@ struct MacConsoleCheck {
             do {
                 if CommandLine.arguments.contains("--observe-console") {
                     try await run(.launchLocked, observe: true)
+                } else if CommandLine.arguments.contains("--login") {
+                    try await run(.visibleLogin)
+                    try await run(.interactiveLogin)
+                    try await run(.readOnlyLocked)
+                    try await run(.retainedLogin)
                 } else {
                     for mode in Mode.allCases { try await run(mode) }
                 }

@@ -13,6 +13,65 @@ async function run(){
   page.on('request',r=>{if(!r.url().startsWith('file://'))bad.push(r.url())})
   page.on('console',m=>{if(m.type()==='error')bad.push(m.text().slice(0,130))})
   page.setDefaultTimeout(6000)
+  const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
+  await page.goto(sheet)
+  assert.equal(await page.inputValue("#build"),"73mac74")
+  assert.equal(await page.inputValue("#suite"),"rc21")
+  for(const route of ['androidmac','pcmac','phone','pad','androidpc','macpc','phonepc','padpc']){
+    const host=['androidmac','pcmac','phone','pad'].includes(route)
+    for(const mobile of ['73','71','72']){
+      await page.goto(sheet+'#apple'+mobile+'mac74-'+route+'-rc21')
+      await page.waitForFunction(([mobile,route])=>$('build').value===mobile+'mac74'&&$('route').value===route,[mobile,route])
+      const snapshot=await page.evaluate(route=>({
+        label:version(route),
+        ids:[...document.querySelectorAll('#list [data-id]')].map(node=>node.dataset.id),
+        text:$('list').innerText
+      }),route)
+      for(const id of ['login74','loginRetry74','loginScope74'])assert.equal(snapshot.ids.includes(id),host,route+' '+id)
+      if(host){
+        assert(snapshot.label.includes('74'))
+        assert(!snapshot.text.includes('应只见黑底'))
+        assert(!snapshot.text.includes('无文字黑底'))
+        assert(snapshot.text.includes('查看并操作系统锁屏'))
+        for(const [width,height] of [[390,844],[844,390],[1024,768]]){
+          await page.setViewportSize({width,height})
+          assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Mac 74 overflow '+route)
+        }
+      }
+    }
+  }
+  for(const route of ['androidmac','androidpc','pcmac','macpc','pad','phone','padpc','phonepc']){
+    await page.goto(sheet+'#apple73mac74-'+route+'-rc21')
+    await page.waitForFunction(route=>$('route').value===route&&$('suite').value==='rc21',route)
+    const key10=await page.evaluate(route=>storeKey(route),route)
+    assert.equal(await page.locator('[data-id="androidIcon11"]').count(),0)
+    assert.equal(await page.locator('#suite option[value=rc21a11]').count(),1)
+    await page.selectOption('#suite','rc21a11')
+    assert(page.url().endsWith('-rc21a11'))
+    await page.reload()
+    assert.equal(await page.inputValue('#suite'),'rc21a11')
+    const isAndroid=route.startsWith('android')
+    assert.equal(await page.evaluate(route=>storeKey(route),route)!==key10,isAndroid)
+    assert.equal(await page.locator('[data-id="androidIcon11"]').count(),Number(isAndroid))
+    if(isAndroid)assert((await page.innerText('[data-id="androidRail21"]')).includes('旋转键切到另一方向'))
+    if(route==='androidmac'){
+      assert((await page.evaluate(()=>version('androidmac'))).includes('RC 11 · Mac 74'))
+      await page.click('[data-id=login74] [data-status=issue]')
+      await page.selectOption('#suite','rc21')
+      assert.equal(await page.locator('[data-id=login74] [aria-pressed=true]').getAttribute('data-status'),'pending')
+      await page.selectOption('#suite','rc21a11')
+      assert.equal(await page.locator('[data-id=login74] [aria-pressed=true]').getAttribute('data-status'),'issue')
+      await page.click('[data-id=login74] [data-status=pending]')
+    }
+  }
+  await page.goto(sheet+'#apple73-androidmac-rc21')
+  await page.waitForFunction(()=>$('build').value==='73'&&$('route').value==='androidmac')
+  assert((await page.innerText('#list')).includes('应只见黑底'))
+  assert.equal(await page.locator('[data-id="login74"]').count(),0)
+  assert.deepEqual(bad,[])
+  console.log('Mac 74 login scope, window, retry, legacy isolation and 3 viewport sizes passed offline')
+  if(process.argv.includes('--login'))return
+  await page.setViewportSize({width:1310,height:954})
   await page.goto(pathToFileURL(path.resolve("docs/collaboration/handy-ui-preview.html")).href)
   const check=()=>assert.deepEqual(bad,[])
   check()
@@ -527,8 +586,7 @@ async function run(){
   await page.goto(pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href)
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
-  const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
-  assert.equal(await page.inputValue("#build"),"73")
+  assert.equal(await page.inputValue("#build"),"73mac74")
   assert.equal(await page.inputValue("#suite"),"rc21")
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{

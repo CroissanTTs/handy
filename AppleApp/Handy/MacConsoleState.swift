@@ -127,17 +127,51 @@ struct MacReceptionTransition {
     }
 }
 
-/// Replace the last desktop with one opaque frame. Never send a message,
-/// title, account, cursor or stale desktop while the screen is unavailable.
+/// Safe replacement while the panel is asleep or macOS has no shareable
+/// login surface. Entirely local artwork, never a cached screen or a prompt
+/// for credentials. The affordance describes the action the viewer can take.
 @MainActor
 enum MacPrivacyFrame {
-    static func make() throws -> HostPicture {
+    enum Action { case wake, retry, unavailable }
+
+    static func make(_ action: Action = .wake) throws -> HostPicture {
         guard let context = CGContext(data: nil, width: 960, height: 540, bitsPerComponent: 8,
                                       bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue)
         else { throw PCDecoder.Failure.image }
-        context.setFillColor(gray: 0, alpha: 1)
+        let background = CGColor(red: 0.075, green: 0.09, blue: 0.12, alpha: 1)
+        context.setFillColor(background)
         context.fill(CGRect(x: 0, y: 0, width: 960, height: 540))
+        if let glow = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [
+            CGColor(red: 0.14, green: 0.19, blue: 0.27, alpha: 1), background
+        ] as CFArray, locations: [0, 1]) {
+            let center = CGPoint(x: 480, y: 312)
+            context.drawRadialGradient(glow, startCenter: center, startRadius: 0, endCenter: center,
+                                       endRadius: 375, options: [])
+        }
+        let label: String, symbol: String
+        switch action {
+        case .wake: (label, symbol) = ("轻点唤醒屏幕", "sun.max")
+        case .retry: (label, symbol) = ("轻点重试画面", "arrow.clockwise")
+        case .unavailable: (label, symbol) = ("画面暂不可用", "display")
+        }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        func centered(_ text: String, y: CGFloat, size: CGFloat, color: NSColor) {
+            let title = NSAttributedString(string: text, attributes: [
+                .font: NSFont.systemFont(ofSize: size, weight: .medium), .foregroundColor: color
+            ])
+            title.draw(at: CGPoint(x: (480 - title.size().width / 2).rounded(), y: y))
+        }
+        let accent = NSColor(srgbRed: 0.68, green: 0.85, blue: 1, alpha: 1)
+        if let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 38, weight: .medium).applying(.init(hierarchicalColor: accent))) {
+            icon.draw(at: CGPoint(x: 480 - icon.size.width / 2, y: 322 - icon.size.height / 2),
+                      from: .zero, operation: .sourceOver, fraction: 1)
+        }
+        centered(label, y: 244, size: 26, color: .white)
+        centered("Handy", y: 208, size: 17, color: accent)
         guard let image = context.makeImage() else { throw PCDecoder.Failure.image }
         return HostPicture(waitingScreen: image)
     }

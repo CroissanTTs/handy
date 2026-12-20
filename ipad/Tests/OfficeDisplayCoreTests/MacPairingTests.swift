@@ -86,6 +86,8 @@ final class MacPairingTests: XCTestCase {
         var changing = false
         var conflicts: [PCDesktopConflict] = []
         var incoming = [PCInput]()
+        var loginInputs = [(UUID, PCInput)]()
+        var splitParent: String?
 
         init() throws {
             ledger = Ledger()
@@ -106,6 +108,7 @@ final class MacPairingTests: XCTestCase {
                 clipboard: board, controllerSize: { (128, 64) }, caretSource: caret,
                 cadence: cadence, deviceKind: caret == nil ? nil : .mac,
                 pairings: book, allowDisplayPause: pause, onDisplayPause: { [weak self] in self?.pauseChanges.append($0) },
+                onLoginInput: { [weak self] id, input in self?.loginInputs.append((id, input)) },
                 onDesktopConflict: { [weak self] in self?.conflicts.append($0) },
                 capture: { [unowned self] in
                     captures += 1
@@ -142,7 +145,7 @@ final class MacPairingTests: XCTestCase {
 
         typealias Key = Curve25519.Signing.PrivateKey
         func prove(_ key: Key, _ channel: PCChannel, name: String = PCProof.appleName,
-                   release: String? = nil) async throws -> (NWConnection, PCStream, String) {
+                   release: String? = nil, parent: String? = nil) async throws -> (NWConnection, PCStream, String) {
             let q = DispatchQueue(label: "test.handypair")
             let pin = identity.fingerprint
             let link = PCTransport.client(host: "127.0.0.1", port: try XCTUnwrap(port), pin: pin,
@@ -152,8 +155,9 @@ final class MacPairingTests: XCTestCase {
             link.start(queue: q)
             let hello = try await stream.json(timeout: 3)
             let nonce = try OfficeWire.validatedHello(hello, fingerprint: pin)
+            if channel == .splitDesktop { splitParent = nonce }
             let proof = try PCProof(identity: key, host: pin, nonce: nonce, channel: channel, name: name,
-                                    session: channel == .splitInput ? String(repeating: "s", count: 43) : release)
+                                    session: channel == .splitInput ? parent ?? String(repeating: "s", count: 43) : release)
             try await stream.send(OfficeWire.jsonPacket(proof), timeout: 3)
             return (link, stream, try proof.checkCode())
         }
@@ -298,6 +302,101 @@ final class MacPairingTests: XCTestCase {
         XCTAssertTrue(host.receiver.primaryIsPairedViewer)
         XCTAssertFalse(host.receiver.primaryHasPairedControl)
         try await check(current, offers: false)
+    }
+
+    @MainActor
+    func testLoginFrameRequiresControlEvenIfTheSourceReturnsItForAViewOnlyRequest() async throws {
+        let host = try Host(), key = Host.Key()
+        try await host.listen()
+        defer { host.receiver.stop() }
+        try await host.pair(key)
+        let image = try MacTestPicture.document(128, 64).image
+        XCTAssertTrue(host.receiver.protectDesktop { HostPicture(loginWindow: image, session: UUID()) })
+        var shown = false, closed = false
+        let view = PCConnection(host: "127.0.0.1", port: try XCTUnwrap(host.port?.rawValue),
+            pin: host.identity.fingerprint, identity: key, mode: .view, pair: false,
+            split: true, validateBinding: { true }, autoReconnect: false) {
+            if case .frame = $0 { shown = true }
+            if case .closed = $0 { closed = true }
+        }
+        defer { view.stop() }
+        view.start()
+        try await host.waitUntil { shown || closed }
+        XCTAssertFalse(shown)
+        XCTAssertTrue(closed)
+        XCTAssertTrue(host.loginInputs.isEmpty && host.incoming.isEmpty)
+        XCTAssertEqual(host.captures, 0)
+    }
+
+    /// Exercise the Android RC 10 split-desktop wire contract. Even a
+    /// same-size lock surface needs both ACK and the input-lane fence.
+    @MainActor
+    func testAndroidSplitLoginNeverRoutesInputToAnUnseenCanvas() async throws {
+        let host = try Host(), key = Host.Key(), id = UUID()
+        try await host.listen(clipboard: true)
+        defer { host.receiver.stop() }
+        try await host.pair(key)
+        let base = try MacTestPicture.document(128, 64).image
+        var picture = HostPicture(waitingScreen: base)
+        XCTAssertTrue(host.receiver.protectDesktop { picture })
+        let (main, screen, _) = try await host.prove(key, .splitDesktop, name: "Handy Android v2")
+        defer { main.cancel() }
+        try await screen.send(PCMode.desktop.configuration(split: true))
+        let ready = try await host.read(screen)
+        XCTAssertEqual(ready["type"] as? String, "ready")
+        let (side, input, _) = try await host.prove(key, .splitInput, name: "Handy Android",
+                                                    parent: XCTUnwrap(host.splitParent))
+        defer { side.cancel() }
+        let inputReady = try await host.read(input)
+        XCTAssertEqual(inputReady["type"] as? String, "input_ready")
+        let decoder = PCDecoder()
+        func frame() async throws -> PCFrame {
+            for _ in 0..<10 {
+                let header = try OfficeWire.header(await screen.read(5, timeout: 3))
+                var payload = Data()
+                while payload.count < header.payloadBytes {
+                    payload += try await screen.read(min(65536, header.payloadBytes - payload.count), timeout: 3)
+                }
+                if header.kind == .json {
+                    let fields = try JSONSerialization.jsonObject(with: payload) as? [String: Any]
+                    XCTAssertEqual(fields?["type"] as? String, "state")
+                } else if let decoded = try decoder.decode(header.kind, payload) { return decoded }
+            }
+            throw PCDecoder.Failure.header
+        }
+        func drain(_ next: PCFrame) async throws {
+            try await screen.send(OfficeWire.displayAck(next.sequence, refreshUS: nil))
+            let ping = try await host.read(input)
+            XCTAssertEqual(ping["type"] as? String, "ping")
+            // Commands ahead of this marker still belong to the old canvas.
+            try await input.send(PCInput.key(9, true).packet(.desktop))
+            try await input.message(["type": "pong", "fence": try XCTUnwrap(ping["fence"] as? String)])
+            try await host.waitUntil { !host.changing }
+        }
+        let cover = try await frame()
+        try await screen.send(OfficeWire.displayAck(cover.sequence, refreshUS: nil))
+        try await input.send(PCInput.text("cover").packet(.desktop))
+        picture = HostPicture(loginWindow: base, session: id)
+        host.receiver.refreshDesktop()
+        let login = try await frame()
+        XCTAssertEqual(login.image.width, cover.image.width)
+        try await input.send(PCInput.text("too early").packet(.desktop))
+        try await drain(login)
+        let click = PCInput.click(40, 30, 1, true)
+        try await input.send(click.packet(.desktop))
+        try await host.waitUntil { !host.loginInputs.isEmpty }
+        XCTAssertEqual(host.loginInputs.map(\.0), [id])
+        XCTAssertEqual(host.loginInputs.map(\.1), [click])
+        XCTAssertTrue(host.incoming.isEmpty)
+        XCTAssertEqual(host.captures, 0)
+        try host.receiver.restoreDesktop(pairings: host.ledger.open(host.identity.fingerprint))
+        let desktop = try await frame()
+        try await input.send(PCInput.text("stale").packet(.desktop))
+        try await drain(desktop)
+        try await input.send(PCInput.text("current").packet(.desktop))
+        try await host.waitUntil { !host.incoming.isEmpty }
+        XCTAssertEqual(host.incoming, [.text("current")])
+        XCTAssertEqual(host.loginInputs.count, 1)
     }
 
     @MainActor
@@ -855,6 +954,45 @@ final class MacPairingTests: XCTestCase {
         XCTAssertEqual(host.incoming.count, 3)
         XCTAssertEqual(host.unlinked, initial.1)
         XCTAssertEqual(host.approvals, initial.2)
+        XCTAssertFalse(closed)
+    }
+
+    @MainActor
+    func testPairedViewerRefreshesOnlyTheProtectedSourceAfterDisplayWake() async throws {
+        let host = try Host(), key = Host.Key()
+        try await host.listen()
+        defer { host.receiver.stop() }
+        try await host.pair(key)
+        let cover = HostPicture(waitingScreen: try SyntheticDesktop().capture().image)
+        // An explicitly refreshed protected surface must never call host.capture.
+        let second = try SyntheticDesktop(compact: true).capture()
+        let third = try SyntheticDesktop().capture()
+        var requests = 0, widths = [Int](), closed = false
+        XCTAssertTrue(host.receiver.protectDesktop {
+            requests += 1
+            return requests == 1 ? cover : (requests == 2 ? second : third)
+        })
+        let view = PCConnection(host: "127.0.0.1", port: try XCTUnwrap(host.port?.rawValue),
+            pin: host.identity.fingerprint, identity: key, mode: .desktop, pair: false, autoReconnect: false) {
+            if case .frame(let frame) = $0 { widths.append(frame.image.width) }
+            if case .closed = $0 { closed = true }
+        }
+        defer { view.stop() }
+        view.start()
+        try await host.waitUntil { widths == [960] && !host.changing }
+        view.input(.text("ignored"))
+        host.receiver.refreshDesktop()
+        try? await host.waitUntil { widths.count >= 2 && !host.changing }
+        XCTAssertEqual(widths, [960, 128], "Display wake must invalidate the old cover on the existing connection")
+        view.input(.text("also ignored"))
+        host.receiver.displayChanged()
+        try? await host.waitUntil { widths.count >= 3 && !host.changing }
+        XCTAssertEqual(widths, [960, 128, 960], "A new protected frame must reach the viewer without a reconnect")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(requests, 3, "No polling while static")
+        XCTAssertEqual(host.captures, 0)
+        XCTAssertTrue(host.incoming.isEmpty)
+        XCTAssertFalse(host.receiver.primaryAllowsInput)
         XCTAssertFalse(closed)
     }
 

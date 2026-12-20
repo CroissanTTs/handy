@@ -69,6 +69,16 @@ final class MacDisplayFeedTests: XCTestCase {
     }
 
     @MainActor
+    func testLoginWindowFeedLimitsSamplingAndNeverCapturesAudio() throws {
+        guard #available(macOS 14, *) else { throw XCTSkip("Requires macOS 14") }
+        let config = MacDisplayFeed.configuration(width: 1280, height: 720, cadence: .smooth, loginWindow: true)
+        XCTAssertEqual(config.minimumFrameInterval.seconds, 1.0 / 6, accuracy: 0.000001)
+        XCTAssertFalse(config.capturesAudio)
+        XCTAssertFalse(config.showsCursor)
+        XCTAssertEqual(config.queueDepth, 3)
+    }
+
+    @MainActor
     func testStreamConfigurationHasBoundedSurfacesAndNoCursorOrAudio() throws {
         guard #available(macOS 14, *) else { throw XCTSkip("Requires macOS 14") }
         for cadence in [MacStreamCadence.smooth, .standard] {

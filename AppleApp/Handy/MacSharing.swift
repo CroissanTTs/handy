@@ -192,6 +192,7 @@ struct MacHostSetup {
     let recognized: MacReceiver.Recognition
     var onDisplayPause: (Bool) -> Void = { _ in }
     var onDisplayWake: () -> Void = {}
+    var onLoginInput: (UUID, PCInput) -> Void = { _, _ in }
     var onDesktopConflict: (PCDesktopConflict) -> Void = { _ in }
     let capture: MacReceiver.Capture
     let input: MacReceiver.Input
@@ -208,6 +209,7 @@ struct MacHostSetup {
                                cadence: cadence, deviceKind: deviceKind, recognized: recognized,
                                deviceNames: deviceKind == nil ? nil : Devices.directory, pairings: book,
                                onDisplayPause: onDisplayPause, onDisplayWake: onDisplayWake,
+                               onLoginInput: onLoginInput,
                                onDesktopConflict: onDesktopConflict,
                                capture: capture, input: input, event: event)
     }
@@ -293,6 +295,26 @@ final class MacSharingSession: ObservableObject {
     private var unlockRetry: Task<Void, Never>?
     private var wakeRetry: Task<Void, Never>?
     private var sleepingPicture: HostPicture?
+    private static let loginKey = "Handy.receiver.loginScreen.v1"
+    @Published var loginAccess: MacLoginAccess {
+        didSet {
+            guard appOwned, oldValue != loginAccess else { return }
+            preferences.set(loginAccess.rawValue, forKey: Self.loginKey)
+            stopLogin()
+            if protected {
+                receiver?.refreshDesktop()
+                updateLogin()
+            }
+        }
+    }
+    private let makeLoginStream: (@MainActor () -> any MacLoginStream)?
+    private var loginStream: (any MacLoginStream)?
+    private var loginID: UUID?
+    private var loginPicture: HostPicture?
+    @Published private(set) var lastLoginResult: MacLoginResult?
+    private var loginDeadline: Task<Void, Never>?
+    private var loginAttempts = 0
+    private var loginAttemptTime: ContinuousClock.Instant?
     private var displayPaused = false
     @Published private(set) var displayAsleep = false
     private let reloadPairings: (String) throws -> MacPairings
@@ -360,10 +382,13 @@ final class MacSharingSession: ObservableObject {
              try Devices.receiverPairings(host: $0, quiet: true)
          },
          checkPermissions: @escaping @MainActor () -> MacSharingPermissions = MacSharingPermissions.current,
+         makeLoginStream: (@MainActor () -> any MacLoginStream)? = nil,
          open: @escaping @MainActor (MacHostSetup) throws -> any MacListener) {
         self.preferences = preferences
         self.power = power
         self.inspectConsole = inspectConsole
+        self.makeLoginStream = makeLoginStream
+        loginAccess = preferences.string(forKey: Self.loginKey).flatMap(MacLoginAccess.init) ?? .wake
         self.reloadPairings = reloadPairings
         powerPolicy = preferences.string(forKey: Self.powerKey).flatMap(MacHostPower.Policy.init) ?? .receiving
         keepDesktopAwake = preferences.object(forKey: Self.desktopPowerKey) as? Bool ?? true
@@ -472,18 +497,29 @@ final class MacSharingSession: ObservableObject {
     /// wake, transport ping or remote action into an authenticated unlock.
     func consoleChanged(_ event: MacConsoleState.Signal, snapshot: MacConsoleState.Snapshot? = nil) {
         guard appOwned else { return }
+        let state = snapshot ?? inspectConsole?() ?? .current()
         if event == .foregroundChanged {
             selectionCopy.cancel()
-            if !console.protected { return }
+            // A lock can arrive as a foreground transition before or
+            // instead of the distributed screen-lock notification.
+            if !console.protected && state.active && state.dataAvailable &&
+                !state.lockReported && !state.systemLoginActive { return }
         }
         let wasAsleep = displayAsleep, wasProtected = protected
-        let restricted = console.update(event, snapshot ?? inspectConsole?() ?? .current())
+        let restricted = console.update(event, state)
         if wasAsleep != console.displayAsleep {
             displayAsleep = console.displayAsleep
             sleepingPicture = nil
         }
         trackTransition()
         if restricted { suspend(.locked) } else { resume(.locked) }
+        if protected {
+            let hadPicture = loginPicture != nil
+            updateLogin()
+            if wasProtected && wasAsleep != displayAsleep && !hadPicture {
+                receiver?.refreshDesktop()
+            }
+        }
         finishTransition()
         if !restricted && !displayAsleep {
             cancelConsoleCheck()
@@ -561,11 +597,12 @@ final class MacSharingSession: ObservableObject {
             !controllerOnly && temporaryAccess == nil && receiver?.primaryHasPairedControl == true
     }
 
-    private func requestDisplay() {
+    private func requestDisplay(tapped: Bool = false) {
         // Waking a sleeping display never lifts the OS lock or grants access.
-        guard pairedControlDesktop, !displayPaused, displayAsleep, console.ownerActive,
+        let retry = tapped && loginPicture == nil && mayShowLogin
+        guard pairedControlDesktop, !displayPaused, displayAsleep || retry, console.ownerActive,
               pauses.isEmpty || pauses == [.locked] else { return }
-        power?.requestDisplay()
+        power?.requestDisplay(loginRetry: retry)
         scheduleConsoleCheck()
     }
 
@@ -584,11 +621,95 @@ final class MacSharingSession: ObservableObject {
                       connected: streaming || transfers != 0, desktop: desktop)
     }
 
+    private var mayShowLogin: Bool {
+        guard protected, pauses == [.locked], !console.unlockPending, console.ownerActive,
+              pairedControlDesktop, !displayPaused, !displayAsleep, review == nil,
+              loginAccess != .wake, makeLoginStream != nil, let state = inspectConsole?() else { return false }
+        return state.active && !state.displayAsleep && (state.lockReported || state.systemLoginActive)
+    }
+
+    private func stopLogin(resetAttempts: Bool = true) {
+        loginID = nil
+        loginDeadline?.cancel()
+        loginDeadline = nil
+        loginPicture = nil
+        loginStream?.stop()
+        loginStream = nil
+        if resetAttempts {
+            loginAttemptTime = nil
+            loginAttempts = 0
+        }
+    }
+
+    /// Only the signed, foreground control session can instantiate this
+    /// capture. Reuse the console timer for bounded wake/WindowServer retries.
+    private func updateLogin(tapped: Bool = false) {
+        guard mayShowLogin, let makeLoginStream else {
+            let replace = loginPicture != nil
+            stopLogin()
+            if replace { receiver?.refreshDesktop() }
+            return
+        }
+        guard checkPermissions().screen else {
+            let replace = loginPicture != nil
+            lastLoginResult = .denied
+            stopLogin()
+            if replace { receiver?.refreshDesktop() }
+            return
+        }
+        guard loginStream == nil else { return }
+        if let last = loginAttemptTime {
+            let delay = tapped ? 0.75 : (loginAttempts == 1 ? 1.0 : 4.0)
+            guard ContinuousClock.now - last >= .seconds(delay), tapped || loginAttempts < 3 else { return }
+        }
+        let stream = makeLoginStream(), id = UUID()
+        loginID = id
+        loginStream = stream
+        loginAttemptTime = .now
+        loginAttempts += 1
+        loginDeadline = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            guard let self, self.loginID == id, self.loginPicture == nil else { return }
+            self.lastLoginResult = .timeout
+            self.stopLogin(resetAttempts: false)
+        }
+        stream.start { [weak self] image in
+            guard let self, self.loginID == id else { return }
+            let eligible = self.mayShowLogin
+            guard eligible, let image, MacLoginSurface.visible(image) else {
+                if eligible {
+                    self.lastLoginResult = image == nil ? self.loginStream?.failure : .blank
+                }
+                let replace = self.loginPicture != nil
+                self.stopLogin(resetAttempts: false)
+                if replace { self.receiver?.refreshDesktop() }
+                return
+            }
+            self.loginDeadline?.cancel()
+            self.loginDeadline = nil
+            self.loginAttempts = 0
+            let first = self.loginPicture == nil
+            if first { self.lastLoginResult = .captured }
+            self.loginPicture = HostPicture(loginWindow: image, session: id)
+            // A new canvas requires a full ACK and input fence. Subsequent
+            // changes use standard deltas and the existing network budget.
+            if first { self.receiver?.refreshDesktop() }
+            else { self.receiver?.displayChanged() }
+        }
+    }
+
     private func protect(_ receiver: any MacListener) -> Bool {
-        guard display, let picture = try? MacPrivacyFrame.make(),
-              receiver.protectDesktop(capture: { picture }) else { return false }
+        guard display, receiver.protectDesktop(capture: { [weak self] in
+            guard let self, self.protected else { throw CancellationError() }
+            guard self.pairedControlDesktop else { return try MacPrivacyFrame.make(.unavailable) }
+            if self.displayAsleep { return try MacPrivacyFrame.make(.wake) }
+            guard self.mayShowLogin else { return try MacPrivacyFrame.make(.unavailable) }
+            if let picture = self.loginPicture { return picture }
+            return try MacPrivacyFrame.make(.retry)
+        }) else { return false }
         unlockRetry?.cancel()
         unlockRetry = nil
+        lastLoginResult = nil
         protected = true
         updateAvailability()
         announcement.stop()
@@ -616,6 +737,9 @@ final class MacSharingSession: ObservableObject {
     }
 
     private func restore(_ receiver: any MacListener, attempt: Int = 0) {
+        let replace = loginPicture != nil
+        stopLogin()
+        if replace { receiver.refreshDesktop() }
         unlockRetry = nil
         refreshPermissions()
         do {
@@ -932,6 +1056,7 @@ final class MacSharingSession: ObservableObject {
                 self.displayPaused = paused
                 if paused {
                     self.cancelConsoleCheck()
+                    self.stopLogin()
                     self.stopFeed()
                     self.power?.releaseDisplay(resetThrottle: false)
                 } else { self.foregroundDesktop() }
@@ -939,7 +1064,15 @@ final class MacSharingSession: ObservableObject {
             }, onDisplayWake: { [weak self] in
                 guard let self, self.listenerID == generation, self.protected, !self.displayPaused else { return }
                 if let inspect = self.inspectConsole { self.consoleChanged(.check, snapshot: inspect()) }
-                if self.protected { self.requestDisplay() }
+                if self.protected {
+                    self.requestDisplay(tapped: true)
+                    self.updateLogin(tapped: true)
+                }
+            }, onLoginInput: { [weak self] id, value in
+                guard let self, self.listenerID == generation, self.loginID == id, self.loginPicture != nil,
+                      self.loginAccess == .control, !self.resizing, self.mayShowLogin,
+                      self.checkPermissions().input else { return }
+                self.loginStream?.send(value)
             }, onDesktopConflict: { [weak self] reason in
                 guard let self, !synthetic, self.listenerID == generation, self.receiver != nil else { return }
                 self.lastRefusal = MacConnectionRefusal(reason: reason)
@@ -1030,6 +1163,7 @@ final class MacSharingSession: ObservableObject {
                     }
                     if self.streaming && !self.controllerOnly { self.transition?.disconnected() }
                     self.streaming = false
+                    self.stopLogin()
                     self.controllerOnly = false
                     self.cancelConsoleCheck()
                     self.displayPaused = false
@@ -1086,10 +1220,12 @@ final class MacSharingSession: ObservableObject {
     }
 
     private func resetSharing() {
+        stopLogin()
         cancelledStart = true
         cancelWakeRetry()
         transition = nil
         lastTransition = nil
+        lastLoginResult = nil
         cancelConsoleCheck()
         unlockRetry?.cancel()
         unlockRetry = nil
@@ -1174,7 +1310,7 @@ final class MacSharingSession: ObservableObject {
         guard !protected, let session = captureSession else { throw CancellationError() }
         if displayAsleep {
             if let sleepingPicture { return sleepingPicture }
-            let picture = try MacPrivacyFrame.make()
+            let picture = try MacPrivacyFrame.make(pairedControlDesktop ? .wake : .unavailable)
             sleepingPicture = picture
             return picture
         }
@@ -1186,12 +1322,14 @@ final class MacSharingSession: ObservableObject {
             try Task.checkCancellation()
             if let inspectConsole, captureSession == session {
                 var state = inspectConsole()
-                if error is CancellationError && state.active && state.dataAvailable && !state.lockReported && !state.displayAsleep {
+                if error is CancellationError && state.active && state.dataAvailable &&
+                    !state.lockReported && !state.systemLoginActive && !state.displayAsleep {
                     try await Task.sleep(for: .milliseconds(160))
                     state = inspectConsole()
                 }
                 try Task.checkCancellation()
-                if captureSession == session && (state.displayAsleep || state.lockReported || !state.active || !state.dataAvailable) {
+                if captureSession == session && (state.displayAsleep || state.lockReported || state.systemLoginActive ||
+                    !state.active || !state.dataAvailable) {
                     consoleChanged(.check, snapshot: state)
                 }
             }
@@ -1730,7 +1868,14 @@ private struct MacTrustedDevices: View {
                      ? "跟随系统时不保持亮屏。仅在连接或返回远程桌面、点按休眠画面时请求唤醒。"
                      : "仅限已配对且获准控制的桌面。切到后台仍生效，断开即释放。保持当前亮度，使用电池时会增加耗电。")
                     .font(.caption).foregroundStyle(.secondary)
-                Text("关闭后允许屏幕闲置熄灭。系统锁屏期间不传送桌面或输入，合盖睡眠或切换用户时暂停接收。")
+                Picker("Mac 锁屏时", selection: $sharing.loginAccess) {
+                    ForEach(MacLoginAccess.allCases, id: \.self) { access in
+                        Text(access.label).tag(access)
+                    }
+                }
+                .accessibilityIdentifier("share.loginScreen")
+                .disabled(sharing.protected)
+                Text("仅限已配对且获准控制的设备。系统锁屏可能显示账户和通知。macOS 决定能否显示和操作，解锁仍需系统验证。合盖睡眠或切换用户时暂停接收。")
                     .font(.caption).foregroundStyle(.secondary)
                 if let notice = sharing.pairingNotice, sharing.review == nil {
                     Text(notice).fixedSize(horizontal: false, vertical: true)
@@ -1866,6 +2011,11 @@ private struct ActiveSharing: View {
                     }
                     .font(.caption).foregroundStyle(.secondary)
                     .accessibilityIdentifier("share.lastTransition")
+                    if latest.locked, let result = sharing.lastLoginResult {
+                        Text(result.rawValue)
+                            .font(.caption).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("share.lastLoginResult")
+                    }
                 }
                 if sharing.canShowInvitation {
                     MacAction(title: "扫码配对", symbol: "qrcode", id: "share.qrcode") {

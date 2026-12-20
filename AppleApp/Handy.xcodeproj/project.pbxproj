@@ -84,11 +84,13 @@
 		E14472F55A715E062C23D1E3 /* MobileControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCCB0EFE5C7E1B9C7AD5E5AC /* MobileControls.swift */; };
 		E6B3A6D30F70AC3C52D58D03 /* OfficeDisplayCore in Frameworks */ = {isa = PBXBuildFile; productRef = 1CFEB712F6462093B9C533A0 /* OfficeDisplayCore */; };
 		EA94CEFA8E6FC3F90AC08389 /* FileTransfers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 393DFC01DA8F44F6C674102A /* FileTransfers.swift */; };
+		EC97BACB41D145296F960390 /* MacLoginScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D4B4426D39BC782D2EDFAA2 /* MacLoginScreen.swift */; };
 		ECFCF7212D363A8A636AFB7F /* FileBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9287C9756D5A5327E700388C /* FileBrowser.swift */; };
 		ED2F235F187349F382819970 /* MacBuildSwitch.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB5157715C2A087F33C91A9E /* MacBuildSwitch.swift */; };
 		EF982D55DE6A3395A1511128 /* MacSharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51F8408D367C8BE0B01F3114 /* MacSharing.swift */; };
 		F0A308B47468D7E46A74D7DC /* MacBuildSwitch.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB5157715C2A087F33C91A9E /* MacBuildSwitch.swift */; };
 		F249E9A4C21118D231E58340 /* ShortcutButtons.swift in Sources */ = {isa = PBXBuildFile; fileRef = A551EB79EEFFECFEBE32E466 /* ShortcutButtons.swift */; };
+		FC7BB187C736095128F353B1 /* MacLoginScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D4B4426D39BC782D2EDFAA2 /* MacLoginScreen.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -101,6 +103,7 @@
 		3B6F3691C282A2CC0D49CB2F /* MacMenuBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacMenuBar.swift; sourceTree = "<group>"; };
 		3BECC1CB67CD624E693F6D25 /* DeviceFileDirectory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceFileDirectory.swift; sourceTree = "<group>"; };
 		3C2089CC65002B8DE16B63E3 /* ClipboardPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardPanel.swift; sourceTree = "<group>"; };
+		3D4B4426D39BC782D2EDFAA2 /* MacLoginScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLoginScreen.swift; sourceTree = "<group>"; };
 		41DCA6EDFBC2CD894E673551 /* DevicePictureSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicePictureSettings.swift; sourceTree = "<group>"; };
 		4288AB94BC09B467B85ADBCE /* MacCheckSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacCheckSummary.swift; sourceTree = "<group>"; };
 		470BE47678B5EB510AFF2491 /* DeviceArt */ = {isa = PBXFileReference; lastKnownFileType = folder; path = DeviceArt; sourceTree = SOURCE_ROOT; };
@@ -217,6 +220,7 @@
 				8CB0AF49D4EE098A98A2C331 /* MacHostAccess.swift */,
 				69EE1E88D57174CA80CBDA1A /* MacHostPower.swift */,
 				588F6EF430205698AB0CB58A /* MacKeyboard.swift */,
+				3D4B4426D39BC782D2EDFAA2 /* MacLoginScreen.swift */,
 				3B6F3691C282A2CC0D49CB2F /* MacMenuBar.swift */,
 				51F8408D367C8BE0B01F3114 /* MacSharing.swift */,
 				FCCB0EFE5C7E1B9C7AD5E5AC /* MobileControls.swift */,
@@ -372,6 +376,7 @@
 				16776DC9E20B90EE3D5763E0 /* MacHostAccess.swift in Sources */,
 				78F7A25D9B1C1D9934496BBF /* MacHostPower.swift in Sources */,
 				0E8D5791D4687E617F4FC241 /* MacKeyboard.swift in Sources */,
+				EC97BACB41D145296F960390 /* MacLoginScreen.swift in Sources */,
 				028DCFBD672DB71D96AD8227 /* MacMenuBar.swift in Sources */,
 				C1394AA917FCD6B6460841E0 /* MacSharing.swift in Sources */,
 				E14472F55A715E062C23D1E3 /* MobileControls.swift in Sources */,
@@ -416,6 +421,7 @@
 				A81BF343BCBBAF9D36CAEA84 /* MacHostAccess.swift in Sources */,
 				9BEC8BD33433DDDD8DCF85AA /* MacHostPower.swift in Sources */,
 				C18E48017A4885BEE847026B /* MacKeyboard.swift in Sources */,
+				FC7BB187C736095128F353B1 /* MacLoginScreen.swift in Sources */,
 				C804B6E2B45ADE7160B8BA87 /* MacMenuBar.swift in Sources */,
 				EF982D55DE6A3395A1511128 /* MacSharing.swift in Sources */,
 				9B303062BAD081BEF49F066E /* MobileControls.swift in Sources */,
@@ -508,7 +514,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 73;
+				CURRENT_PROJECT_VERSION = 74;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -578,7 +584,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 73;
+				CURRENT_PROJECT_VERSION = 74;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;

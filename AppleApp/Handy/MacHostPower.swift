@@ -76,7 +76,7 @@ final class MacHostPower {
     }
 
     /// One bounded display request, separate from permission to capture or post input.
-    func requestDisplay() {
+    func requestDisplay(loginRetry: Bool = false) {
         let now = ContinuousClock.now
         if let lastDisplayRequest, now - lastDisplayRequest < .seconds(1) { return }
         guard observeChanges else {
@@ -84,7 +84,9 @@ final class MacHostPower {
             onDisplayRequest?()
             return
         }
-        guard CGDisplayIsAsleep(CGMainDisplayID()) != 0 else { return }
+        // The panel can be on while WindowServer still shows a blank
+        // screensaver. Only a paired user's explicit retry declares activity.
+        guard loginRetry || CGDisplayIsAsleep(CGMainDisplayID()) != 0 else { return }
         lastDisplayRequest = now
         let result = IOPMAssertionDeclareUserActivity("Handy 远程桌面" as CFString,
             kIOPMUserActiveRemote, &displayActivity)

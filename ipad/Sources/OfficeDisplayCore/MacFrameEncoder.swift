@@ -10,6 +10,8 @@ public struct HostPicture: Sendable {
     // Local only. Different displays or Retina modes can have the same output size.
     let captureGeometry: MacCaptureGeometry?
     let isWaitingScreen: Bool
+    // Local only. Identifies the scoped source, never the user or login process.
+    let loginSession: UUID?
 
     /// A local waiting card is immutable until the listener refreshes its
     /// source. No cursor, display coordinates or idle recaptures are needed.
@@ -18,6 +20,7 @@ public struct HostPicture: Sendable {
         cursor = nil
         captureGeometry = nil
         isWaitingScreen = true
+        loginSession = nil
     }
 
     public init(image: CGImage, cursor: CGPoint?, captureGeometry: MacCaptureGeometry? = nil) {
@@ -25,6 +28,15 @@ public struct HostPicture: Sendable {
         self.cursor = cursor
         self.captureGeometry = captureGeometry
         isWaitingScreen = false
+        loginSession = nil
+    }
+
+    public init(loginWindow image: CGImage, session: UUID) {
+        self.image = image
+        cursor = nil
+        captureGeometry = nil
+        isWaitingScreen = false
+        loginSession = session
     }
 }
 
