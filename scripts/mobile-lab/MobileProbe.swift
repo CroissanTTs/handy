@@ -238,7 +238,7 @@ private final class Probe: ObservableObject {
         guard let anchor, let window = anchor.window, window.isKeyWindow,
               let viewport = DesktopViewport(desktopWidth: 1920, desktopHeight: 1080,
                     in: PCMobileStage(size: anchor.bounds.size, width: 1920, height: 1080,
-                                      floating: remote.floatingTablet).media),
+                                      floating: remote.floatingControls).media),
               let spot = viewport.position(x: 32, y: 32) else { return false }
         let point = anchor.convert(spot, to: window)
         let format = UIGraphicsImageRendererFormat()

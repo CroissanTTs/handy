@@ -101,11 +101,12 @@ final class TouchUITests: XCTestCase {
 
     #endif
 
+    /// The legacy statistics view remains the accessibility and compact fallback.
     @MainActor
     private func openStatistics(controller: Bool) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = controller ? ["--rates", "--controller"] : ["--rates"]
+        app.launchArguments = controller ? ["--rates", "--controller"] : ["--rates", "--top-tools"]
         app.launch()
         let button = app.buttons["统计"].firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 8))
@@ -572,14 +573,10 @@ final class TouchUITests: XCTestCase {
         let bar = app.buttons["工具栏"].firstMatch
         let quick = app.buttons["desktop.quickInput"].firstMatch
         let finish = app.buttons["desktop.directFinish"].firstMatch
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            XCTAssertTrue(bar.waitForExistence(timeout: 8))
-            bar.tap()
-        }
+        XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        bar.tap()
         XCTAssertTrue(quick.waitForExistence(timeout: 8))
-        let hasDock = app.buttons["desktop.batch"].firstMatch.exists
         quick.tap()
-        if !hasDock && UIDevice.current.userInterfaceIdiom != .pad { app.buttons["虚拟键盘"].firstMatch.tap() }
         XCTAssertTrue(finish.waitForExistence(timeout: 4))
         XCUIDevice.shared.press(.home)
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
@@ -594,6 +591,41 @@ final class TouchUITests: XCTestCase {
         XCTAssertFalse(app.keyboards.firstMatch.exists)
         XCTAssertFalse(app.staticTexts["fixture.events"].exists)
         XCTAssertFalse(app.staticTexts["fixture.directAccepted"].exists)
+    }
+
+    @MainActor
+    func testPhoneKnowsTheSameToolsAndKeepsTheFunctionBarBaseline() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--rates", "--ios15-layout", "--fresh-buttons"]
+        app.launch()
+        let handle = app.buttons["工具栏"].firstMatch
+        XCTAssertTrue(handle.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["desktop.disconnect"].exists)
+        handle.tap()
+        let exit = app.buttons["desktop.disconnect"].firstMatch
+        let input = app.buttons["desktop.quickInput"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["desktop.picture"].firstMatch.isHittable)
+        XCTAssertTrue(app.buttons["desktop.pointingMode"].firstMatch.isHittable)
+        XCTAssertTrue(exit.isHittable && !exit.frame.intersects(handle.frame))
+        input.tap()
+        let finish = app.buttons["desktop.directFinish"].firstMatch
+        XCTAssertTrue(finish.waitForExistence(timeout: 5))
+        finish.tap()
+        let collapse = app.buttons["desktop.foldKeys"].firstMatch
+        XCTAssertTrue(collapse.waitForExistence(timeout: 4))
+        let before = collapse.frame
+        collapse.tap()
+        let unfold = app.buttons["desktop.unfoldKeys"].firstMatch
+        XCTAssertTrue(unfold.waitForExistence(timeout: 4))
+        XCTAssertEqual(unfold.frame.midY, before.midY, accuracy: 1)
+        XCTAssertEqual(unfold.frame.midX, before.midX, accuracy: 1)
+        unfold.tap()
+        XCTAssertTrue(collapse.waitForExistence(timeout: 4))
+        XCTAssertEqual(collapse.frame.midY, before.midY, accuracy: 1)
+        XCTAssertFalse(app.staticTexts["fixture.events"].exists)
     }
 
     @MainActor
@@ -1058,9 +1090,11 @@ final class TouchUITests: XCTestCase {
         XCTAssertFalse(app.buttons["desktop.fullPad"].exists)
         XCTAssertFalse(app.buttons["快捷键"].exists)
         XCTAssertFalse(app.buttons["desktop.quickInput"].exists)
-        XCTAssertTrue(app.buttons["desktop.more"].firstMatch.isHittable)
+        XCTAssertFalse(app.buttons["desktop.more"].exists)
         toolbar.tap()
-        XCTAssertEqual(toolbar.label, "工具")
+        XCTAssertTrue(app.buttons["desktop.picture"].firstMatch.isHittable)
+        XCTAssertTrue(app.buttons["desktop.disconnect"].firstMatch.isHittable)
+        XCTAssertEqual(toolbar.label, "收起工具栏")
         XCTAssertGreaterThanOrEqual(toolbar.frame.width, 44)
         XCTAssertGreaterThanOrEqual(toolbar.frame.height, 44)
         XCTAssertFalse(app.buttons["desktop.quickInput"].exists)
@@ -1098,6 +1132,7 @@ final class TouchUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["fixture.events"].exists)
     }
 
+    /// Exercise the alternate top toolbar separately from the default floating rail.
     @MainActor
     func testCompactInputDraftAcrossOrientationChanges() throws {
         try checkDraftRotation(legacy: false)
@@ -1119,7 +1154,7 @@ final class TouchUITests: XCTestCase {
         defer { device.orientation = initial == .unknown ? .portrait : initial }
         device.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["--rates", "--compact"] + (legacy ? ["--ios15-layout"] : [])
+        app.launchArguments = ["--rates", "--top-tools", "--compact"] + (legacy ? ["--ios15-layout"] : [])
         app.launch()
         let toolbar = app.buttons["工具栏"].firstMatch
         XCTAssertTrue(toolbar.waitForExistence(timeout: 8))
@@ -1165,7 +1200,7 @@ final class TouchUITests: XCTestCase {
     func testShortcutsHideInputUseTargetKeysAndClearModifiers() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--rates"]
+        app.launchArguments = ["--rates", "--top-tools"]
         app.launch()
         let launch = app.buttons["快捷键"].firstMatch
         let quick = app.buttons["desktop.quickInput"].firstMatch
@@ -1218,7 +1253,7 @@ final class TouchUITests: XCTestCase {
         defer { device.orientation = initial == .unknown ? .portrait : initial }
         device.orientation = .landscapeLeft
         let app = XCUIApplication()
-        app.launchArguments = ["--rates", "--short-toolbar"]
+        app.launchArguments = ["--rates", "--top-tools", "--short-toolbar"]
         app.launch()
         let quick = app.buttons["desktop.quickInput"].firstMatch
         let toolbar = app.buttons["工具栏"].firstMatch
@@ -1280,7 +1315,7 @@ final class TouchUITests: XCTestCase {
     func testLocalPointerSizeAndFileMenu() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--rates"]
+        app.launchArguments = ["--rates", "--top-tools"]
         app.launch()
         let more = app.buttons["desktop.more"].firstMatch
         XCTAssertTrue(more.waitForExistence(timeout: 8))
@@ -1306,7 +1341,7 @@ final class TouchUITests: XCTestCase {
     func testCompactInputShortcutsPreserveDraftAndDoNotStartRecording() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--rates", "--compact"]
+        app.launchArguments = ["--rates", "--top-tools", "--compact"]
         app.launch()
         let toolbar = app.buttons["工具栏"].firstMatch
         let quick = app.buttons["desktop.quickInput"].firstMatch
@@ -1355,7 +1390,7 @@ final class TouchUITests: XCTestCase {
         device.orientation = .portrait
         defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
         let app = XCUIApplication()
-        app.launchArguments = ["--rates"]
+        app.launchArguments = ["--rates", "--top-tools"]
         app.launch()
         let quick = app.buttons["desktop.quickInput"].firstMatch
         if UIDevice.current.userInterfaceIdiom == .pad {
@@ -1468,7 +1503,7 @@ final class TouchUITests: XCTestCase {
         let app = XCUIApplication()
         if UIDevice.current.userInterfaceIdiom == .phone { XCUIDevice.shared.orientation = .portrait }
         for mac in [false, true] {
-            app.launchArguments = ["--rates", "--portrait-keys"] + (mac ? ["--mac-peer"] : [])
+            app.launchArguments = ["--rates", "--top-tools", "--portrait-keys"] + (mac ? ["--mac-peer"] : [])
             app.launch()
             let copy = app.buttons["desktop.portrait.copy"].firstMatch
             XCTAssertTrue(copy.waitForExistence(timeout: 8))
@@ -1591,7 +1626,7 @@ final class TouchUITests: XCTestCase {
     func testMouseDefaultLocalBrowseAndPhysicalKeyboardAccess() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--rates"]
+        app.launchArguments = ["--rates", "--top-tools"]
         app.launch()
         let mode = app.buttons["desktop.pointingMode"].firstMatch
         XCTAssertTrue(mode.waitForExistence(timeout: 8))
@@ -1630,7 +1665,7 @@ final class TouchUITests: XCTestCase {
     func testFullPadClicksWithoutShowingTheEditorOrFloatingPad() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--rates"]
+        app.launchArguments = ["--rates", "--top-tools"]
         app.launch()
         let mode = app.buttons["desktop.pointingMode"].firstMatch
         XCTAssertTrue(mode.waitForExistence(timeout: 8))
@@ -1709,7 +1744,7 @@ final class TouchUITests: XCTestCase {
     func testLocalZoomSuspendsInputUntilDone() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--rates"]
+        app.launchArguments = ["--rates", "--top-tools"]
         app.launch()
         let zoom = app.buttons["desktop.zoom"].firstMatch
         let more = app.buttons["desktop.more"].firstMatch

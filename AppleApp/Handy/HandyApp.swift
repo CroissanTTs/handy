@@ -1515,7 +1515,7 @@ struct Desktop: View {
               remote.fileTarget == nil, remote.actionToken == nil, !remote.adjustingZoom,
               let image = remote.frame?.image else { return nil }
         let interactive = remote.canInput && remote.mode == .desktop
-        let floating = remote.floatingTablet && PCMobileStage.isTablet(size)
+        let floating = remote.floatingControls && PCMobileStage.supportsFloating(size)
         // Split streams have a valid picture before input is attached.
         // Keep the tablet chrome stable without enabling pointer events.
         guard interactive || (floating && remote.mode.displays) else { return nil }

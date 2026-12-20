@@ -2850,11 +2850,15 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         guard badges().isEmpty else { throw Failure(detail: "Drag badge before drag") }
         canvas.testDragFeedback(true)
         canvas.testDragFeedback(true)
+        let safe = container.safeAreaLayoutGuide.layoutFrame
         guard let badge = badges().first as? UILabel, badges().count == 1, badge.text == "拖拽中",
               !badge.isUserInteractionEnabled, abs(badge.center.x - size.width / 2) < 1,
-              badge.frame.minY >= 52, badge.frame.maxY < size.height * 0.4,
+              safe.contains(badge.frame), badge.frame.minY >= safe.minY + min(52, floor(safe.height * 0.4) - 44),
+              badge.frame.maxY < safe.minY + safe.height * 0.4,
               root.hitTest(badge.center, with: nil) is TouchCanvas else {
-            throw Failure(detail: "Drag badge hidden, duplicated or blocking input \(size)")
+            let box = badges().first?.frame ?? .zero
+            let hit = root.hitTest(CGPoint(x: box.midX, y: box.midY), with: nil)
+            throw Failure(detail: "Drag badge in \(size), \(badges().count) hits at \(box), safe \(container.safeAreaLayoutGuide.layoutFrame), desktop \(hit is TouchCanvas)")
         }
         if let media = canvas.media, size == CGSize(width: 402, height: 778) {
             let picture = canvas.convert(media, to: container)
@@ -2872,11 +2876,10 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
 
     /// Drive the real root across split video/input activation, an initial
     /// resize and the first interactive frame. No saved credentials or links.
-    private static func checkMobileHandoff() throws {
+    private static func checkMobileHandoff(size: CGSize = CGSize(width: 1080, height: 810)) throws {
         let suite = "HandyHandoff." + UUID().uuidString
         guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No transition domain") }
         defer { defaults.removePersistentDomain(forName: suite) }
-        let size = CGSize(width: 1080, height: 810)
         let image = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 90)).image { _ in }
         guard let cg = image.cgImage else { throw Failure(detail: "No transition image") }
         for os in ["windows", "macos"] {
@@ -2926,7 +2929,22 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
 
     private static func checkTabletSessionModes() throws {
         try checkMobileHandoff()
+        try checkMobileHandoff(size: CGSize(width: 390, height: 844))
+        try checkMobileHandoff(size: CGSize(width: 667, height: 320))
         try checkTabletKeyboardViewport()
+        for (w, h) in [(320, 568), (390, 844), (667, 320), (844, 390), (640, 820), (736, 476)] {
+            let size = CGSize(width: w, height: h)
+            for collapsed in [true, false] {
+                try measure(size, .desktop, production: true, expectedToolbar: (164, true, true, false),
+                            collapsed: collapsed, floating: true)
+            }
+            if w == 320 || w == 667 {
+                for page in TabletRailPage.allCases {
+                    try measure(size, .desktop, production: true, expectedToolbar: (164, true, true, false),
+                                floating: true, options: page)
+                }
+            }
+        }
         for mac in [true, false] {
             let keys = RemoteShortcut.tablet(mac: mac)
             guard keys[1].title == "粘贴本机", keys[1].hint == "⌘V",
@@ -3045,6 +3063,36 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
     }
 
+    /// The compact landscape menu deliberately scrolls. Verify its last item
+    /// can actually be brought into the visible panel, including the last row.
+    private static func reveal(_ id: String, in root: UIView, panel: CGRect, frame: CGRect) -> Bool {
+        let visible = panel.insetBy(dx: -0.5, dy: -0.5)
+        if visible.contains(frame) { return true }
+        guard panel.height < 434 else { return false }
+        func find(_ view: UIView) -> UIView? {
+            if view.accessibilityIdentifier == "fixture." + id { return view }
+            for subview in view.subviews {
+                if let hit = find(subview) { return hit }
+            }
+            return nil
+        }
+        guard let marker = find(root) else { return false }
+        var parent = marker.superview
+        while let view = parent {
+            if let scroller = view as? UIScrollView, scroller.isScrollEnabled,
+               scroller.contentSize.height > scroller.bounds.height {
+                scroller.scrollRectToVisible(marker.convert(marker.bounds, to: scroller), animated: false)
+                scroller.layoutIfNeeded()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+                let final = marker.convert(marker.bounds, to: root)
+                return visible.contains(final) &&
+                    scroller.convert(scroller.bounds, to: root).insetBy(dx: -1, dy: -1).contains(final)
+            }
+            parent = view.superview
+        }
+        return false
+    }
+
     private static func measure(_ size: CGSize, _ mode: PCMode, production: Bool = false,
                                 expectedToolbar: (status: CGFloat, keys: Bool, picture: Bool, clipboard: Bool)? = nil,
                                 category: ContentSizeCategory = .large, collapsed: Bool = false,
@@ -3056,8 +3104,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         guard let prefs = UserDefaults(suiteName: suite) else { throw Failure(detail: "No preferences") }
         defer { prefs.removePersistentDomain(forName: suite) }
         let remote = Remote(preferences: prefs)
-        guard remote.floatingTablet, remote.showPointer else { throw Failure(detail: "Tablet defaults") }
-        remote.floatingTablet = floating
+        guard remote.floatingControls, remote.showPointer else { throw Failure(detail: "Mobile defaults") }
+        remote.floatingControls = floating
         let sink = LayoutInput()
         remote.attachFixture(sink)
         remote.mode = mode
@@ -3073,7 +3121,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 UIColor.darkGray.setFill()
                 context.fill(CGRect(origin: .zero, size: frameSize))
                 if expectedToolbar != nil {
-                    if CommandLine.arguments.contains("--home-samples"), (size.width >= 736 && size.height >= 520) || size == CGSize(width: 750, height: 382) || size == CGSize(width: 402, height: 778) {
+                    if CommandLine.arguments.contains("--home-samples"), floating || (size.width >= 736 && size.height >= 520) || size == CGSize(width: 750, height: 382) || size == CGSize(width: 402, height: 778) {
                         sampleSlate(context)
                     }
                     UIColor.blue.setFill()
@@ -3209,7 +3257,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 if let options {
                     let last = options == .mouse ? "pointerSizes" : (options == .picture ? "railResolution" : "railResult")
                     guard let panel = frames["railOptions"], panel.maxX == rail.minX - 8, bounds.contains(panel),
-                          let item = frames[last], panel.insetBy(dx: -0.5, dy: -0.5).contains(item),
+                          let item = frames[last], reveal(last, in: root, panel: panel, frame: item),
                           !(root.hitTest(CGPoint(x: panel.midX, y: panel.midY), with: nil) is TouchCanvas),
                           !(root.hitTest(CGPoint(x: 120, y: bounds.midY), with: nil) is TouchCanvas) else {
                         throw Failure(detail: "Anchored options \(options.rawValue) \(size) \(frames)")

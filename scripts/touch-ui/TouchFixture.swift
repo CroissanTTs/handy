@@ -272,7 +272,7 @@ private struct RateFixture: View {
             }
         }.onAppear {
             remote.attachFixture(sink)
-            remote.floatingTablet = !CommandLine.arguments.contains("--top-tools")
+            remote.floatingControls = !CommandLine.arguments.contains("--top-tools")
             if CommandLine.arguments.contains("--tablet-keys") {
                 workspace = ControllerWorkspace(initial: remote)
                 UserDefaults.standard.removeObject(forKey: "handy.shortcutButtons.v1")

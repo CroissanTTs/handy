@@ -294,7 +294,10 @@ final class TouchCanvas: UIView {
         badge.layer.borderWidth = 1
         badge.layer.borderColor = UIColor.white.withAlphaComponent(0.25).cgColor
         let area = window.safeAreaLayoutGuide.layoutFrame
-        var top = area.minY + max(62, area.height * 0.18)
+        // Fit the whole badge in the upper part of the safe desktop even
+        // on a short landscape phone. The centre is the current drop target.
+        let upperLimit = max(8, area.height * 0.4 - 44)
+        var top = area.minY + min(max(62, area.height * 0.18), upperLimit)
         if let media {
             // On a portrait phone the desktop sits above a large touch pad.
             // Keep the centre of that smaller image free for the drop target.

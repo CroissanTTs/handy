@@ -134,9 +134,38 @@ final class PCMobileLayoutTests: XCTestCase {
                 XCTAssertEqual(stage.floatingDisconnect, expanded ? PCMobileStage.disconnect(in: size) : nil)
             }
         }
-        let narrow = PCMobileStage(size: CGSize(width: 640, height: 820), width: 1920, height: 1080,
+        let narrow = PCMobileStage(size: CGSize(width: 248, height: 180), width: 1920, height: 1080,
                                    expanded: true, floating: true)
         XCTAssertFalse(narrow.floating)
+    }
+
+    func testPhoneAndSplitWindowsKeepTheSameToolsAndTouchExclusions() throws {
+        for (w, h) in [(280, 220), (320, 568), (390, 844), (568, 276), (667, 320),
+                       (812, 354), (640, 820), (736, 476), (820, 430)] {
+            let size = CGSize(width: w, height: h)
+            let bounds = CGRect(origin: .zero, size: size)
+            for physical in [true, false] {
+                for expanded in [false, true] {
+                    let stage = PCMobileStage(size: size, width: 1920, height: 1080,
+                                              expanded: expanded, floating: true, physical: physical)
+                    XCTAssertTrue(stage.floating)
+                    XCTAssertEqual(stage.media, bounds)
+                    XCTAssertNil(stage.portrait)
+                    let group = try XCTUnwrap(stage.floatingGroup)
+                    let rail = try XCTUnwrap(stage.reservedTouches)
+                    XCTAssertTrue(bounds.contains(rail) && bounds.contains(group))
+                    XCTAssertFalse(group.intersects(rail))
+                    if expanded {
+                        let exit = try XCTUnwrap(stage.floatingDisconnect)
+                        XCTAssertGreaterThanOrEqual(rail.minY - exit.maxY, 16)
+                        XCTAssertGreaterThanOrEqual(rail.height, 2 * 44 + 16)
+                        let panel = PCFloatingPlacement().flyout(in: size, rail: rail, height: 434)
+                        XCTAssertFalse(panel.intersects(group) || panel.intersects(exit))
+                        XCTAssertTrue(bounds.contains(panel))
+                    } else { XCTAssertNil(stage.floatingDisconnect) }
+                }
+            }
+        }
     }
 
     func testMovingTabletControlsKeepsBothTouchExclusionsInBoundsAfterRotation() throws {

@@ -67,12 +67,20 @@ public struct PCFloatingPlacement: Equatable {
         return CGRect(x: x, y: y, width: width, height: h)
     }
 
+    public func itemHeight(in size: CGSize, interactive: Bool, physical: Bool = false) -> CGFloat {
+        let count = interactive ? (physical ? 5 : 4) : 2
+        let usable = size.height - PCMobileStage.disconnect(in: size).maxY - 16 - 10 - 27
+        return min(56, max(44, floor(usable / CGFloat(count))))
+    }
+
     public func rail(in size: CGSize, expanded: Bool, interactive: Bool, physical: Bool = false) -> CGRect {
         // The separate upper-right Disconnect target is visible only when expanded.
         let count = interactive ? (physical ? 5 : 4) : 2
-        let h: CGFloat = expanded ? CGFloat(count) * 56 + 27 : 60
+        let minimumTop = PCMobileStage.disconnect(in: size).maxY + 16
+        let item = itemHeight(in: size, interactive: interactive, physical: physical)
+        let h: CGFloat = expanded ? min(CGFloat(count) * item + 27, size.height - minimumTop - 10) : 60
         let centre = expanded ? size.height / 2 : 40 + railY * max(0, size.height - 80)
-        let top = expanded ? PCMobileStage.disconnect(in: size).maxY + 16 : 10
+        let top = expanded ? minimumTop : 10
         let y = min(size.height - h - 10, max(top, centre - h / 2))
         return CGRect(x: size.width - (expanded ? 82 : 44), y: y,
                       width: expanded ? 70 : 44, height: h)
@@ -97,8 +105,8 @@ public struct PCMobileStage: Equatable {
     public var touchTop: CGFloat { tablet ? media.minY : 0 }
     public var touchMedia: CGRect? { portrait?.media.offsetBy(dx: 0, dy: -touchTop) }
     public var reservedTouches: CGRect? {
-        guard tablet else { return nil }
         if let floatingRail { return floatingRail }
+        guard tablet else { return nil }
         if touchTop == 0 { return Self.handle(in: media.size) }
         guard let deck = portrait else { return nil }
         return CGRect(x: 0, y: deck.details.minY - touchTop, width: media.width,
@@ -116,6 +124,12 @@ public struct PCMobileStage: Equatable {
     public static let signal = CGRect(x: 12, y: 10, width: 48, height: 48)
     public static let sessions = CGRect(x: signal.maxX, y: signal.minY, width: 56, height: signal.height)
 
+    /// Compact phones and tablet split windows use the same in-session
+    /// controls. Keep the non-floating fallback for tiny transient viewports.
+    public static func supportsFloating(_ size: CGSize) -> Bool {
+        size.width.isFinite && size.height.isFinite && size.width >= 280 && size.height >= 220
+    }
+
     public static func isTablet(_ size: CGSize) -> Bool { size.width >= 736 && size.height >= 520 }
 
     public static func rail(in size: CGSize, expanded: Bool, interactive: Bool = true) -> CGRect {
@@ -127,7 +141,7 @@ public struct PCMobileStage: Equatable {
                 placement: PCFloatingPlacement = PCFloatingPlacement(), physical: Bool = false,
                 shortcutCollapsed: Bool = false) {
         tablet = Self.isTablet(size)
-        self.floating = tablet && floating
+        self.floating = Self.supportsFloating(size) && floating
         floatingRail = self.floating ? placement.rail(in: size, expanded: expanded, interactive: interactive,
                                                         physical: physical) : nil
         floatingGroup = self.floating ? placement.groupRect(in: size, shortcutCollapsed: shortcutCollapsed) : nil

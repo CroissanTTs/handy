@@ -145,7 +145,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
         GeometryReader { proxy in
             #if os(iOS)
             if floating {
-                floatingTablet(in: proxy.size)
+                sessionRail(in: proxy.size)
             } else if usingDesktopBar && tabletBar {
                 tabletTools(in: proxy.size)
             } else if usingDesktopBar, let bar = PCMobileToolbar(size: proxy.size, desktop: visibleDesktop(in: proxy.size),
@@ -487,12 +487,12 @@ struct MobileControls<Stats: View, Sender: View>: View {
             !showStatistics && !editingDraft && textSize <= .extraLarge
     }
 
-    private func railLabel(_ title: String, _ icon: String) -> some View {
+    private func railLabel(_ title: String, _ icon: String, height: CGFloat = 56) -> some View {
         VStack(spacing: 3) {
             Image(systemName: icon).font(.system(size: 18, weight: .medium))
             Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1)
         }
-        .frame(width: 58, height: 56).contentShape(Rectangle())
+        .frame(width: 58, height: height).contentShape(Rectangle())
     }
 
     private func toggleRail() {
@@ -600,10 +600,10 @@ struct MobileControls<Stats: View, Sender: View>: View {
         .position(x: rect.midX, y: rect.midY)
     }
 
-    private func railButton(_ label: String, _ icon: String, active: Bool = false,
+    private func railButton(_ label: String, _ icon: String, height: CGFloat, active: Bool = false,
                             perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
-            railLabel(label, icon)
+            railLabel(label, icon, height: height)
                 .foregroundStyle(active ? TabletRailPage.amber : Color.white)
                 .background(active ? TabletRailPage.amber.opacity(0.14) : Color.clear,
                             in: RoundedRectangle(cornerRadius: 13))
@@ -616,24 +616,24 @@ struct MobileControls<Stats: View, Sender: View>: View {
         toolPanel = active ? nil : page
     }
 
-    @ViewBuilder private func railItems(generation: UUID) -> some View {
-        railButton("画面", "display", active: toolPanel == .picture || toolPanel == .resolution) {
+    @ViewBuilder private func railItems(generation: UUID, height: CGFloat) -> some View {
+        railButton("画面", "display", height: height, active: toolPanel == .picture || toolPanel == .resolution) {
             selectTool(.picture)
         }
         .accessibilityIdentifier("desktop.picture").measuredForLayoutCheck("picture")
         if canSend {
-            railButton("鼠标", "cursorarrow", active: toolPanel == .mouse) {
+            railButton("鼠标", "cursorarrow", height: height, active: toolPanel == .mouse) {
                 selectTool(.mouse)
             }
             .accessibilityIdentifier("desktop.pointingMode").accessibilityLabel("鼠标与触控")
             .measuredForLayoutCheck("pointingMode")
-            railButton("输入", "keyboard") {
+            railButton("输入", "keyboard", height: height) {
                 toolPanel = nil
                 remote.beginDirectTyping(generation: generation)
             }
             .accessibilityIdentifier("desktop.quickInput").measuredForLayoutCheck("quickInput")
             if physicalVisible {
-                hardwareButton.id(generation).frame(width: 64, height: 56)
+                hardwareButton.id(generation).frame(width: 64, height: height)
                     .measuredForLayoutCheck("physicalInput")
             }
         }
@@ -641,8 +641,10 @@ struct MobileControls<Stats: View, Sender: View>: View {
             .padding(.vertical, 7).accessibilityHidden(true)
     }
 
-    private func floatingTablet(in size: CGSize) -> some View {
+    private func sessionRail(in size: CGSize) -> some View {
         let generation = remote.inputGeneration
+        let height = placement.itemHeight(in: size, interactive: canSend, physical: physicalVisible)
+        let count: CGFloat = canSend ? (physicalVisible ? 5 : 4) : 2
         let rail = placement.rail(in: size, expanded: expanded, interactive: canSend, physical: physicalVisible)
         let exit = PCMobileStage.disconnect(in: size)
         return ZStack(alignment: .topLeading) {
@@ -678,10 +680,21 @@ struct MobileControls<Stats: View, Sender: View>: View {
                 .position(x: exit.midX, y: exit.midY)
             }
             VStack(spacing: 0) {
-                if expanded { railItems(generation: generation) }
+                if expanded {
+                    if rail.height < height * count + 27 {
+                        // Very short landscape windows keep collapse pinned.
+                        // Scrolling here never reaches the remote pointer.
+                        ScrollView {
+                            VStack(spacing: 0) { railItems(generation: generation, height: height) }
+                        }
+                        .frame(height: rail.height - height - 12)
+                    } else {
+                        railItems(generation: generation, height: height)
+                    }
+                }
                 Group {
                     if expanded {
-                        Button { toolPanel = nil; toggleRail() } label: { railLabel("收起", "chevron.right") }
+                        Button { toolPanel = nil; toggleRail() } label: { railLabel("收起", "chevron.right", height: height) }
                     } else {
                         Image(systemName: "chevron.left").font(.body.weight(.semibold))
                             .frame(width: rail.width, height: rail.height).contentShape(Rectangle())

@@ -327,7 +327,7 @@ final class Remote: ObservableObject {
     @Published private(set) var keyboardTouchEnabled = false
     private var keyboardTouchGeneration = UUID()
     @Published private(set) var mouseHover = true
-    @Published var floatingTablet = true
+    @Published var floatingControls = true
     @Published var motionResponse: PCMotionPointer.Response = .standard {
         didSet { preferences.set(motionResponse.rawValue, forKey: "mobileMotionResponse") }
     }
