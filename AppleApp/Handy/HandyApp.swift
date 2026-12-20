@@ -165,6 +165,7 @@ extension View {
 /// or a short interruption of focus does not mean the user ended the session.
 struct MobileSessionLifecycle: ViewModifier {
     @AppStorage("mobile.macClipboard") private var syncMacText = true
+    @AppStorage(MobileInputPreferences.keyboardTouch) private var keyboardTouch = false
     let remote: Remote
     var workspace: ControllerWorkspace? = nil
     @Environment(\.scenePhase) private var phase
@@ -183,6 +184,10 @@ struct MobileSessionLifecycle: ViewModifier {
             .onAppear { changed(phase) }
             .onChange(of: phase, perform: changed)
             .onChange(of: syncMacText) { _ in remote.clipboardPreferenceChanged() }
+            .onChange(of: keyboardTouch) { _ in
+                remote.keyboardTouchPreferenceChanged()
+                workspace?.tabs.forEach { $0.remote.keyboardTouchPreferenceChanged() }
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
                 if phase == .active { remote.clipboardChanged() }
             }
@@ -1611,7 +1616,7 @@ struct Desktop: View {
                                        reservedTouches: reserved, signal: signal,
                                        disconnect: stage?.floatingDisconnect, shortcutHandle: shortcutHandle,
                                        zoomChanged: { remote.zoomFromTouch($0, generation: generation) },
-                                       send: remote.typingWithMouse ? remote.typingPointer : remote.routedInput)
+                                       send: remote.typingWithPointer ? remote.typingPointer : remote.routedInput)
                         .padding(.top, stage?.touchTop ?? 0)
                         .padding(.bottom, remote.typingDirectly ? DirectTypingPanel.height :
                                     (portrait.map { $0.dock.maxY - $0.keys.minY } ?? 0))

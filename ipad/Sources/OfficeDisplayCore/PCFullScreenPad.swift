@@ -90,11 +90,8 @@ public struct PCFullScreenPad {
                 tapPair = nil
             }
             if let (p, q) = scrollStart {
-                // An arc around one finger can move the midpoint by an entire
-                // wheel notch with almost no change in span. Wait for both
-                // fingers. Once committed, allow normal drift while scrolling.
-                let span = hypot(p.x - q.x, p.y - q.y)
-                if abs(hypot(a.x - b.x, a.y - b.y) - span) > 4 {
+                let intent = PCTwoFingerIntent(from: p, q, to: a, b)
+                if intent == .pinch {
                     // A pinch below the image starts at its vertical center.
                     // Keep the same translation until both fingers lift.
                     let startY = (p.y + q.y) / 2
@@ -109,7 +106,7 @@ public struct PCFullScreenPad {
                     return []
                 }
                 if ending, tapPair != nil, time <= start + 0.320 { return tap(3) }
-                guard parallel(a, b, from: p, q) || parallel(b, a, from: p, q) else { return [] }
+                guard intent == .scroll else { return [] }
                 scrollStart = nil
                 tapPair = nil
             }
@@ -163,14 +160,6 @@ public struct PCFullScreenPad {
             return false
         }
         return time - first.time >= 0.04 && distance >= 1 && distance - prior >= 0.5
-    }
-
-    // Contacts can arrive in either order. Preserve horizontal wheel gestures.
-    private func parallel(_ a: CGPoint, _ b: CGPoint, from p: CGPoint, _ q: CGPoint) -> Bool {
-        let ax = a.x - p.x, ay = a.y - p.y
-        let bx = b.x - q.x, by = b.y - q.y
-        return abs(ax - bx) <= 4 && abs(ay - by) <= 4 &&
-            (min(abs(ax), abs(bx)) >= 8 || min(abs(ay), abs(by)) >= 8)
     }
 
     private func tap(_ button: Int) -> [PCInput] {

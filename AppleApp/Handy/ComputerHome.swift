@@ -94,6 +94,7 @@ struct ComputerPanelContent: View {
     #if os(iOS)
     @State private var keyEditor: PhysicalKeyEditor.Destination?
     @AppStorage("mobile.macClipboard") private var syncMacText = true
+    @AppStorage(MobileInputPreferences.keyboardTouch) private var keyboardTouch = false
     @State private var editingKeys = false
     @AppStorage("handy.mobile.showHardware") private var physicalVisible = false
     @AppStorage(HandyMobileAppearance.key) private var appearance = HandyMobileAppearance.system
@@ -139,6 +140,10 @@ struct ComputerPanelContent: View {
                 }
             }
             Section("输入与操作") {
+                Toggle("键盘打开时允许操作桌面", isOn: $keyboardTouch)
+                    .accessibilityIdentifier("settings.keyboardTouch")
+                Text("使用系统键盘或 Handy 键盘时，仍可点按、拖动、滚动和缩放。适用于本机连接的所有电脑。")
+                    .font(.footnote).foregroundStyle(palette.muted)
                 Button { editingKeys = true } label: {
                     Label("快捷键设置", systemImage: "keyboard")
                 }

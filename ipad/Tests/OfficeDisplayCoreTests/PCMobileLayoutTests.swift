@@ -34,6 +34,27 @@ final class PCMobileLayoutTests: XCTestCase {
         XCTAssertEqual(box, corner.groupRect(in: size, shortcutCollapsed: true))
     }
 
+    func testOnlyCollapsedHandleMovesAndExpandedRailAlwaysCenters() throws {
+        for size in [CGSize(width: 736, height: 520), CGSize(width: 810, height: 1080),
+                     CGSize(width: 1080, height: 810), CGSize(width: 1180, height: 820)] {
+            for offset: CGFloat in [-2000, -115, 0, 98, 2000] {
+                let place = PCFloatingPlacement().movingHandle(by: CGSize(width: 85, height: offset), in: size)
+                let handle = place.rail(in: size, expanded: false, interactive: true)
+                XCTAssertEqual(handle.midY, min(size.height - 40, max(40, size.height / 2 + offset)), accuracy: 0.01)
+                XCTAssertEqual(handle.maxX, size.width)
+                for (send, physical) in [(true, true), (true, false), (false, false)] {
+                    let rail = place.rail(in: size, expanded: true, interactive: send, physical: physical)
+                    XCTAssertEqual(rail.midY, size.height / 2)
+                    XCTAssertEqual(rail, PCFloatingPlacement().rail(in: size, expanded: true,
+                                                                  interactive: send, physical: physical))
+                    XCTAssertFalse(rail.intersects(PCMobileStage.disconnect(in: size)))
+                    XCTAssertEqual(place.flyout(in: size, rail: rail, height: 200).midY, size.height / 2)
+                }
+                XCTAssertEqual(place.rail(in: size, expanded: false, interactive: true), handle)
+            }
+        }
+    }
+
     func testFloatingFlyoutsFitBesideTheRailAfterDraggingOrRotation() throws {
         for size in [CGSize(width: 736, height: 520), CGSize(width: 810, height: 1080),
                      CGSize(width: 1080, height: 810), CGSize(width: 1366, height: 1024)] {
@@ -137,7 +158,8 @@ final class PCMobileLayoutTests: XCTestCase {
                     let rail = try XCTUnwrap(stage.reservedTouches)
                     XCTAssertEqual(stage.media, bounds)
                     XCTAssertEqual(group.maxY, size.height - 10)
-                    XCTAssertEqual(rail.maxY, size.height - 10)
+                    if expanded { XCTAssertEqual(rail.midY, size.height / 2) }
+                    else { XCTAssertEqual(rail.maxY, size.height - 10) }
                     XCTAssertTrue(bounds.contains(rail) && bounds.contains(group))
                     XCTAssertFalse(rail.intersects(group))
                     if expanded {

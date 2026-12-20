@@ -516,16 +516,15 @@ final class TouchCanvas: UIView {
         if relativeTouches {
             guard pointerActive, let time = contacts.map(\.timestamp).max() else { return cancel() }
             events = pad?.sample(points, at: time, ending: ending) ?? []
-            if let change = zoomChanged, let updated = pad?.pinchZoom, updated != zoom {
-                // Keep these fingers with the local pinch until all lift. An echo of
-                // our zoom in updateUIView must not cancel and restart the gesture.
-                zoom = updated
-                mouse = PCHardwarePointer(surface: surface, bounds: media ?? bounds, zoom: zoom)
-                change(updated)
-            }
             if ending { clearHold() } else { updateHold(at: time) }
         } else {
             events = gesture?.sample(points, ending: ending) ?? []
+        }
+        if let change = zoomChanged, let updated = pad?.pinchZoom ?? gesture?.pinchZoom, updated != zoom {
+            // Keep these contacts on the same local pinch across SwiftUI updates.
+            zoom = updated
+            mouse = PCHardwarePointer(surface: surface, bounds: media ?? bounds, zoom: zoom)
+            change(updated)
         }
         if ending { gesture = nil; pad = nil }
         showDrag(pad?.isDragging == true || gesture?.isDragging == true)
@@ -557,7 +556,7 @@ final class TouchCanvas: UIView {
                 pad = PCFullScreenPad(bounds: bounds, role: surface == .trackpad ? .control : .desktop,
                                       viewport: viewport, media: media)
             } else {
-                gesture = PCTouchGesture(surface: surface, bounds: bounds, zoom: zoom)
+                gesture = PCTouchGesture(surface: surface, bounds: bounds, zoom: zoom, allowsPinch: zoomChanged != nil)
             }
         }
         sample()

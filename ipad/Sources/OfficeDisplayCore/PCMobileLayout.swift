@@ -4,6 +4,7 @@ import Foundation
 /// The right lane stays clear so expanding the rail cannot cover the tools.
 public struct PCFloatingPlacement: Equatable {
     public private(set) var group: CGPoint = .zero
+    /// Dragging moves only the collapsed handle. Its saved height survives expansion.
     public private(set) var railY: CGFloat = 0.5
 
     public init() {}
@@ -52,7 +53,7 @@ public struct PCFloatingPlacement: Equatable {
         return next
     }
 
-    /// Keep the panel adjacent to the rail at either end of its travel.
+    /// Keep the panel beside the centered tools and clear of the signal group.
     /// Content scrolls internally on shorter screens.
     public func flyout(in size: CGSize, rail: CGRect, height: CGFloat) -> CGRect {
         let width = min(316, max(0, rail.minX - 20))
@@ -70,7 +71,7 @@ public struct PCFloatingPlacement: Equatable {
         // The separate upper-right Disconnect target is visible only when expanded.
         let count = interactive ? (physical ? 5 : 4) : 2
         let h: CGFloat = expanded ? CGFloat(count) * 56 + 27 : 60
-        let centre = 40 + railY * max(0, size.height - 80)
+        let centre = expanded ? size.height / 2 : 40 + railY * max(0, size.height - 80)
         let top = expanded ? PCMobileStage.disconnect(in: size).maxY + 16 : 10
         let y = min(size.height - h - 10, max(top, centre - h / 2))
         return CGRect(x: size.width - (expanded ? 82 : 44), y: y,

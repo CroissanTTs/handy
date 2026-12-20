@@ -104,6 +104,8 @@ footer{padding:20px 2px}
 <div class="title"><h1>真机功能验收</h1>
 <div class="selectors">
  <select id="build" aria-label="Apple 构建"><option value="74">Apple 74</option>
+ <option value="75mac74">移动 75 · Mac 74</option><option value="75">Apple 75</option>
+ <option value="74mac75">移动 74 · Mac 75</option>
  <option value="74mac71">移动 74 · Mac 71</option><option value="74mac73">移动 74 · Mac 73</option>
  <option value="73mac74">移动 73 · Mac 74</option>
  <option value="71mac74">移动 71 · Mac 74</option><option value="72mac74">移动 72 · Mac 74</option>
@@ -304,6 +306,7 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
  const tablet70=tablet&&mobile70
  const mobile72=appleMobile&&build>=72
  const tablet72=tablet&&mobile72
+ const mobile75=appleMobile&&build>=75
  const controller59=!android&&id!=='pcmac'&&build>=59
  const otherViewer=rc12&&(id==='pcmac'||android)
  const pause59=macHost?hostBuild>=59&&(controller59||otherViewer):rc12&&(controller59||android)
@@ -319,6 +322,11 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
    ['login74','闲置锁屏后接入','机主在场，在 Mac「共享本机 → 自动接收与配对 → Mac 锁屏时」记录原值，选择「查看并操作系统锁屏」。等系统自然锁屏后，从已配对且获准控制的设备连接。核对真实系统锁屏可见，点击和 Tab 有反馈，解锁由系统验证。不要在测试记录里填入账户、口令、通知或截图。只有提示卡、黑屏、无法操作都记为有问题。',true],
    ['loginRetry74','锁屏画面更新与恢复','连接中锁屏。熄屏时点按唤醒，系统暂未返回画面时轻点重试。切到后台再回来，检查系统画面更新。机主正常解锁后应在同一连接恢复新桌面，无输入重放。核对「共享本机」上次锁屏记录。看到提示卡只能证明连接保持。',true],
    ['loginScope74','锁屏访问范围','对照「仅唤醒」和「查看系统锁屏」，前者应隐藏真实锁屏，后者不应转发操作。只读、临时或未配对设备不能取得真实锁屏。锁屏期间不能访问旧桌面、文件或剪贴板。结束后恢复应用内原选项。',true]
+ ]:[]),
+ ...(mobile75?[
+   ['touch75','边输入边操作桌面','在本机「设置 → 输入与操作」查找「键盘打开时允许操作桌面」，默认关闭。分别打开系统键盘和 Handy 键盘，确认不误触画面，收起键盘后恢复。开启后，鼠标与触控两种模式都能点按、移动、拖动、双指滚动与捏合缩放，点键盘不会穿透。切换电脑并重启应用，核对开关状态不变。',true],
+   ['paste75','系统键盘整段粘贴','只用合成文字。准备中文与表情，保留开头和结尾的空格、制表符、连续 2、3、8 个换行。在系统键盘点粘贴，分别试多行纯文本、网页和聊天草稿。检查空白、段落、只插入一次且不会自动发送。与 Handy 自带键盘的粘贴对照。不要上传或记录原文。',true],
+   ['layout75','按目标切换电脑键盘',(macHost?'Mac 布局检查空格两侧的 ⌘、宽 Return、Delete 和倒 T 方向键。':'Windows 布局检查 Ctrl、Win、Alt、Backspace 和独立导航与数字区。')+'在带 V 的电脑键盘试横竖屏与窄窗。切到另一台电脑，不能沿用上个目标未松开的修饰键。',true]
  ]:[]),
  ...(appleMobile&&build>=74?[
   ['appearance74','界面外观与主屏幕图标','在「设置 → 本机与连接 → 界面外观」依次试跟随系统、浅色和深色。横竖屏下检查首页、弹层和设置立即生效，冷启动保留选择。切换外观不能重连或改变远端画面。15 系列核对普通图标，18 及以上另试主屏幕浅色、深色、自动，图标不随应用内选项改变。',true]
@@ -624,10 +632,12 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
  function current(items){
   return items.filter(([key])=>!replaced.has(key)).map(([key,title,detail,...rest])=>{
    if(tablet72&&key==='rail70')detail='展开后依次检查画面、鼠标、输入、收起。没有旋转按钮。两种面板紧贴侧栏左侧，右上角断开按钮随侧栏隐藏。'
+   if(tablet&&mobile75&&key==='rail70')detail+=' 把收起时的箭头分别拖到顶部和底部，展开的工具栏应始终垂直居中。再次收起，箭头应回到原高度。'
    if(tablet72&&key==='signal70')detail+=' 松手只吸附上、左、下三边，避开右栏和键盘。点标题右侧详细诊断，可展开完整读数，不出现画面上限按钮。'
    if(tablet72&&key==='picture69'&&!macHost)detail=detail.replace('画面 → 分辨率','画面 → 调整分辨率')
    if(mobile70&&key==='paste69')detail=detail.replace('点虚拟键盘上方的粘贴','点带 V 的电脑键盘，再点粘贴本机文字')
    if(tablet70&&key==='keyboard69')detail='放大后点输入，桌面缩入可用区域，鼠标仍能移动、点击和缩放。收起输入法后保留快捷栏，原缩放恢复，手动调整过则保留新值。'
+   if(tablet&&mobile75&&key==='keyboard69')detail='放大后点输入，画面缩入可用区域。按本机开关检查画面操作。收起输入法后保留快捷栏，恢复原缩放，输入期间手动调整过则保留新值。'
    if(key==='keyboard')detail='用外接键盘验证左右修饰键和快捷键。显示「转发中」时按 ⌘. 或再点一次退出。切回后台时松开所有按键。'
    if(key==='voice'&&tablet69)detail='从键盘上方进入语音，不能自动录音。主动开始、预览、确认后只发送一次。'
    if(key==='windowsInput57'&&tablet69)detail='点「连接桌面」。被控端已允许键鼠时可直接操作，仅查看时不应出现可发送的快捷键。'

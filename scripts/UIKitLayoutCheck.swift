@@ -101,6 +101,10 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
         let remote = Remote(preferences: defaults), sink = LayoutInput()
         let workspace = ControllerWorkspace(initial: remote), page = workspace.current.id
+        let touchKey = MobileInputPreferences.keyboardTouch
+        guard remote.keyboardTouchEnabled == (phase == "reopen") else {
+            throw Failure(detail: "Keyboard touch preference not restored for this controller")
+        }
         let area = CGSize(width: 320, height: 180)
         guard let image = UIGraphicsImageRenderer(size: area).image(actions: { context in
             UIColor(red: 0.13, green: 0.68, blue: 0.38, alpha: 1).setFill()
@@ -191,6 +195,18 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 reference = sample
             }
             try expect(defaults.string(forKey: key) == "dark" ? "dark" : "light")
+            // Settings writes AppStorage on the controller. An already mounted
+            // desktop and a newly opened target must see the very same choice.
+            for enabled in [false, true] {
+                defaults.set(enabled, forKey: touchKey)
+                let deadline = Date().addingTimeInterval(1)
+                while remote.keyboardTouchEnabled != enabled, Date() < deadline {
+                    home.layoutIfNeeded()
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+                }
+                guard remote.keyboardTouchEnabled == enabled, remote.newPage().keyboardTouchEnabled == enabled
+                else { throw Failure(detail: "Keyboard touch preference did not reach existing and new pages") }
+            }
             defaults.set("dark", forKey: key)
             try expect("dark")
             defaults.set("light", forKey: key)
@@ -206,7 +222,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             defaults.set("dark", forKey: key)
             keep = true
         }
-        print("UIKit appearance \(phase): home, settings, system follow, same link, frame and RGB at four sizes passed")
+        print("UIKit appearance \(phase): home, settings, keyboard touch, system follow, same link, frame and RGB at four sizes passed")
     }
 
     private static func pairedNames(_ phase: String, id: UUID) throws {
@@ -249,6 +265,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             return
         }
         if CommandLine.arguments.contains("--keys-only") {
+            try checkKeyboardTouchPreference()
             try checkDesktopPaste()
             try checkComputerLayouts()
             try checkComputerSurfaces()
@@ -267,6 +284,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
         if !CommandLine.arguments.contains("--home-only") {
             try checkSlowPointer()
+            try checkKeyboardTouchPreference()
             try checkDesktopPaste()
             try checkWindowsResolution()
             try checkPictureRecovery()
@@ -520,11 +538,97 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         print("Tablet slow motion and delayed echoes passed for both host platforms")
     }
 
+    private static func checkKeyboardTouchPreference() throws {
+        let suite = "HandyTouchPreference." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No input preferences") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 90)).image { _ in }
+        guard let cg = image.cgImage else { throw Failure(detail: "Missing input canvas") }
+        for enabled in [false, true] {
+            if enabled { defaults.set(true, forKey: MobileInputPreferences.keyboardTouch) }
+            for os in ["windows", "macos"] {
+                for pointing in MobilePointing.allCases {
+                    defaults.set(pointing.rawValue, forKey: "mobilePointing")
+                    let remote = Remote(preferences: defaults), sink = LayoutInput()
+                    sink.edits = []
+                    remote.attachFixture(sink)
+                    remote.fixtureEvent(.features(try PCFeatures(platform: os, capabilities: ["input", "input-v1"],
+                                                                 splitMode: .desktop)))
+                    remote.fixtureEvent(.frame(PCFrame(sequence: 1, image: cg, x: 16, y: 16, visible: true)))
+                    guard remote.desktopPointerEnabled, remote.beginDirectTyping(generation: remote.inputGeneration)
+                    else { throw Failure(detail: "No keyboard input target") }
+                    for system in [true, false] {
+                        if !system {
+                            guard remote.setKeyboardDock(.computer, generation: remote.inputGeneration) else {
+                                throw Failure(detail: "Cannot switch to computer keyboard")
+                            }
+                        }
+                        guard remote.desktopPointerEnabled == enabled else {
+                            throw Failure(detail: "Desktop hit surface ignores the keyboard setting \(os) \(pointing), system \(system), enabled \(enabled)")
+                        }
+                        let generation = remote.inputGeneration
+                        let pointer = remote.typingPointer
+                        pointer(.click(16, 16, 1, true))
+                        pointer(.move(17, 18))
+                        pointer(.click(17, 18, 1, false))
+                        pointer(.scrollAt(x: 17, y: 18, vertical: 120, horizontal: 0))
+                        pointer(.text("ignored"))
+                        pointer(.key(86, true))
+                        remote.zoomFromTouch(DesktopZoom(scale: 1.5), generation: generation)
+                        guard sink.edits?.count == (enabled ? 4 : 0), remote.desktopZoom.scale == (enabled ? 1.5 : 1),
+                              remote.inputGeneration == generation,
+                              system ? remote.typingDirectly : remote.keyboardDock == .computer else {
+                            throw Failure(detail: "Keyboard touch, zoom or input ownership mismatch")
+                        }
+                        sink.edits = []
+                        if enabled {
+                            let releases = sink.releases
+                            pointer(.click(16, 16, 1, true))
+                            guard sink.edits?.count == 1 else { throw Failure(detail: "Missing drag press") }
+                            defaults.set(false, forKey: MobileInputPreferences.keyboardTouch)
+                            remote.keyboardTouchPreferenceChanged()
+                            remote.keyboardTouchPreferenceChanged()
+                            pointer(.move(20, 21))
+                            remote.routedInput(.click(20, 21, 1, true))
+                            remote.zoomFromTouch(DesktopZoom(scale: 2), generation: generation)
+                            guard sink.releases == releases + 1, sink.edits?.count == 1,
+                                  !remote.desktopPointerEnabled, remote.desktopZoom.scale == 1.5,
+                                  remote.inputGeneration == generation else {
+                                throw Failure(detail: "Closing keyboard touch did not end only the active drag")
+                            }
+                            defaults.set(true, forKey: MobileInputPreferences.keyboardTouch)
+                            remote.keyboardTouchPreferenceChanged()
+                            pointer(.click(20, 21, 1, false))
+                            guard sink.edits?.count == 1, remote.desktopPointerEnabled else {
+                                throw Failure(detail: "A retired touch was replayed after enabling keyboard touch")
+                            }
+                            remote.typingPointer(.scrollAt(x: 20, y: 21, vertical: 120, horizontal: 0))
+                            guard sink.edits?.count == 2 else { throw Failure(detail: "New touch was blocked") }
+                            sink.edits = []
+                        }
+                        let saved = SavedShortcut(target: os == "macos" ? .mac : .windows, keys: [0])
+                        guard remote.sendKeyboardKey(saved, generation: generation), sink.edits?.count == 2 else {
+                            throw Failure(detail: "Keyboard key blocked by desktop input setting")
+                        }
+                        sink.edits = []
+                    }
+                    let stale = remote.typingPointer
+                    guard remote.setKeyboardDock(.bar, generation: remote.inputGeneration),
+                          remote.desktopPointerEnabled else { throw Failure(detail: "Parked bar still blocks input") }
+                    stale(.click(16, 16, 1, true))
+                    guard sink.edits == [] else { throw Failure(detail: "Pointer escaped retired keyboard") }
+                }
+            }
+        }
+        print("Controller-wide keyboard touch setting passed for both hosts, keyboards and pointer modes")
+    }
+
     /// Never consult the general pasteboard or a real host. A delayed
     /// receipt must not paste into a different foreground or input interval.
     private static func checkDesktopPaste() throws {
         let suite = "HandyPasteFixture." + UUID().uuidString
         guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No paste domain") }
+        defaults.set(true, forKey: MobileInputPreferences.keyboardTouch)
         defer { defaults.removePersistentDomain(forName: suite) }
         let image = UIGraphicsImageRenderer(size: CGSize(width: 180, height: 120)).image { _ in }
         guard let cg = image.cgImage else { throw Failure(detail: "Missing paste canvas") }
@@ -557,7 +661,53 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
               pasted.utf8.elementsEqual(sample.utf8), textOnly.text?.isEmpty != false else {
             throw Failure(detail: "Text-only Paste expected \(sample.utf8.count) bytes once, got \(typed.count) edits and \(textOnly.text?.utf8.count ?? 0) pending bytes")
         }
+        typed.removeAll()
+        textOnly.insertText(sample)
+        guard typed == [.commit(sample)] else { throw Failure(detail: "Multiline text-only input used the clipboard") }
         textOnly.finish()
+
+        // iPad's system keyboard can supply a bulk UIKeyInput insertion
+        // rather than invoking the dedicated app button or paste(_:).
+        var bulk: [DirectEdit] = []
+        let system = DirectTextField(allowDeletion: true, pasteSource: .local,
+                                     onFocusLost: {}, active: { _ in true }) { bulk.append($0); return true }
+        system.insertText(sample)
+        waitFor { !bulk.isEmpty }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        let original = bulk.first.flatMap { edit -> String? in
+            switch edit {
+            case .commit(let value), .pasteText(let value): return value
+            case .key: return nil
+            }
+        }
+        guard bulk.count == 1, original?.utf8.elementsEqual(sample.utf8) == true else {
+            func counts(_ text: String) -> [Int] {
+                [10, 13, 9, 32].map { byte in text.utf8.filter { $0 == byte }.count }
+            }
+            throw Failure(detail: "System insertion LF/CR/tab/space \(counts(sample)) to \(counts(original ?? "")), \(bulk.count) edits")
+        }
+        guard bulk.first == .pasteText(sample) else {
+            throw Failure(detail: "System multiline insertion would reach a chat field as individual key events")
+        }
+        for raw in ["\n\n", "\n\n\n\n\n\n\n\n", "   甲  乙  ", "\t缩进\n\n\n"] {
+            bulk.removeAll()
+            system.insertText(raw)
+            guard bulk == [.pasteText(raw)], system.text?.isEmpty != false else {
+                throw Failure(detail: "Lost a spacing-only or multiline insertion")
+            }
+        }
+        bulk.removeAll()
+        let start = system.beginningOfDocument
+        guard let empty = system.textRange(from: start, to: start) else { throw Failure(detail: "Missing input range") }
+        system.replace(empty, withText: sample)
+        guard bulk == [.pasteText(sample)] else { throw Failure(detail: "System replacement changed text") }
+        bulk.removeAll()
+        system.insertText("ordinary candidate")
+        waitFor { !bulk.isEmpty }
+        guard bulk == [.commit("ordinary candidate")] else { throw Failure(detail: "Ordinary IME used clipboard") }
+        system.finish()
+        system.insertText(sample)
+        guard bulk.count == 1 else { throw Failure(detail: "Insertion escaped a retired keyboard") }
 
         var fieldEdits: [DirectEdit] = []
         let field = DirectTextField(allowDeletion: true, pasteSource: .local,
@@ -566,10 +716,11 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         let denied = DirectTextField(allowDeletion: true, pasteSource: .unavailable,
                                      onFocusLost: {}, active: { _ in true }) { deniedEvents.append($0); return false }
         denied.paste(itemProviders: [NSItemProvider(object: sample as NSString)])
+        denied.insertText(sample)
         field.paste(nil)
         field.paste(itemProviders: [NSItemProvider(object: sample as NSString)])
         waitFor { fieldEdits.count == 2 }
-        guard deniedEvents == [.key(.paste)], denied.text?.isEmpty != false,
+        guard deniedEvents == [.key(.paste), .key(.paste)], denied.text?.isEmpty != false,
               fieldEdits == [.key(.paste), .pasteText(sample)] else {
             throw Failure(detail: "Native paste and explicit item-provider text did not share the keyboard path")
         }
@@ -677,7 +828,44 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 throw Failure(detail: "Background clipboard read")
             }
         }
-        print("Explicit local paste, confirmation, keyboard pointer, revocation and delayed replies passed")
+        // A system keyboard supplies the literal text, whereas a hardware
+        // shortcut carries no text. Only join an identical in-flight mirror.
+        let peer = Remote(preferences: defaults), output = LayoutInput()
+        var revision = 1, writes = 0
+        var receipt: CheckedContinuation<Void, Never>?
+        output.edits = []
+        peer.testClipboardRevision = { revision }
+        peer.testClipboardRead = { sample }
+        peer.testClipboardWrite = { text in
+            guard text.text.utf8.elementsEqual(sample.utf8) else { throw Failure(detail: "Mirror changed text") }
+            writes += 1
+            await withCheckedContinuation { receipt = $0 }
+        }
+        peer.attachPairedFixture(output, host: "192.0.2.34", pin: String(repeating: "a", count: 64))
+        defer { receipt?.resume(); peer.disconnect() }
+        peer.fixtureEvent(.features(try PCFeatures(platform: "macos", capabilities: ["input", "input-v1", "clipboard-v1"],
+                                                   splitMode: .desktop)))
+        peer.fixtureEvent(.frame(PCFrame(sequence: 1, image: cg, x: 1, y: 2, visible: true)))
+        guard peer.beginDirectTyping(generation: peer.inputGeneration) else { throw Failure(detail: "No desktop IME") }
+        let generation = peer.inputGeneration
+        peer.clipboardPreferenceChanged()
+        revision += 1
+        peer.clipboardChanged()
+        waitFor { receipt != nil }
+        guard peer.testSyncPending, receipt != nil, writes == 1 else { throw Failure(detail: "Missing mirror") }
+        guard try !peer.sendDirect(.pasteText(sample.precomposedStringWithCanonicalMapping), generation: generation),
+              try peer.sendDirect(.pasteText(sample), generation: generation),
+              try !peer.sendDirect(.pasteText(sample), generation: generation),
+              output.edits == [], writes == 1 else {
+            throw Failure(detail: "System paste must join the identical clipboard write once and wait")
+        }
+        receipt?.resume()
+        receipt = nil
+        waitFor { !peer.testSyncPending }
+        guard writes == 1, output.edits == PCKeys.chord(RemoteEditingKey.paste.codes(mac: true)) else {
+            throw Failure(detail: "System paste during sync did not produce exactly one shortcut")
+        }
+        print("Explicit local paste, concurrent sync, confirmation, keyboard pointer, revocation and delayed replies passed")
     }
 
     private static func checkWindowsResolution() throws {
@@ -2166,6 +2354,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         try checkComputerLayouts()
         let suite = "HandyKeyboardViewport." + UUID().uuidString
         guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No viewport domain") }
+        defaults.set(true, forKey: MobileInputPreferences.keyboardTouch)
         defer { defaults.removePersistentDomain(forName: suite) }
         let remote = Remote(preferences: defaults), sink = LayoutInput()
         sink.edits = []
@@ -2281,8 +2470,22 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         activeMetrics.transport.record(seconds: 0.035, input: false)
         remote.metrics = activeMetrics
         let tablet = CGSize(width: 1180, height: 820)
+        // Both keyboards must remain usable while desktop hit testing is off.
+        func assertKeyboardIsolation(_ name: String, field: String) throws {
+            let key = remote.inputGeneration
+            defaults.set(false, forKey: MobileInputPreferences.keyboardTouch)
+            remote.keyboardTouchPreferenceChanged()
+            let blocked = try dockFrames(tablet, name)
+            guard blocked["touch"] == nil, blocked[field] != nil, blocked["bitmap"] != nil,
+                  blocked["directFinish"] != nil, remote.inputGeneration == key else {
+                throw Failure(detail: "Blocking desktop touches damaged the keyboard or left a canvas \(name)")
+            }
+            defaults.set(true, forKey: MobileInputPreferences.keyboardTouch)
+            remote.keyboardTouchPreferenceChanged()
+        }
+        try assertKeyboardIsolation("system-locked", field: "native")
         let typing = try dockFrames(tablet, "system")
-        guard typing["native"] != nil, typing["foldKeys"] == nil,
+        guard typing["native"] != nil, typing["touch"] != nil, typing["foldKeys"] == nil,
               remote.setKeyboardDock(.bar, generation: ime), !remote.typingDirectly else {
             throw Failure(detail: "Hiding system keyboard")
         }
@@ -2303,6 +2506,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
               remote.setKeyboardDock(.computer, generation: remote.inputGeneration) else {
             throw Failure(detail: "Folded toolbar \(folded)")
         }
+        try assertKeyboardIsolation("computer-locked", field: "computerKeys")
         for size in [tablet, CGSize(width: 820, height: 1180), CGSize(width: 667, height: 320)] {
             let frames = try dockFrames(size, "computer")
             let actions = ["directShortcuts", "virtualKeyboard", "directVoice", "directFinish"]

@@ -2,6 +2,14 @@
 
 Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。主对照为 Mac 74 和移动 74，Windows 为 0.15 RC 21，Android 默认为 0.15 RC 10，另可选择 0.15 RC 11。保留 Android 0.15 RC 2 至 RC 9 和 Windows 0.15 RC 20、0.15 RC 19、0.15 RC 18、0.15 RC 17、0.15 RC 16、0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
 
+## 移动 75 候选验收
+
+基线继续使用移动 74 和 Mac 74。只升级控制端时，按实际设备打开 [iPad 75 连接 Mac 74](collaboration/handy-device-check.html#apple75mac74-pad-rc21)、[iPhone 75 连接 Mac 74](collaboration/handy-device-check.html#apple75mac74-phone-rc21)、[iPad 75 连接 Windows RC 21](collaboration/handy-device-check.html#apple75-padpc-rc21) 或 [iPhone 75 连接 Windows RC 21](collaboration/handy-device-check.html#apple75-phonepc-rc21)。两端都是 75 时另选 [iPad 75 连接 Mac 75](collaboration/handy-device-check.html#apple75-pad-rc21)。实机结果只记在对应版本与方向下。
+
+1. 在「设置 → 输入与操作」切换「键盘打开时允许操作桌面」。保持一台控制设备，换两台目标电脑。分别使用系统键盘和 Handy 键盘，核对键盘未收起时能否点按、拖动、滚动和缩放，收起后能否立即操作。关闭开关时仍要能选择候选词和使用快捷键。
+2. 在系统键盘点粘贴，使用含多个空行和缩进的合成文字。以多行纯文本为对照，另测网页和聊天草稿。需要确认原样插入一次且没有触发发送。不要记录实际文字、账号或剪贴板。
+3. 试两套[自带电脑键盘](apple-prototype.md#ipad-桌面输入与粘贴)和收起按钮的上下拖动，检查展开后工具栏回到右侧中央。另按 [A-044](collaboration/apple-windows-controls.md#apple-75-候选功能与跨端验收) 记录滚动和画面回显，不能用布局测试代替性能验收。
+
 ## Mac 74 锁屏实机验收
 
 按 [Mac 锁屏接入说明](apple-prototype.md#mac-74-的锁屏接入) 在本机选择范围。先让 Mac 自然闲置并锁屏，再从已配对的 Android 手机进入。区分纯熄屏、真正锁屏与合盖睡眠。对照 [Android RC 10](collaboration/handy-device-check.html#apple74-androidmac-rc21)、[Android RC 11](collaboration/handy-device-check.html#apple74-androidmac-rc21a11)、[Windows RC 21](collaboration/handy-device-check.html#apple74-pcmac-rc21)、[iPhone](collaboration/handy-device-check.html#apple74-phone-rc21) 和 [iPad](collaboration/handy-device-check.html#apple74-pad-rc21)。RC 11 的图标和旋转入口单独验收，其他端点相同的结果保持原记录。

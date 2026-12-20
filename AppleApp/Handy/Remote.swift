@@ -40,6 +40,10 @@ enum RemoteActionPage { case recipes, voice, clipboard }
 /// surface that remains when the IME is absent.
 enum KeyboardDock { case hidden, bar, collapsed, computer, editing }
 
+enum MobileInputPreferences {
+    static let keyboardTouch = "handy.mobile.keyboardTouch"
+}
+
 enum MobilePointing: String, CaseIterable {
     case mouse, direct
 
@@ -320,6 +324,8 @@ final class Remote: ObservableObject {
     }
 
     @Published private(set) var mobilePointing = MobilePointing.mouse
+    @Published private(set) var keyboardTouchEnabled = false
+    private var keyboardTouchGeneration = UUID()
     @Published private(set) var mouseHover = true
     @Published var floatingTablet = true
     @Published var motionResponse: PCMotionPointer.Response = .standard {
@@ -504,6 +510,7 @@ final class Remote: ObservableObject {
         if !active { rememberDock() }
         foreground = active
         if active {
+            keyboardTouchPreferenceChanged()
             refreshSavedHosts()
             if !backgrounded {
                 finishApproval()
@@ -532,7 +539,7 @@ final class Remote: ObservableObject {
     var canInput: Bool { interactive && normalControls }
     var desktopPointerEnabled: Bool {
         #if os(iOS)
-        return canInput || typingWithMouse
+        return keyboardOnDesktop ? typingWithPointer : canInput
         #else
         return canInput
         #endif
@@ -540,15 +547,35 @@ final class Remote: ObservableObject {
     private var currentTarget: Bool { !backgrounded && foreground && fileTarget == nil && target == address && session != nil }
     private var acceptsInput: Bool { canInput && currentTarget }
     #if os(iOS)
-    var typingWithMouse: Bool { typingDirectly && mode == .desktop && mobilePointing == .mouse && interactive }
+    private var keyboardOnDesktop: Bool {
+        mode == .desktop && (typingDirectly || keyboardDock == .computer)
+    }
+
+    var typingWithPointer: Bool {
+        keyboardOnDesktop && keyboardTouchEnabled && interactive && currentTarget &&
+            actionToken == nil && !isTemporary
+    }
+
+    /// Shared by this controller's windows. Changing it retires the old touch
+    /// surface without dismissing the keyboard or losing an IME composition.
+    func keyboardTouchPreferenceChanged() {
+        let enabled = preferences.bool(forKey: MobileInputPreferences.keyboardTouch)
+        guard enabled != keyboardTouchEnabled else { return }
+        keyboardTouchGeneration = UUID()
+        keyboardTouchEnabled = enabled
+        if !enabled && keyboardOnDesktop {
+            displayFrames.releaseMouse()
+            session?.releaseInputs()
+        }
+    }
 
     /// The on-screen keyboard owns text and key events. The visible desktop
     /// keeps only pointer input for this same foreground generation.
     var typingPointer: (PCInput) -> Void {
-        let token = inputGeneration
+        let token = inputGeneration, touch = keyboardTouchGeneration
         return { [weak self] event in
-            guard let self, self.inputGeneration == token, self.typingWithMouse, self.currentTarget,
-                  self.actionToken == nil, !self.isTemporary else { return }
+            guard let self, self.inputGeneration == token, self.keyboardTouchGeneration == touch,
+                  self.typingWithPointer else { return }
             switch event {
             case .key, .text: return
             case .move, .relative, .click, .button, .scroll, .scrollAt: self.sendInput(event)
@@ -878,6 +905,7 @@ final class Remote: ObservableObject {
         if let response = PCMotionPointer.Response(rawValue: preferences.integer(forKey: "mobileMotionResponse")) {
             _motionResponse = Published(initialValue: response)
         }
+        _keyboardTouchEnabled = Published(initialValue: preferences.bool(forKey: MobileInputPreferences.keyboardTouch))
         _mouseHover = Published(initialValue: preferences.object(forKey: "mobileMouseHover") as? Bool ?? true)
         _touchShowsMouse = Published(initialValue: preferences.object(forKey: "mobileShowPointer") as? Bool ?? true)
         if let raw = preferences.object(forKey: "mobilePointerSize") as? Int,
@@ -1763,10 +1791,12 @@ final class Remote: ObservableObject {
     private static weak var mirroringDesktop: Remote?
     private var clipboardRevision: Int?
     private var queuedChange: Task<Void, Never>?
-    private var writingRevision: Int?
+    // Reuse the redacted value already owned by the in-flight write. Clear
+    // it on every completion, cancellation and foreground change.
+    private var writingMirror: (revision: Int, value: PCClipboardValue)?
     private var pasteAfterSync = false
     #if HANDY_ENTRY_CHECK
-    var testSyncPending: Bool { writingRevision != nil }
+    var testSyncPending: Bool { writingMirror != nil }
     var testClipboardRevision: (() -> Int)?
     var testClipboardRead: (() -> String?)?
     var testClipboardWrite: ((PCClipboardValue) async throws -> Void)?
@@ -1796,7 +1826,7 @@ final class Remote: ObservableObject {
         clipboardRevision = nil
         queuedChange?.cancel()
         queuedChange = nil
-        if writingRevision != nil { cancelPaste() }
+        if writingMirror != nil { cancelPaste() }
     }
 
     /// Track only changes after the first usable frame. Switching computers
@@ -1852,7 +1882,7 @@ final class Remote: ObservableObject {
     private func cancelPaste() {
         queuedChange?.cancel()
         queuedChange = nil
-        writingRevision = nil
+        writingMirror = nil
         pasteAfterSync = false
         pasteID = UUID()
         pasteTask?.cancel()
@@ -1871,7 +1901,11 @@ final class Remote: ObservableObject {
     func pasteLocal(generation: UUID, read: (() -> String?)? = nil) -> Bool {
         guard pasteAllowed(generation) else { return false }
         guard pasteTask == nil else {
-            if read == nil, let writingRevision, writingRevision == localRevision, mayMirror, !pasteAfterSync {
+            // UIKit can deliver the exact text instead of a Paste selector.
+            // Swift String equality folds equivalent Unicode spellings, so
+            // compare bytes before borrowing a write for that insertion.
+            if let mirror = writingMirror, mirror.revision == localRevision, mayMirror, !pasteAfterSync,
+               read.map({ $0()?.utf8.elementsEqual(mirror.value.text.utf8) == true }) ?? true {
                 pasteAfterSync = true
                 return true
             }
@@ -1906,7 +1940,7 @@ final class Remote: ObservableObject {
 
     private func submitPaste(_ value: PCClipboardValue, generation: UUID, revision: Int?) {
         let operation = UUID(), connection = connectionID
-        writingRevision = revision
+        writingMirror = revision.map { ($0, value) }
         pasteAfterSync = revision == nil
         let mac = features?.macOS == true
         pasteID = operation
@@ -1925,7 +1959,7 @@ final class Remote: ObservableObject {
             defer {
                 if self.pasteID == operation {
                     self.pasteTask = nil
-                    self.writingRevision = nil
+                    self.writingMirror = nil
                     self.pasteAfterSync = false
                     self.clipboardChanged()
                 }
@@ -2031,7 +2065,7 @@ final class Remote: ObservableObject {
     func zoomFromTouch(_ zoom: DesktopZoom, generation: UUID) {
         guard generation == inputGeneration, currentTarget, ready, mode.displays, frame != nil,
               !adjustingZoom, !needsResume, actionToken == nil,
-              (normalControls || usingFullPad || typingWithMouse) else { return }
+              (keyboardOnDesktop ? typingWithPointer : (normalControls || usingFullPad)) else { return }
         desktopZoom = zoom
     }
 
@@ -2192,6 +2226,12 @@ final class Remote: ObservableObject {
 
     private func sendInput(_ event: PCInput) {
         #if os(iOS)
+        if keyboardOnDesktop && !typingWithPointer {
+            switch event {
+            case .key, .text: break
+            default: return
+            }
+        }
         if mode == .desktop, mobilePointing == .mouse || usingFullPad {
             if let value = displayFrames.routeMouse(event, hover: mouseHover) { session?.input(value) }
             return

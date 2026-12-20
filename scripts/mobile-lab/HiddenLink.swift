@@ -144,7 +144,9 @@ final class HiddenLink {
             (try? remote.sendDirect(edit, generation: keyboard)) == true
         }
         defer { field.finish() }
-        field.paste(itemProviders: [NSItemProvider(object: LabPaste.provider as NSString)])
+        // Exercise the system keyboard's single UIKeyInput insertion path.
+        // A per-scalar fallback would type into the chat instead of pasting.
+        field.insertText(LabPaste.provider)
         try await wait("second clipboard receipt") { FileManager.default.fileExists(atPath: second.path) }
         guard reads == 1, remote.pasteNotice == nil else { throw LabError.invalid }
         field.paste(nil)

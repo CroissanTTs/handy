@@ -17,7 +17,35 @@ async function run(){
   await page.goto(sheet)
   assert.equal(await page.inputValue("#build"),"74")
   assert.equal(await page.inputValue("#suite"),"rc21")
-  for(const route of ['androidmac','pcmac','phone','pad','androidpc','macpc','phonepc','padpc']){
+  const routes75=['androidmac','pcmac','phone','pad','androidpc','macpc','phonepc','padpc']
+  for(const build of ['75mac74','75','74mac75','74']){
+    assert.equal(await page.locator('#build option[value="'+build+'"]').count(),1,build)
+    for(const route of routes75){
+      await page.goto(sheet+'#apple'+build+'-'+route+'-rc21')
+      await page.waitForFunction(([build,route])=>$('build').value===build&&$('route').value===route,[build,route])
+      const mobile=build.startsWith('75')&&['phone','pad','phonepc','padpc'].includes(route)
+      const ids=await page.locator('#list [data-id]').evaluateAll(nodes=>nodes.map(node=>node.dataset.id))
+      for(const item of ['touch75','paste75','layout75'])assert.equal(ids.includes(item),mobile,build+' '+route+' '+item)
+      if(!mobile)continue
+      assert((await page.innerText('[data-id=touch75]')).includes('默认关闭'))
+      assert((await page.innerText('[data-id=paste75]')).includes('系统键盘'))
+      assert((await page.innerText('[data-id=layout75]')).includes(route.endsWith('pc')?'Alt':'⌘'))
+      if(route.startsWith('pad')){
+        assert((await page.innerText('[data-id=rail70]')).includes('垂直居中'))
+        assert(!(await page.innerText('#list')).includes('鼠标仍能移动、点击和缩放'))
+      }
+    }
+  }
+  await page.goto(sheet+'#apple75mac74-pad-rc21')
+  await page.waitForSelector('[data-id=touch75]')
+  for(const [width,height] of [[390,844],[844,390],[810,1080],[1080,810]]){
+    await page.setViewportSize({width,height})
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
+  }
+  await page.setViewportSize({width:1310,height:954})
+  assert.deepEqual(bad,[])
+  console.log('Apple 75 keyboard setting, platform layouts, system paste, centered rail and legacy routes passed offline')
+  for(const route of routes75){
     const host=['androidmac','pcmac','phone','pad'].includes(route)
     for(const build of ['74','74mac71','74mac73']){
       await page.goto(sheet+'#apple'+build+'-'+route+'-rc21')

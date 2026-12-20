@@ -26,6 +26,25 @@ public struct PCScrollMotion {
     }
 }
 
+/// Resolve two contacts once. A pinch around a stationary finger can move
+/// the midpoint by a full wheel notch. Finger order may also change in UIKit.
+enum PCTwoFingerIntent {
+    case waiting, scroll, pinch
+
+    init(from p: CGPoint, _ q: CGPoint, to a: CGPoint, _ b: CGPoint) {
+        func parallel(_ first: CGPoint, _ second: CGPoint) -> Bool {
+            let ax = first.x - p.x, ay = first.y - p.y
+            let bx = second.x - q.x, by = second.y - q.y
+            return abs(ax - bx) <= 4 && abs(ay - by) <= 4 &&
+                (min(abs(ax), abs(bx)) >= 8 || min(abs(ay), abs(by)) >= 8)
+        }
+        let span = hypot(p.x - q.x, p.y - q.y)
+        if abs(hypot(a.x - b.x, a.y - b.y) - span) > 4 { self = .pinch }
+        else if parallel(a, b) || parallel(b, a) { self = .scroll }
+        else { self = .waiting }
+    }
+}
+
 /// One continuous touch sequence, from the first contact until any finger lifts or UIKit cancels.
 /// Recreate only after all fingers leave. A frame refresh must not reset a live gesture.
 public struct PCTouchGesture {
@@ -48,8 +67,13 @@ public struct PCTouchGesture {
     private var origin = CGPoint.zero
     private var last = CGPoint.zero
     private var motion = PCScrollMotion()
+    private let allowsPinch: Bool
+    private var pair: (CGPoint, CGPoint)?
+    private var pinch: DesktopZoomGesture?
+    public private(set) var pinchZoom: DesktopZoom?
 
-    public init(surface: Surface, bounds: CGRect, zoom: DesktopZoom = DesktopZoom()) {
+    public init(surface: Surface, bounds: CGRect, zoom: DesktopZoom = DesktopZoom(), allowsPinch: Bool = true) {
+        self.allowsPinch = allowsPinch
         viewport = surface.viewport(in: bounds, zoom: zoom)
         area = surface == .trackpad ? bounds : (viewport?.visibleRect ?? .zero)
     }
@@ -65,7 +89,26 @@ public struct PCTouchGesture {
         defer { if ending { state = .finished } }
         if points.count == 2 {
             let center = CGPoint(x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2)
+            if let pinch {
+                pinchZoom = pinch.update(points)
+                return []
+            }
+            if let (p, q) = pair {
+                switch PCTwoFingerIntent(from: p, q, to: points[0], points[1]) {
+                case .waiting: return []
+                case .pinch:
+                    guard let viewport, let zoom = DesktopZoomGesture(viewport: viewport, points: [p, q])
+                    else { return cancel() }
+                    pair = nil
+                    pinch = zoom
+                    pinchZoom = zoom.update(points)
+                    return []
+                case .scroll:
+                    pair = nil
+                }
+            }
             if state == .scrolling { return scroll(to: center) }
+            if allowsPinch, viewport != nil { pair = (points[0], points[1]) }
             let release = state == .dragging
             state = .scrolling
             origin = center

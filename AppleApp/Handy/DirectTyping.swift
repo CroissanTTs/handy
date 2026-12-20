@@ -200,6 +200,29 @@ final class DirectTextField: UITextField, UITextFieldDelegate {
 
     override var undoManager: UndoManager? { nil }
 
+    // Some system keyboards deliver Paste as one UIKeyInput insertion.
+    // UITextField turns every line break into a space before editingChanged.
+    // Keep ordinary keys, Return, marked text and corrections on UIKit's path.
+    private func insertDocument(_ value: String) -> Bool {
+        guard markedTextRange == nil, value.utf8.count > 1,
+              value.contains(where: { $0.isNewline || $0 == "\t" }) || value.contains("  ") else { return false }
+        if remoteEditing && pasteSource == .unavailable {
+            press(.paste)
+        } else {
+            deliverPaste(value)
+        }
+        return true
+    }
+
+    override func insertText(_ text: String) {
+        if !insertDocument(text) { super.insertText(text) }
+    }
+
+    override func replace(_ range: UITextRange, withText text: String) {
+        if range.isEmpty && insertDocument(text) { return }
+        super.replace(range, withText: text)
+    }
+
     override func paste(_ sender: Any?) {
         if remoteEditing { return press(.paste) }
         guard prepareShortcut(), let value = DeviceClipboard.localText(from: .general) else { return }
@@ -219,7 +242,7 @@ final class DirectTextField: UITextField, UITextFieldDelegate {
 
     private func deliverPaste(_ value: String) {
         guard !value.isEmpty, prepareShortcut() else { return }
-        if remoteEditing { _ = send(.pasteText(value)) }
+        if remoteEditing && pasteSource == .local { _ = send(.pasteText(value)) }
         else { rejected = !send(.commit(value)) }
     }
 

@@ -114,6 +114,27 @@ final class PCTouchGestureTests: XCTestCase {
         XCTAssertEqual(wheel.advance(dx: 0, dy: -3, precise: false)?.v, -360)
     }
 
+    func testDirectPinchWithMovingMidpointDoesNotScrollOrClick() throws {
+        var gesture = desktop()
+        XCTAssertEqual(gesture.sample([point(80, 100), point(120, 100)]), [])
+        XCTAssertEqual(gesture.sample([point(160, 150), point(80, 150)]), [])
+        XCTAssertEqual(try XCTUnwrap(gesture.pinchZoom).scale, 2, accuracy: 0.001)
+        XCTAssertEqual(gesture.sample([point(100, 180), point(180, 180)], ending: true), [])
+        XCTAssertEqual(gesture.sample([point(100, 180)], ending: true), [])
+        XCTAssertEqual(gesture.cancel(), [])
+    }
+
+    func testDirectScrollKeepsOriginalAnchorAcrossDriftAndReorderedContacts() {
+        var wheel = desktop()
+        XCTAssertEqual(wheel.sample([point(80, 100), point(120, 100)]), [])
+        XCTAssertEqual(wheel.sample([point(120, 109), point(80, 109)]), [])
+        XCTAssertEqual(wheel.sample([point(70, 124), point(130, 124)]),
+                       [.scrollAt(x: 200, y: 100, vertical: 120, horizontal: 0)])
+        XCTAssertEqual(wheel.sample([point(140, 148), point(60, 148)], ending: true),
+                       [.scrollAt(x: 200, y: 100, vertical: 120, horizontal: 0)])
+        XCTAssertNil(wheel.pinchZoom)
+    }
+
     func testTapPinchAndLiftOfOneFingerNeverClickOrMove() {
         for surface in [PCTouchGesture.Surface.trackpad, .desktop(width: 800, height: 400)] {
             var g = PCTouchGesture(surface: surface, bounds: bounds)
