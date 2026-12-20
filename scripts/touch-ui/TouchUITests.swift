@@ -219,12 +219,11 @@ final class TouchUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--directory"]
         app.launch()
-        let tablet = UIDevice.current.userInterfaceIdiom == .pad
         let field = app.buttons["connection.host"].firstMatch
-        let ready = tablet ? app.textFields["connection.filter"].firstMatch : field
+        let ready = app.textFields["connection.filter"].firstMatch
         XCTAssertTrue(ready.waitForExistence(timeout: 8))
         let second = app.buttons.matching(NSPredicate(format: "label CONTAINS %@",
-            tablet ? "Studio Workstation" : "studio")).firstMatch
+            "Studio Workstation")).firstMatch
         XCTAssertTrue(second.waitForExistence(timeout: 3))
         if !second.isHittable { app.scrollViews.firstMatch.swipeUp() }
         second.tap()
@@ -234,15 +233,11 @@ final class TouchUITests: XCTestCase {
         let files = app.buttons["connection.files"].firstMatch
         XCTAssertTrue(connect.waitForExistence(timeout: 4))
         XCTAssertTrue(connect.isHittable && mouse.isHittable && files.isHittable)
-        if tablet {
-            XCTAssertLessThan(connect.frame.maxY, mouse.frame.minY)
-            XCTAssertFalse(app.buttons["connection.chooseMode"].exists || app.buttons["home.files"].exists)
-        } else {
-            XCTAssertLessThan(connect.frame.maxX, mouse.frame.minX)
-        }
-        XCTAssertLessThan(mouse.frame.maxX, files.frame.minX)
+        XCTAssertLessThan(connect.frame.maxY, mouse.frame.minY)
+        XCTAssertFalse(app.buttons["connection.chooseMode"].exists || app.buttons["home.files"].exists)
+        XCTAssertTrue(mouse.frame.maxX < files.frame.minX || mouse.frame.maxY < files.frame.minY)
         let back = app.buttons["connection.back"].firstMatch
-        if tablet && back.exists { back.tap() }
+        if back.exists { back.tap() }
         let settings = app.buttons["home.settings"].firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 3))
         XCTAssertFalse(app.buttons["home.shortcuts"].firstMatch.exists)
@@ -267,29 +262,20 @@ final class TouchUITests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(done.waitForExistence(timeout: 4))
         done.tap()
-        if tablet {
-            if !connect.waitForExistence(timeout: 1) { second.tap() }
-            app.buttons["names.more"].firstMatch.tap()
-            let network = app.buttons["connection.network"].firstMatch
-            XCTAssertTrue(network.waitForExistence(timeout: 3))
-            let profile = app.buttons["connection.picture"].firstMatch
-            XCTAssertTrue(profile.isHittable)
-            XCTAssertLessThan(profile.frame.maxY, network.frame.minY)
-            XCTAssertFalse(field.exists)
-            network.tap()
-            let address = app.staticTexts["connection.host"].firstMatch
-            XCTAssertTrue(address.waitForExistence(timeout: 4))
-            XCTAssertEqual(address.label, "studio.invalid")
-            XCTAssertTrue(app.switches["connection.preferDirect"].firstMatch.exists)
-            XCTAssertFalse(app.alerts.firstMatch.exists)
-            return
-        }
-        XCTAssertTrue(field.waitForExistence(timeout: 3))
-        field.tap()
-        let address = app.textFields["connection.host"].firstMatch
-        XCTAssertTrue(address.waitForExistence(timeout: 3))
-        XCTAssertEqual(address.value as? String, "studio.invalid")
-        XCTAssertFalse(app.buttons["取消"].firstMatch.exists)
+        if !connect.waitForExistence(timeout: 1) { second.tap() }
+        app.buttons["names.more"].firstMatch.tap()
+        let network = app.buttons["connection.network"].firstMatch
+        XCTAssertTrue(network.waitForExistence(timeout: 3))
+        let profile = app.buttons["connection.picture"].firstMatch
+        XCTAssertTrue(profile.isHittable)
+        XCTAssertLessThan(profile.frame.maxY, network.frame.minY)
+        XCTAssertFalse(field.exists)
+        network.tap()
+        let address = app.staticTexts["connection.host"].firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout: 4))
+        XCTAssertEqual(address.label, "studio.invalid")
+        XCTAssertTrue(app.switches["connection.preferDirect"].firstMatch.exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
     }
 
     @MainActor
@@ -1021,26 +1007,21 @@ final class TouchUITests: XCTestCase {
         XCTAssertTrue(use.waitForExistence(timeout: 4))
         XCTAssertTrue(app.staticTexts["127.0.0.1"].firstMatch.exists)
         use.tap()
-        let tablet = UIDevice.current.userInterfaceIdiom == .pad
-        let host = tablet ? app.staticTexts["connection.host"].firstMatch : app.textFields["connection.host"].firstMatch
+        let host = app.staticTexts["connection.host"].firstMatch
         XCTAssertTrue(host.waitForExistence(timeout: 5))
-        XCTAssertEqual(tablet ? host.label : host.value as? String, "127.0.0.1")
+        XCTAssertEqual(host.label, "127.0.0.1")
         XCTAssertTrue(app.buttons["取消二维码"].firstMatch.exists)
         let route = app.switches["connection.preferDirect"].firstMatch
         let pin = app.buttons["connection.pinHost"].firstMatch
         func openOptions() {
-            if tablet {
-                app.buttons["names.more"].firstMatch.tap()
-                app.buttons["connection.network"].firstMatch.tap()
-            }
+            app.buttons["names.more"].firstMatch.tap()
+            app.buttons["connection.network"].firstMatch.tap()
             XCTAssertTrue(route.waitForExistence(timeout: 3))
         }
         func closeOptions() {
-            if tablet {
-                let back = app.buttons["connection.back"].firstMatch
-                back.tap()
-                back.tap()
-            }
+            let back = app.buttons["connection.back"].firstMatch
+            back.tap()
+            back.tap()
         }
         openOptions()
         XCTAssertEqual(route.value as? String, "0")
@@ -1056,26 +1037,24 @@ final class TouchUITests: XCTestCase {
         let mouse = app.buttons["connection.mouse"].firstMatch
         checkTarget(mouse)
         XCTAssertTrue(mouse.isEnabled)
-        XCTAssertEqual(mouse.label, tablet ? "鼠标与键盘" : "鼠标")
-        if !tablet { checkTarget(app.buttons["connection.switch"].firstMatch) }
+        XCTAssertEqual(mouse.label, "鼠标与键盘")
+        XCTAssertFalse(app.buttons["connection.switch"].exists)
         XCTAssertTrue(app.buttons["connection.connect"].firstMatch.isEnabled)
         app.terminate()
         app.launchArguments = ["--setup"]
         app.launch()
-        if tablet {
-            let row = app.buttons["connection.tabletComputer"].firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 8))
-            row.tap()
-        }
+        let row = app.buttons["connection.tabletComputer"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        row.tap()
         XCTAssertTrue(host.waitForExistence(timeout: 8))
-        XCTAssertEqual(tablet ? host.label : host.value as? String, "127.0.0.1")
+        XCTAssertEqual(host.label, "127.0.0.1")
         openOptions()
         XCTAssertEqual(route.value as? String, "0")
         closeOptions()
         XCTAssertFalse(app.buttons["取消二维码"].firstMatch.exists)
         XCTAssertEqual(pin.label, "取消固定")
         pin.tap()
-        XCTAssertEqual(pin.label, tablet ? "固定这台电脑" : "固定地址")
+        XCTAssertEqual(pin.label, "固定这台电脑")
     }
 
     @MainActor

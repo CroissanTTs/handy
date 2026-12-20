@@ -1550,7 +1550,6 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             .defaultAppStorage(defaults)
             .environment(\.handySessions, workspace)
             .environment(\.tabletSamples, samples)
-            .environment(\.tabletWindow, true)
             .environment(\.locale, Locale(identifier: "zh-Hans"))
             .environment(\.colorScheme, .light)
             .ignoresSafeArea()
@@ -1569,6 +1568,47 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             root.frame = rect
             return controlFrames("", in: root)
         }
+        for (width, height) in [(320, 568), (390, 844), (568, 320), (507, 730)] {
+            let phone = CGRect(x: 0, y: 0, width: width, height: height)
+            let items = render(phone)
+            guard items["tabletRail"] == phone, items["homeConnect"] == nil, items["homeSwitch"] == nil,
+                  let gear = items["tabletSettings"], phone.contains(gear),
+                  let search = items["tabletSearch"], phone.contains(search),
+                  let add = items["homeAdd"], let list = items["tabletScroll"],
+                  phone.contains(add) || reveal("homeAdd", in: root, panel: list, frame: add) else {
+                throw Failure(detail: "Phone must open to a usable computer list \(phone) \(items)")
+            }
+            try saveSample("phones", size: phone.size, root: root, container: window)
+            remote.selectComputer(samples[1].id)
+            let chosen = render(phone)
+            guard chosen["tabletRail"] == nil, chosen["tabletDetail"] == phone,
+                  let back = chosen["tabletBack"], phone.contains(back), chosen["homeHost"] == nil,
+                  chosen["tabletDirect"] == nil, let connect = chosen["homeConnect"],
+                  let mouse = chosen["homeMouse"], let files = chosen["homeFiles"],
+                  mouse.minY > connect.maxY && (width < 365 ? mouse.maxY < files.minY : mouse.maxX < files.minX),
+                  [connect, mouse, files].allSatisfy({ $0.height >= 44 && $0.width >= 100 }),
+                  phone.contains(files) || reveal("homeFiles", in: root, panel: phone, frame: files) else {
+                throw Failure(detail: "Phone task routing or bounds \(phone) \(chosen)")
+            }
+            try saveSample("selected", size: phone.size, root: root, container: window)
+            remote.tabletDetailVisible = false
+            guard render(phone)["tabletRail"] == phone, remote.selectedHost == samples[1].id else {
+                throw Failure(detail: "Back lost the selected computer")
+            }
+        }
+        for (w, h) in [(667, 320), (812, 336), (744, 390)] {
+            let phone = CGRect(x: 0, y: 0, width: w, height: h)
+            remote.selectComputer(samples[1].id)
+            let frames = render(phone)
+            guard let rail = frames["tabletRail"], let detail = frames["tabletDetail"],
+                  rail.maxX <= detail.minX, phone.contains(rail), phone.contains(detail),
+                  let add = frames["homeAdd"], rail.contains(add),
+                  ["homeConnect", "homeMouse", "homeFiles", "tabletPicture", "tabletTitle"].allSatisfy({
+                    frames[$0].map(detail.contains) == true
+                  }) else { throw Failure(detail: "Landscape phone tasks require scrolling \(frames)") }
+            try saveSample("selected", size: phone.size, root: root, container: window)
+        }
+        remote.tabletDetailVisible = false
         let list = render(portrait)
         guard list["tabletRail"] == portrait, list["homeConnect"] == nil else {
             throw Failure(detail: "Portrait leaked a desktop chooser")
@@ -1709,9 +1749,11 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
         let frames = controlFrames("home", in: root)
         let tablet = controlFrames("tablet", in: root)
-        let regular = size.width >= 736 && size.height >= 520 && [.large, .extraLarge].contains(category)
-        if regular {
-            let portrait = size.width <= size.height
+        let compact = size.height < 344
+        let single = size.width < (size.height < 440 ? 600 : 736) || size.width <= size.height ||
+            [.accessibilityLarge, .extraExtraExtraLarge].contains(category)
+        if !compact {
+            let portrait = single
             let expected = saved && !portrait ? ["homeAdd", "homePin", "homeConnect", "homeMouse", "homeFiles"] : ["homeAdd"]
             guard container.isHidden, Set(frames.keys) == Set(expected), let add = frames["homeAdd"],
                   let rail = tablet["tabletRail"], let heading = tablet["tabletHeading"],
@@ -1750,7 +1792,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                     throw Failure(detail: "All four known devices must fit at \(size): \(tablet)")
                 }
             }
-            if saved && category == .large && (reference || size == CGSize(width: 810, height: 1080)
+            if saved && category == .large && (reference || size.width == 390 || size.width == 507
+                                                || size == CGSize(width: 810, height: 1080)
                                                 || size == CGSize(width: 1080, height: 810)) {
                 try saveSample(alternateColor ? "alt" : "home", size: size, root: root, container: container)
             }
@@ -1772,27 +1815,12 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             }
             return
         }
-        guard tablet["tabletRail"] == nil else { throw Failure(detail: "Unexpected tablet rail at \(size)") }
-        let required = ["homeHost", "homeAdd", "homePin", "homeConnect", "homeFiles", "homeMouse"] + (saved ? ["homeSwitch"] : [])
-        guard container.isHidden, Set(frames.keys) == Set(required) else {
-            throw Failure(detail: "Missing connection controls at \(size), got \(frames)")
-        }
-        for (name, frame) in frames {
-            guard frame.width >= (name == "homeHost" ? 100 : 43.5), frame.height >= 43.5,
-                  bounds.insetBy(dx: -1, dy: -1).contains(frame),
-                  frames.allSatisfy({ $0.key == name || !$0.value.intersects(frame.insetBy(dx: 1, dy: 1)) })
-            else { throw Failure(detail: "\(name) too small, clipped or overlapping at \(size) \(category): \(frames)") }
-        }
-        if category == .large, let connect = frames["homeConnect"], let mouse = frames["homeMouse"],
-           let files = frames["homeFiles"] {
-            guard connect.maxX < mouse.minX, mouse.maxX < files.minX,
-                  abs(mouse.midY - files.midY) < 2 else {
-                throw Failure(detail: "Expected desktop, mouse, files in one row at \(size)")
-            }
-        }
-        if saved, category == .large, [(810, 1080), (820, 1180), (1180, 820), (1080, 810), (507, 730), (390, 763)]
-            .contains(where: { $0.0 == Int(size.width) && $0.1 == Int(size.height) }) {
-            try saveSample(alternateColor ? "alt" : "home", size: size, root: root, container: container)
+        guard let rail = tablet["tabletRail"], let scroll = tablet["tabletScroll"],
+              let settings = tablet["tabletSettings"], let add = frames["homeAdd"],
+              let search = tablet["tabletSearch"], rail.contains(settings), rail.contains(search),
+              !search.intersects(settings), scroll.height >= 80, (frames["homeConnect"] == nil) == single,
+              rail.contains(add) || reveal("homeAdd", in: root, panel: scroll, frame: add) else {
+            throw Failure(detail: "Narrow directory controls \(size): \(tablet) \(frames)")
         }
     }
 
@@ -3068,7 +3096,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
     private static func reveal(_ id: String, in root: UIView, panel: CGRect, frame: CGRect) -> Bool {
         let visible = panel.insetBy(dx: -0.5, dy: -0.5)
         if visible.contains(frame) { return true }
-        guard panel.height < 434 else { return false }
+        guard panel.height < 434 || id == "homeFiles" || id == "homeAdd" else { return false }
         func find(_ view: UIView) -> UIView? {
             if view.accessibilityIdentifier == "fixture." + id { return view }
             for subview in view.subviews {

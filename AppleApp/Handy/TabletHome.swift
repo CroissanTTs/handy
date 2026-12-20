@@ -102,11 +102,19 @@ struct TabletHomeLayout {
     let railWidth, margin, pictureWidth, directoryWidth: CGFloat
     let portrait: Bool
 
-    init?(_ size: CGSize, largeType: Bool, bottomInset: CGFloat = 0, tabletWindow: Bool = false) {
+    // Only secondary editors require enough room for a simultaneous sidebar.
+    init?(_ size: CGSize, largeType: Bool, bottomInset: CGFloat = 0) {
+        guard size.width >= 736, size.height + bottomInset >= 520, !largeType else { return nil }
+        self.init(directory: size, largeType: false, bottomInset: bottomInset)
+    }
+
+    // A narrow window keeps the same device list and pushes its detail page.
+    // The keyboard's bottom inset must not switch the navigation hierarchy.
+    init(directory size: CGSize, largeType: Bool, bottomInset: CGFloat = 0) {
         let height = size.height + bottomInset
-        guard tabletWindow || (size.width >= 736 && height >= 520 && !largeType) else { return nil }
         window = size
-        portrait = size.width <= height || size.width < 736 || largeType
+        let shortLandscape = height >= 260 && height < 440
+        portrait = size.width <= height || size.width < (shortLandscape ? 600 : 736) || largeType
         // The narrower navigation rail is still used by the file and shortcut editors.
         railWidth = size.width < 800 ? 168 : portrait ? 180 : 192
         directoryWidth = portrait ? size.width : min(356, max(270, (size.width * 0.29).rounded()))
@@ -272,7 +280,7 @@ struct TabletDirectory<Shared: View>: View {
                         .padding(.vertical, 32)
                     }
                     shared()
-                    if compact { addButton }
+                    if !pinnedAdd { addButton }
                 }
                 .padding(.vertical, 2)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -281,7 +289,7 @@ struct TabletDirectory<Shared: View>: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .measuredForLayoutCheck("tabletScroll")
 
-            if !compact { addButton }
+            if pinnedAdd { addButton }
         }
         .padding(.horizontal, portrait ? 22 : 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -293,6 +301,8 @@ struct TabletDirectory<Shared: View>: View {
     // Keep the same text field when the keyboard shrinks a split window.
     // Let the footer scroll with the list if it would cover the first result.
     private var compact: Bool { height < (type.isAccessibilitySize ? 460 : 344) }
+
+    private var pinnedAdd: Bool { height >= (type.isAccessibilitySize ? 460 : 280) }
 
     private var settingsButton: some View {
         Button(action: settings) {
@@ -449,7 +459,7 @@ struct TabletDestination<More: View, Status: View>: View {
         VStack(spacing: 0) {
             heading
             ScrollView {
-                VStack(spacing: 20) {
+                VStack(spacing: short ? 12 : 20) {
                     if remote.certificateChange != nil || page == .advanced {
                         status()
                     } else if page == .options {
@@ -534,7 +544,7 @@ struct TabletDestination<More: View, Status: View>: View {
             }
         }
         .buttonStyle(.plain).foregroundStyle(palette.accent)
-        .padding(.horizontal, max(12, layout.margin - 6)).padding(.vertical, 12)
+        .padding(.horizontal, max(12, layout.margin - 6)).padding(.vertical, short ? 4 : 12)
     }
 
     private var deviceOptions: some View {
@@ -588,7 +598,24 @@ struct TabletDestination<More: View, Status: View>: View {
         .background(palette.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
+    private var short: Bool { layout.window.height < 440 }
+
     private var identity: some View {
+        Group {
+            if short {
+                HStack(spacing: 16) {
+                    DeviceIllustration(look: item.look, width: 90).measuredForLayoutCheck("tabletPicture")
+                    VStack(alignment: .leading, spacing: 4) { identityText }
+                }
+            } else {
+                fullIdentity
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .measuredForLayoutCheck("tabletHero")
+    }
+
+    private var fullIdentity: some View {
         VStack(spacing: 10) {
             DeviceIllustration(look: item.look, width: layout.pictureWidth)
                 .measuredForLayoutCheck("tabletPicture")
@@ -599,25 +626,29 @@ struct TabletDestination<More: View, Status: View>: View {
                         .padding(-20)
                 }
                 .padding(.bottom, 12)
-            Text(verbatim: item.title)
-                .font(.largeTitle.bold()).multilineTextAlignment(.center)
-                .lineLimit(2).minimumScaleFactor(0.76).privacySensitive()
-                .accessibilityIdentifier("connection.tabletTitle")
-                .measuredForLayoutCheck("tabletTitle")
-            HStack(spacing: 6) {
-                Circle().fill(desktopOpen || item.row.nearby ? palette.online : palette.muted)
-                    .frame(width: 7, height: 7).accessibilityHidden(true)
-                Text(desktopOpen ? "已连接" : item.status)
-                if let kind = item.look?.kind.title, kind != item.title {
-                    Text(verbatim: "· " + kind)
-                } else if item.row.nearby && item.row.saved { Text("· 已配对") }
-            }
-            .font(.subheadline).foregroundStyle(palette.muted).lineLimit(2)
-            if item.profile.denied || item.profile.pending {
-                Text(item.profile.denied ? "对方未接受改名" : "改名待确认")
-                    .font(.caption).foregroundStyle(palette.muted)
-            }
-        }.frame(maxWidth: .infinity).measuredForLayoutCheck("tabletHero")
+            identityText
+        }
+    }
+
+    @ViewBuilder private var identityText: some View {
+        Text(verbatim: item.title)
+            .font(short ? .title3.bold() : .largeTitle.bold()).multilineTextAlignment(short ? .leading : .center)
+            .lineLimit(2).minimumScaleFactor(0.76).privacySensitive()
+            .accessibilityIdentifier("connection.tabletTitle")
+            .measuredForLayoutCheck("tabletTitle")
+        HStack(spacing: 6) {
+            Circle().fill(desktopOpen || item.row.nearby ? palette.online : palette.muted)
+                .frame(width: 7, height: 7).accessibilityHidden(true)
+            Text(desktopOpen ? "已连接" : item.status)
+            if let kind = item.look?.kind.title, kind != item.title {
+                Text(verbatim: "· " + kind)
+            } else if item.row.nearby && item.row.saved { Text("· 已配对") }
+        }
+        .font(.subheadline).foregroundStyle(palette.muted).lineLimit(2)
+        if item.profile.denied || item.profile.pending {
+            Text(item.profile.denied ? "对方未接受改名" : "改名待确认")
+                .font(.caption).foregroundStyle(palette.muted)
+        }
     }
 
     private var actions: some View {
@@ -634,7 +665,7 @@ struct TabletDestination<More: View, Status: View>: View {
                     .background(palette.accent, in: RoundedRectangle(cornerRadius: 14))
                     .contentShape(Rectangle())
             }.accessibilityIdentifier("connection.connect").measuredForLayoutCheck("homeConnect")
-            if type.isAccessibilitySize || layout.window.width < 398 {
+            if type.isAccessibilitySize || layout.window.width < 365 {
                 VStack(spacing: 10) { secondary }
             } else {
                 HStack(spacing: 12) { secondary }
