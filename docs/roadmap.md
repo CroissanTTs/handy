@@ -2,6 +2,8 @@
 
 [项目首页](../README.md#开发计划) 概括可用功能和计划。本页用于记录真机联调结果。基线为 Windows v0.10.0 和 Android v0.9.3。下文的实现顺序是开发建议，不承诺发布时间。
 
+[Apple 75 候选功能与跨端验收](collaboration/apple-windows-controls.md#apple-75-候选功能与跨端验收) 按顺序跟进移动端滚动流畅度、粘贴保留空白及 Mac／Windows 两套自带键盘布局。具体进度见 [Apple 协作状态](collaboration/apple-status.json)。
+
 ## 1. 连接与传输
 
 每一行都以左侧设备发起连接。**上传**从控制端发往被控端，**下载**从被控端取回控制端。每个方向都需验证。Windows 和 Mac 均可扮演两种角色，两台同系统电脑也需要互测。
