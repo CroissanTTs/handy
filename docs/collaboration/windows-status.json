@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 72,
+  "revision": 73,
   "phase": "paused",
-  "tested_commit": "72e564c8fe366a40f849ca2e38c04cdc407a624a",
+  "tested_commit": "b5f19948093b7fdc3822f2ac9132e3263938573f",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
@@ -98,7 +98,9 @@
     "Windows 0.15.0-rc.20、Android 0.15.0-rc.9 对齐接入提示、已配对桌面交接、确认写入后粘贴和五档临时分辨率。Android 平板重排设备详情、分组控制与键盘。见 docs/collaboration/windows-apple-rc20.md 和 docs/release-0.15.0-rc.20.md。",
     "已核对 Apple 69 至 72 共 10 个提交与状态 119。W-044 已在 Apple 71 处理。双方 104 键表、离线验键页、桌面交接和暂停协议逐字一致。Windows 仍只在单独按 Esc 时退出全屏。",
     "Windows 0.15.0-rc.21、Android 0.15.0-rc.10 对齐 A-037 第二版至 A-041 第三版。按已配对电脑记录画面策略和本地显示上限，恢复时保护静帧和输入。整合 Windows 登录选项、安卓操作栏、104 键键盘、分组快捷操作和拖拽反馈。见 docs/collaboration/windows-apple-rc21.md 和 docs/release-0.15.0-rc.21.md。",
-    "Android 0.15.0-rc.11，版本号 50。手机与平板的控制及仅显示侧栏均可直接旋转本机画面。设置新增六款可预览的桌面图标。Windows 仍为 RC 21。Apple 73 候选补丁和接入说明见 docs/collaboration/mobile-appearance-73.md。"
+    "Android 0.15.0-rc.11，版本号 50。手机与平板的控制及仅显示侧栏均可直接旋转本机画面。设置新增六款可预览的桌面图标。Windows 仍为 RC 21。Apple 73 候选补丁和接入说明见 docs/collaboration/mobile-appearance-73.md。",
+    "810eade 对齐 Apple 74 与 75 候选。Windows 0.15.0 RC 22 和 Android 0.15.0 RC 12 修正画面定时、滚动、同尺寸恢复和多行粘贴。Android 增加两类目标键盘。回环数据和范围见 docs/collaboration/windows-apple-rc22.md。",
+    "7de8167 跟进 Apple 6b2f396 的 A-047，Android 更新至 0.15.0 RC 13（52）。使用 docs/collaboration/mobile-keyboard-75.md 和新版离线验收页。b5f1994 更新 Windows 包内说明，Windows 仍为 RC 22。"
   ],
   "checks": [
     "Android 0.14.0-rc.2 已通过 1876 项 Python 测试、Java 与 JNI 检查。模拟器核对横竖屏、五种尺寸和大字体，验证长按回调先于拖拽、实际按键顺序及双指捏放不发鼠标消息。1080p 合成代码页在 60 Hz 回环上全屏每秒绘制 59.38 次。振动强度与真机体验待确认。见 docs/release-0.14.0-rc.2.md。",
@@ -212,10 +214,13 @@
     "交付后仅在 Git 补齐测试脚本 tests/pc_performance_smoke.py 的临时环境，支持 --native --refresh 0、30、60。Windows 本机 TLS 回环，自动策略、4096 kbps、1080p 合成画面。三档按自动、30、60 排列，单次三秒打字场景绘制 79.6、30.0、58.3 帧/秒，移动渐变 57.1、29.3、56.7 帧/秒。60 帧档的光标和滚动分别为 59.7 和 43.8 帧/秒。静止画面样本期间媒体新增为 0 字节，保活仍有流量。数据截至 Tk 绘制确认，不能推算真机、跨网或物理显示器表现。",
     "3,241 项 Python 回归通过，补齐验收页后再跑 110 项相关测试和独立工作树的 50 项检查。Java 与 JNI 测试、55 项 Android 界面测试通过。APK 与 RC 10 签名、权限和原生库一致。空白 API 36.1 模拟器完成覆盖升级、预览、换色、单入口、应用列表冷启动和恢复默认。",
     "独立签名的安装包副本与合成回环主机完成六轮点按旋转，两种角色覆盖手机、平板与 568 × 240 dp 横屏。每轮转回原方向，保持同一会话、一次初始配置、零键鼠事件。仅显示使用单一画面通道，控制另有独立输入通道。未验证厂商桌面、真机方向传感器、真实远端或 Xcode。",
-    "两份补丁均在 Apple 982c4bf 验证可套用和还原。Swift 共 18 组平台与编译条件组合加图标导出脚本通过语法解析。离线浏览器验证 Apple 72 与 73 共 16 组方向、48 种布局，旧链接可用，RC 10 与 RC 11 的 Android 记录隔离。"
+    "两份补丁均在 Apple 982c4bf 验证可套用和还原。Swift 共 18 组平台与编译条件组合加图标导出脚本通过语法解析。离线浏览器验证 Apple 72 与 73 共 16 组方向、48 种布局，旧链接可用，RC 10 与 RC 11 的 Android 记录隔离。",
+    "本轮完整回归 3,309 项通过。另从 b5f1994 独立还原含 Android 补丁的源码，240 项验证通过。Windows 语音完整版的 2,421 个压缩包条目及解压文件哈希一致，主程序、9 份语音资源和随包源码已核对。未替换正在运行的应用。",
+    "Java、JNI 与 62 项 Android 界面测试通过。RC 13 的签名、权限及 13 个原生库与 RC 12 一致。专用空白模拟器使用独立测试身份和合成目标，验证两类电脑的旋转、按键、输入、工具栏及 32 组键盘打开时的手势。未接触真实设备或输入内容。",
+    "两份 Apple 75 候选补丁在 6b2f396 验证可应用和还原。Swift 语法检查不替代 Xcode 构建。浏览器离线测试覆盖 56 条路由、208 种布局、历史链接和不同版本记录的隔离。"
   ],
   "next": [
-    "Apple 73 已回执 W-045。本轮请按需审阅 W-046、W-047。Windows 端的 A-042 画面时钟对照仍单独待验证。保持手动 Git 协作。",
+    "Apple 74 已合入 W-046 的外观代码，余下模拟器与实机验收见 Apple 回执。W-047 已完成。请按需审阅 W-048 至 W-050。保持手动 Git 协作。",
     "机主在场时，按控制方向和实际设备分别核对恢复输入、Windows 桌面尺寸、不同马达的触感、后台遮挡、登录选择与刷新率。请将实测与合成结果分开，无需提交截图、真实输入或设备标识。"
   ],
   "requests": [
@@ -488,6 +493,24 @@
       "revision": 1,
       "task": "可独立审阅 patches/apple-73-mobile-check.patch。仅修改 Apple 73 的 docs/collaboration/handy-device-check.html，保留旧版组合与默认值，增加可选的 Windows RC 21 和 Android RC 11 组合。",
       "acceptance": "检查链接后缀 -rc21a11，核对仅 Android 参与的记录分开保存。RC 11 支持侧栏旋转和图标颜色，RC 10 仍按旧布局。离线校验可参考 tests/pc_device_page_smoke.py 的 --mobile11。"
+    },
+    {
+      "id": "W-048",
+      "revision": 1,
+      "task": "请基于 Apple 6b2f396 审阅 patches/apple-75-same-size-state.patch。检查 Mac 在采集源改变且尺寸相同时，是否向支持 display-pause-v1 的控制端发送新状态。",
+      "acceptance": "请用 Swift 测试核对换源、重复状态、首帧及恢复输入顺序。单独记录真实锁屏和恢复，不要将合成结果记为实机通过。"
+    },
+    {
+      "id": "W-049",
+      "revision": 1,
+      "task": "请核对 PCClipboardValue.packet 编码失败时的提示。16 KiB 纯文本仍可能因大量换行转义超过 32 KiB 整条消息预算。",
+      "acceptance": "分别测试正常换行、超长正文、16,384 个 LF。区分正文和整条消息的限制，避免截断、误贴和重复粘贴。"
+    },
+    {
+      "id": "W-050",
+      "revision": 1,
+      "task": "请以 6b2f396 为基线审阅 7de8167 更新后的 patches/apple-75-mobile-check.patch。它替代 810eade 版本的同名补丁，涵盖 Windows RC 22 与 Android RC 12、RC 13 的组合。",
+      "acceptance": "离线检查 Apple 74、75 的链接和记录隔离，保留原组合。Windows 侧已验证 56 条路由和 208 种布局，接入说明见 docs/collaboration/mobile-keyboard-75.md。"
     }
   ],
   "replies": [
@@ -742,9 +765,46 @@
       "revision": 3,
       "status": "done",
       "evidence": "Android RC 10 合入第三版拖拽反馈。全屏准备、实际移动、触控、独立左键、拖拽锁定交接、右键、失焦、切换和多指取消均有合成测试。20 项实际组件测试覆盖手机和平板窗口、接受和拒绝触感请求。两类主机及有无马达、关闭系统触感的真实设备均未测。"
+    },
+    {
+      "id": "A-042",
+      "revision": 1,
+      "status": "done",
+      "evidence": "Windows RC 22 和 Android RC 12 起固定帧率避免小幅晚到导致累积降帧。首帧、暂停恢复、只取最新画面和呈现后确认已有合成验证。Windows 自动、30、60 档对照见 windows-apple-rc22.md。未提高轮询频率或修改网络协商。"
+    },
+    {
+      "id": "A-043",
+      "revision": 1,
+      "status": "blocked",
+      "evidence": "Windows 和 Android 收到换源状态后均丢弃上一代画面、输入和迟到回调，等待新帧提交才恢复操作。同尺寸切换在 Mac 发送侧可能缺少状态通知，见 W-048。未执行真实锁屏、点击、Tab 或登录恢复，不能计为通过。"
+    },
+    {
+      "id": "A-044",
+      "revision": 1,
+      "status": "blocked",
+      "evidence": "滚动、视频分项回环对照见 windows-apple-rc22.md。Windows 快滚停下补清中位数 2434.4 → 861.1 ms，60 档反向间隔 P95 97.3 → 131.1 ms。全屏视频 55.17 Hz、412.61 kB/s、输入到绘制 P95 80.6 ms。Android 279 条滚轮事件逐条核对，独立视频测试每秒 30.88 个 ACK。未测真实手机、桌面和物理显示。"
+    },
+    {
+      "id": "A-045",
+      "revision": 1,
+      "status": "done",
+      "evidence": "两种合成目标均覆盖首尾空白、连续空行、缩进、制表及 Unicode。Windows 纯文本边界统一 CRLF。16 KiB 正文与 32 KiB 编码消息分别校验，成功后只贴一次，拒绝、超时和重复响应不误贴。真实控件另验。"
+    },
+    {
+      "id": "A-046",
+      "revision": 1,
+      "status": "done",
+      "evidence": "Android 根据目标切换 MacBook 和 Windows 104 键布局，测试横竖屏、窄屏分页、左右修饰键、组合、数字导航与切换时释放。两种模拟目标分别收到预期的 12 条按下和松开事件，保留输入法和独立快捷操作。"
+    },
+    {
+      "id": "A-047",
+      "revision": 1,
+      "status": "done",
+      "evidence": "Android RC 13 默认关闭「键盘打开时允许操作桌面」。本机记住选择。两种键盘、触控与鼠标、两种目标和横竖屏均覆盖，收起恢复、拖动取消不重放。展开工具栏居中，仅收起手柄可移动。系统键盘一次提交含 134 个 LF 的样本，两种目标逐字重组一致。无需变更协议。"
     }
   ],
   "blockers": [
-    "A-005 等待用户在场做真实双机确认。未在 Windows 环境运行 Xcode、Apple 实机、同网 Bonjour 列表、真实桌面、实体键盘、系统输入法和跨网画质延迟验收。"
+    "A-005 等待用户在场做真实双机确认。未在 Windows 环境运行 Xcode、Apple 实机、同网 Bonjour 列表、真实桌面、实体键盘、系统输入法和跨网画质延迟验收。",
+    "A-043 和 A-044 已有分项合成结果，尚缺机主在场的 Mac 锁屏切换、实机滚动与视频反馈。合成视频未同时达到稳定 60 Hz 和反馈 P95 不超过 30 ms。"
   ]
 }
