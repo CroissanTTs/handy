@@ -1,6 +1,8 @@
-# Handy Windows 0.15.0 RC 22 · Android 0.15.0 RC 12
+# Handy Windows 0.15.0 RC 22 · Android 0.15.0 RC 13
 
-Windows 将 `Handy-Windows-0.15.0-rc.22.zip` 解压到新目录，保留 `_internal`、`Sunshine` 及随包提供的 `voice`，打开 `Handy.exe`。若选择关闭旧版，旧会话和传输将结束。安卓手机和平板使用 `Handy-Android-0.15.0-rc.12.apk`，内部版本号 51。升级不需要清空原有配对或改变权限。
+Windows 将 `Handy-Windows-0.15.0-rc.22.zip` 解压到新目录，保留 `_internal`、`Sunshine` 及随包提供的 `voice`，打开 `Handy.exe`。若选择关闭旧版，旧会话和传输将结束。安卓手机和平板使用 `Handy-Android-0.15.0-rc.13.apk`，内部版本号 52。升级不需要清空原有配对或改变权限。
+
+Android RC 13 在 RC 12 基础上新增「设置 → 输入与操作 → 键盘打开时允许操作桌面」，默认关闭。展开侧栏后工具在右侧居中，收起后可拖动箭头。详见[键盘和桌面一起使用](collaboration/mobile-keyboard-75.md)。已经使用 Windows RC 22 的电脑可以继续使用。
 
 ## 使用电脑键盘
 
