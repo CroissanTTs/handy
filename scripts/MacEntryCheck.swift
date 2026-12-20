@@ -285,8 +285,11 @@ struct MacEntryCheck {
               candidate.connectionNotice.contains("首次连接"),
               candidate.strategy == .auto, candidate.displayRate == .kbps4096,
               candidate.mode == .desktop else { throw Failure("Unexpected Mac connection defaults") }
-        candidate.selectComputer("saved.invalid")
-        guard !candidate.busy, candidate.isListed, !candidate.isPreferred,
+        guard !candidate.selectSavedForManagement("pinned.invalid"),
+              candidate.selectedHost == "pinned.invalid",
+              candidate.selectSavedForManagement("saved.invalid"),
+              candidate.selectedHost == "saved.invalid",
+              !candidate.busy, candidate.isListed, !candidate.isPreferred,
               candidate.connectionNotice.contains("已保存"),
               prefs.string(forKey: "preferredHost") == "pinned.invalid" else {
             throw Failure("Selecting a computer should only change the target")
@@ -296,13 +299,22 @@ struct MacEntryCheck {
         let invite = PCInvitation(host: "saved.invalid", fingerprint: String(repeating: "a", count: 64))!
         candidate.useInvitation(invite)
         candidate.selectComputer("saved.invalid")
-        guard candidate.invitation != nil else { throw Failure("Lost QR fingerprint on a matching row") }
+        guard candidate.invitation != nil, !candidate.selectSavedForManagement("saved.invalid") else {
+            throw Failure("A management action could replace the current invitation")
+        }
         candidate.selectComputer("bogus host")
         guard candidate.invitation != nil, candidate.isListed else { throw Failure("Invalid selection accepted") }
         candidate.selectComputer("other.invalid")
         guard candidate.invitation == nil, !candidate.isListed, !candidate.busy else {
             throw Failure("Selection reused trust or started a connection")
         }
+        candidate.busy = true
+        guard !candidate.selectSavedForManagement("saved.invalid"),
+              candidate.selectedHost == "other.invalid" else { throw Failure("Retargeted a busy session") }
+        candidate.busy = false
+        prefs.set([String](), forKey: "devices")
+        guard !candidate.selectSavedForManagement("saved.invalid"),
+              candidate.selectedHost == "other.invalid" else { throw Failure("Stale menu used a removed pairing") }
     }
 
     private static func checkCaptureFilters() throws {
@@ -892,7 +904,8 @@ struct MacEntryCheck {
             old.setup = setup
             return old
         }
-        previous.launch(in: MacMenuBar())
+        let previousTray = MacMenuBar()
+        previous.launch(in: previousTray)
         guard let setup = old.setup, setup.deviceFiles, setup.fileWrite, setup.clipboard != nil,
               old.decisions == 0 else { throw Failure("Old desktop settings lost approved device defaults") }
         previous.stop()
@@ -3010,19 +3023,23 @@ struct MacEntryCheck {
             }
         }
         let home = show(Home(rendering: tabsModel).frame(minWidth: 600, minHeight: 490))
-        func saveSample(_ name: String) throws {
+        func saveSample(_ name: String, fixture: NSView? = nil) throws {
             guard let dir = try sampleDirectory() else { return }
-            guard !window.isVisible,
-                  let bitmap = home.bitmapImageRepForCachingDisplay(in: home.bounds) else {
+            let reference = fixture ?? home
+            guard !window.isVisible, reference.window === window,
+                  let bitmap = reference.bitmapImageRepForCachingDisplay(in: reference.bounds) else {
                 throw Failure("Only save the isolated home fixture in .tmp")
             }
-            home.cacheDisplay(in: home.bounds, to: bitmap)
-            guard let png = bitmap.representation(using: .png, properties: [:]) else {
+            reference.cacheDisplay(in: reference.bounds, to: bitmap)
+            // Keep the design references in the same sRGB space as HandyPalette.
+            guard let rgb = bitmap.converting(to: .sRGB, renderingIntent: .default),
+                  let png = rgb.representation(using: .png, properties: [:]) else {
                 throw Failure("Failed to render the offscreen fixture")
             }
             try png.write(to: dir.appendingPathComponent("\(name)-\(Int(size.width)).png"), options: .withoutOverwriting)
         }
         settle(home)
+        try saveSample("mac-home")
         let primary = try visible(home, "connection.connect", "连接桌面")
         let files = try visible(home, "connection.files", "这台电脑的文件")
         let search = try visible(home, "connection.search", "搜索局域网")
@@ -3041,14 +3058,15 @@ struct MacEntryCheck {
         let startFrame = entry.convert(entry.bounds, to: home)
         let navFrame = selected.convert(selected.bounds, to: home)
         if size.width >= 820 {
-            _ = try visible(home, "home.shortcuts", "快捷操作")
+            guard find(home, "home.shortcuts") == nil else { throw Failure("Shortcut editor duplicated outside settings") }
             _ = try visible(home, "home.settings", "连接设置")
             _ = try visible(home, "home.files", "文件传输")
             guard navFrame.maxX < a.minX, startFrame.maxX < a.minX, navFrame.maxY < startFrame.minY else {
                 throw Failure("Navigation must stay in the leading sidebar in wide windows")
             }
-        } else if startFrame.maxY >= 84 {
-            throw Failure("Compact navigation covered the connection form")
+        } else {
+            _ = try visible(home, "home.settings", "连接设置")
+            if startFrame.maxY >= 84 { throw Failure("Compact navigation covered the connection form") }
         }
         guard find(home, "synthetic.start") == nil, find(home, "home.stop") == nil else {
             throw Failure("Unexpected initial page or stop action")
@@ -3090,7 +3108,7 @@ struct MacEntryCheck {
         // requesting system permissions. Leave room for the main window header.
         let receiver = TestListener()
         var reported = MacSharingPermissions()
-        let owner = MacSharingSession(checkPermissions: { reported }) { setup in
+        let owner = MacSharingSession(preferences: preferences, checkPermissions: { reported }) { setup in
             receiver.setup = setup
             return receiver
         }
@@ -3117,6 +3135,33 @@ struct MacEntryCheck {
         settle(settings)
         guard receiver.starts == 1, receiver.setup?.allowInput == true, receiver.setup?.allowDisplay == true,
               !owner.showInvitation, receiver.decisions == 0 else { throw Failure("Fresh start lost the selected scope") }
+        owner.stop()
+        // Match the application startup path with both synthetic permissions available.
+        let reviewTray = MacMenuBar()
+        owner.launch(in: reviewTray)
+        guard owner.appOwned, receiver.starts == 2, receiver.setup?.deviceFiles == true,
+              receiver.setup?.fileWrite == true, receiver.setup?.clipboard != nil else {
+            throw Failure("Review preview does not match new-install defaults")
+        }
+        // Render only the isolated listener. No real guest, security code,
+        // folder, QR image or approval action may enter the reference screens.
+        receiver.pairings = try MacPairings(host: receiver.certificateFingerprint, data: nil) { _, _ in
+            throw Failure("Review fixture must never persist a pairing")
+        }
+        let ticket = UUID()
+        receiver.setup?.event(.review(ticket, "Handy Windows - Desktop", "示例"))
+        let review = show(MacHome(connected: false, session: owner) { Color.clear }
+            .frame(width: size.width, height: size.height))
+        settle(review)
+        guard owner.canRemember, !owner.excludesFiles, owner.review?.0 == ticket, owner.folder == nil,
+              !owner.showInvitation, receiver.decisions == 0 else { throw Failure("Unexpected review scope") }
+        try saveSample("mac-review", fixture: review)
+        owner.setExcludesFiles(true, for: ticket)
+        settle(review)
+        guard owner.excludesFiles, !owner.temporaryChoices.contains(.files), receiver.decisions == 0 else {
+            throw Failure("Previewing temporary scope should not start an approval or allow files")
+        }
+        try saveSample("mac-guest", fixture: review)
         owner.stop()
         let secondary = show(Home(controllerOnly: true, preferences: preferences).frame(minWidth: 600, minHeight: 490))
         settle(secondary)

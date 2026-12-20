@@ -232,6 +232,17 @@ final class Remote: ObservableObject {
         status = invitation == nil ? Self.initialNotice : "已填入二维码地址，请核对后连接"
     }
 
+    #if os(macOS)
+    /// A menu captures its own row. Another window can remove that row before confirmation.
+    func selectSavedForManagement(_ host: String) -> Bool {
+        guard !busy, fileTarget == nil, invitation == nil, certificateChange == nil else { return false }
+        refreshSavedHosts()
+        guard devices.contains(host) else { return false }
+        selectComputer(host)
+        return selectedHost == host
+    }
+    #endif
+
     func useNearby(_ host: String) {
         guard !busy, fileTarget == nil,
               let host = PCNearby.destination(host, port: Int(OfficeWire.port)) else { return }

@@ -406,7 +406,7 @@ struct TabletDirectory<Shared: View>: View {
 }
 
 enum TabletDevicePage {
-    case detail, options, network, advanced, remove
+    case detail, options, network, advanced, reauthorize, remove
 }
 
 struct TabletDeviceAction: View {
@@ -464,6 +464,8 @@ struct TabletDestination<More: View, Status: View>: View {
                         status()
                     } else if page == .options {
                         deviceOptions
+                    } else if page == .reauthorize {
+                        renewPairing
                     } else if page == .remove {
                         removePairing
                     } else if page == .network {
@@ -513,7 +515,7 @@ struct TabletDestination<More: View, Status: View>: View {
                     switch page {
                     case .detail: remote.tabletDetailVisible = false
                     case .options: page = .detail
-                    case .advanced, .network, .remove: page = .options
+                    case .advanced, .network, .reauthorize, .remove: page = .options
                     }
                 } label: {
                     Label(page == .detail ? "我的电脑" : "返回", systemImage: "chevron.left")
@@ -562,7 +564,7 @@ struct TabletDestination<More: View, Status: View>: View {
                 }
                 if item.row.saved {
                     TabletDeviceAction(title: "重新授权", icon: "checkmark.shield", id: "connection.reauthorize") {
-                        if remote.selectedHost == item.id { remote.connect(renew: true) }
+                        page = .reauthorize
                     }
                     TabletDeviceAction(title: "移除配对", icon: "trash", id: "connection.remove", danger: true) {
                         page = .remove
@@ -571,6 +573,29 @@ struct TabletDestination<More: View, Status: View>: View {
             }
             .measuredForLayoutCheck("tabletOptionsGrid")
         }
+    }
+
+    private var renewPairing: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("重新授权").font(.title2.bold())
+            Text("仅在原配对失效或需要增加权限时使用。正常连接无需重复授权。")
+                .foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12),
+                                     count: type.isAccessibilitySize ? 1 : 2), spacing: 12) {
+                TabletDeviceAction(title: "桌面控制", icon: "display", id: "connection.renewDesktop") {
+                    renew(files: false)
+                }
+                TabletDeviceAction(title: "文件传输", icon: "folder", id: "connection.renewFiles") {
+                    renew(files: true)
+                }
+            }
+        }
+    }
+
+    private func renew(files: Bool) {
+        guard remote.selectedHost == item.id, remote.isListed, !remote.busy, remote.fileTarget == nil else { return }
+        if !files { remote.mode = .desktop }
+        remote.connect(renew: true, files: files)
     }
 
     private var removePairing: some View {

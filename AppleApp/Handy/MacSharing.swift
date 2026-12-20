@@ -1642,7 +1642,6 @@ struct MacHome<Client: View>: View {
                 }
                 .disabled(tools.files == nil)
                 .help("先选择要传输文件的设备")
-                MacAction(title: "快捷操作", symbol: "command", id: "home.shortcuts", action: tools.shortcuts)
             }
             Spacer(minLength: 8)
             if let tools {

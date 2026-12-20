@@ -1167,7 +1167,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         let idle = Remote(preferences: defaults)
         let transition = try sample("opening", size, MobileConnectionTransition(remote: idle))
         guard transition["transitionCancel"] != nil else { throw Failure(detail: "No way out of the transition") }
-        let home = ComputerHome(remote: idle, panel: .constant(nil), forget: .constant(false),
+        let home = ComputerHome(remote: idle, panel: .constant(nil),
                                 add: {}, open: {}) { EmptyView() }
         let item = sampleComputers(Date())[0]
         guard let layout = TabletHomeLayout(size, largeType: false, bottomInset: 0) else {
@@ -1177,7 +1177,19 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                                         item: item, desktopOpen: false, open: {}, control: {},
                                         more: { home.tabletOptions(item) }, status: { EmptyView() }, page: .options)
         let panels = try sample("options", size, options)
-        guard panels["tabletOptionsGrid"] != nil else { throw Failure(detail: "Device options grid missing") }
+        guard panels["tabletOptionsGrid"] != nil, panels["connection.reauthorize"] != nil,
+              panels["connection.remove"] != nil, panels["connection.renewFiles"] == nil else {
+            throw Failure(detail: "Device management must be scoped to a computer")
+        }
+        let renew = TabletDestination(layout: layout, palette: HandyPalette(scheme: .light), remote: idle,
+                                      item: item, desktopOpen: false, open: {}, control: {},
+                                      more: { EmptyView() }, status: { EmptyView() }, page: .reauthorize)
+        let choices = try sample("reauthorize", size, renew)
+        guard let desktop = choices["connection.renewDesktop"], let files = choices["connection.renewFiles"],
+              !desktop.intersects(files), choices["tabletBack"] != nil,
+              choices["connection.remove"] == nil, !idle.busy else {
+            throw Failure(detail: "Opening authorization options must not connect, forget or hide the way back")
+        }
     }
 
     private static func checkPointingAndZoom() throws {
@@ -1545,7 +1557,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         defaults.set(samples.map(\.id), forKey: "devices")
         let remote = Remote(preferences: defaults)
         let workspace = ControllerWorkspace(initial: remote)
-        let home = ComputerHome(remote: remote, panel: .constant(nil), forget: .constant(false),
+        let home = ComputerHome(remote: remote, panel: .constant(nil),
                                 add: {}, open: {}) { EmptyView() }
             .defaultAppStorage(defaults)
             .environment(\.handySessions, workspace)

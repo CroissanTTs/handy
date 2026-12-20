@@ -9,7 +9,6 @@ enum ComputerPanel: String, Identifiable {
 #if os(macOS)
 struct ComputerTools {
     let files: (() -> Void)?
-    let shortcuts: () -> Void
     let settings: () -> Void
     var browsingFiles = false
     var devices: () -> Void = {}
@@ -390,13 +389,13 @@ struct DesktopOccupancyPopup: View {
 struct ComputerHome<Status: View>: View {
     @ObservedObject var remote: Remote
     @Binding var panel: ComputerPanel?
-    @Binding var forget: Bool
     var browsingFiles = false
     @Environment(\.handySessions) private var workspace
     #if os(macOS)
     @State private var editingAddress = false
     @FocusState private var addressFocused: Bool
     @State private var details: ComputerRow?
+    @State private var removal: ComputerRow?
     @State private var filtering = false
     #endif
     @State private var picture: Remote.PictureSelection?
@@ -478,6 +477,17 @@ struct ComputerHome<Status: View>: View {
         .onChange(of: browsingFiles) { if $0 { search.stop() } }
         #if os(macOS)
         .onChange(of: addressFocused) { if !$0 { editingAddress = false } }
+        .confirmationDialog("移除本地配对？", isPresented: Binding(
+            get: { removal != nil }, set: { if !$0 { removal = nil } }
+        ), titleVisibility: .visible, presenting: removal) { row in
+            Button("移除", role: .destructive) {
+                guard remote.selectSavedForManagement(row.host) else { return }
+                remote.forget()
+            }
+            Button("取消", role: .cancel) {}
+        } message: { row in
+            Text("将移除本机与「\(remote.deviceLabel(row.host))」的配对。下次连接需重新授权。")
+        }
         .alert(item: $details) { row in
             Alert(title: Text(verbatim: remote.deviceLabel(row.host)), message: Text(verbatim: row.host),
                   dismissButton: .default(Text("知道了")))
@@ -627,7 +637,9 @@ struct ComputerHome<Status: View>: View {
             Text("我的电脑").font(.title2.weight(.semibold))
             Spacer(minLength: 0)
             if navigation != .detail {
-                panelMenu
+                MacAction(title: "连接设置", symbol: "gearshape", id: "home.settings") {
+                    panel = .settings
+                }
                 if let workspace {
                     MacAction(title: "文件传输", symbol: "folder", id: "home.files", action: workspace.showFiles)
                         .help("选择文件设备")
@@ -635,16 +647,6 @@ struct ComputerHome<Status: View>: View {
             }
             MacAction(title: "添加电脑", symbol: "plus", id: "connection.add", action: add)
         }
-    }
-
-    private var panelMenu: some View {
-        Menu {
-            Button { panel = .settings } label: { Label("连接设置", systemImage: "gearshape") }
-            Button { panel = .shortcuts } label: { Label("快捷操作", systemImage: "command") }
-        } label: { Image(systemName: "ellipsis.circle") }
-        .fixedSize()
-        .accessibilityLabel("设置与快捷操作")
-        .accessibilityIdentifier("connection.tools")
     }
 
     @ViewBuilder private func destination(width: CGFloat, short: Bool) -> some View {
@@ -657,7 +659,7 @@ struct ComputerHome<Status: View>: View {
                     address(wide: wide)
                     invitationNotice
                     if let look {
-                        Text("上次连接 · " + look.kind.title).font(.caption).foregroundStyle(palette.muted)
+                        Text(verbatim: look.kind.title).font(.caption).foregroundStyle(palette.muted)
                     }
                     actions(wide: wide)
                 }
@@ -809,14 +811,6 @@ struct ComputerHome<Status: View>: View {
                 }
             }
             sharedDevices(shared, top: top)
-            if remote.isListed {
-                HStack {
-                    Button("重新请求授权") { remote.connect(renew: true) }
-                    Button("重新授权文件传输") { remote.connect(renew: true, files: true) }
-                    Spacer()
-                    Button("移除本地配对", role: .destructive) { forget = true }
-                }.buttonStyle(.bordered)
-            }
         }
     }
 
@@ -835,6 +829,20 @@ struct ComputerHome<Status: View>: View {
                 Button("修改设备名称") { nameEditor = .init(.host(row.host), profile, look: look) }
                 Button("修改本机代号") { nameEditor = .init(.host(row.host), profile, look: look, alias: true) }
                 Button("共享发现") { nameEditor = .init(.host(row.host), profile, look: look, sharing: true) }
+                Divider()
+                Menu("管理配对") {
+                    Button("重新请求授权") {
+                        guard remote.selectSavedForManagement(row.host) else { return }
+                        remote.connect(renew: true)
+                    }
+                    Button("重新授权文件传输") {
+                        guard remote.selectSavedForManagement(row.host) else { return }
+                        remote.connect(renew: true, files: true)
+                    }
+                    Divider()
+                    Button("移除本地配对…", role: .destructive) { removal = row }
+                }
+                .disabled(remote.busy || remote.fileTarget != nil || remote.invitation != nil || remote.certificateChange != nil)
             } label: {
                 Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
             }

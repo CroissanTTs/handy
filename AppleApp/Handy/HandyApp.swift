@@ -271,7 +271,6 @@ private struct WorkspacePage: View {
     private var palette: HandyPalette { HandyPalette(scheme: scheme) }
     @Environment(\.scenePhase) private var phase
     let controllerOnly: Bool
-    @State private var forget = false
     @State private var guestScope = Remote.GuestScope.view
     @State private var selectedGuest = false
     @State private var trial: Remote.Trial?
@@ -284,7 +283,7 @@ private struct WorkspacePage: View {
                 client
             } else if #available(macOS 14, *) {
                 MacHome(connected: presentsDesktop, session: receiverMenu?.sharing, tools: remote.busy ? nil : ComputerTools(
-                    files: workspace.showFiles, shortcuts: { workspace.panel = .shortcuts },
+                    files: workspace.showFiles,
                     settings: { workspace.panel = .settings }, browsingFiles: workspace.showingFiles,
                     devices: workspace.showDevices
                 )) { client }
@@ -308,7 +307,6 @@ private struct WorkspacePage: View {
         .onChange(of: workspace.current.id) { _ in
             selectedGuest = false
             guestScope = .view
-            forget = false
             trial = nil
         }
         .sheet(isPresented: $workspace.adding) {
@@ -420,12 +418,9 @@ private struct WorkspacePage: View {
             }
             #endif
         } else {
-            ComputerHome(remote: remote, panel: $workspace.panel, forget: $forget, browsingFiles: workspace.showingFiles,
+            ComputerHome(remote: remote, panel: $workspace.panel, browsingFiles: workspace.showingFiles,
                          add: workspace.newTab, open: openDesktop) {
                 connectionStatus
-            }
-            .confirmationDialog("请先核实对方身份。下次连接需重新配对。", isPresented: $forget) {
-                Button("移除", role: .destructive) { remote.forget() }
             }
         }
     }
@@ -527,15 +522,6 @@ private struct WorkspacePage: View {
                 trialButtons
                 #endif
             }
-            #if os(iOS)
-            if remote.isListed {
-                DisclosureGroup("管理配对") {
-                    Button("重新请求授权") { remote.connect(renew: true) }
-                    Button("重新授权文件传输") { remote.connect(renew: true, files: true) }
-                    Button("移除本地配对", role: .destructive) { forget = true }
-                }
-            }
-            #endif
         }
         if !remote.diagnostics.isEmpty {
             DisclosureGroup("本次连接诊断") {
