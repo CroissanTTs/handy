@@ -1,0 +1,194 @@
+// Run with playwright-core and a locally installed Chromium. No live sessions are used.
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const {pathToFileURL} = require('node:url');
+const {chromium} = require('playwright-core');
+
+async function run() {
+  const browser = await chromium.launch({
+    headless: true, executablePath: process.env.HANDY_CHROMIUM || undefined,
+    args: ['--disable-background-networking', '--renderer-process-limit=1', '--disable-gpu']
+  });
+  try {
+    const page = await browser.newPage({viewport: {width: 1320, height: 910}, offline: true});
+    const errors = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    page.on('request', req => {
+      if (!/^(file|data|blob):/.test(req.url())) errors.push('Unexpected network activity');
+    });
+    page.setDefaultTimeout(4500);
+    async function layout() {
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      assert.ok(overflow <= 1, 'horizontal overflow ' + overflow);
+    }
+    const source = path.resolve('docs/collaboration/handy-design-v2.html');
+    const sheets = await require('node:fs/promises').readFile(source,'utf8');
+    const manifest = JSON.parse(sheets.split('id="sheets">')[1].split('</script>')[0]);
+    const ids = Object.keys(manifest);
+    const visited = new Set(['home']);
+    for (const id of visited) for (const link of Object.keys(manifest[id].links)) {
+      assert.ok(ids.includes(link), 'Unknown link ' + id + ' > ' + link);
+      visited.add(link);
+    }
+    assert.equal(ids.length, 64);
+    await page.goto(pathToFileURL(source).href);
+    await ready('home');
+    const routes=await page.evaluate(()=>[
+       ...groups.map(group=>group[1]),...sets.flatMap(group=>Object.keys(group))]);
+    for(const route of routes)assert.ok(ids.includes(route));
+    for(const route of routes)visited.add(route);
+    assert.equal(visited.size, ids.length);
+    async function ready(id) {
+      await page.waitForFunction(want => {
+        const f=document.querySelector('#frame');
+        const i=document.querySelector('#picture');
+        return f.dataset.view===want && !f.hidden && !f.hasAttribute('aria-busy') &&
+          i.complete && i.naturalWidth>0 && !f.querySelector('img').hidden;
+      },id);
+      await layout();
+    }
+    async function visit(id) {
+      await page.evaluate(id => { location.hash=id }, id);
+      await ready(id);
+    }
+    async function click(area, id) {
+      await page.locator('#' + area + ' [data-to="' + id + '"]').click();
+      await ready(id);
+    }
+    async function shot(label) {
+      if (!process.env.HANDY_DESIGN_SHOTS) return;
+      await page.screenshot({path:path.join(process.env.HANDY_DESIGN_SHOTS,'v2-' + label + '.png'),fullPage:true});
+    }
+    async function geometry() {
+      const issues=await page.evaluate(()=>{
+        const list=[];
+        const nav=document.getElementById('nav');
+        if(nav.scrollWidth>nav.clientWidth+1)list.push('navigation clipped '+innerWidth+' '+nav.scrollWidth+' / '+nav.clientWidth);
+        const box=e=>e.getBoundingClientRect();
+        const f=box(document.querySelector('#frame'));
+        const stage=box(document.querySelector('#stage'));
+        const img=document.querySelector('#picture');
+        const tolerance=2;
+        if(f.width<1 || f.height<1 || f.x<stage.x-tolerance || f.y<stage.y-tolerance ||
+           f.right>stage.right+tolerance || f.bottom>stage.bottom+tolerance) list.push('image outside stage');
+        if(Math.abs(f.width-f.height*img.naturalWidth/img.naturalHeight)>tolerance)list.push('deformed');
+        const buttons=[...document.querySelectorAll('#regions button')];
+        const destinations=new Set([...document.querySelectorAll('#flow button')].map(b=>b.dataset.to));
+        for(const b of buttons) {
+          const r=box(b);
+          if(!b.title || !destinations.has(b.dataset.to))list.push('unlabelled region '+b.dataset.to);
+          if(r.width<1 || r.height<1 || r.x<f.x-tolerance || r.y<f.y-tolerance ||
+              r.right>f.right+tolerance || r.bottom>f.bottom+tolerance)list.push('out of bounds '+b.title);
+          for(const other of buttons) {
+            if(other===b)continue;
+            const v=box(other);
+            if(Math.min(v.right,r.right)-Math.max(v.x,r.x)>.6 &&
+                Math.min(v.bottom,r.bottom)-Math.max(v.y,r.y)>.6)list.push('overlapping '+b.title+other.title);
+          }
+        }
+        return list;
+      });
+      assert.deepEqual(issues,[],page.url().split('#').at(-1)+' '+issues);
+    }
+    await shot('wide');
+    await page.click('#spots');
+    await shot('hits');
+    await click('regions','loading');
+    await click('flow','screen');
+    await click('regions','signal');
+    await click('regions','diag');
+    await click('regions','screen');
+    await click('regions','rail');
+    await shot('rail');
+    await click('regions','video');
+    await click('regions','resolution');
+    await click('regions','rail');
+    await page.click('#spots');
+    await click('regions','padbar');
+    await shot('bar');
+    await click('regions','edits');
+    await click('regions','chord');
+    await click('regions','edits');
+    await click('flow','settings');
+    await click('regions','pcprefs');
+    await click('regions','pc104');
+    assert.equal(await page.locator('#regions button').count(),0);
+    await click('variants','pc72');
+    await click('regions','extra72');
+    await click('regions','pc72');
+    await click('flow','pcprefs');
+    await click('regions','bookprefs');
+    await click('flow','jp');
+    await click('regions','extraglobal');
+    await click('regions','jp');
+    await shot('jp');
+    await click('nav','mac');
+    await click('regions','approve');
+    await click('regions','guest');
+    await click('regions','approve');
+    await page.click('#browse');
+    assert.equal(await page.locator('#sections button').count(),ids.length);
+    await page.fill('#filter','快捷键设置');
+    await click('sections','edits');
+    await page.click('#browse');
+    await page.fill('#filter','unlisted');
+    assert.equal(await page.locator('#sections button').count(),0);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('ArrowRight');
+    await ready('chord');
+    await page.keyboard.press('ArrowLeft');
+    await ready('edits');
+    await visit('home');
+    await page.click('#zoom');
+    await page.click('#pixels');
+    assert.equal(await page.locator('#large').evaluate(i=>i.clientWidth===i.naturalWidth),true);
+    await page.keyboard.press('Escape');
+    assert.ok(await page.locator('#zoomLayer').isHidden());
+    let total=0;
+    for(const [width,height] of [[1320,910],[820,1060],[667,320],[390,844],[320,568]]){
+      await page.setViewportSize({width,height});
+      for(const prefix of ['pad','tall','phone','side']){
+        await visit(prefix+'bar');
+        const box=await page.locator('#picture').boundingBox();
+        await click('regions',prefix+'fold');
+        const folded=await page.locator('#picture').boundingBox();
+        assert.deepEqual(folded,box,'fold shifted '+prefix+' at '+width);
+        await click('regions',prefix+'bar');
+      }
+      await visit('home');
+      if(width===390 || width===820 || width===320)await shot('home-'+width);
+      const checks=width===1320||width===320 ? ids : ['phone','screen','small','edits','pc86','mac'];
+      for(const id of checks){
+        await visit(id);
+        await geometry();
+        if(width===1320)total += await page.locator('#regions button').count();
+        if(width===390 && id==='small')await shot('phone');
+      }
+    }
+    await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
+    await page.setViewportSize({width:1050,height:765});
+    await visit('pc86');
+    await shot('night');
+    await page.click('#browse');await shot('search');await page.click('#exitAll');
+    await visit('home');
+    assert.equal(total,172);
+    await page.evaluate(()=>{location.hash='unknown-slug'});
+    await ready('home');
+    process.stdout.write(ids.length + ' offline references checked, ' + total + ' labelled regions, four toolbar pairs at five viewports\n');
+    if(process.argv[2]){
+      await page.goto(pathToFileURL(path.resolve(process.argv[2])).href);
+      await ready('home');
+      for(const id of ids){
+        await visit(id);
+        assert.ok(await page.locator('#picture').evaluate(i=>i.src.startsWith('data:image/png;base64,')));
+      }
+      await visit('mac');
+      await click('regions','approve');await click('regions','guest');await click('regions','approve');
+      process.stdout.write('Self-contained bundle: every image resolved without external files\n');
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+run().catch(error => { process.stderr.write(String(error.stack || error) + '\n'); process.exitCode = 1; });

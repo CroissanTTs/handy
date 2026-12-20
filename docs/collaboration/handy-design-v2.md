@@ -1,0 +1,109 @@
+# Handy 交互设计 V2
+
+[打开交互稿](handy-design-v2.html) · [功能栏对照](handy-design-v2.html#padbar) · [虚拟键盘](handy-design-v2.html#pc86) · [Mac 授权](handy-design-v2.html#approve) · [竞品与滚动实验](handy-reference-study.md)
+
+本稿用于第一版产品跨端对齐。Windows 的[原设计包](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/docs/handy-design/README.md#L1-L17)已经使用“2.0”编号。这里的 **交互 V2** 固定在 Apple 76 的实现，属于同一产品的交互修订。发生差异时，先看本稿标注的最终行为和实际实现，再参考原包中的视觉资产。系统权限、输入契约和明确拒绝的范围始终有效。
+
+## 怎样阅读
+
+- 下载仓库后，在浏览器打开 `handy-design-v2.html`。保留旁边的 `handy-design-v2/` 图片目录。也可以在仓库根目录执行 `python3 -B scripts/package-handy-design-v2.py`，只复制生成的 `build/Apple-076/Handy-Design-V2.html`。
+- 共有 64 个界面，按「我的电脑」「远程桌面」「输入与操作」「虚拟键盘」「Mac 共享」分组。用「点按提示」查看 172 个热区。可直接点按、选择同名文字按钮、按左右方向键、放大看原图或搜索。链接中的井号后面是界面编号。
+- 中间的图由 76 的 SwiftUI、UIKit 和 AppKit 视图在隐藏测试窗口中生成。输入均为合成样例。外围导航、提示框和跨端说明属于评审工具。图中的信号、带宽、设备、授权、快捷键和目录仅为示例。查看原型不会连接、授予权限、发送文本或写入设置。
+- 画面按状态独立取样。对照门类可跨设备、尺寸、平台和主题，尤其是带有“对照”“示例”“模拟”的入口。按键按下、系统输入法、运行时数据流、视频与惯性等动态行为由实现和验收表约束。标注的尺寸为 PNG 像素数，Mac 窗口使用双倍采样，不能直接用作点数。
+- 取证版本为 [Apple 76 源码](https://github.com/CroissanTTs/handy/tree/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d)，对照 [Windows RC22 与 Android RC13](https://github.com/CroissanTTs/handy/tree/7d6cdae2ef3c12c44957196794f677bf345ecdb0)。本文的 Android、Windows 列是复用位置和待验收项。对端没有因此自动升级。
+
+## 从首版设计到实际交互
+
+| 场景 | 保留的设计意图 | Apple 76 的具体取舍 | 对照入口 |
+|---|---|---|---|
+| 发现与选择 | 设备名、状态、固定插画，有无配对与是否可达分开 | 宽屏左栏列电脑，底部添加。右侧以连接桌面为主，鼠标与键盘、文件传输为并列次操作。窄屏点设备后进入详情 | [横屏](handy-design-v2.html#home) · [竖屏](handy-design-v2.html#list) · [手机](handy-design-v2.html#phone) |
+| 配置 | 常用设置与维护行为分层 | 省略号进入两行图标。画面、修改名称、本机备注、共享发现、连接方式、邀请与诊断、重新授权、移除配对分开。优先直连不占主操作 | [设备选项](handy-design-v2.html#menu) · [重新授权](handy-design-v2.html#renew) |
+| 进入桌面 | 可取消，分清等待授权和等待画面 | 移动端有专门的过渡页。桌面等待可用画面，不能闪出地址表、老工具栏或错误会话。设备占用单独弹窗，强制断开有独立确认 | [等待](handy-design-v2.html#loading) · [占用](handy-design-v2.html#busy) |
+| 多设备 | 多会话切换，目标可辨认 | 前台更新，后台保留会话状态并暂停画面。受系统挂起、超时影响可能需要恢复。切换与关闭分开 | [移动端](handy-design-v2.html#switcher) · [Mac](handy-design-v2.html#tabs) · [恢复](handy-design-v2.html#recovery) |
+| 常用工具 | 露出主任务，避免遮挡 | 默认沉浸式桌面。信号与切机组合，去掉专用拖动点。右边展开画面、鼠标、输入、收起。无旋转教学项。外接键盘入口只按本机设置额外出现 | [侧栏](handy-design-v2.html#rail) · [短屏](handy-design-v2.html#short) |
+| 输入 | 系统输入法、快捷键、语音可达 | 点击输入直达系统键盘。右侧集中编辑、带 V 的自带键盘、语音和收起或弹出。已保存快捷键按目标系统显示。多步操作留在设置 | [本机设置](handy-design-v2.html#settings) · [快捷键列表](handy-design-v2.html#edits) · [多步操作](handy-design-v2.html#actions) |
+| 文件与共享 | 一台设备一份授权 | 移动端从该电脑进入目录。Mac 保留文件入口，先选择目标。核对身份页明确展示本次范围和临时限制 | [移动端文件](handy-design-v2.html#files) · [Mac 选择器](handy-design-v2.html#transfer) · [临时访问](handy-design-v2.html#guest) |
+
+首版依据为 [设备与插画 · DESIGN.md:7–21](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/docs/handy-design/DESIGN.md#L7-L21)、[授权与移动交互 · DESIGN.md:24–73](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/docs/handy-design/DESIGN.md#L24-L73)。最终路径见 [设备列表 · TabletHome.swift:197–409](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/TabletHome.swift#L197-L409)、[目标操作 · TabletHome.swift:445–608](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/TabletHome.swift#L445-L608)、[等待首帧 · HandyApp.swift:386–405](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/HandyApp.swift#L386-L405)、[占用弹窗 · ComputerHome.swift:310–380](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/ComputerHome.swift#L310-L380)、[设置与编辑器 · ComputerHome.swift:53–165](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/ComputerHome.swift#L53-L165)。
+
+## 主题与渲染规格
+
+数值来自 [外观 · HandyApp.swift:61–81](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/HandyApp.swift#L61-L81)。颜色用 sRGB。移动端尺寸单位为逻辑点。Android 按可用 dp 和字号适配并满足原生触控下限。桌面端按当前窗口缩放，禁止把 PNG 放大后直接固定成布局。
+
+| 用途 | 浅色 | 深色 |
+|---|---|---|
+| 画布、导航栏、卡片 | `#FCFBF8` · `#F2F0EB` · `#FFFFFF` | `#1B1C1E` · `#151618` · `#222326` |
+| 主文字、辅助文字 | `#222321` · `#686A67` | `#F1F0ED` · `#A2A3A6` |
+| 强调、强调色上的文字、选中底 | `#A94320` · `#FFFFFF` · `#F5E5DA` | `#FFB45F` · `#2B1907` · `#362C22` |
+| 描边、在线、警告 | `#E0DDD6` · `#1A7050` · `#A12C22` | `#363739` · `#78C7A1` · `#FF9287` |
+
+| 区域 | 约束与判定 | 代码位置 |
+|---|---|---|
+| 首页 | 高度要加回键盘占用。宽不大于高、辅助大字或宽度不足时使用单列。常规双栏最低宽 736，高 260 至不足 440 的短横屏改看 600。设备栏宽为窗口宽 × 0.29，取整后限制在 270 到 356。输入法升降不得重建详情页 | [布局 · TabletHome.swift:100–125](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/TabletHome.swift#L100-L125) |
+| 浮动与安全区 | 可用区域至少 280 × 220 才使用浮动布局。状态与切机共 104 × 48，左 48、右 56。左边至少 12，上下至少 10，右边预留 94。功能栏箭头占用左下角时避让 | [避让 · PCMobileLayout.swift:15–48](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/ipad/Sources/OfficeDisplayCore/PCMobileLayout.swift#L15-L48) · [尺寸 · PCMobileLayout.swift:120–146](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/ipad/Sources/OfficeDisplayCore/PCMobileLayout.swift#L120-L146) |
+| 信号与切机 | 底色白度 0.06，常态不透明度 0.36，开启减少透明度时 0.96。信号有独立形状和读屏说明。概览只展示 TCP 往返、下载和接收帧率。诊断紧随标题，展开时增宽 | [悬浮组 · MobileControls.swift:558–601](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/MobileControls.swift#L558-L601) · [概览 · TabletSession.swift:329–415](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/TabletSession.swift#L329-L415) |
+| 侧栏 | 收起把手 44 × 60。展开栏宽 70，距右边 12，独立断开键 52 × 48，位于右上。展开栏距断开键下边至少 16，单项高 44 至 56。工具栏优先居中，极短窗口滚动工具项，保留收起。左侧菜单宽至多 316，间隙 8 | [边界 · PCMobileLayout.swift:50–88](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/ipad/Sources/OfficeDisplayCore/PCMobileLayout.swift#L50-L88) · [工具 · MobileControls.swift:620–710](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/MobileControls.swift#L620-L710) |
+| 功能栏 | 系统键盘收起后，两态都预留同一 44 点。箭头外层 44 × 44，内层 32 × 32、圆角 10。图像已有足够下黑边时可以借用。桌面映射和图像矩形在展开与折叠之间保持相同 | [控件 · DesktopKeyboard.swift:9–100](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/DesktopKeyboard.swift#L9-L100) · [视口 · HandyApp.swift:1524–1564](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/HandyApp.swift#L1524-L1564) |
+
+### 手势仲裁
+
+1. 手指落在按钮、菜单、功能栏、键盘和切机区域内时先交给该控件。悬浮组拖动采用全局起点，达到 5 点判定移动，先识别拖动再尝试点按。松手吸附到上、左、下最近的一边，距离相同时优先左侧。结束动效 0.18 秒，减弱动态效果时取消。右把手只记录纵向比例。[移动与点按 · MobileControls.swift:508–555](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/MobileControls.swift#L508-L555)
+2. 保留「使用鼠标」「使用触控」两种主模式。鼠标使用相对移动和可选悬停，触控使用直接定位和可选显示鼠标。光标大小跟这组设置放在一起。[鼠标面板 · TabletSession.swift:194–248](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/TabletSession.swift#L194-L248)
+3. 桌面相对鼠标长按判定为 180 毫秒，仅控制为 500 毫秒。连续微小同向位移要先排除误长按。实际开始拖拽后显示「拖拽中」，支持时触感一次。第二指加入正在拖拽的手势时取消并释放，不能转成滚动。双指点按、双指滚动和捏合分别仲裁。[阶段 · PCFullScreenPad.swift:25–109](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/ipad/Sources/OfficeDisplayCore/PCFullScreenPad.swift#L25-L109) · [慢移 · PCFullScreenPad.swift:136–163](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/ipad/Sources/OfficeDisplayCore/PCFullScreenPad.swift#L136-L163)
+4. 键盘打开且禁止桌面操作时移除桌面触控层，保留功能栏和键盘。允许同时操作时按实际可见画面映射坐标。手势取消、应用切后台、变更会话和撤权必须释放按键或鼠标。只收起输入法不能丢失快捷键草稿。
+5. 信号由有效主通道的实时 TCP 样本决定。小于 30、60、120 毫秒分别为四、三、二格，其余有效值一格。满 3 秒未更新归零。独立输入通道不能刷新主信号。[读数与时效 · PCTransportTiming.swift:14–38](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/ipad/Sources/OfficeDisplayCore/PCTransportTiming.swift#L14-L38) · [无样本与读屏 · TabletSession.swift:29–55](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/TabletSession.swift#L29-L55)
+
+### 输入与键盘
+
+- 点击输入后直接使用系统输入法。收起系统键盘停在功能栏，左箭头只折叠功能栏，右箭头恢复。带 V 的按钮切换自带键盘。录音、切换设备、编辑快捷键各走自己的状态，防止过期回调重开已关闭的输入框。[切换规则 · Remote.swift:2160–2216](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/Remote.swift#L2160-L2216) · [收起后布局](handy-design-v2.html#padfold)
+- 从「设置 → 快捷键设置」或功能栏编辑按钮打开同一列表。列表支持编辑、左滑删除和底部添加。二级页的「完成」只返回草稿列表。右上角「保存」才提交全部修改。二级编辑器挂在稳定容器上，收起名称输入法后继续选键。[编辑器 · ShortcutButtons.swift:155–259](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/ShortcutButtons.swift#L155-L259) · [删除与保存 · ShortcutButtons.swift:308–400](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/ShortcutButtons.swift#L308-L400)
+- Windows 默认 86 键，扩展为数字区与菜单键。72 键保留方向和导航，扩展补功能键等缺失位置。104 键不显示扩展。每种配列的主键与补充键互斥且合计 104 个位置。屏幕过窄允许滚动。[配列 · ComputerKeyboardLayout.swift:5–38](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/ComputerKeyboardLayout.swift#L5-L38) · [对照](handy-design-v2.html#pc86)
+- Mac 预设为中国大陆拼音、中国香港英文、美国 ANSI、日本 JIS、英国 ISO。香港可改拼音或倉頡。Shift 可按地区、符号或文字。额外地区键按 [A-051](apple-windows-controls.md) 的能力声明发送，键帽文字不会切换输入法。[图例规则 · KeyboardPreferences.swift:123–156](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/KeyboardPreferences.swift#L123-L156) · [日版](handy-design-v2.html#jp) · [英版](handy-design-v2.html#uk)
+- Mac 有 4 种 Neo、4 种 Air 和 1 种 Pro 参考色。Windows 有黑白、复古米白、雾蓝、松绿、灰紫、炭灰橙。默认平面，按下与已选修饰键保留高亮。下沉开启时 Mac 为 1.5 点、Windows 为 3.5 点。开启减弱动态效果时位移归零。[行程 · KeyboardPreferences.swift:37–50](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/KeyboardPreferences.swift#L37-L50) · [配色 · KeyboardPreferences.swift:185–236](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/KeyboardPreferences.swift#L185-L236)
+- 色值和键帽是 Handy 的可选实现。照片、屏幕色域和产品地区存在差异，不能视为官方精确校色。参考 [MacBook Neo](https://www.apple.com.cn/macbook-neo/)、[MacBook Air](https://www.apple.com.cn/macbook-air/)、[Apple 键盘识别](https://support.apple.com/zh-cn/102743)以及[中国大陆](https://www.apple.com.cn/shop/product/mxcl3ch/a)、[香港](https://www.apple.com/hk/shop/product/mxcl3cv/a/magic-keyboard-usb-c-chinese-pinyin)、[日本](https://www.apple.com/jp/shop/product/mxcl3j/a)、[英国](https://www.apple.com/uk/shop/product/mxcl3b/a)的键盘示例。
+
+## 数据契约与恢复
+
+下表为实现语义。各平台保留自己的存储格式，界面调整不增加协议必填字段。
+
+| 归属 | Apple 76 取值与约束 | 依据 |
+|---|---|---|
+| 控制设备 | `handy.mobile.keyboardTouch` 默认为关，`handy.mobile.showHardware` 默认为关，`mobile.macClipboard` 默认为开。仅最后一项针对相应的 Mac 会话。全局偏好不能替代主机权限 | [输入项 · ComputerHome.swift:94–154](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/ComputerHome.swift#L94-L154) · [键盘状态 · Remote.swift:41–47](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/Remote.swift#L41-L47) |
+| 键盘设置 | `handy.keyboard.windows.size` 默认 86，`handy.keyboard.mac.region` 默认大陆。两个平台各存配色，默认 Mac 深空黑、Windows 黑白。`handy.keyboard.press` 默认关。按地区和物理位置保存键帽文字，最多 8 个字符与 64 字节，禁止控制符和换行 | [偏好与标签 · KeyboardPreferences.swift:7–85](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/KeyboardPreferences.swift#L7-L85) |
+| 快捷键 | `handy.shortcutButtons.v1` 初始无项。每个目标系统最多 48 条。名称可空，最多 40 个 UTF-16 单元。每组 1 至 5 个不同位置，普通键最多一个且在末尾。名称冲突或草稿版本过期要提示 | [键序 · ShortcutButtons.swift:8–42](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/ShortcutButtons.swift#L8-L42) · [限制 · ShortcutButtons.swift:83–114](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/ShortcutButtons.swift#L83-L114) |
+| 设备偏好 | `Handy.picture.v1.` 按验证后的设备身份索引。没有偏好时沿用原策略、原分辨率、自动刷新。刷新上限为自动、30、60 帧/秒。Windows 临时尺寸为原始、1280×720、1600×900、1440×1080 或 1920×1080。确认前不宣称已切换 | [按身份记忆 · PCPicturePreferences.swift:4–41](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/ipad/Sources/OfficeDisplayCore/PCPicturePreferences.swift#L4-L41) · [尺寸 · PCSession.swift:16–28](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/ipad/Sources/OfficeDisplayCore/PCSession.swift#L16-L28) · [入口 · DevicePictureSettings.swift:11–80](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/DevicePictureSettings.swift#L11-L80) |
+| 主桌面粘贴 | 目标是 Mac 时用 ⌘V，Windows 用 Ctrl+V。iPad 系统粘贴、实体组合键、自带键盘与已保存的目标粘贴要逐项检查。文本正文上限 16 KiB，编码消息上限 32 KiB。保留原文空格与连续换行。等待确认再发送一次，拒绝或过期不得粘贴上一份文字 | [主会话 · Remote.swift:1904–2006](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/Remote.swift#L1904-L2006) · [容量 · PCClipboardValue.swift:76–86](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/ipad/Sources/OfficeDisplayCore/PCClipboardValue.swift#L76-L86) |
+| 常用与临时授权 | 默认不勾选「本次连接不授权文件系统」。勾选后当前桌面最长 15 分钟，不持久化，不发放文件和剪贴板权限。常用配对随主机实际范围收窄。仅完整桌面控制且旧记录缺少附加范围时跟随机主当前范围，明确写入的拒绝保持 | [核对单 · MacSharing.swift:1953–1995](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/MacSharing.swift#L1953-L1995) · [配对 · MacPairings.swift:11–45](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/ipad/Sources/OfficeDisplayCore/MacPairings.swift#L11-L45) |
+| 前后台和锁定 | 同一会话尚有效时可保留最后一帧，恢复时要有可用新画面再接收输入。遇到锁屏、撤权和身份变化时优先保护画面。仅熄屏不等于用户锁屏。Mac 的自动启动选项是当前用户登录项 | [保留画面 · Remote.swift:456–492](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/Remote.swift#L456-L492) · [恢复 · Remote.swift:2351–2372](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/Remote.swift#L2351-L2372) · [登录项 · MacMenuBar.swift:6–64](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/MacMenuBar.swift#L6-L64) |
+
+iPad 切去其他应用后，Handy 不保证能在后台读取其他应用复制的内容。回前台时的自动同步不应自行发出粘贴键。在 Mac 本机直接按 ⌘V 的跨应用场景可以单独按 [Apple 通用剪贴板](https://support.apple.com/zh-cn/102430) 核验。不能把此结果当成 Handy 远程粘贴测试。
+
+## 跨平台复刻约束与平台实现映射
+
+Android 以补丁内的 Java 类为定位点，行号均相对于固定版本的 `patches/android.patch`。先复用现有状态机、资源与输入队列。Windows 用自己的窗口、焦点、缩放、鼠标和系统菜单实现同一目标。下表按待核对任务划分。
+
+| 平台与现状证据 | 下一步 | 可核验结果 |
+|---|---|---|
+| Android [HandyUi · android.patch:32982–33046](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/patches/android.patch#L32982-L33046) · [HomeLayout · android.patch:33381–33441](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/patches/android.patch#L33381-L33441) | 沿用资源颜色和原生布局。按实际可用尺寸做设备双栏与列表详情。缩放时稳定选中身份 | 横竖屏切换、开键盘、长设备名、大字、添加与返回均不丢选择。文件指向当前电脑 |
+| Android [TabletSessionTools · android.patch:29333–29380](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/patches/android.patch#L29333-L29380) · [吸附 · android.patch:29637–29691](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/patches/android.patch#L29637-L29691) · [OfficeToolbar · android.patch:21981–22013](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/patches/android.patch#L21981-L22013) | 已有分组、吸附与独立断开。对照手机和大屏两种实现，统一侧栏层次、移除旋转教学项、让信号组透出底层文字 | 上、左、下三边可达。右把手移动后仍居中展开。小屏最后一项可点，拖动不触发点按 |
+| Android [InputDock · android.patch:11936–11962](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/patches/android.patch#L11936-L11962) · [收起与重排 · android.patch:12382–12408](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/patches/android.patch#L12382-L12408) · [DesktopKeyboard · android.patch:5851–5877](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/patches/android.patch#L5851-L5877) | 复用输入法挂载和保留栏逻辑。功能栏折叠复用同一画面矩形。按被控系统区分配列、键帽、扩展和快捷键草稿 | 四种尺寸连续折叠后图像位置稳定。名称框失焦仍能选键。两次添加后保存，重开仍在。104 无多余扩展 |
+| Android [拖拽反馈 · android.patch:7840–7874](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/patches/android.patch#L7840-L7874) · [TrackpadInput · android.patch:29988–30030](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/patches/android.patch#L29988-L30030) · [输入队列 · android.patch:21074–21127](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/patches/android.patch#L21074-L21127) | 复用拖拽提示与带余量滚动。按 A-052 量化慢滚、反转、停手和取消。保持已有顺序和松键语义 | 可区分事件尚未产生、主机控件等待整格及画面未刷新。拖拽取消后不误点击 |
+| Android [剪贴板管理 · android.patch:3520–3567](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/patches/android.patch#L3520-L3567) | 逐项区分显式粘贴、前台自动同步、返回后同步和远端粘贴。遵从 Android 的系统授权及机主允许范围 | 跨应用回到目标时不写入另一台电脑。自动同步只更新剪贴板，不伪造粘贴键。断开与拒绝后停止 |
+| Windows [设备页 · devices_ui.py:191–235](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/windows/devices_ui.py#L191-L235) · [启动与文件 · devices_ui.py:497–546](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/windows/devices_ui.py#L497-L546) · [标签切换 · session_tabs.py:108–164](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/windows/session_tabs.py#L108-L164) | 切换电脑与连接分开。入口显示具体目标，保留键盘导航、原生快捷键和登录启动的系统边界 | 已配对可直接重连。切换标签后焦点归新桌面，后台暂停刷新，离线设备名称保持 |
+| Windows [独占检查 · office_server.py:1271–1307](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/windows/office_server.py#L1271-L1307) · [会话范围 · office_server.py:1358–1386](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/windows/office_server.py#L1358-L1386) · [显示暂停 · office_server.py:365–403](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/windows/office_server.py#L365-L403) | 分开处理忙碌、临时访问和确实失效的配对。按 A-048、A-049 对齐文件、剪贴板和首帧前后回执 | 新配对、旧完整桌面、明确拒绝、临时连接、过期回执、主机撤权均可区分。不能把断开另一台桌面作为普通重试的隐含操作 |
+
+### 验收与复现
+
+1. 先走 [选择设备](handy-design-v2.html#list) → [详情](handy-design-v2.html#detail) → [过渡](handy-design-v2.html#loading) → [全屏](handy-design-v2.html#screen)。分别测试先画面、先授权、首次尺寸切换和取消。再走占用弹窗与前后台恢复。
+2. 从 [功能栏](handy-design-v2.html#padbar) 开始。依次选择平板横、平板竖、手机竖、手机横，折叠并恢复。比对合成白底标尺、画面四角和箭头。输入名称后收起输入法，保留界面继续编辑。以 Windows 和 Mac 各测一次真实系统剪贴板与目标快捷键。
+3. 分别用 [常用授权](handy-design-v2.html#approve) 和 [临时访问](handy-design-v2.html#guest) 对照主机展示范围。测试目录只使用合成文件。核对先文件、先桌面、只读、拒绝与撤权。隐私替代画面不能作为已经支持系统登录界面的证据。
+4. Apple 端基线保留 iOS 与 iPadOS 15。回传平台、版本、界面编号、尺寸、是否通过和差异原因。测试材料不得带真实桌面、凭据、设备资料或剪贴板内容。功能和性能另按[联合验收口径](handy-reference-study.md)记录。
+5. 本次离线验证覆盖 64 张图与可达入口、172 个热区的重叠与边界、四组功能栏的五种窗口宽高、目录、搜索、放大和自包含文件。Apple 实现测试还会核对实际图像矩形和触控层。[移动端回归 · UIKitLayoutCheck.swift:2830–2893](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/scripts/UIKitLayoutCheck.swift#L2830-L2893) · [桌面端回归 · MacEntryCheck.swift:3012–3164](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/scripts/MacEntryCheck.swift#L3012-L3164)。仍须单独检验 iPadOS 15 实机输入法和系统权限，不能由离屏结果代替。
+
+在仓库根目录依次执行下列命令。界面检查使用本机可解析的 `playwright-core` 与 Chromium，可用 `HANDY_CHROMIUM` 指定已安装的浏览器可执行文件。检查时离线启动独立无头浏览器，无需连接任何真实设备。
+
+```sh
+nice -n 19 python3 -B scripts/package-handy-design-v2.py
+nice -n 19 node scripts/check-handy-design-v2.cjs build/Apple-076/Handy-Design-V2.html
+nice -n 19 node scripts/check-handy-scroll-lab.cjs
+```

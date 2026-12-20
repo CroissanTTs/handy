@@ -1110,12 +1110,15 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         let form = CGSize(width: 520, height: 610)
         let phone = CGSize(width: 320, height: 568)
         @discardableResult
-        func sample<V: View>(_ name: String, _ size: CGSize, _ view: V) throws -> [String: CGRect] {
+        func sample<V: View>(_ name: String, _ size: CGSize, _ view: V,
+                             scheme: ColorScheme = .light) throws -> [String: CGRect] {
             let bounds = CGRect(origin: .zero, size: size)
             let container = UIWindow(frame: bounds)
+            // UIKit navigation titles use the window's traits under Catalyst.
+            container.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
             let host = UIHostingController(rootView: view.defaultAppStorage(defaults)
                 .environment(\.locale, Locale(identifier: "zh-Hans"))
-                .environment(\.colorScheme, .light).frame(width: size.width, height: size.height).ignoresSafeArea())
+                .environment(\.colorScheme, scheme).frame(width: size.width, height: size.height).ignoresSafeArea())
             container.rootViewController = host
             guard let root = host.view else { throw Failure(detail: "No sample root") }
             if root.superview == nil { container.addSubview(root) }
@@ -1126,6 +1129,20 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             let markers = controlFrames("", in: root)
             try saveSample(name, size: size, root: root, container: container)
             return markers
+        }
+        if CommandLine.arguments.contains("--home-samples") {
+            // The form includes a local display name. Only export in an empty
+            // fixture domain, with a fresh remote and no bound session.
+            guard UserDefaults.standard.object(forKey: Devices.nameDirectoryKey) == nil,
+                  DeviceNameBook.shared.profile(.local).title == nil else {
+                throw Failure(detail: "Settings sample requires an empty fixture directory")
+            }
+            let blank = Remote(store: PictureStore.self, preferences: defaults)
+            let prior = defaults.object(forKey: HandyMobileAppearance.key)
+            defer { defaults.set(prior, forKey: HandyMobileAppearance.key) }
+            defaults.set(HandyMobileAppearance.dark.rawValue, forKey: HandyMobileAppearance.key)
+            try sample("preferences", CGSize(width: 620, height: 1000),
+                       ComputerPanelContent(page: .settings, remote: blank, close: {}), scheme: .dark)
         }
         try sample("recovering", size, PausedDesktop(revealing: true, picture: picture, stretch: false, cancel: {}).background(Color.black))
         let profile = DevicePictureSettings(remote: peer, selection: selection, showMore: true)

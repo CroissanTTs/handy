@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: file: 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Handy 交互设计 V2</title>
+<style>
+:root{
+  color-scheme:light;
+  --page:#f7f6f1;--paper:#fff;--ink:#222321;--dim:#686a67;--stroke:#e4e2db;--muted:#eeede7;--accent:#a94320;--bright:#ffb45f;--wash:#f5e5da;--good:#246955;
+  --stage:#edece6;--dots:#d9d8cf;--ring:#127dff;--lift:0 11px 28px -13px #25221a4a,0 2px 5px #20190613;
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;font-size:15px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);line-height:1.5;-webkit-font-smoothing:antialiased}
+h1,h2,h3,p,figure{margin:0}
+[hidden]{display:none!important}
+button,input{font:inherit;color:inherit}
+button{display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;border:0;margin:0;background:transparent;padding:0;min-height:40px;touch-action:manipulation}
+button:focus-visible,input:focus-visible{outline:3px solid var(--ring);outline-offset:2px}
+button:disabled{opacity:.34;cursor:default}
+button svg,.symbol{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+button:active:not(:disabled){filter:brightness(.9)}
+header{background:var(--paper);border-bottom:1px solid var(--stroke)}
+.wrap{width:min(1640px,94vw);margin-inline:auto}
+header .wrap,.row,.logo,nav,.heading,.where,.tools,.tag,.pager,.steps,footer,.indexHead,.sections,.subhead{display:flex;align-items:center}
+header .wrap,.heading,.where,.subhead,footer,.indexHead{justify-content:space-between;gap:16px}
+header .wrap{min-height:72px;gap:26px}
+.logo{gap:10px;letter-spacing:-.04em;font-size:21px;font-weight:700;white-space:nowrap}
+.logo img{width:32px;height:32px;display:block}
+.logo span{font-size:13px;font-weight:550;letter-spacing:.025em;border-left:1px solid var(--stroke);padding-left:14px;margin-left:3px;color:var(--dim)}
+.logo em{font-style:normal;color:var(--accent);letter-spacing:0;margin-left:2px;font-size:14px}
+nav{align-self:stretch;gap:clamp(12px,2.7vw,42px);overflow-x:auto;scrollbar-width:none}
+nav::-webkit-scrollbar{display:none}
+nav button{position:relative;color:var(--dim);font-size:14px;font-weight:580;min-height:100%;flex:none;padding:0 2px}
+nav button[aria-current]{color:var(--accent)}
+nav button[aria-current]:after{content:"";position:absolute;inset:auto 1px 0;height:3px;background:currentColor;border-radius:5px 5px 0 0}
+.indexBtn,.tool{padding:0 13px;border-radius:10px;border:1px solid var(--stroke);white-space:nowrap;font-size:13px;font-weight:550;background:var(--paper)}
+.indexBtn small{font-weight:600;font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums}
+.heading{padding:24px 0 18px}
+.where{gap:11px;justify-content:flex-start;flex-wrap:wrap}
+h1{font-size:clamp(23px,2.2vw,32px);font-weight:665;letter-spacing:-.03em;line-height:1.25}
+.tag{font-size:12px;font-weight:550;letter-spacing:.015em;color:var(--accent);background:var(--wash);padding:4px 10px;min-height:26px;border-radius:7px}
+.tools,.pager,.steps,.row{gap:8px}
+.tool[aria-pressed=true]{background:var(--wash);color:var(--accent);border-color:transparent}
+.review{display:grid;grid-template-columns:minmax(0,1fr) clamp(288px,24vw,340px);gap:18px}
+.viewer,.notes{min-width:0;border-radius:17px;overflow:hidden;background:var(--paper);border:1px solid var(--stroke)}
+.viewer{display:flex;flex-direction:column}
+#stage{position:relative;display:grid;place-items:center;overflow:hidden;background-color:var(--stage);background-image:radial-gradient(var(--dots) .93px,transparent 1px);background-size:16px 16px;background-position:center;flex:1 0 auto;min-height:clamp(402px,calc(100vh - 301px),875px)}
+#space{position:absolute;inset:clamp(16px,2vw,34px);display:grid;place-items:center}
+#frame{position:relative;line-height:0;border-radius:10px;box-shadow:var(--lift);isolation:isolate;max-width:100%;max-height:100%}
+#picture{border-radius:inherit;width:100%;height:100%;display:block;object-fit:contain;user-select:none;-webkit-user-drag:none}
+#alert{padding:22px;color:var(--dim);max-width:440px}
+.hot{position:absolute;min-height:0;min-width:0;padding:0;border-radius:6px;box-shadow:none;outline-offset:1px;outline:0 solid transparent}
+.mark .hot,.hot:focus-visible,.hot.hover{background:#4c9cff3d;box-shadow:inset 0 0 0 1.5px #2c83ec,0 0 0 1px #ffffffe6}
+.hot:focus-visible,.hot.hover{outline:2px solid #0570fb}
+.subhead{min-height:65px;padding:10px 17px;gap:10px;flex-wrap:wrap;background:var(--paper);border-top:1px solid var(--stroke)}
+.steps{flex-wrap:wrap;gap:5px}
+.steps button{border-radius:8px;padding:0 12px;font-size:13px;color:var(--dim);min-height:36px;font-weight:550}
+.steps button[aria-current]{background:var(--wash);color:var(--accent)}
+#size{color:var(--dim);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.notes{display:flex;flex-direction:column;align-self:stretch;padding:22px;gap:21px}
+.notes h2,.notes h3,.index h3{font-size:14px;line-height:1.35;font-weight:635;letter-spacing:.01em}
+.notes h2{font-size:16px}
+.notes p{margin-top:8px;font-size:14px;line-height:1.78;color:var(--dim);overflow-wrap:anywhere}
+#flow{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:12px}
+#flow button{border:1px solid var(--stroke);min-height:42px;border-radius:10px;padding:7px 9px;background:var(--paper);font-weight:530;font-size:13px;line-height:1.32;overflow-wrap:anywhere}
+#flow button:first-child{grid-column:1 / span 2;border:0;color:#fff;background:var(--accent);font-weight:600;min-height:45px}
+#flow button:first-child svg{margin-left:5px;width:16px}
+#flow button:last-child:nth-child(even){grid-column:1 / span 2}
+.mapping{border-top:1px solid var(--stroke);padding-top:18px;margin-top:auto}
+.mapping h3{display:flex;gap:7px;align-items:center;color:var(--good)}
+.mapping h3 svg{width:17px;height:17px}
+.mapping p{font-size:13px}
+footer{padding:15px 0 21px}
+footer .footnote{font-size:12.5px;color:var(--dim);line-height:1.6}
+footer .footnote b{color:var(--good);font-weight:570;display:inline-flex;align-items:center;gap:7px;margin-right:7px}
+footer .footnote b:before{background:currentColor;border-radius:100%;content:"";width:6px;height:6px}
+.pager{gap:10px;flex:none}
+.pager output{font-size:13px;letter-spacing:.02em;min-width:54px;text-align:center;font-variant-numeric:tabular-nums}
+.square{width:40px;background:var(--paper);border:1px solid var(--stroke);border-radius:10px}
+.cover{position:fixed;z-index:30;inset:0;display:grid;place-items:center;background:#12171080;padding:24px}
+#catalogue{display:flex;flex-direction:column;max-height:95vh;min-height:230px;max-width:1040px;width:100%;margin:auto;border-radius:18px;overflow:hidden;background:var(--paper);box-shadow:var(--lift)}
+.indexHead{padding:16px 23px;border-bottom:1px solid var(--stroke);flex-wrap:wrap;gap:8px}
+.indexHead h2{font-size:20px;white-space:nowrap}
+.indexHead input{min-width:120px;max-width:55%;flex:1;padding:9px 14px;background:var(--page);border:1px solid var(--stroke);border-radius:10px;font-size:16px}
+#sections{padding:24px;overflow:auto;overscroll-behavior:contain}
+#sections section+section{margin-top:21px}
+#sections h3{padding-bottom:10px;font-size:15px}
+.sectionGrid{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(165px,1fr))}
+.sectionGrid button{display:block;padding:12px;border-radius:10px;text-align:left;line-height:1.45;background:var(--page);border:1px solid var(--stroke);font-size:14px;font-weight:590}
+.sectionGrid small{display:block;font-size:12px;color:var(--dim);font-weight:450;margin-top:3px}
+.sectionGrid button[aria-current]{background:var(--wash);color:var(--accent);border-color:var(--accent)}
+#zoomLayer{padding:0;background:#151618fa;display:flex;flex-direction:column;align-items:stretch}
+#zoomLayer .indexHead{border-color:#393a3f;color:#fff;flex:none;padding:10px 16px}
+#zoomLayer .indexHead button{background:#252629;border-color:#4d5055;color:#fff}
+#zoomLabel{font-weight:580;font-size:15px}
+#zoomScroll{width:100%;height:0;flex:1;overflow:auto;overscroll-behavior:contain;display:grid}
+#large{display:block;align-self:center;justify-self:center;width:100%;height:100%;max-width:100vw;min-height:0;object-fit:contain}
+#large.pixels{max-width:none;width:auto;height:auto;justify-self:auto;margin:auto}
+@media(hover:hover){
+ .hot:hover{background:#4c9cff38;box-shadow:inset 0 0 0 1.7px #2c83ec,0 0 0 1px #ffffffcc}
+ #flow button:not(:first-child):hover,.tool:hover,.indexBtn:hover,.square:hover,.steps button:hover,.sectionGrid button:hover{background:var(--wash);color:var(--accent)}
+ #flow button:first-child:hover{filter:brightness(1.1)}
+ nav button:hover{color:var(--accent)}
+}
+@media(max-width:1120px){
+ .wrap{width:95vw}
+ .notes{padding:18px;gap:16px}
+ .review{gap:13px;grid-template-columns:minmax(0,1fr) 269px}
+ header .wrap{gap:15px}
+ nav{gap:20px}
+ .logo span{padding-left:11px;margin:0}
+ .steps{gap:3px}.steps button{padding:0 9px}
+ .subhead{padding:9px 11px}
+}
+@media(max-width:930px){
+ header .wrap{flex-wrap:wrap;gap:7px;padding-top:12px}
+ nav{order:3;flex:1 0 100%;gap:12px;justify-content:space-between;min-height:44px}
+ nav button{min-height:44px}
+ .review{display:block}
+ .notes{margin-top:14px;display:grid;grid-template-columns:1fr 1fr;align-content:start;gap:15px 24px;padding:20px}
+ .actions{grid-area:1/2/3/3}
+ .mapping{margin-top:0}
+ #stage{min-height:clamp(350px,55vh,715px)}
+ .heading{padding:17px 0 14px}
+ .subhead{min-height:55px}
+ .cover{padding:12px}
+ footer .footnote{max-width:490px}
+}
+@media(max-width:625px){
+ .wrap{width:calc(100vw - 26px)}
+ header .wrap{gap:4px;padding-top:9px}
+ .logo{font-size:18px;gap:7px}.logo img{width:26px;height:26px}
+ .logo span{font-size:12px;padding-left:9px}.logo em{font-size:12px}
+ .indexBtn{font-size:12px;gap:5px;padding:0 9px;min-height:38px}
+ .indexBtn svg{width:15px}
+ nav{gap:3px;margin:0 -2px}nav button{font-size:13px}
+ .heading{align-items:center;gap:7px;padding:14px 0 12px}
+ .where{gap:5px}.tag{background:transparent;padding:0;min-height:0;flex-basis:100%;color:var(--dim)}
+ h1{font-size:21px}
+ .tools{gap:5px}.tool{border-radius:9px;padding:0 9px;gap:4px;font-size:12px}
+ .tool svg{width:16px}
+ #space{inset:10px}
+ .viewer,.notes{border-radius:14px}
+ #frame{border-radius:5px}
+ #stage{min-height:0;height:var(--mobileStage,295px);flex:auto}
+ .notes{display:flex;gap:15px;padding:17px;margin-top:11px}
+ .notes p{font-size:13px;line-height:1.72;margin-top:5px}
+ .notes h2{font-size:15px}
+ .mapping{padding-top:14px}
+ .actions{display:flex;flex-direction:column}
+ #flow{margin-top:9px}
+ #flow button{min-height:44px}
+ .steps{gap:5px}.steps button{font-size:12px;padding:0 8px}
+ .subhead{gap:6px;padding:8px;min-height:52px}
+ #size{padding-left:8px;display:none}
+ footer{flex-direction:column-reverse;gap:14px;align-items:flex-start}
+ .pager{width:100%;justify-content:space-between}
+ .pager button{width:64px}
+ .indexHead{padding:12px}
+ .indexHead h2{font-size:16px}
+ #sections{padding:16px}
+ .sectionGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .sectionGrid button{font-size:13px;padding:10px}
+ #zoomLabel{font-size:13px;max-width:58%}
+}
+@media(max-width:385px){
+ nav{gap:1px;justify-content:space-between}
+ nav button{font-size:12px;padding-inline:1px}
+ .tools .tool{width:39px;padding:0}
+ .tools span,.indexBtn small{display:none}
+ .steps button{padding-inline:6px}
+ .heading{gap:3px}
+ h1{font-size:20px}
+}
+@media(max-height:520px) and (min-width:626px) and (max-width:930px){
+ #stage{min-height:clamp(225px,78vh,350px)}.subhead{min-height:44px;padding-block:5px}
+}
+@media(prefers-color-scheme:dark){
+ :root{color-scheme:dark;--page:#191a1c;--paper:#222326;--ink:#f1f0ed;--dim:#b8b8ba;--muted:#303134;--stroke:#3b3b3f;--accent:#ffb45f;--wash:#413126;--good:#8bd6bd;--stage:#2c2d30;--dots:#424347;--lift:0 10px 35px -14px #0009}
+ #flow button:first-child{color:#25211f}
+ .logo img{background:#fff;border-radius:7px;padding:3px}
+}
+@media(prefers-contrast:more){:root{--dim:var(--ink);--stroke:var(--dim)}}
+@media print{header,footer,.tools,.steps,#flow,.cover,.hot,.actions{display:none!important}.review,.viewer,.notes{display:block}.notes{padding:14px}.notes .mapping{padding-top:12px;margin-top:8px}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.7"/><rect x="14" y="3" width="7" height="7" rx="1.7"/><rect x="3" y="14" width="7" height="7" rx="1.7"/><rect x="14" y="14" width="7" height="7" rx="1.7"/></symbol>
+<symbol id="pointer" viewBox="0 0 24 24"><path d="m9 9 12 4-5 2-2 6zM9 2v3M2 9h3M4 4l2 2m8-2-2 2m-6 6-2 2"/></symbol>
+<symbol id="expand" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6M9 21H3v-6"/></symbol>
+<symbol id="tick" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="m7 12 3.5 3.5 6.5-7"/></symbol>
+<symbol id="x" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+<symbol id="prev" viewBox="0 0 24 24"><path d="M15 5 8 12l7 7"/></symbol>
+<symbol id="next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+<symbol id="go" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+</defs></svg>
+<div id="app">
+<header><div class="wrap">
+<button class="logo" id="start" aria-label="Handy 设计稿 V2 首页"><img alt="" src="data:image/png;base64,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">Handy<span>设计稿 <em>V2</em></span></button>
+<nav id="nav" aria-label="场景"></nav>
+<button class="indexBtn" id="browse" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#grid"/></svg>全部界面 <small id="total"></small></button>
+</div></header>
+<main class="wrap">
+<div class="heading">
+<div class="where" aria-live="polite" aria-atomic="true"><h1 id="title"></h1><span class="tag" id="tag"></span></div>
+<div class="tools">
+<button class="tool" aria-label="标出可点击位置" id="spots" aria-pressed="false" title="标出可点击位置"><svg aria-hidden="true"><use href="#pointer"/></svg><span>点按提示</span></button>
+<button class="tool" id="zoom" aria-label="放大查看原图" title="放大查看原图" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#expand"/></svg><span>放大</span></button>
+</div></div>
+<div class="review">
+<figure class="viewer" aria-label="Apple 76 合成界面">
+<div id="stage"><div id="space"><div id="frame" hidden><img id="picture" alt="" draggable="false"><div id="regions"></div></div>
+<p id="alert" role="alert" hidden>未找到界面图。请保留同名图片目录，或打开独立版 Handy-Design-V2.html。</p></div></div>
+<figcaption class="subhead"><div id="variants" class="steps" aria-label="相关界面"></div><span id="size"></span></figcaption>
+</figure>
+<aside class="notes">
+<section><h2>交互说明</h2><p id="note"></p></section>
+<section class="actions"><h3>试一试</h3><div id="flow"></div></section>
+<section class="mapping"><h3><svg class="symbol" aria-hidden="true"><use href="#tick"/></svg><span id="target"></span></h3><p id="rule"></p></section>
+</aside>
+</div>
+<footer><div class="footnote"><b>Apple 76 · 离线原型</b>点按界面或按钮切换示例。设备、画面和读数均为合成数据。</div>
+<div class="pager"><button aria-label="上一个界面" class="square" id="previous" title="上一个界面 ←"><svg aria-hidden="true"><use href="#prev"/></svg></button><output id="position"></output><button aria-label="下一个界面" class="square" id="following" title="下一个界面 →"><svg aria-hidden="true"><use href="#next"/></svg></button></div></footer>
+</main>
+</div>
+<div id="all" class="cover" hidden role="dialog" aria-modal="true" aria-labelledby="indexLabel">
+<section id="catalogue"><div class="indexHead"><h2 id="indexLabel">全部界面</h2><input type="search" id="filter" placeholder="搜索场景、配列或控件" aria-label="搜索界面"><button id="exitAll" class="square" aria-label="关闭目录"><svg aria-hidden="true"><use href="#x"/></svg></button></div><div id="sections"></div></section>
+</div>
+<div id="zoomLayer" class="cover" hidden role="dialog" aria-modal="true" aria-labelledby="zoomLabel">
+<div class="indexHead"><span id="zoomLabel"></span><div class="row"><button class="tool" id="pixels" aria-pressed="false">原始尺寸</button><button id="exitZoom" class="square" aria-label="关闭放大视图"><svg aria-hidden="true"><use href="#x"/></svg></button></div></div>
+<div id="zoomScroll"><img id="large" alt=""></div>
+</div>
+<noscript>请在允许本地脚本的浏览器打开。此文件不需要网络。</noscript>
+<script type="application/json" id="bundle">{}</script>
+<script type="application/json" id="sheets">
+{
+  "home": {"g":0,"title":"我的电脑","tag":"iPad 横屏 · 深色","note":"先选左边的电脑，再从右侧连接桌面、使用鼠标与键盘或收发文件。设备名称是辨认电脑的第一线索。","rule":"切换选中设备时保持列表位置。切换设备和发起连接分成两步，文件跟随当前电脑。","links":{"loading":"连接桌面","menu":"设备选项","files":"文件传输","add":"添加电脑","settings":"设置","busy":"查看占用状态"}},
+  "ivory": {"g":0,"title":"我的电脑","tag":"iPad 横屏 · 浅色","note":"浅底配深赭色操作，当前设备用暖色衬底突出。切换外观时保持设备选择。","rule":"暗色与浅色使用相同的操作顺序和间距。不要把 IP 地址排在设备名称前面。","links":{"loading":"连接桌面","menu":"设备选项","files":"文件传输","add":"添加电脑","settings":"设置","busy":"查看占用状态"}},
+  "list": {"g":0,"title":"选择一台电脑","tag":"iPad 竖屏","note":"竖屏先看单列设备。试着点第二行的 MacBook Pro 进入详情，添加入口固定在底部。","rule":"返回时回到原列表位置。旋转屏幕应保留选择，避免先显示空详情。","links":{"detail":"选择 MacBook Pro","add":"添加电脑","settings":"设置"}},
+  "detail": {"g":0,"title":"设备详情","tag":"iPad 竖屏","note":"名称、状态和操作居中。返回列表还可以改选设备，连接只在按下按钮后开始。","rule":"电脑功能按当前能力开放。Mac 目标没有 Windows 的临时分辨率选择。","links":{"list":"返回列表","loading":"进入连接过渡","menu":"对照 Windows 选项","files":"查看文件布局"}},
+  "phone": {"g":0,"title":"选择一台电脑","tag":"iPhone 竖屏","note":"保留搜索和添加。每一行都能进入详情，设备名与当前连接状态成组。","rule":"小屏下避免塞入侧栏或重复操作，保留底部安全区。","links":{"mobile":"选择 MacBook Pro","settings":"设置","add":"添加电脑"}},
+  "mobile": {"g":0,"title":"设备详情","tag":"iPhone 竖屏","note":"主按钮通向桌面。下方并列仅控制与文件入口，左上角返回。","rule":"长名称为主操作让出空间，旋转不更换已选设备。","links":{"phone":"返回列表","loading":"进入连接过渡","menu":"对照 Windows 选项","files":"查看文件布局"}},
+  "landscape": {"g":0,"title":"紧凑双栏","tag":"iPhone 横屏","note":"压缩设备插图，给主操作和列表留出高度。屏幕变矮时仍能看到添加入口。","rule":"横向空间足够才并排。键盘和分屏改变可用尺寸时复核每个目标的触控范围。","links":{"loading":"进入连接过渡","menu":"对照 Windows 选项","add":"添加电脑","settings":"设置","files":"查看文件布局"}},
+  "add": {"g":0,"title":"添加电脑","tag":"移动端 · 表单","note":"输入电脑名或地址，或者展开附近电脑与邀请链接。这里展示空白表单。","rule":"未提供地址时不触发连接。避免把邀请信息留在常用电脑列表。","links":{"home":"取消","list":"查看设备列表"}},
+  "menu": {"g":0,"title":"设备选项","tag":"移动端 · Windows 目标","note":"点设备右上角的省略号，进入两行图标。画面、连接方式、重新授权和移除配对分开。","rule":"敏感操作始终明确标示对象。普通连接无需重复授权，移除配对保留确认。","links":{"display":"画面偏好","renew":"重新授权","home":"返回电脑"}},
+  "display": {"g":0,"title":"这台电脑的画面","tag":"移动端 · Windows 目标","note":"画面策略和分辨率跟随电脑，保存在控制设备。刷新率放在「更多设置」，图中选中 30 帧/秒。","rule":"刷新率限定控制端显示节奏。临时调整 Windows 分辨率需主机支持与确认，断开时由主机恢复。","links":{"menu":"返回设备选项","resolution":"看会话内调整","loading":"连接这台电脑"}},
+  "renew": {"g":0,"title":"重新授权","tag":"移动端 · 恢复访问","note":"配对失效或想增加权限时，再按桌面或文件选择。正常已配对设备不需要进入此页。","rule":"区分权限不足和配对失效。不能用重新授权覆盖机主明确作出的拒绝。","links":{"menu":"返回设备选项","approve":"看被控端核对"}},
+  "busy": {"g":0,"title":"设备使用中","tag":"iPad · 占用弹窗","note":"占用信息在设备页上方出现，关闭后原布局不动。可以重新连接，或按权限申请断开原桌面。","rule":"占用仅针对独占桌面。主动断开需相应权限和确认，不能影响无关文件传输。","links":{"home":"关闭弹窗","loading":"重新连接"}},
+  "switcher": {"g":0,"title":"切换电脑","tag":"移动端 · 多会话","note":"在设备页和已连接的桌面间切换。顶栏保留各自的名称和关闭入口。","rule":"仅前台桌面请求实时更新。恢复后用当前会话的新画面接管，禁止旧输入跨设备。","links":{"screen":"切换桌面","list":"设备列表","add":"添加电脑","recovery":"恢复中"}},
+  "files": {"g":0,"title":"这台电脑的文件","tag":"iPad · 文件传输","note":"从选定电脑打开文件。图中是合成目录，展示上传、下载和多选的位置。","rule":"操作范围以主机实际授权为准。临时免文件的连接不自动打开目录，覆盖和删除仍需确认。","links":{"home":"关闭文件","transfer":"对照 Mac 入口","guest":"看临时授权"}},
+  "settings": {"g":0,"title":"设置","tag":"iPad · 输入与操作","note":"全局开关适用于这台控制设备连接的所有电脑。快捷键、组合操作与虚拟键盘分别管理。","rule":"键盘打开时默认暂停桌面触控。开启后允许边输入边操作。保留外接键盘的独立设置。","links":{"edits":"快捷键设置","actions":"快捷操作","pcprefs":"虚拟键盘","locked":"查看触控开关效果","home":"完成"}},
+  "loading": {"g":1,"title":"正在连接桌面","tag":"移动端 · 等待首帧","note":"身份复核通过到首帧可用之间，只保留连接提示与取消。点「模拟收到首帧」继续。","rule":"在新桌面可展示前保持过渡界面。不得闪出旧调试页、原始地址或上一台电脑的画面。","links":{"screen":"模拟收到首帧","busy":"目标已占用","home":"取消连接"}},
+  "screen": {"g":1,"title":"沉浸桌面","tag":"iPad 横屏 · 侧栏收起","note":"点右侧把手展开工具，点左上角查看状态或切换电脑。黑边保留远端的原始比例。","rule":"状态组可吸附在上、左、下三边，给右侧工具留出位置。拖动控件不能触发远程点击。","links":{"rail":"展开侧栏","signal":"连接状态","switcher":"切换电脑","drag":"进入拖拽","recovery":"切回应用"}},
+  "rail": {"g":1,"title":"右侧工具","tag":"iPad 横屏","note":"从上到下是画面、鼠标、输入和收起。断开独立放在右上角，仅随工具栏一起出现。","rule":"把手可上下移动，展开后工具固定在右侧中间。展开、收起与菜单切换均不挤动画面。","links":{"video":"画面","mouse":"鼠标与触控","padbar":"查看输入功能栏","screen":"收起侧栏","signal":"状态","switcher":"切换电脑","home":"断开示例"}},
+  "portrait": {"g":1,"title":"竖屏工具","tag":"iPad 竖屏","note":"宽幅桌面按比例显示。工具栏靠右居中，断开与收起分别占据不同位置。","rule":"顶部和底部黑边可容纳浮动控件。横竖屏改变不能改变当前桌面或修改主机分辨率。","links":{"video":"画面","mouse":"鼠标与触控","screen":"收起侧栏","signal":"状态","switcher":"切换电脑","home":"断开示例","tallbar":"竖屏功能栏","tallkeys":"竖屏键盘"}},
+  "small": {"g":1,"title":"窄屏工具","tag":"iPhone 竖屏","note":"有限宽度留给桌面，画面和鼠标二级面板从侧栏左侧出现。","rule":"不能把菜单挤到屏幕外。短屏和分屏使用可滚动内容，保留收起与断开。","links":{"smallres":"小屏分辨率","mouse":"鼠标与触控","phonebar":"竖屏功能栏","screen":"收起示例","signal":"状态","switcher":"切换电脑","phone":"断开示例"}},
+  "short": {"g":1,"title":"短屏工具","tag":"iPhone 横屏","note":"工具收紧到可用高度内，右上角仍与其他操作分离。","rule":"断开与输入不可重叠。小尺寸下校验悬浮组、菜单、指针和安全区。","links":{"shortmouse":"鼠标与触控","video":"画面","sidebar":"横屏功能栏","signal":"连接状态","screen":"收起示例","switcher":"切换电脑","landscape":"断开示例"}},
+  "video": {"g":1,"title":"画面策略","tag":"移动端 · 画面","note":"办公优先、自动均衡、视频优先集中在同一层。接收画面尺寸旁可进入分辨率选择。","rule":"全局流量上限留在设置。只在当前主机具有对应能力时显示尺寸入口。","links":{"resolution":"调整分辨率","display":"记住此电脑的偏好","rail":"关闭面板","mouse":"鼠标与触控","padbar":"功能栏","screen":"收起侧栏"}},
+  "resolution": {"g":1,"title":"临时分辨率","tag":"移动端 · Windows 目标","note":"可使用主机原分辨率或选择临时尺寸。区分当前收到的画面、用户请求和主机确认的结果。","rule":"未确认时保留等待状态。长期偏好在设备选项中设置，Mac 不显示此 Windows 专用入口。","links":{"video":"返回画面","display":"设置长期偏好","smallres":"看窄屏","rail":"关闭面板"}},
+  "smallres": {"g":1,"title":"窄屏分辨率","tag":"iPhone · 320 点宽","note":"最窄尺寸允许文字换行，返回与关闭留在面板顶部。","rule":"选项、等待状态与右侧工具同时可辨，点击菜单时不得将点击透传给远端。","links":{"small":"返回小屏工具","resolution":"对照宽屏","video":"返回画面"}},
+  "mouse": {"g":1,"title":"鼠标与触控","tag":"移动端 · 两种模式","note":"使用鼠标时可调整悬停。使用触控时可控制光标是否显示。光标大小与当前操作方式一起设置。","rule":"保留两个主选项。长按拖拽、双指缩放和滚动不能争抢同一组触点。","links":{"drag":"看拖拽提示","shortmouse":"看短屏","rail":"关闭面板","video":"画面","padbar":"功能栏","screen":"收起侧栏"}},
+  "shortmouse": {"g":1,"title":"横屏鼠标面板","tag":"iPhone · 320 点高","note":"控制面板靠在工具左侧，保留鼠标、触控、悬停和光标大小。","rule":"在短屏中先腾出菜单区域。即便系统字体变大仍要能到达全部选项。","links":{"short":"关闭面板","mouse":"对照宽屏","drag":"看拖拽提示"}},
+  "drag": {"g":1,"title":"拖拽中","tag":"移动端 · 手势反馈","note":"实际按下并开始拖拽后才显示气泡。上方提示给手指和文件落点留下空间。","rule":"支持触感时仅在开始时反馈一次。结束、取消、切机会话或撤权后撤销提示并释放输入。","links":{"rail":"结束拖拽","mouse":"鼠标与触控","screen":"收起侧栏"}},
+  "signal": {"g":1,"title":"连接状态","tag":"移动端 · 概览","note":"看 TCP 往返、下载与接收帧率。标题右侧的「详细诊断」在原处展开。图中读数来自合成测试。","rule":"网络往返、接收帧率与屏幕实显分开表述。无样本时明确未知，不把推算当成实测。","links":{"diag":"详细诊断","screen":"关闭状态"}},
+  "diag": {"g":1,"title":"详细诊断","tag":"移动端 · 展开","note":"面板增宽，标签和数据占用可用空间。再次点击标题旁的按钮收起。","rule":"不在诊断中编辑设备名或画面上限。保留必要的排障信息，并避免公开真实地址。","links":{"signal":"收起诊断","screen":"关闭状态"}},
+  "recovery": {"g":1,"title":"恢复上次桌面","tag":"移动端 · 前后台","note":"同一连接可恢复时，保留上一帧和简短提示。首张新画面就绪后继续操作。","rule":"仅同一授权、同一设备可复用。锁定、隐私保护、换机或撤权时撤掉旧画面。恢复期阻止旧输入。","links":{"screen":"收到新画面","home":"取消恢复","wake":"看受保护画面"}},
+  "padbar": {"g":2,"title":"功能栏展开","tag":"iPad 横屏 · 系统键盘已收起","note":"点左下角折叠，再展开。右侧依次为编辑、带 V 的虚拟键盘、语音和弹出系统键盘。","rule":"展开与收起共用 44 点高度，箭头与按键位于同一中线。左侧只放用户保存的快捷键。","links":{"padfold":"折叠功能栏","edits":"编辑快捷键","keyboard":"看自带键盘","rail":"展开右侧工具","signal":"连接状态"}},
+  "padfold": {"g":2,"title":"功能栏收起","tag":"iPad 横屏 · 只留箭头","note":"点左下角恢复功能栏。对照桌面网格与左上角文字，切换时画面大小和位置保持不变。","rule":"折叠只切换控件显隐。空白区域不应拦截桌面操作，箭头保留完整触控范围。","links":{"padbar":"展开功能栏","rail":"展开右侧工具","signal":"连接状态"}},
+  "tallbar": {"g":2,"title":"功能栏展开","tag":"iPad 竖屏 · 系统键盘已收起","note":"点左下角折叠，再展开。右侧依次为编辑、带 V 的虚拟键盘、语音和弹出系统键盘。","rule":"展开与收起共用 44 点高度，箭头与按键位于同一中线。左侧只放用户保存的快捷键。","links":{"tallfold":"折叠功能栏","edits":"编辑快捷键","tallkeys":"看自带键盘","portrait":"展开右侧工具","signal":"连接状态"}},
+  "tallfold": {"g":2,"title":"功能栏收起","tag":"iPad 竖屏 · 只留箭头","note":"点左下角恢复功能栏。对照桌面网格与左上角文字，切换时画面大小和位置保持不变。","rule":"折叠只切换控件显隐。空白区域不应拦截桌面操作，箭头保留完整触控范围。","links":{"tallbar":"展开功能栏","portrait":"展开右侧工具","signal":"连接状态"}},
+  "phonebar": {"g":2,"title":"功能栏展开","tag":"iPhone 竖屏 · 系统键盘已收起","note":"点左下角折叠，再展开。右侧依次为编辑、带 V 的虚拟键盘、语音和弹出系统键盘。","rule":"展开与收起共用 44 点高度，箭头与按键位于同一中线。左侧只放用户保存的快捷键。","links":{"phonefold":"折叠功能栏","edits":"编辑快捷键","keyboard":"看自带键盘","small":"展开右侧工具","signal":"连接状态"}},
+  "phonefold": {"g":2,"title":"功能栏收起","tag":"iPhone 竖屏 · 只留箭头","note":"点左下角恢复功能栏。对照桌面网格与左上角文字，切换时画面大小和位置保持不变。","rule":"折叠只切换控件显隐。空白区域不应拦截桌面操作，箭头保留完整触控范围。","links":{"phonebar":"展开功能栏","small":"展开右侧工具","signal":"连接状态"}},
+  "sidebar": {"g":2,"title":"功能栏展开","tag":"iPhone 横屏 · 系统键盘已收起","note":"点左下角折叠，再展开。右侧依次为编辑、带 V 的虚拟键盘、语音和弹出系统键盘。","rule":"展开与收起共用 44 点高度，箭头与按键位于同一中线。左侧只放用户保存的快捷键。","links":{"sidefold":"折叠功能栏","edits":"编辑快捷键","keyboard":"看自带键盘","short":"展开右侧工具","signal":"连接状态"}},
+  "sidefold": {"g":2,"title":"功能栏收起","tag":"iPhone 横屏 · 只留箭头","note":"点左下角恢复功能栏。对照桌面网格与左上角文字，切换时画面大小和位置保持不变。","rule":"折叠只切换控件显隐。空白区域不应拦截桌面操作，箭头保留完整触控范围。","links":{"sidebar":"展开功能栏","short":"展开右侧工具","signal":"连接状态"}},
+  "edits": {"g":2,"title":"快捷键设置","tag":"移动端 · 列表","note":"名称和映射在同一行。这里放了三条示例。点击底部加号编排，回列表后点右上角保存。","rule":"初始列表为空，Windows 与 Mac 分开保存。编辑、左滑删除先改草稿，取消时不覆盖原配置。","links":{"chord":"添加快捷键","padbar":"返回功能栏","settings":"返回设置","actions":"看多步操作"}},
+  "chord": {"g":2,"title":"添加快捷键","tag":"移动端 · 编排","note":"先填可选名称，再选左右修饰键与普通键。「完成」回到草稿列表，支持继续添加。","rule":"收起输入法、按回车或旋转设备都应只改变焦点或布局。保留列表、编辑页、名称和未保存修改。","links":{"edits":"返回草稿列表","padbar":"看功能栏"}},
+  "actions": {"g":2,"title":"多步快捷操作","tag":"移动端 · 设置入口","note":"组合操作可包含按键、等待和文字。单组快捷键有独立的列表与编辑页。","rule":"把多步操作留在设置内。功能栏只提供常用的快捷键编辑入口。","links":{"settings":"返回设置","edits":"快捷键设置"}},
+  "keyboard": {"g":2,"title":"键盘与桌面并用","tag":"iPad 横屏 · 已允许触控","note":"自带键盘占据底部，远端画面按可用区域缩放。打开本机设置中的开关后，输入时可继续操作桌面。","rule":"桌面坐标按新画面映射。功能栏和键盘区域不能透传点按。切换电脑应清空修饰状态。","links":{"locked":"关闭桌面触控","pc86":"查看键盘细节","extra86":"数字与菜单","edits":"编辑快捷键","padbar":"返回功能栏"}},
+  "locked": {"g":2,"title":"输入时暂停触控","tag":"iPad 横屏 · 默认","note":"默认关闭「键盘打开时允许操作桌面」。桌面仍显示，键盘和功能栏可用。图中与开启时布局相同。","rule":"系统键盘与自带键盘共用设置。关闭时撤掉触控接收层，桌面空白区域也不能触发远程输入。","links":{"keyboard":"允许桌面触控","settings":"本机设置","edits":"编辑快捷键","extra86":"数字与菜单","padbar":"返回功能栏"}},
+  "tallkeys": {"g":2,"title":"键盘与竖屏画面","tag":"iPad 竖屏 · 自带键盘","note":"保留画面比例和完整键盘，工具位于键盘上沿。下方空间有限时优先保护键位的可操作尺寸。","rule":"紧凑屏幕允许滚动键盘，禁止将键盘上的滑动当成远程手势。","links":{"keyboard":"对照横屏","pc86":"查看键盘细节","extra86":"数字与菜单","edits":"编辑快捷键","tallbar":"返回功能栏"}},
+  "pcprefs": {"g":3,"title":"Windows 键盘设置","tag":"移动端 · 设置节选","note":"选择 72、86 或 104 键，在试按区预览配色和按键反馈。此处示例开启了下沉特效。","rule":"默认 86 键、平面高亮。提供六种预设，切换配列清除选中的修饰键。","links":{"pc72":"72 键","pc86":"86 键","pc104":"104 键","bookprefs":"切到 Mac","settings":"返回设置"}},
+  "bookprefs": {"g":3,"title":"Mac 键盘设置","tag":"移动端 · 设置节选","note":"键盘地区决定键帽和特殊键位置。九种预设取材于 Neo、Air 和 Pro 系列，地区与配色分别选择。","rule":"自定义键帽文字不会改变远端输入源。默认关闭下沉特效，减弱动态效果时避免位移动画。","links":{"cn":"中国大陆","hk":"中国香港","us":"美国","jp":"日本","uk":"英国","pcprefs":"切到 Windows","settings":"返回设置"}},
+  "pc72": {"g":3,"title":"紧凑 72 键","tag":"Windows · 主键盘","note":"为字母和方向键留空间，保留导航区。左上角的「功能与数字」可打开补充按键。","rule":"按位置计算主键与扩展键的并集，应恰好覆盖 104 个位置。主键盘与扩展页不能重复。","links":{"extra72":"功能与数字","pcprefs":"布局与配色","keyboard":"回到远程桌面"}},
+  "extra72": {"g":3,"title":"功能与数字","tag":"Windows · 72 键扩展","note":"补齐功能键、数字区和其他缺少的键。点左上角「主键盘」返回。","rule":"扩展页只补足缺少的按键。物理按键映射保持左右区分。","links":{"pc72":"返回 72 键","extra86":"对照 86 键扩展","pcprefs":"布局与配色"}},
+  "pc86": {"g":3,"title":"标准 86 键","tag":"Windows · 默认配列","note":"保留顶部功能行、导航键组和独立方向键。点左上角进入数字区与菜单键。","rule":"默认平面键帽。按下即时高亮，修饰键可先点选再组合。小屏保留触控尺寸并允许横向滚动。","links":{"extra86":"数字与菜单","pcprefs":"布局与配色","keyboard":"回到远程桌面","cn":"对照 Mac"}},
+  "extra86": {"g":3,"title":"数字与菜单","tag":"Windows · 86 键扩展","note":"扩展页仅列出数字区和菜单键。左上角返回主键盘。","rule":"验证小键盘数字和主键盘数字按不同位置发出。切换被控系统时清空已选修饰键。","links":{"pc86":"返回 86 键","extra72":"对照 72 键扩展","pcprefs":"布局与配色"}},
+  "pc104": {"g":3,"title":"全尺寸 104 键","tag":"Windows · 主键盘","note":"主键盘已包含数字区和完整的导航键，左上角标示当前配列。","rule":"不提供重复的扩展入口。小屏横滑时避免误按按键或移动远端光标。","links":{"pcprefs":"布局与配色","keyboard":"回到远程桌面","cn":"对照 Mac"}},
+  "cn": {"g":3,"title":"中国大陆键帽","tag":"Mac · 拼音","note":"中／英与符号键帽，左右修饰键分别排列。对照其他地区时留意回车、Shift 和空格旁的标识。","rule":"键帽是可选预设。仅在目标声明相应能力时转发地区额外键。配色、键帽和输入法分开处理。","links":{"bookprefs":"地区与配色","extraglobal":"看日版扩展","pc86":"对照 Windows"}},
+  "hk": {"g":3,"title":"中国香港键帽","tag":"Mac · 英文","note":"这组样例使用英文键帽，保留符号和单词并列。地区可手动改选，配色不跟地区绑定。","rule":"键帽是可选预设。仅在目标声明相应能力时转发地区额外键。配色、键帽和输入法分开处理。","links":{"bookprefs":"地区与配色","extraglobal":"看日版扩展","pc86":"对照 Windows"}},
+  "us": {"g":3,"title":"美国键帽","tag":"Mac · ANSI","note":"单行 return、长左 Shift 和横向空格。使用英文标识区分左右修饰键。","rule":"键帽是可选预设。仅在目标声明相应能力时转发地区额外键。配色、键帽和输入法分开处理。","links":{"bookprefs":"地区与配色","extraglobal":"看日版扩展","pc86":"对照 Windows"}},
+  "jp": {"g":3,"title":"日本键帽","tag":"Mac · JIS","note":"双行回车，空格两侧是英数和假名。额外标点及特殊位置遵循目标能力。","rule":"键帽是可选预设。仅在目标声明相应能力时转发地区额外键。配色、键帽和输入法分开处理。","links":{"bookprefs":"地区与配色","extraglobal":"看日版扩展","pc86":"对照 Windows"}},
+  "uk": {"g":3,"title":"英国键帽","tag":"Mac · ISO","note":"双行回车，左 Shift 缩短以保留额外键位。检查特殊符号和额外位置的区别。","rule":"键帽是可选预设。仅在目标声明相应能力时转发地区额外键。配色、键帽和输入法分开处理。","links":{"bookprefs":"地区与配色","extraglobal":"看日版扩展","pc86":"对照 Windows"}},
+  "extraglobal": {"g":3,"title":"导航与数字","tag":"Mac · 日本键帽示例","note":"左侧放导航和附加功能键，右侧放数字区。可从左上角返回主键盘。","rule":"本图展示日版扩展示例。Mac 与 Windows 的修饰键、标点、回车形态按目标保留。","links":{"jp":"返回日版主键盘","bookprefs":"地区与配色"}},
+  "mac": {"g":4,"title":"桌面端设备页","tag":"Mac · 宽窗口","note":"左侧切换我的电脑与共享本机。右侧展示选中电脑，可直接连接桌面或打开这台电脑的文件。","rule":"Windows 保留桌面窗口习惯，设备名、连接、文件归属和当前会话与 Mac 对齐。合成联调入口仅供开发检查。","links":{"tabs":"多个会话","transfer":"文件入口","approve":"共享本机","narrow":"缩窄窗口"}},
+  "narrow": {"g":4,"title":"窄窗口","tag":"Mac · 浅色","note":"导航转到顶部，当前设备仍可连接。连接设置、文件传输和添加电脑同一行。","rule":"缩放窗口不清空选择。快捷操作收进设置，避免重复的独立导航。","links":{"mac":"恢复宽窗口","transfer":"文件入口","approve":"共享本机","tabs":"多个会话"}},
+  "tabs": {"g":4,"title":"多个会话","tag":"Mac · 设备与桌面","note":"顶部固定设备页，每个桌面有自己的标签和关闭入口。已在会话内的电脑显示「切换桌面」。","rule":"前台继续刷新，后台保留会话并暂停画面流量。切换屏幕时重建输入焦点，旧操作不允许跨设备。","links":{"mac":"回到单设备页","transfer":"文件入口","approve":"共享本机","switcher":"对照移动端"}},
+  "transfer": {"g":4,"title":"按电脑选择文件","tag":"Mac · 文件入口","note":"桌面端仍有文件入口。先选已配对电脑，再进入单台设备的目录。这个页面与移动端入口不同。","rule":"Windows 也要明确当前目标和文件范围。打开文件不能让后台桌面丢失或触发重复配对。","links":{"mac":"返回电脑","files":"对照移动端目录","approve":"查看访问范围"}},
+  "approve": {"g":4,"title":"常用设备授权","tag":"Mac · 被控端","note":"首次核对身份后，由被控端决定。默认不勾选「本次连接不授权文件系统」，点该项对比临时访问。","rule":"文件、写入和剪贴板不得超过机主设置。保留显式拒绝。已配对连接无需两端反复确认。","links":{"guest":"切到临时访问","mac":"我的电脑","wake":"受保护画面"}},
+  "guest": {"g":4,"title":"仅本次访问","tag":"Mac · 被控端","note":"勾选后允许的范围和主按钮会一起改变。图示仅本次屏幕与输入，最长 15 分钟。","rule":"不保存配对，不开放文件和剪贴板。下次新的请求重新判断范围，不能继承当前勾选状态。","links":{"approve":"恢复常用设备授权","mac":"我的电脑","wake":"受保护画面"}},
+  "wake": {"g":4,"title":"唤醒提示","tag":"Mac · 保护画面样例","note":"这是接收端的隐私替代画面。样例不含系统登录界面，也不演示输入登录口令。","rule":"区分显示器熄灭与系统锁定。恢复要等到系统允许共享且收到新画面，不能透出旧桌面。","links":{"approve":"返回共享本机","mac":"我的电脑","recovery":"对照恢复状态"}}
+}
+</script>
+<script>
+'use strict';
+const pages=JSON.parse(document.getElementById('sheets').textContent);
+const groups=[["我的电脑","home","在首页选一台电脑，打开桌面或文件。","Android 平板与手机"],["远程桌面","screen","顶角切换设备，右侧打开控制工具。","Android 平板与手机"],["输入与操作","padbar","比较折叠前后的位置和键盘对画面的影响。","Android 输入"],["虚拟键盘","pc86","按被控系统选择配列、键帽和材质。","Android 键盘"],["Mac 共享","mac","对照桌面端的设备管理和被控授权。","Windows 桌面"]];
+const sets=[{"home":"iPad 横屏","ivory":"浅色","list":"iPad 竖屏","phone":"手机竖屏","landscape":"手机横屏"},
+  {"detail":"iPad 竖屏","mobile":"手机竖屏","landscape":"手机横屏"},
+  {"menu":"设备选项","display":"画面","renew":"重新授权"},
+  {"loading":"等待连接","busy":"占用","recovery":"恢复中"},
+  {"screen":"收起","rail":"iPad 横屏","portrait":"iPad 竖屏","small":"手机竖屏","short":"手机横屏"},
+  {"video":"画面","resolution":"分辨率","smallres":"窄屏","mouse":"鼠标","shortmouse":"短屏"},
+  {"signal":"概览","diag":"详细诊断"},
+  {"drag":"拖拽中","mouse":"鼠标与触控"},
+  {"padbar":"iPad 横屏","tallbar":"iPad 竖屏","phonebar":"手机竖屏","sidebar":"手机横屏"},
+  {"padfold":"iPad 横屏","tallfold":"iPad 竖屏","phonefold":"手机竖屏","sidefold":"手机横屏"},
+  {"edits":"快捷键列表","chord":"编排","actions":"多步操作"},
+  {"keyboard":"允许同时操作","locked":"暂停触控","tallkeys":"竖屏"},
+  {"pcprefs":"Windows 设置","bookprefs":"Mac 设置"},
+  {"pc72":"72 键","pc86":"86 键","pc104":"104 键"},
+  {"extra72":"72 键扩展","extra86":"86 键扩展"},
+  {"cn":"中国大陆","hk":"中国香港","us":"美国","jp":"日本","uk":"英国","extraglobal":"日版扩展"},
+  {"mac":"宽窗口","narrow":"窄窗口","tabs":"多会话","transfer":"文件"},
+  {"approve":"常用设备","guest":"仅本次","wake":"受保护画面"},
+  {"files":"移动端","transfer":"桌面端"},
+  {"settings":"本机设置","pcprefs":"Windows 键盘","bookprefs":"Mac 键盘"},
+  {"switcher":"移动端","tabs":"桌面端"},
+  {"add":"添加电脑","home":"设备页"}];
+
+// Hit regions are percentages of each rendered sheet. All destinations also have labelled buttons.
+const homeHits = {loading:[45.8,47.3,37.4,7.4],menu:[93,1,5.5,6.7],settings:[23.3,1,5,6.8],files:[65,55.7,18.3,7.1],add:[1.1,91.9,26.8,6.5]};
+const macHits = {approve:[1.4,19,15.5,6.8],transfer:[1.4,27,15.5,7.6],tabs:[23,23.6,11.6,6]};
+const mobileHits = {list:[1,1,16,5],loading:[22.4,36,55,6],menu:[90.7,.6,7.1,5.1],files:[50,42,28,6]};
+const hits = {
+  home:homeHits, ivory:homeHits, detail:mobileHits,
+  list:{detail:[2.6,22,94.8,7.1],add:[2.6,94.3,94.8,4.5],settings:[90,.6,8,5.3]},
+  phone:{mobile:[5,30.5,90,10.7],settings:[81,1,16,7],add:[5,92,90,6.3]},
+  mobile:{phone:[1,.8,31,6],loading:[5,44.1,90,7.8],files:[51.5,52.4,43,6.7],menu:[84,.8,13,6]},
+  landscape:{add:[2,79,36.8,17],loading:[43.5,38.5,53.5,18],files:[71,60,26,16],menu:[89,1,9.7,14.5],settings:[30.3,1,9.6,13]},
+  menu:{display:[12,18.5,18.5,18.5],renew:[50.5,38,18.5,18],home:[1,1,11,9]},
+  display:{menu:[1,0,13.2,9]}, add:{home:[1,0,14,9]}, renew:{menu:[1,1,11,9]},
+  busy:{home:[60.6,31,5,6],loading:[36,53.6,28,6.6]},
+  switcher:{screen:[22.2,41,55.7,5.6],list:[2,5.3,15.2,5.5],add:[91,0,9,5]},
+  files:{home:[91,3.7,8,8]},
+  settings:{home:[85,3.5,13,5],locked:[81,66.1,16,5.7],edits:[3,77.2,94,5.2],actions:[3,82.5,94,5.2],pcprefs:[3,87.8,94,5.2]},
+  loading:{home:[42.2,61,15.7,8]},recovery:{home:[54,1.2,9,8]},
+  screen:{signal:[1,1,4.4,6.2],switcher:[5.5,1,4.7,6.2],rail:[95.65,45.4,4.35,9.2]},
+  signal:{diag:[12.7,10.4,11.5,8],screen:[36.7,10.8,5.8,7.5]},
+  diag:{signal:[12.7,10.4,11.5,8],screen:[60.7,10.8,5.8,7.5]},
+  resolution:{video:[65.5,23.8,5.3,6.3],rail:[87.4,23.8,5,6.3]},
+  smallres:{video:[4.3,8.5,12,6.5],small:[57.2,8.5,13.6,6.5]},
+  shortmouse:{short:[76.3,4.4,10.3,17.6]},
+  edits:{padbar:[84,.5,15,9],settings:[1,.5,15,9],chord:[3.3,89,93.4,9.2]},
+  chord:{edits:[1,2,11,11]},
+  actions:{edits:[83,3,14.7,9]},
+  pcprefs:{bookprefs:[50,3.8,46,6.6],pc72:[6.1,30.5,29.1,5.7],pc86:[35.4,30.5,29.1,5.7],pc104:[64.7,30.5,29.1,5.7]},
+  bookprefs:{pcprefs:[3,4.5,47,9],cn:[3,29.5,94,10]},
+  pc72:{extra72:[.35,.6,18,15]},pc86:{extra86:[.35,.4,16,13]},
+  extra72:{pc72:[1,1,26,14]},extra86:{pc86:[1,1,26,12]},
+  jp:{extraglobal:[.25,.35,16,12.6]},extraglobal:{jp:[.25,.35,14,12.6]},
+  mac:macHits,narrow:{approve:[62,2,18,9],transfer:[65,13.7,17,7],tabs:[4.2,37,17.4,7.6]},
+  tabs:{mac:[1.5,11.5,15,6.4],transfer:[1.5,27.2,15,6.8],approve:[1.5,19.2,15,7]},
+  transfer:{mac:[89,3,10,6]},approve:{guest:[23,20.2,26,5.3],mac:[1.5,11.5,15,6.4]},
+  guest:{approve:[23,20.2,26,5.3],mac:[1.5,11.5,15,6.4]}
+};
+function hitGrid(id,w,h,areas){
+  const boxes = hits[id] ||= {};
+  for(const [dest,[x,y,r,b]] of Object.entries(areas)) boxes[dest]=[100*x/w,100*y/h,100*r/w,100*b/h];
+}
+for(const [id,w,h,bar,back] of [['rail',1180,820,'padbar','home'],['portrait',820,1180,'tallbar','home'],['small',390,844,'phonebar','phone'],['short',667,320,'sidebar','landscape']]){
+  // Match PCFloatingPlacement. A short phone must keep the top 74 pt clear.
+  const x=w-82,item=Math.min(56,Math.max(44,Math.floor((h-111)/4)));
+  const height=4*item+27,y=Math.min(h-height-10,Math.max(74,(h-height)/2))+6;
+  hitGrid(id,w,h,{
+    signal:[12,10,48,48],switcher:[60,10,56,48],[back]:[w-64,10,52,48],
+    [id==='small'?'smallres':'video']:[x,y,70,item],
+    [id==='short'?'shortmouse':'mouse']:[x,y+item,70,item],
+    [bar]:[x,y+2*item,70,item],screen:[x,y+3*item+15,70,item]
+  });
+}
+hits.video={rail:[87.6,32.3,4.9,6.3],resolution:[80.6,59.9,10.7,6.8],mouse:hits.rail.mouse,padbar:hits.rail.padbar,screen:hits.rail.screen};
+hits.mouse={rail:hits.video.rail,video:hits.rail.video,padbar:hits.rail.padbar,screen:hits.rail.screen};
+hits.drag={rail:[45.3,22.6,9.5,6.6],mouse:hits.rail.mouse,screen:hits.rail.screen};
+for(const [prefix,w,h,rail,keys] of [['pad',1024,620,'rail','keyboard'],['tall',810,1080,'portrait','tallkeys'],['phone',390,844,'small','keyboard'],['side',667,320,'short','keyboard']]){
+  const bar=prefix+'bar',fold=prefix+'fold', common={signal:[12,10,48,48],[rail]:[w-44,(h-44)/2-30,44,60]};
+  hitGrid(bar,w,h,{...common,[fold]:[0,h-44,44,44],edits:[w-176,h-44,44,44],[keys]:[w-132,h-44,44,44]});
+  hitGrid(fold,w,h,{...common,[bar]:[0,h-44,44,44]});
+}
+for(const [id,w,h] of [['keyboard',1180,820],['locked',1180,820],['tallkeys',820,1180]]){
+  const y=h-316-44;
+  hitGrid(id,w,h,{edits:[w-176,y,44,44],[id==='tallkeys'?'tallbar':'padbar']:[w-132,y,44,44],extra86:[0,y+44,140,44]});
+}
+const $=id=>document.getElementById(id);
+const keys=Object.keys(pages);
+const embedded=JSON.parse($('bundle').textContent);
+const root=$('app');
+const active=(b,ok)=> ok ? b.setAttribute('aria-current','page') : b.removeAttribute('aria-current');
+const toggle=(b,ok)=>b.setAttribute('aria-pressed',String(ok));
+const art=id=>embedded[id]||'handy-design-v2/'+id+'.png';
+const set=(id,value)=>{$(id).textContent=value};
+const button=(text,click)=>{const b=document.createElement('button');b.textContent=text;b.onclick=click;return b};
+let current,dialog,revision=0;
+let dim=[0,0],lastFocus;
+function go(id){
+  if(dialog)dismiss();
+  if(!keys.includes(id))id='home';
+  if(id===current)return;
+  location.hash=id;
+}
+function sizeImage(){
+  const [w,h]=dim;
+  if(!w||!h)return;
+  const area=$('space');
+  if(innerWidth<=625){
+    const width=$('stage').clientWidth-20;
+    const height=Math.max(178,Math.min(innerHeight*.59,width*h/w))+20;
+    $('stage').style.setProperty('--mobileStage',Math.ceil(height)+'px');
+  }
+  const scale=Math.min(area.clientWidth/w,area.clientHeight/h,1.25);
+  $('frame').style.width=(w*scale)+'px';
+  $('frame').style.height=(h*scale)+'px';
+}
+function loadImage(id){
+  const ticket=++revision;
+  const image=new Image();
+  image.alt=pages[id].title+'，'+pages[id].tag+'。'+pages[id].note;
+  image.draggable=false;
+  image.id='picture';
+  const before=$('picture');
+  $('alert').hidden=true;
+  $('regions').replaceChildren();
+  $('frame').style.pointerEvents='none';
+  $('frame').setAttribute('aria-busy','true');
+  image.onerror=()=>{
+    if(ticket!==revision)return;
+    $('frame').hidden=true;
+    $('alert').hidden=false;
+    $('frame').removeAttribute('aria-busy');
+  };
+  image.onload=()=>{
+    if(ticket!==revision)return;
+    dim=[image.naturalWidth,image.naturalHeight];
+    before.replaceWith(image);
+    $('frame').hidden=false;
+    sizeImage();
+    set('size',dim.join(' × ')+' px');
+    $('size').title='图像像素尺寸。Mac 窗口使用双倍采样。';
+    for(const [dest,area] of Object.entries(hits[id]||{})){
+      const label=pages[id].links[dest];
+      const b=button('',()=>go(dest));
+      b.className='hot';b.dataset.to=dest;b.title=label;b.setAttribute('aria-label',label);
+      const [x,y,w,h]=area.map(n=>n+'%');
+      Object.assign(b.style,{left:x,top:y,width:w,height:h});
+      $('regions').append(b);
+    }
+    $('frame').style.pointerEvents='';
+    $('frame').removeAttribute('aria-busy');
+    $('frame').dataset.view=id;
+  };
+  image.src=art(id);
+}
+function render(){
+  const fragment=location.hash.slice(1);
+  const id=keys.includes(fragment)?fragment:'home';
+  if(dialog)dismiss();
+  if(current===id)return;
+  current=id;
+  const p=pages[id];
+  const group=groups[p.g];
+  const i=keys.indexOf(id);
+  set('title',p.title);set('tag',p.tag);set('note',p.note);set('rule',p.rule);
+  set('target',group[3]+' · 对齐要点');
+  document.title=p.title+' · '+p.tag+' ｜ Handy 设计稿 V2';
+  set('position',(i+1)+' / '+keys.length);
+  $('previous').disabled=i===0;
+  $('following').disabled=i===keys.length-1;
+  [...$('nav').children].forEach((b,n)=>{
+    active(b,n===p.g);
+    if(n===p.g&&$('nav').scrollWidth>$('nav').clientWidth){
+      $('nav').scrollLeft=b.offsetLeft-$('nav').offsetLeft-12;
+    }
+  });
+  $('variants').replaceChildren();
+  for(const [key,title] of Object.entries(sets.find(s=>s[id])||{})){
+    const b=button(title,()=>go(key));active(b,key===id);b.dataset.to=key;
+    $('variants').append(b);
+  }
+  $('flow').replaceChildren();
+  for(const [target,label] of Object.entries(p.links)){
+    const b=button(label,()=>go(target));
+    b.dataset.to=target;
+    if(!$('flow').children.length)b.insertAdjacentHTML('beforeend','<svg aria-hidden="true"><use href="#go"/></svg>');
+    const mark=on=>$('regions').querySelector('[data-to="'+target+'"]')?.classList.toggle('hover',on);
+    b.onmouseenter=b.onfocus=()=>mark(true);
+    b.onmouseleave=b.onblur=()=>mark(false);
+    $('flow').append(b);
+  }
+  loadImage(id);
+  if(window.scrollY>60)window.scrollTo(0,0);
+}
+function turn(n){const id=keys[keys.indexOf(current)+n];if(id)go(id)}
+function present(layer,focus){
+  lastFocus=document.activeElement;
+  dialog=$(layer);
+  document.body.style.overflow='hidden';
+  dialog.hidden=false;
+  $(focus).focus({preventScroll:true});
+  root.setAttribute('aria-hidden','true');
+  root.inert=true;
+}
+function dismiss(){
+  if(!dialog)return;
+  root.inert=false;root.removeAttribute('aria-hidden');
+  dialog.hidden=true;dialog=null;
+  document.body.style.overflow='';
+  if(lastFocus&&lastFocus.isConnected)lastFocus.focus({preventScroll:true});
+  lastFocus=null;
+}
+function search(){
+  const q=$('filter').value.trim().toLocaleLowerCase().split(/\s+/);
+  const container=$('sections');
+  container.replaceChildren();
+  groups.forEach(([name],n)=>{
+    const section=document.createElement('section');
+    const heading=document.createElement('h3');heading.textContent=name;
+    const grid=document.createElement('div');grid.className='sectionGrid';
+    for(const [id,p] of Object.entries(pages)){
+      if(p.g!==n)continue;
+      const words=[name,p.title,p.tag,p.note,p.rule,...Object.values(p.links)].join(' ').toLocaleLowerCase();
+      if(!q.every(part=>words.includes(part)))continue;
+      const b=button(p.title,()=>go(id));b.dataset.to=id;active(b,id===current);
+      const context=document.createElement('small');context.textContent=p.tag;
+      b.append(context);grid.append(b);
+    }
+    if(grid.children.length){section.append(heading,grid);container.append(section)}
+  });
+  if(!container.children.length)container.textContent='没有匹配的界面。试试「竖屏」「86」或「授权」。';
+  container.scrollTop=0;
+}
+function pixels(on){
+  $('large').classList.toggle('pixels',on);
+  toggle($('pixels'),on);set('pixels',on?'适合窗口':'原始尺寸');
+  $('zoomScroll').scrollTo(0,0);
+}
+function zoom(){
+  const p=pages[current];
+  set('zoomLabel',p.title+' · '+p.tag);
+  $('large').src=art(current);$('large').alt=p.title+'，'+p.tag;
+  pixels(false);present('zoomLayer','exitZoom');
+}
+function menu(){
+  $('filter').value='';search();present('all',innerWidth>768?'filter':'exitAll');
+}
+for(const [label,id,info] of groups){
+  const b=button(label,()=>go(id));b.title=info;b.dataset.to=id;
+  $('nav').append(b);
+}
+set('total',keys.length);
+$('spots').onclick=()=>toggle($('spots'),$('frame').classList.toggle('mark'));
+$('browse').onclick=menu;$('filter').oninput=search;
+$('exitAll').onclick=$('exitZoom').onclick=dismiss;
+$('all').onclick=e=>{if(e.target===$('all'))dismiss()};
+$('previous').onclick=()=>turn(-1);$('following').onclick=()=>turn(1);
+$('start').onclick=()=>go('home');
+$('zoom').onclick=zoom;
+$('pixels').onclick=$('large').onclick=()=>pixels(!$('large').classList.contains('pixels'));
+document.addEventListener('keydown',e=>{
+  if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;
+  if(e.key==='Escape'){dismiss();return}
+  if(dialog){
+    if(e.key==='Tab'){
+      const focusable=[...dialog.querySelectorAll('input,button')];
+      const a=focusable[0],b=focusable[focusable.length-1];
+      if(e.shiftKey&&document.activeElement===a){e.preventDefault();b.focus()}
+      else if(!e.shiftKey&&document.activeElement===b){e.preventDefault();a.focus()}
+    }
+    if(e.key==='Enter'&&e.target===$('filter'))$('sections').querySelector('button')?.click();
+    return;
+  }
+  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();turn(e.key==='ArrowLeft'?-1:1)}
+});
+window.addEventListener('hashchange',render);
+window.addEventListener('resize',sizeImage);
+if(typeof ResizeObserver==='function')new ResizeObserver(sizeImage).observe($('space'));
+render();
+</script>
+</body>
+</html>
