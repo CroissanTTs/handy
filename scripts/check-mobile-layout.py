@@ -20,14 +20,14 @@ def main():
     suite.add_argument("--appearance-only", action="store_true", help="check theme updates and relaunch with a synthetic session")
     suite.add_argument("--names-only", action="store_true", help="relaunch with a synthetic paired device list")
     parser.add_argument("--home-samples", type=Path,
-                        help="render synthetic home and tablet session views to a new directory inside .tmp")
+                        help="render synthetic home, tablet session or --keys-only views under .tmp")
     parser.add_argument("--paste-only", action="store_true", help="test mobile Paste to an in-memory Mac peer")
     args = parser.parse_args()
     if args.paste_only and not args.link:
         parser.error("--paste-only requires --link")
     if args.link and (args.home_only or args.tablet_only or args.keys_only or args.names_only or args.appearance_only or args.home_samples):
         parser.error("run network and layout fixtures separately")
-    if (args.keys_only or args.names_only or args.appearance_only) and args.home_samples:
+    if (args.names_only or args.appearance_only) and args.home_samples:
         parser.error("the selected check does not export home samples")
     if sys.platform != "darwin":
         raise SystemExit("Requires Xcode on a Mac")
@@ -61,7 +61,10 @@ def main():
             if args.names_only:
                 return
         if args.keys_only or not (args.home_only or args.tablet_only or args.home_samples):
-            subprocess.run([binary, "--keys-only"], check=True, timeout=25)
+            # The actual test iPad uses the iOS 15 paste button. Keep the
+            # default check on the modern system control as well.
+            legacy = ["--ios15-layout"] if args.home_samples else []
+            subprocess.run([binary, "--keys-only", *legacy, *command], check=True, timeout=25)
             if args.keys_only:
                 return
         # The single-process matrix includes keyboard transitions, rail hit tests

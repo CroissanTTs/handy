@@ -250,6 +250,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
         if CommandLine.arguments.contains("--keys-only") {
             try checkDesktopPaste()
+            try checkComputerLayouts()
+            try checkComputerSurfaces()
             try liveKeyboard()
             return
         }
@@ -2054,7 +2056,114 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
     }
 
+    private static func checkComputerSurfaces() throws {
+        let suite = "HandyComputerKeys." + UUID().uuidString
+        guard let prefs = UserDefaults(suiteName: suite) else { throw Failure(detail: "No keyboard domain") }
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let remote = Remote(preferences: prefs), sink = LayoutInput()
+        sink.edits = []
+        remote.attachFixture(sink)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 90)).image { _ in }
+        guard let cg = image.cgImage else { throw Failure(detail: "Missing keyboard canvas") }
+        for mac in [true, false] {
+            let os = mac ? "macos" : "windows"
+            let caps = ["input", "input-v1", "clipboard-v1", PCKeys.fullCapability]
+            remote.fixtureEvent(.features(try PCFeatures(platform: os, capabilities: caps, splitMode: .desktop)))
+            remote.fixtureEvent(.frame(PCFrame(sequence: mac ? 1 : 2, image: cg, x: 16, y: 16, visible: true)))
+            guard remote.canExchangeClipboard, remote.features?.legacyMacKeyboard == false else {
+                throw Failure(detail: "Missing full keyboard or paste grant")
+            }
+            for (width, extended, dark) in [(1080, false, false), (810, false, true),
+                                            (390, false, false), (390, true, true)] {
+                let bounds = CGRect(x: 0, y: 0, width: CGFloat(width), height: 316)
+                let window = UIWindow(frame: bounds)
+                let board = DesktopComputerKeyboard(remote: remote, generation: remote.inputGeneration, extended: extended)
+                    .environment(\.colorScheme, dark ? .dark : .light)
+                    .environment(\.locale, Locale(identifier: "zh-Hans"))
+                    .frame(width: bounds.width, height: bounds.height)
+                    .ignoresSafeArea()
+                let host = UIHostingController(rootView: board)
+                window.rootViewController = host
+                guard let root = host.view else { throw Failure(detail: "Keyboard surface") }
+                if root.superview == nil { window.addSubview(root) }
+                root.frame = bounds
+                host.beginAppearanceTransition(true, animated: false)
+                host.endAppearanceTransition()
+                root.layoutIfNeeded()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+                root.layoutIfNeeded()
+                var frames: [UInt16: CGRect] = [:]
+                func visit(_ view: UIView) {
+                    let prefix = "fixture.computerKey."
+                    if let name = view.accessibilityIdentifier, name.hasPrefix(prefix),
+                       let code = UInt16(name.dropFirst(prefix.count)) {
+                        frames[code] = view.convert(view.bounds, to: root)
+                    }
+                    view.subviews.forEach(visit)
+                }
+                visit(root)
+                let layout = ComputerKeyboardLayout(mac: mac, extended: extended, available: bounds.width)
+                guard window.isHidden, frames.count == layout.keys.count else {
+                    throw Failure(detail: "Keyboard count \(os) \(width) expected \(layout.keys.count), saw \(frames.count)")
+                }
+                for slot in layout.keys {
+                    let box = slot.frame.offsetBy(dx: 0, dy: 44)
+                    guard let frame = frames[slot.id], frame.width >= 43.5, frame.height >= 43.5,
+                          abs(frame.midX - box.midX) < 1, abs(frame.midY - box.midY) < 1,
+                          abs(frame.width - box.width) < 1, abs(frame.height - box.height) < 1 else {
+                        throw Failure(detail: "Keyboard bounds \(os) \(width), key \(slot.id), expected \(box), got \(String(describing: frames[slot.id]))")
+                    }
+                }
+                try saveSample("keys-\(os)-\(extended ? "pad" : "main")", size: bounds.size, root: root, container: window)
+            }
+        }
+        guard sink.edits == [] else { throw Failure(detail: "Displaying a keyboard sent an event") }
+        print("Mac and PC keyboards rendered in eight hidden mobile views without input")
+    }
+
+    private static func checkComputerLayouts() throws {
+        let expected = Set(PhysicalKeyEditor.groups.flatMap { $0.1 })
+        guard expected.count == 104 else { throw Failure(detail: "Physical key inventory changed") }
+        for mac in [true, false] {
+            for width: CGFloat in [320, 390, 667, 768, 810, 834, 995, 996, 1024, 1180, 1366] {
+                let main = ComputerKeyboardLayout(mac: mac, extended: false, available: width)
+                let extra = ComputerKeyboardLayout(mac: mac, extended: true, available: width)
+                for board in [main, extra] {
+                    var codes = Set<UInt16>()
+                    for (i, key) in board.keys.enumerated() {
+                        let frame = key.frame
+                        guard codes.insert(key.id).inserted, frame.width >= 44, frame.height >= 44,
+                              frame.minX >= 0, frame.maxX <= board.width + 0.01,
+                              frame.minY >= 0, frame.maxY <= ComputerKeyboardLayout.height,
+                              !board.keys.prefix(i).contains(where: {
+                                  $0.frame.intersects(frame.insetBy(dx: 0.01, dy: 0.01))
+                              }) else { throw Failure(detail: "Overlapping or clipped key \(key.id) at \(width)") }
+                    }
+                }
+                let all = Set((main.keys + extra.keys).map(\.id))
+                guard all == expected, abs(extra.width - width) < 0.01, width < 810 || main.width == width,
+                      mac || width < 996 || main.keys.count == 104 else {
+                    throw Failure(detail: "Missing or offscreen keyboard positions at \(width)")
+                }
+                let caps = Dictionary(uniqueKeysWithValues: main.keys.map { ($0.id, $0.frame) })
+                func box(_ position: UInt16) -> CGRect { caps[position] ?? .zero }
+                let left = box(mac ? 55 : 58), right = box(mac ? 54 : 61), space = box(49)
+                guard abs(left.maxX - space.minX) < 0.01, abs(right.minX - space.maxX) < 0.01,
+                      left.midY == space.midY, right.midY == space.midY,
+                      space.width > 5 * box(0).width, box(51).width >= 2 * box(0).width,
+                      box(12).minX < box(0).minX, box(0).minX < box(6).minX,
+                      abs(box(126).midX - box(125).midX) < 0.01, box(126).maxY == box(125).minY,
+                      box(123).midX < box(125).midX, box(124).midX > box(125).midX,
+                      mac ? box(59).minX < box(58).minX && box(58).minX < box(55).minX
+                          : box(59).minX < box(55).minX && box(55).minX < box(58).minX && box(123).minX > box(62).maxX
+                else { throw Failure(detail: "Wrong main keyboard arrangement at \(width), Mac \(mac)") }
+            }
+        }
+        print("Mac laptop and PC layouts passed at 11 widths with 104 physical positions and 44 pt targets")
+    }
+
     private static func checkTabletKeyboardViewport() throws {
+        try checkComputerLayouts()
         let suite = "HandyKeyboardViewport." + UUID().uuidString
         guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No viewport domain") }
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -2129,11 +2238,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         remote.endDirectTyping(generation: key)
         guard remote.desktopZoom.scale == 1.8, sink.edits == [] else { throw Failure(detail: "Manual zoom lost") }
         print("Tablet keyboard, mouse hit testing and bitmap fit passed across 5 resizes")
-        let all = Set((ComputerKeys.standard + ComputerKeys.extended).flatMap { $0 })
-        let expected = Set(PhysicalKeyEditor.groups.flatMap { $0.1 })
-        guard all.count == 104, all == expected else {
-            throw Failure(detail: "Virtual key set \(all.count) missing \(expected.subtracting(all))")
-        }
+        let all = Set(PhysicalKeyEditor.groups.flatMap { $0.1 })
         for target in SavedShortcut.Target.allCases {
             for position in all {
                 let shortcut = SavedShortcut(target: target, keys: [position])
