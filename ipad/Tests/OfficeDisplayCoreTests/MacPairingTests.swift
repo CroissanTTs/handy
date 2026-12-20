@@ -813,6 +813,54 @@ final class MacPairingTests: XCTestCase {
         XCTAssertNil(server.pending)
     }
 
+
+    @MainActor
+    func testTrustedDeviceOpensFilesBeforeAndAfterDesktopWithoutReview() async throws {
+        let host = try Host(), key = Host.Key()
+        defer { host.receiver?.stop() }
+        try await host.listen(device: true, writable: true, clipboard: true)
+        try await host.pair(key)
+        try await host.listen(device: true, writable: true, clipboard: true)
+        let reviews = host.reviews
+        func openFiles(writable: Bool) async throws {
+            // Stop at the synthetic greeting. No directory or clipboard reads.
+            let (link, stream, _) = try await host.prove(key, .fileBrowser)
+            defer { link.cancel() }
+            let greeting = try await host.read(stream)
+            XCTAssertEqual(greeting["type"] as? String, "files")
+            XCTAssertEqual(greeting["writable"] as? Bool, writable)
+        }
+        try await openFiles(writable: true)
+        try await host.access(key, mode: .desktop, input: true, clipboard: true, files: true)
+        try await openFiles(writable: true)
+        try await host.listen(device: true, writable: false, clipboard: true)
+        try await openFiles(writable: false)
+        try await host.listen(device: true, writable: true, clipboard: true)
+        try await host.pair(key, temporary: .control)
+        try await host.access(key, channel: .fileBrowser, error: -2)
+        try await host.access(key, mode: .desktop, input: true, clipboard: false, files: false)
+        try await host.waitUntil { host.receiver.temporaryAccess == nil }
+        try await openFiles(writable: true)
+        XCTAssertEqual(host.reviews, reviews + 1)
+        XCTAssertEqual(host.receiver.pairings?.peers.count, 1)
+        XCTAssertTrue(host.incoming.isEmpty)
+    }
+
+    @MainActor
+    func testFullDesktopWithExplicitDenyStoresThatDistinction() throws {
+        let ledger = Ledger()
+        let key = Host.Key().publicKey.rawRepresentation.hex
+        let book = try ledger.open()
+        try book.remember(key: key, name: "Handy Apple", display: true, input: true,
+                          deviceFiles: false, fileWrite: false, clipboard: false)
+        let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(ledger.bytes)) as? [String: Any])
+        let first = try XCTUnwrap((fields["peers"] as? [[String: Any]])?.first)
+        let flags = try XCTUnwrap(first["access"] as? [String: Bool])
+        XCTAssertEqual(flags, ["deviceFiles": false, "fileWrite": false, "clipboard": false])
+        let peer = try XCTUnwrap(ledger.open().peer(key))
+        XCTAssertFalse(peer.deviceFiles || peer.fileWrite || peer.clipboard)
+    }
+
     @MainActor
     func testSavedFilesRequireBothGrantsAndNeverExpandReadonly() async throws {
         let server = try Host(), readOnly = Host.Key(), writer = Host.Key()

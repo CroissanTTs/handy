@@ -883,6 +883,20 @@ struct MacEntryCheck {
                 return listener
             }
         }
+        let legacy = "Handy.receiver.scope.v1"
+        // Probe a pre-file, full desktop preference without sharing the fresh
+        // setup's persisted domain or creating an actual host.
+        let old = TestListener()
+        prefs.set(["display": true, "input": true], forKey: legacy)
+        let previous = MacSharingSession(preferences: prefs, checkPermissions: { permission }) { setup in
+            old.setup = setup
+            return old
+        }
+        previous.launch(in: MacMenuBar())
+        guard let setup = old.setup, setup.deviceFiles, setup.fileWrite, setup.clipboard != nil,
+              old.decisions == 0 else { throw Failure("Old desktop settings lost approved device defaults") }
+        previous.stop()
+        prefs.removeObject(forKey: legacy)
         let tray = MacMenuBar()
         var host = make()
         host.launch(in: tray)
@@ -899,14 +913,39 @@ struct MacEntryCheck {
         for name in [PCProof.appleGuestName, "Handy Windows Guest", "Handy Android Guest"] {
             let ticket = UUID()
             first.event(.review(ticket, name, "TEST CODE"))
-            host.remember(ticket)
+            host.approvePrimary(ticket)
             guard !host.canRemember, listener.decisions == 0, host.temporaryChoices.contains(.view) else {
                 throw Failure("Visitor was offered a permanent grant")
             }
             first.event(.disconnected)
         }
-        first.event(.review(UUID(), "Handy Windows - Desktop", "TEST CODE"))
-        guard host.canRemember, listener.decisions == 0 else { throw Failure("Missing host approval choice") }
+        let restricted = UUID()
+        first.event(.review(restricted, "Handy Windows - Desktop", "TEST CODE"))
+        guard host.canRemember, !host.excludesFiles, listener.decisions == 0 else {
+            throw Failure("Missing default full approval choice")
+        }
+        host.setExcludesFiles(true, for: restricted)
+        host.allowTemporarily(restricted, access: .files)
+        guard !host.temporaryChoices.contains(.files), host.excludesFiles, listener.decisions == 0 else {
+            throw Failure("File-only menu bypassed the temporary limit")
+        }
+        host.approvePrimary(restricted)
+        guard listener.decisions == 1, listener.temporaryAccess == .control else {
+            throw Failure("No-files request saved a device or dropped desktop control")
+        }
+        first.event(.authorized)
+        first.event(.disconnected)
+        listener.temporaryAccess = nil
+        let regular = UUID()
+        first.event(.review(regular, "Handy Apple", "TEST CODE"))
+        host.setExcludesFiles(true, for: restricted)
+        host.approvePrimary(restricted)
+        guard !host.excludesFiles, host.temporaryChoices.contains(.files),
+              listener.decisions == 1 else { throw Failure("Previous approval leaked into a new request") }
+        host.approvePrimary(regular)
+        guard listener.decisions == 2, listener.temporaryAccess == nil else {
+            throw Failure("Default approval was not persistent")
+        }
         first.event(.disconnected)
         listener.pairings = nil
         listener.primaryAllowsInput = false

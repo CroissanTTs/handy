@@ -160,7 +160,7 @@ struct MacSharingAccess {
         var access = [String]()
         if display { access.append("查看主屏幕") }
         if control { access.append(display ? "使用键鼠和文字输入（可单独控制）" : "使用键鼠和文字输入（不共享画面）") }
-        if display && control && clipboard { access.append("主设备可手动读写剪贴板") }
+        if display && control && clipboard { access.append("主设备可读写剪贴板") }
         let permission = fileWrite ? "浏览、下载并新增文件" : "浏览和下载文件（只读）"
         if deviceFiles { access.append("在本机可访问的卷中" + permission) }
         if let folder { access.append("在「\(folder.lastPathComponent)」及子目录中" + permission) }
@@ -244,7 +244,12 @@ final class MacSharingSession: ObservableObject {
     @Published private(set) var systemAccess = MacSharingPermissions()
     @Published var showInvitation = false
     let announcement = NearbyAnnouncement()
-    @Published var review: (UUID, String, String)?
+    @Published var review: (UUID, String, String)? {
+        didSet {
+            if oldValue?.0 != review?.0 && excludesFiles { excludesFiles = false }
+        }
+    }
+    @Published private(set) var excludesFiles = false
     @Published private(set) var companion: MacCompanionState = .closed
     @Published private(set) var primaryDevice: SessionDevice?
     @Published private(set) var secondDevice: SessionDevice?
@@ -412,11 +417,15 @@ final class MacSharingSession: ObservableObject {
         display = scope?["display"] as? Bool ?? true
         control = scope?["input"] as? Bool ?? systemAccess.input
         folder = nil
-        // No folder URL is ever persisted. A saved narrower preset from a
-        // previous build has no implied file or clipboard grants.
-        deviceFiles = scope?["deviceFiles"] as? Bool ?? (scope == nil)
-        fileWrite = deviceFiles && (scope?["fileWrite"] as? Bool ?? (scope == nil))
-        clipboard = display && control && (scope?["clipboard"] as? Bool ?? (scope == nil))
+        // A complete old desktop preset predates the extra switches. Only
+        // this known shape can use the fresh-install defaults. Partial, invalid
+        // and intentionally restricted presets retain their narrower scope.
+        let originalDesktop = scope?.count == 2 && scope?["display"] as? Bool == true &&
+            scope?["input"] as? Bool == true
+        let useDefaults = scope == nil || originalDesktop
+        deviceFiles = scope?["deviceFiles"] as? Bool ?? useDefaults
+        fileWrite = deviceFiles && (scope?["fileWrite"] as? Bool ?? useDefaults)
+        clipboard = display && control && (scope?["clipboard"] as? Bool ?? useDefaults)
     }
 
     func allowAll() {
@@ -853,7 +862,7 @@ final class MacSharingSession: ObservableObject {
             case .view: return display
             case .control: return display && control
             case .keyboard: return control
-            case .files: return deviceFiles || folder != nil
+            case .files: return !excludesFiles && (deviceFiles || folder != nil)
             }
         }
     }
@@ -879,8 +888,23 @@ final class MacSharingSession: ObservableObject {
         }
     }
 
-    func remember(_ request: UUID) {
+    func setExcludesFiles(_ exclude: Bool, for request: UUID) {
+        guard review?.0 == request, canRemember else { return }
+        excludesFiles = exclude
+    }
+
+    var temporaryDesktop: MacTemporaryAccess {
+        display ? (control ? .control : .view) : .keyboard
+    }
+
+    func approvePrimary(_ request: UUID) {
         guard review?.0 == request, let receiver, canRemember else { return }
+        if excludesFiles {
+            // Use the same expiring grant as an explicit guest. Never save
+            // an extra identity or mutate the owner's permanent file rights.
+            allowTemporarily(request, access: temporaryDesktop)
+            return
+        }
         do {
             try receiver.remember(request)
             paired = receiver.pairings?.peers ?? []
@@ -1930,14 +1954,32 @@ private struct ActiveSharing: View {
                 Section("核对两端安全码") {
                     Text(name).lineLimit(2)
                     Text(code).font(.title.monospacedDigit()).privacySensitive()
-                    Text(sharing.permissions).fixedSize(horizontal: false, vertical: true)
                     if sharing.canRemember {
-                        Text("常用设备以后可按以上权限直接连接。手选传输文件夹仅限本轮接收。")
-                            .font(.caption).foregroundStyle(.secondary)
+                        Toggle("本次连接不授权文件系统", isOn: Binding(
+                            get: { sharing.excludesFiles },
+                            set: { sharing.setExcludesFiles($0, for: id) }
+                        ))
+                        .toggleStyle(.checkbox)
+                        .accessibilityIdentifier("share.noFilesThisTime")
+                        if sharing.excludesFiles {
+                            Text("临时访问 · " + sharing.temporaryDesktop.rawValue)
+                            Text("不保存配对，不开放文件和剪贴板。最多 15 分钟，断开即结束。")
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Text(sharing.permissions).fixedSize(horizontal: false, vertical: true)
+                            Text("记住这台设备，以后按已批准的权限直接连接。手选文件夹仅限本轮接收。")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         if let issue = sharing.pairingNotice { Text(issue).foregroundStyle(.orange) }
-                        Button("安全码一致，允许并记住") { sharing.remember(id) }
-                            .accessibilityIdentifier("share.remember")
-                            .buttonStyle(.borderedProminent)
+                        Button(sharing.excludesFiles ? "安全码一致，仅允许本次" : "安全码一致，允许并记住") {
+                            sharing.approvePrimary(id)
+                        }
+                        .accessibilityIdentifier("share.remember")
+                        .buttonStyle(.borderedProminent)
+                    } else if sharing.synthetic {
+                        Text(sharing.permissions).fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("仅限本次访问，请选择临时权限。").foregroundStyle(.secondary)
                     }
                     HStack {
                         Button("拒绝", role: .cancel) { sharing.receiver?.decide(id, allow: false) }
@@ -1947,7 +1989,7 @@ private struct ActiveSharing: View {
                     }
                 }
                 .id(id)
-                if !sharing.synthetic {
+                if !sharing.synthetic && !sharing.excludesFiles {
                     Section("临时连接") {
                         Text("不记住设备。最多 15 分钟，桌面断开即结束。仅文件模式可在限时内多次传输。")
                             .font(.caption).foregroundStyle(.secondary)
@@ -2037,7 +2079,7 @@ private struct ActiveSharing: View {
                         }
                         .disabled(sharing.resizing)
                     } else {
-                        Text("在查看端输入这台 Mac 的地址，选择远程桌面。已有旧授权时请选择重新授权。")
+                        Text("已配对的设备可直接连接。新设备请在查看端选择这台 Mac，再核对安全码。")
                     }
                 } else if sharing.canReceiveInput {
                     Text("对方选择「纯文字输入」时也拥有键鼠权限，请只批准可信设备。").font(.caption)

@@ -66,8 +66,9 @@ public final class MacPairings {
     // selected folder, temporary guest or companion is never stored here.
     func remember(key: String, name: String, display: Bool, input: Bool,
                   deviceFiles: Bool = false, fileWrite: Bool = false, clipboard: Bool = false) throws {
-        let extras = deviceFiles || fileWrite || clipboard
-            ? Peer.ExtraAccess(deviceFiles: deviceFiles, fileWrite: fileWrite, clipboard: clipboard) : nil
+        // Persist even an all-off edit. Never turn an explicit denial back
+        // into an ambiguous pre-permissions record on the next launch.
+        let extras = Peer.ExtraAccess(deviceFiles: deviceFiles, fileWrite: fileWrite, clipboard: clipboard)
         let peer = Peer(id: key, name: name, display: display, input: input, access: extras)
         guard Self.valid(peer) else { throw Failure.invalid }
         let remaining = peers.filter { $0.id != key }

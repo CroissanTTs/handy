@@ -22,6 +22,20 @@
 - Mac 提供大陆、香港、美国、日本、英国键帽及文字选择。Neo、Air 参考色和常用机械键盘预设独立保存。按键特效默认关闭，打开后 Mac 浅键程、Windows 深键程。平面状态保留按下和修饰键选中反馈。
 - 以新版 iPad 实现整理各平台映射。请 Windows 同步桌面端的配对、按设备浏览和快捷键语义，Android 同步移动端横竖屏与触控入口。不得把离线界面或本机回环结果记为实机验收。
 
+### A-051　Mac 地区键位兼容提议
+
+为使英式 ISO 和日文 JIS 的独立键可以实际输入，提议 Mac 在已有 `keyboard-104-v1` 的可控制桌面 `ready.capabilities` 追加 `mac-regional-keys-v1`。不改变包格式、授权、认证和普通 104 键映射。沿用 `type=key` 与当前 PC Set 1 的 `0x100 | make`，释放使用同一个 code 和 `down=false`。仅在目标为 macOS 并声明两个键盘能力、输入已就绪时，允许选择相应地区的控制端发送下列键。
+
+| 独立位置 | wire code | Mac 虚拟键 |
+| --- | --- | --- |
+| ISO 额外键 | 0x156 | 0x0A |
+| JIS 日元 | 0x17D | 0x5D |
+| JIS ろ | 0x173 | 0x5E |
+| JIS 英数 | 0x17B | 0x66 |
+| JIS かな | 0x179 | 0x68 |
+
+两侧空格旁的 JIS 按键按位置分别对应无转换和转换。键帽地区不会修改远端输入法。参考 [Microsoft 扫描码表](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-keyboard-input) 及 macOS SDK `Events.h`。旧 Mac 不宣告时退回通用按键，绝不把新增键改发成相似快捷键。Windows 目标不接收这五个扩展键。Windows 和 Android 旧控制端只需忽略未知能力。请核对兼容性，有意适配 Mac 地区键时按以上规则检验，勿增加高权限输入路径。
+
 ## Apple 75 候选功能与跨端验收
 
 以下项目尚未计入 74。控制端覆盖 iPad、iPhone 和 Android，被控端覆盖 Mac 和 Windows。首轮用 Apple 74、Windows 0.15 RC 21、Android 0.15 RC 10 与 RC 11 分开记基线，Android 控制 Windows 作为体验对照。每组只换一个版本，注明系统、设备类别、横竖屏、分辨率、流量上限和帧率档。请回传汇总数字与结论，不附设备标识、原文、屏幕或输入日志。
