@@ -10,6 +10,8 @@ Mac 71 至 73 锁屏后只发送一次静态黑图。用户反馈 Android 在 Ma
 2. 在锁屏前后各试一次后台暂停与恢复。分别检查连接、完整新帧、点击、Tab 和解锁后的新输入。临时设备、只读会话和未配对设备均不可获取登录画面。
 3. 真机仅在机主在场且已选择相应范围时进行。只反馈版本、能否显示系统窗口、能否操作、能否在原连接恢复和是否重放旧输入。不要记录口令、账户、通知、截图或原始会话。验收页可选 [Android RC 10](handy-device-check.html#apple73mac74-androidmac-rc21)、[Android RC 11](handy-device-check.html#apple73mac74-androidmac-rc21a11) 或 [Windows RC 21](handy-device-check.html#apple73mac74-pcmac-rc21)。
 
+Apple 分支已增加 [Android 与 Mac 本机回环](../apple-first-release.md#android-源码与-mac-接收端回环)。RC 10 和 RC 11 的 18 个相关 Java 源文件相同。已验证一次配对、同尺寸切换与刷新、后台恢复、换尺寸解锁、旧输入隔离。系统登录窗口采集、Android 渲染和系统实际接受输入仍按 A-043 单独走查。
+
 ## A-042　Windows 控制端定时偏移
 
 [RC 21 候选补丁](windows-rc21-picture-clock.patch)基于 Windows 分支 `99c65b4`。对照的 `4c69b6d` 没有改动补丁涉及的两个文件。只涉及 `windows/pc_picture.py` 和 `tests/test_picture_profiles.py`。Windows 端可在独立工作区审阅。已交付的 RC 21 不包含此补丁。

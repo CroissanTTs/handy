@@ -87,6 +87,7 @@ final class MacPairingTests: XCTestCase {
         var conflicts: [PCDesktopConflict] = []
         var incoming = [PCInput]()
         var loginInputs = [(UUID, PCInput)]()
+        var wakes = 0
         var splitParent: String?
 
         init() throws {
@@ -108,6 +109,7 @@ final class MacPairingTests: XCTestCase {
                 clipboard: board, controllerSize: { (128, 64) }, caretSource: caret,
                 cadence: cadence, deviceKind: caret == nil ? nil : .mac,
                 pairings: book, allowDisplayPause: pause, onDisplayPause: { [weak self] in self?.pauseChanges.append($0) },
+                onDisplayWake: { [weak self] in self?.wakes += 1 },
                 onLoginInput: { [weak self] id, input in self?.loginInputs.append((id, input)) },
                 onDesktopConflict: { [weak self] in self?.conflicts.append($0) },
                 capture: { [unowned self] in
@@ -326,6 +328,89 @@ final class MacPairingTests: XCTestCase {
         XCTAssertTrue(closed)
         XCTAssertTrue(host.loginInputs.isEmpty && host.incoming.isEmpty)
         XCTAssertEqual(host.captures, 0)
+    }
+
+    /// Real Android transport and frame parser with a headless JVM sink.
+    /// The receiver is loopback-only; colors, approvals and inputs are synthetic.
+    @MainActor
+    func testAndroidViewerUsesFreshLockFrames() async throws {
+        guard let path = ProcessInfo.processInfo.environment["HANDY_ANDROID_LOCK_HOST"] else {
+            throw XCTSkip("Use scripts/check-android-mac-lock.py with the pinned Android provider")
+        }
+        let folder = URL(fileURLWithPath: path)
+        let host = try Host()
+        try await host.listen(clipboard: true)
+        defer { host.receiver.stop() }
+        func mark(_ name: String, _ text: String = "") throws {
+            try text.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        func wait(_ check: () -> Bool) async throws {
+            let abort = folder.appendingPathComponent("abort").path
+            try await host.waitUntil(seconds: 35) { check() || FileManager.default.fileExists(atPath: abort) }
+            guard !FileManager.default.fileExists(atPath: abort) else { throw CancellationError() }
+        }
+        func solid(_ w: Int, _ h: Int, _ r: CGFloat, _ g: CGFloat, _ b: CGFloat) throws -> CGImage {
+            try MacTestPicture.draw(w, h) { context in
+                context.setFillColor(red: r, green: g, blue: b, alpha: 1)
+                context.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            }.image
+        }
+        try mark("port", String(try XCTUnwrap(host.port).rawValue))
+        let check = folder.appendingPathComponent("check")
+        try await wait { host.pending != nil && FileManager.default.fileExists(atPath: check.path) }
+        let (ticket, expected) = try XCTUnwrap(host.pending)
+        guard try String(contentsOf: check, encoding: .utf8) == expected else {
+            return XCTFail("Synthetic pairing codes differ")
+        }
+        host.pending = nil
+        try host.receiver.remember(ticket)
+        try await wait { host.unlinked == 1 }
+        let id = UUID()
+        var picture = HostPicture(waitingScreen: try solid(960, 540, 1, 0, 0))
+        XCTAssertTrue(host.receiver.protectDesktop { picture })
+        try mark("locked")
+        try await wait { host.wakes == 1 }
+        XCTAssertTrue(host.loginInputs.isEmpty && host.incoming.isEmpty)
+        picture = HostPicture(loginWindow: try solid(960, 540, 0, 1, 0), session: id)
+        host.receiver.refreshDesktop()
+        XCTAssertTrue(host.changing)
+        try await wait { !host.changing }
+        try mark("login-ready")
+        try await wait { host.loginInputs.last?.1 == .text("sample") }
+        XCTAssertTrue(host.loginInputs.allSatisfy { $0.0 == id })
+        XCTAssertEqual(host.loginInputs.map(\.1), [
+            .click(40, 30, 1, true), .click(40, 30, 1, false),
+            .key(9, true), .key(9, false), .text("sample")
+        ])
+        picture = HostPicture(loginWindow: try solid(960, 540, 1, 1, 0), session: id)
+        host.receiver.displayChanged()
+        try await wait { host.pauseChanges == [true] }
+        let next = UUID()
+        picture = HostPicture(loginWindow: try solid(960, 540, 1, 0, 1), session: next)
+        host.receiver.refreshDesktop()
+        try mark("resume")
+        try await wait {
+            !host.changing && host.pauseChanges == [true, false] &&
+                FileManager.default.fileExists(atPath: folder.appendingPathComponent("changed").path)
+        }
+        try mark("resumed-ready")
+        try await wait { host.loginInputs.last?.1 == .text("again") }
+        XCTAssertEqual(host.loginInputs.last?.0, next)
+        XCTAssertEqual(host.captures, 0)
+        XCTAssertTrue(host.incoming.isEmpty && !host.receiver.primaryAllowsInput)
+        let desktop = HostPicture(image: try solid(1024, 640, 0, 0, 1), cursor: nil)
+        host.nextPicture = { desktop }
+        try host.receiver.restoreDesktop(pairings: host.ledger.open(host.identity.fingerprint))
+        XCTAssertTrue(host.changing)
+        try await wait { !host.changing && host.receiver.primaryAllowsInput }
+        try mark("desktop-ready")
+        try await wait { !host.incoming.isEmpty }
+        XCTAssertEqual(host.incoming, [.text("desktop")])
+        XCTAssertEqual(host.loginInputs.count, 6)
+        XCTAssertEqual(host.reviews, 1)
+        XCTAssertEqual(host.unlinked, 1)
+        try mark("done")
+        try await wait { host.unlinked == 2 }
     }
 
     /// Exercise the Android RC 10 split-desktop wire contract. Even a

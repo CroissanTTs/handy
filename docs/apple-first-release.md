@@ -10,7 +10,21 @@ Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。主对照为
 2. 连接中锁屏，切换前后台，确认旧画面被替换。系统正常解锁后，原连接恢复，新输入可用。先前的按键不能落到已解锁桌面。出现问题时只记是否有窗口、是否能操作、Mac 本机诊断类别和版本，不记录账户、口令、通知或截图。
 3. 比较「仅唤醒」「查看系统锁屏」与只读设备，检查权限隔离。覆盖系统不提供窗口、返回空白、断开和撤销配对。结束后恢复原选项。
 
-本机验证可用 `nice -n 19 bash scripts/check-mac-entry.sh --login`，完整控制台回归使用 `--console`。这两条命令只使用临时身份和测试画面。Android 双通道测试使用协议替身。Windows RC 21 在本机用固定版本源码和合成桌面回环。真实 macOS 系统锁屏与手机操作仍需单独确认。
+本机验证可用 `nice -n 19 bash scripts/check-mac-entry.sh --login`，完整控制台回归使用 `--console`。这两条命令只使用临时身份和测试画面。Swift 双通道用例可直接发送过期输入。另有固定 Android 源码的 Java 回环，见下方。Windows RC 21 在本机用固定版本源码和合成桌面回环。真实 macOS 系统锁屏与手机操作仍需单独确认。
+
+### Android 源码与 Mac 接收端回环
+
+在 Mac 上使用 JDK 21、Xcode 和 Windows 分支 `dependencies.lock.json` 指定的 `bcprov-jdk18on-1.85.2.jar`，把本地路径传给 `--provider`。自动和视频模式另需 FFmpeg。先取得 Windows 的两个历史提交，再串行运行以下命令。脚本不下载依赖。
+
+```sh
+nice -n 19 python3 -I -B scripts/check-android-mac-lock.py --provider "$HANDY_BCPROV" --policy office
+nice -n 19 python3 -I -B scripts/check-android-mac-lock.py --provider "$HANDY_BCPROV" --policy auto --idle
+nice -n 19 python3 -I -B scripts/check-android-mac-lock.py --provider "$HANDY_BCPROV" --policy video
+```
+
+脚本先校验 Windows 分支 `99c65b4`、`72e564c` 的 Android 补丁与依赖，比较 18 个 Java 源文件。两版一致时只编译一次。临时身份仅连接本机回环测试端口。测试覆盖配对、提示卡点击、同尺寸登录画面和更新、后台暂停、前台新画面、不同尺寸的普通桌面，以及点击、Tab、文本和旧输入隔离。`--idle` 在静止画面停留 21 秒，超过 Android 20 秒收包时限。视频模式要求实际收到并解码独立 H.264 帧。
+
+Java 使用 Android 版本的传输、校验、帧顺序和输入队列，配合 JDK 及 FFmpeg 解码合成色块。没有调用 Android 系统界面、MediaCodec、Mac 系统登录界面或真实键鼠。不能据此认定真机验收通过。
 
 ## 移动 74 的界面外观
 

@@ -1,0 +1,141 @@
+"""Run the Android RC 10/11 transport against a disposable, loopback-only Mac receiver.
+
+No emulator, phone, screen capture, system input, downloads or persistent identities.
+The JDK supplies TLS and image decoding. FFmpeg checks optional AVC keyframes.
+The adapters below provide the Android framework and Moonlight types on the JVM.
+"""
+import argparse
+import hashlib
+import os
+import shutil
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PATCHES = (
+    ("99c65b4a2a214eabb31aeab21d8fceafb2528fb5", "25127c6c479906ec261c0b631cbbf7f6747179ff21e4ef86ba056c99b2715b94"),
+    ("72e564c8fe366a40f849ca2e38c04cdc407a624a", "73f9a6bd1cf487bf1db3799796358a3d7d1dbd62acf83754353199a29e6d5bd5"),
+)
+PROVIDER = "986b0fb92ec10e0c66b43e036ce0077e6150cfaecd1db9fb92b56672e157afe5"
+SOURCES = """ChineseUi ConfirmedPaste DesktopRelease FileTransfer HostAddress MobileSyncLink
+OfficeAuth OfficeChannel OfficeConnection OfficeFrame OfficeFrameOrder OfficeInputQueue
+OfficePacketReader OfficeStatus OfficeVideoFrame PcIdentity PcPairing RemoteInput""".split()
+STUBS = {
+    "Context": """package android.content;
+        public record Context(java.io.File dir) {
+            public java.io.File getNoBackupFilesDir() { return dir; }
+            public Context getApplicationContext() { return this; }
+        }""",
+    "AtomicFile": """package android.util;
+        import java.io.*;
+        public record AtomicFile(File path) {
+            public FileInputStream openRead() throws IOException { return new FileInputStream(path); }
+            public FileOutputStream startWrite() throws IOException { return new FileOutputStream(path); }
+            public void finishWrite(FileOutputStream out) throws IOException { out.close(); }
+            public void failWrite(FileOutputStream out) throws IOException { out.close(); }
+        }""",
+    "Build": """package android.os;
+        public class Build { public static class VERSION { public static final int SDK_INT = 33; } }""",
+    "KeyboardPacket": """package com.limelight.nvstream.input;
+        public interface KeyboardPacket { byte KEY_DOWN = 3, KEY_UP = 4; }""",
+    "LimelightCryptoProvider": """package com.limelight.nvstream.http;
+        public interface LimelightCryptoProvider {
+            java.security.cert.X509Certificate getClientCertificate();
+            java.security.PrivateKey getClientPrivateKey();
+        }""",
+    "PlatformBinding": """package com.limelight.binding;
+        public class PlatformBinding {
+            public static com.limelight.nvstream.http.LimelightCryptoProvider getCryptoProvider(android.content.Context c) {
+                throw new AssertionError("Unexpected Moonlight identity in a Handy session");
+            }
+        }""",
+}
+
+
+def sources(commit, digest):
+    patch = subprocess.check_output(["git", "cat-file", "blob", commit + ":patches/android.patch"], cwd=ROOT)
+    if hashlib.sha256(patch).hexdigest() != digest:
+        raise ValueError("Unexpected Android patch")
+    parts = patch.decode().split("diff --git ")
+    files = {}
+    for name in SOURCES:
+        path = f"app/src/main/java/com/limelight/control/{name}.java"
+        block, = (v for v in parts if v.startswith(f"a/{path} b/{path}\nnew file mode "))
+        _, added = block.split("\n@@ ", 1)
+        files[name] = "".join(line[1:] for line in added.splitlines(keepends=True) if line.startswith("+"))
+    return files
+
+
+def run(temporary, provider, idle, policy):
+    first, latest = (sources(*spec) for spec in PATCHES)
+    if first != latest:
+        raise ValueError("The two Android transports now need separate tests")
+    jar = temporary / "provider.jar"
+    data = provider.read_bytes()
+    if hashlib.sha256(data).hexdigest() != PROVIDER:
+        raise ValueError("Expected bcprov-jdk18on 1.85.2 from the pinned Android lockfile")
+    jar.write_bytes(data)
+    for name, contents in {**STUBS, **latest}.items():
+        (temporary / (name + ".java")).write_text(contents, encoding="utf-8")
+    jdk = Path(subprocess.check_output(["/usr/libexec/java_home", "-v", "21"], text=True).strip()) / "bin"
+    limits = ["-XX:ActiveProcessorCount=1", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1"]
+    java_env = {"PATH": "/usr/bin:/bin", "HOME": str(temporary), "TMPDIR": str(temporary)}
+    if policy != "office":
+        decoder = shutil.which("ffmpeg")
+        if not decoder:
+            raise RuntimeError("Video negotiation needs a local ffmpeg for the headless sink")
+        java_env["HANDY_TEST_FFMPEG"] = str(Path(decoder).resolve())
+    subprocess.run([jdk / "javac", *("-J" + option for option in limits), "-proc:none", "-encoding", "UTF-8",
+                    "-cp", jar, "-d", temporary, *sorted(temporary.glob("*.java")),
+                    ROOT / "scripts/android-lock/LockViewer.java"], env=java_env, cwd=temporary, check=True, timeout=45)
+    print("Verified identical RC 10/11 sources for the 18 transport classes", flush=True)
+    session = temporary / "session"
+    session.mkdir(mode=0o700)
+    env = dict(os.environ, HANDY_ANDROID_LOCK_HOST=str(session))
+    test = "MacPairingTests/testAndroidViewerUsesFreshLockFrames"
+    cmd = ["swift", "test", "-j", "1", "--no-parallel", "-Xswiftc", "-j1", "--package-path", "ipad", "--filter", test]
+    with subprocess.Popen(cmd, cwd=ROOT, env=env) as host:
+        try:
+            deadline = time.monotonic() + 180
+            while not (session / "port").exists():
+                if host.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError("Test receiver did not start")
+                time.sleep(0.08)
+            subprocess.run([jdk / "java", *limits, "-Djava.awt.headless=true", "-Duser.home=" + str(temporary),
+                            "-cp", os.pathsep.join([str(temporary), str(jar)]),
+                            "com.limelight.control.LockViewer", session, "idle" if idle else "quick", policy],
+                           cwd=temporary, env=java_env, check=True, timeout=65)
+            if host.wait(timeout=15) != 0:
+                raise RuntimeError("Mac receiver assertions failed")
+        finally:
+            if host.poll() is None:
+                (session / "abort").touch()
+                try:
+                    host.wait(timeout=12)
+                except subprocess.TimeoutExpired:
+                    host.terminate()
+                    try:
+                        host.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        host.kill()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--provider", type=Path, required=True, help="local bcprov-jdk18on-1.85.2.jar")
+    parser.add_argument("--idle", action="store_true", help="hold the synthetic lock beyond the Android media timeout")
+    parser.add_argument("--policy", choices=("office", "auto", "video"), default="office")
+    args = parser.parse_args()
+    if sys.platform != "darwin":
+        parser.error("Requires a Mac, Xcode and JDK 21")
+    os.nice(15)
+    with tempfile.TemporaryDirectory(prefix="handy-android-lock-") as temporary:
+        run(Path(temporary), args.provider, args.idle, args.policy)
+
+
+if __name__ == "__main__":
+    main()
