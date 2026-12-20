@@ -903,6 +903,9 @@ private final class MacPeer {
     private var lastRepairInterruption: TimeInterval?
     private var geometry: (Int, Int)?
     private var capturedSource: MacCaptureGeometry?
+    // Replacing an anonymous source (cover, login, desktop) is observable
+    // even at the same size. A discarded speculative resize is not.
+    private var pendingSourceState = false
     private var waitingScreenSent = false
     private var protectedUpdate = false
     private enum Resize: Equatable { case idle, resampling, awaiting(UInt32), awaitingInput(String) }
@@ -1007,6 +1010,7 @@ private final class MacPeer {
     func replaceSource(_ source: MacReceiver.Capture?) {
         caret?.reset()
         protectedSource = source
+        pendingSourceState = hasDisplay && geometry != nil
         sentLogin = nil
         protectedUpdate = false
         waitingScreenSent = false
@@ -1170,6 +1174,7 @@ private final class MacPeer {
         pending = nil
         geometry = nil
         capturedSource = nil
+        pendingSourceState = false
         sentLogin = nil
         protectedUpdate = false
         waitingScreenSent = false
@@ -1863,10 +1868,10 @@ private final class MacPeer {
         }
 
         if geometry == nil, !ready(width: w, height: h, source: picture.captureGeometry) { return }
-        // replaceSource must revoke the old login immediately. Its cleared
-        // identity cannot distinguish two equal-size anonymous sources. A
-        // fresh encoder and input fence also need a media-side state boundary.
-        if geometry?.0 != w || geometry?.1 != h || sourceChanged || resize == .resampling {
+        // Resampling always requires a fresh full frame and ACK. Only announce
+        // a new media state for a published change or an explicit replacement.
+        if geometry?.0 != w || geometry?.1 != h || sourceChanged || pendingSourceState {
+            pendingSourceState = false
             capturedSource = picture.captureGeometry
             geometry = (w, h)
             send(["type": "state", "width": w, "height": h, "display": true,

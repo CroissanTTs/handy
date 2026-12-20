@@ -303,7 +303,11 @@ final class TouchCanvas: UIView {
             // Keep the centre of that smaller image free for the drop target.
             let picture = convert(media, to: window).intersection(area)
             if !picture.isNull, picture.height > 100, picture.height < area.height * 0.6 {
-                top = picture.minY + min(28, 0.1 * picture.height)
+                let preferred = picture.minY + min(28, 0.1 * picture.height)
+                // The image can begin just below a nonzero safe-area origin.
+                // Leave the header clear, but never cover the drop target.
+                let header = area.minY + min(52, upperLimit)
+                top = min(picture.midY - 44, max(header, preferred))
             }
         }
         top = min(max(area.minY, top), max(area.minY, area.maxY - 44))
