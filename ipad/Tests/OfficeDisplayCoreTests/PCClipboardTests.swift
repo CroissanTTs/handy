@@ -33,6 +33,28 @@ final class PCClipboardTests: XCTestCase {
         XCTAssertThrowsError(try PCClipboardValue(text: String(repeating: "\n", count: 16384)).packet(allowStyled: false))
     }
 
+    func testClipboardAndTextInputKeepExactWhitespaceAndUnicodeBytes() throws {
+        let block = "\t  甲  乙 \r\n\r\n\r\n空格　e\u{301}🙂  \n\n\n\n"
+        let nearLimit = String(repeating: " ", count: 16_384 - block.utf8.count) + block
+        let samples = ["\n\n", "\t \n\n\n  \t", String(repeating: "\n", count: 256),
+                       block, String(repeating: block, count: 220), nearLimit]
+        for text in samples {
+            let value = try PCClipboardValue(text: text)
+            let packet = try value.packet(allowStyled: false)
+            let decoded = try PCClipboardValue.decode(Data(packet.dropFirst(5)), allowStyled: false)
+            XCTAssertTrue(text.utf8.elementsEqual(decoded.text.utf8))
+            for mode in [PCMode.desktop, .text] {
+                let event = try ActionRecipe.textInput(text, textOnly: mode == .text)
+                let wire = try event.packet(mode)
+                let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(wire.dropFirst(5))) as? [String: String])
+                XCTAssertEqual(root["type"], "text")
+                XCTAssertTrue(try XCTUnwrap(root["text"]).utf8.elementsEqual(text.utf8))
+            }
+        }
+        XCTAssertThrowsError(try PCClipboardValue(text: nearLimit + "\n"))
+        XCTAssertThrowsError(try ActionRecipe.textInput(nearLimit + "\n", textOnly: true))
+    }
+
     func testStyledRequestNeedsNegotiationAndValidUTF16Runs() throws {
         let plain = "文🙂字"
         let value = try PCClipboardValue(text: plain, runs: [.init(start: 0, length: 1, style: 3),

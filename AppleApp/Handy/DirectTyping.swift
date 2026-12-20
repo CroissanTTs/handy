@@ -167,12 +167,16 @@ final class DirectTextField: UITextField, UITextFieldDelegate {
         smartDashesType = .no
         smartInsertDeleteType = .no
         if #available(iOS 18.0, *) { writingToolsBehavior = .none }
+        // Keep multiline Paste out of the single-line IME buffer. Text-only
+        // sessions commit local text without requesting a clipboard channel.
+        if !allowDeletion || pasteSource == .local {
+            pasteConfiguration = UIPasteConfiguration(forAccepting: NSString.self)
+        }
         if allowDeletion {
             // Keep the system IME, but omit its second row of local paste/undo
             // actions. The row above it always targets the authenticated host.
             inputAssistantItem.leadingBarButtonGroups = []
             inputAssistantItem.trailingBarButtonGroups = []
-            if pasteSource == .local { pasteConfiguration = UIPasteConfiguration(forAccepting: NSString.self) }
             if onKeyboardHide != nil {
                 NotificationCenter.default.addObserver(self, selector: #selector(keyboardShown(_:)),
                                                        name: UIResponder.keyboardWillShowNotification, object: nil)
@@ -197,25 +201,26 @@ final class DirectTextField: UITextField, UITextFieldDelegate {
     override var undoManager: UndoManager? { nil }
 
     override func paste(_ sender: Any?) {
-        if remoteEditing { press(.paste) }
-        else { super.paste(sender) }
+        if remoteEditing { return press(.paste) }
+        guard prepareShortcut(), let value = DeviceClipboard.localText(from: .general) else { return }
+        deliverPaste(value)
     }
 
     override func paste(itemProviders: [NSItemProvider]) {
-        guard remoteEditing else { return super.paste(itemProviders: itemProviders) }
-        // A system-supplied provider must never turn a denied Paste into
-        // plain keyboard typing via UITextField's default insertion.
-        guard pasteSource == .local else { return press(.paste) }
+        // A denied desktop Paste must never fall back to plain typing.
+        if remoteEditing && pasteSource != .local { return press(.paste) }
         guard !finishing, active(self), markedTextRange == nil, !rejected,
               let provider = itemProviders.first(where: { $0.canLoadObject(ofClass: NSString.self) }) else { return }
         provider.loadObject(ofClass: NSString.self) { [weak self] object, _ in
-            let value = (object as? NSString).map { $0 as String } ?? ""
-            DispatchQueue.main.async {
-                guard let self, !self.finishing, self.active(self), self.markedTextRange == nil else { return }
-                self.commitIfReady()
-                if !self.rejected { _ = self.send(.pasteText(value)) }
-            }
+            guard let value = object as? String else { return }
+            DispatchQueue.main.async { [weak self] in self?.deliverPaste(value) }
         }
+    }
+
+    private func deliverPaste(_ value: String) {
+        guard !value.isEmpty, prepareShortcut() else { return }
+        if remoteEditing { _ = send(.pasteText(value)) }
+        else { rejected = !send(.commit(value)) }
     }
 
     override func didMoveToWindow() {

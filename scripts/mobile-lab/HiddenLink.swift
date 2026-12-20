@@ -94,7 +94,7 @@ final class HiddenLink {
         var reads = 0
         remote.testClipboardRead = {
             reads += 1
-            return reads == 1 ? "Handy 中🙂\nsecond line" : "not committed"
+            return reads == 1 ? LabPaste.button : "not committed"
         }
         let explicitRead = remote.testClipboardRead
         var mirrored = 0
@@ -144,7 +144,7 @@ final class HiddenLink {
             (try? remote.sendDirect(edit, generation: keyboard)) == true
         }
         defer { field.finish() }
-        field.paste(itemProviders: [NSItemProvider(object: "virtual 键盘" as NSString)])
+        field.paste(itemProviders: [NSItemProvider(object: LabPaste.provider as NSString)])
         try await wait("second clipboard receipt") { FileManager.default.fileExists(atPath: second.path) }
         guard reads == 1, remote.pasteNotice == nil else { throw LabError.invalid }
         field.paste(nil)

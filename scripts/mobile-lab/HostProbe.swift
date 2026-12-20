@@ -84,8 +84,9 @@ private final class HostProbe {
                 try Data().write(to: marker, options: .atomic)
                 return
             }
-            let samples = ["Handy 中🙂\nsecond line", "virtual 键盘", "not committed"]
-            guard self.writes < samples.count, value.text == samples[self.writes], value.runs.isEmpty,
+            let samples = [LabPaste.button, LabPaste.provider, "not committed"]
+            guard self.writes < samples.count, value.text.utf8.elementsEqual(samples[self.writes].utf8),
+                  value.runs.isEmpty,
                   self.keyEvents == self.writes * 4 else {
                 self.incorrect += 1
                 throw PCClipboardError.content

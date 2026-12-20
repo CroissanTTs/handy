@@ -1891,7 +1891,7 @@ final class Remote: ObservableObject {
         #else
         let source = read
         #endif
-        guard let text = (source ?? { UIPasteboard.general.string })(), !text.isEmpty else {
+        guard let text = (source ?? { DeviceClipboard.localText(from: .general) })(), !text.isEmpty else {
             pasteStatus("未读取到本机文字，请检查复制内容和粘贴权限")
             return false
         }

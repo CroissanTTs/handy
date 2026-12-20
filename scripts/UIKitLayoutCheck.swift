@@ -249,6 +249,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             return
         }
         if CommandLine.arguments.contains("--keys-only") {
+            try checkDesktopPaste()
             try liveKeyboard()
             return
         }
@@ -517,7 +518,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         print("Tablet slow motion and delayed echoes passed for both host platforms")
     }
 
-    /// No UIPasteboard or host clipboard is read or modified. A delayed
+    /// Never consult the general pasteboard or a real host. A delayed
     /// receipt must not paste into a different foreground or input interval.
     private static func checkDesktopPaste() throws {
         let suite = "HandyPasteFixture." + UUID().uuidString
@@ -525,13 +526,37 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         defer { defaults.removePersistentDomain(forName: suite) }
         let image = UIGraphicsImageRenderer(size: CGSize(width: 180, height: 120)).image { _ in }
         guard let cg = image.cgImage else { throw Failure(detail: "Missing paste canvas") }
-        let sample = "第一行🙂\nsecond line"
+        let sample = "\n  第一行🙂  \r\n\r\n\tsecond  line \n\n\n" + String(repeating: "  缩进　e\u{301}  \t\n\n", count: 64)
         func waitFor(_ condition: () -> Bool) {
             let deadline = ProcessInfo.processInfo.systemUptime + 2
             while !condition(), ProcessInfo.processInfo.systemUptime < deadline {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.01))
             }
         }
+        let board = UIPasteboard.withUniqueName()
+        defer { UIPasteboard.remove(withName: board.name) }
+        board.setItems([["public.utf8-plain-text": sample]], options: [.localOnly: true])
+        guard let literal = DeviceClipboard.localText(from: board), literal.utf8.elementsEqual(sample.utf8) else {
+            throw Failure(detail: "The private mobile pasteboard changed the text")
+        }
+        board.setItems([["public.utf8-plain-text": Data(sample.utf8),
+                         "public.html": Data("<p>formatted</p>".utf8)]], options: [.localOnly: true])
+        guard let plain = DeviceClipboard.localText(from: board), plain.utf8.elementsEqual(sample.utf8) else {
+            throw Failure(detail: "Expected literal UTF-8 from a multiformat pasteboard")
+        }
+        var typed: [DirectEdit] = []
+        let textOnly = DirectTextField(allowDeletion: false, onFocusLost: {}, active: { _ in true }) {
+            typed.append($0)
+            return true
+        }
+        textOnly.paste(itemProviders: [NSItemProvider(object: sample as NSString)])
+        waitFor { !typed.isEmpty }
+        guard typed.count == 1, case .commit(let pasted) = typed.first,
+              pasted.utf8.elementsEqual(sample.utf8), textOnly.text?.isEmpty != false else {
+            throw Failure(detail: "Text-only Paste expected \(sample.utf8.count) bytes once, got \(typed.count) edits and \(textOnly.text?.utf8.count ?? 0) pending bytes")
+        }
+        textOnly.finish()
+
         var fieldEdits: [DirectEdit] = []
         let field = DirectTextField(allowDeletion: true, pasteSource: .local,
                                     onFocusLost: {}, active: { _ in true }) { fieldEdits.append($0); return true }

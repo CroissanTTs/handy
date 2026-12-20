@@ -59,11 +59,25 @@ enum DeviceClipboard {
         return excluded.isDisjoint(with: types)
     }
 
+    /// Prefer the source's literal UTF-8 representation over a conversion
+    /// from formatted text. Never combine data from two clipboard revisions.
+    static func localText(from board: UIPasteboard) -> String? {
+        let revision = board.changeCount
+        let type = "public.utf8-plain-text"
+        let result: String?
+        if board.types.contains(type) {
+            result = board.data(forPasteboardType: type).flatMap { String(data: $0, encoding: .utf8) }
+        } else {
+            result = board.string
+        }
+        return board.changeCount == revision ? result : nil
+    }
+
     static func newText(at revision: Int) -> String? {
         let board = UIPasteboard.general
         guard board.changeCount == revision, revision != importedRevision,
               board.numberOfItems == 1, board.hasStrings, !board.hasImages,
-              shareable(board.types), let text = board.string,
+              shareable(board.types), let text = localText(from: board),
               board.changeCount == revision else { return nil }
         return text
     }
@@ -117,7 +131,7 @@ struct ClipboardPanel: View {
                     // Read only on an explicit tap and only into the review draft.
                     Button("粘贴本机文字") {
                         guard available, !inProgress else { return }
-                        guard let value = UIPasteboard.general.string else {
+                        guard let value = DeviceClipboard.localText(from: .general) else {
                             message = "本机剪贴板中没有文字"
                             return
                         }

@@ -1191,6 +1191,22 @@ struct MacEntryCheck {
     }
 
     private static func checkClipboardItem() throws {
+        let text = String(repeating: "\n  甲　🙂  \r\n\r\n\t双  空格 e\u{301}  \n\n\n", count: 320)
+        let plain = try DeviceClipboard.item(PCClipboardValue(text: text))
+        guard let output = plain.string(forType: .string), output.utf8.elementsEqual(text.utf8) else {
+            throw Failure("Standalone Mac pasteboard item changed whitespace or normalized text")
+        }
+        // A private, randomly named board lets AppKit consume the actual
+        // string flavor. Never read or replace the user's general board.
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 360, height: 120))
+        editor.isRichText = false
+        guard board.writeObjects([plain]), editor.readSelection(from: board, type: .string),
+              editor.string.utf8.elementsEqual(text.utf8) else {
+            throw Failure("Private AppKit multiline paste changed the text")
+        }
+        print("AppKit plain-text paste preserved all UTF-8 bytes on an isolated board")
         let value = try PCClipboardValue(text: "文🙂字 abc", runs: [
             .init(start: 0, length: 4, style: 4), .init(start: 5, length: 3, style: 3)
         ])

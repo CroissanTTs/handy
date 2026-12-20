@@ -189,7 +189,9 @@ def check_paste(binary, service, folder, shape):
     writes = []
     chord = [dict(type='key', code=code, down=state)
              for code, state in [(17, True), (86, True), (86, False), (17, False)]]
-    samples = ['Handy 中🙂\nsecond line', 'virtual 键盘', 'not committed']
+    # Keep these byte-identical to LabPaste in LabShared.swift.
+    samples = ['\n  Handy 中🙂  \r\n\r\n\tsecond   line　e\u0301  \n\n\n' * 240,
+               '\t   virtual 键盘  \n\n\n\n\n\n\n\n  末尾   \t\n', 'not committed']
 
     def exchange(value=None):
         # No reads, file objects, styled writes or OS clipboard operations.
