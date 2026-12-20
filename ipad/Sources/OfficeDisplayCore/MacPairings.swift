@@ -11,15 +11,37 @@ public final class MacPairings {
         public let id: String
         public let name: String
         public let display, input: Bool
-        // Version 1 records before build 57 lack this object. Missing
-        // capabilities never inherit later, broader listener defaults.
+        // Before 57 these fields didn't exist. Some later builds omitted
+        // an all-false set too. Only full desktop grants with a missing
+        // object qualify for the owner's legacy policy.
         fileprivate struct ExtraAccess: Codable, Equatable {
             let deviceFiles, fileWrite, clipboard: Bool
         }
         fileprivate let access: ExtraAccess?
-        public var deviceFiles: Bool { access?.deviceFiles == true }
-        public var fileWrite: Bool { access?.fileWrite == true }
-        public var clipboard: Bool { access?.clipboard == true }
+        public var followsHostScope: Bool { access == nil && display && input }
+        // Upper bounds only. MacReceiver always intersects these with the
+        // current listener, never with an ephemeral folder or guest grant.
+        public var deviceFiles: Bool { access?.deviceFiles ?? followsHostScope }
+        public var fileWrite: Bool { access?.fileWrite ?? followsHostScope }
+        public var clipboard: Bool { access?.clipboard ?? followsHostScope }
+
+        fileprivate init(id: String, name: String, display: Bool, input: Bool, access: ExtraAccess) {
+            self.id = id
+            self.name = name
+            self.display = display
+            self.input = input
+            self.access = access
+        }
+
+        public init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            id = try values.decode(String.self, forKey: .id)
+            name = try values.decode(String.self, forKey: .name)
+            display = try values.decode(Bool.self, forKey: .display)
+            input = try values.decode(Bool.self, forKey: .input)
+            // An explicit null or malformed object is not a legacy record.
+            access = values.contains(.access) ? try values.decode(ExtraAccess.self, forKey: .access) : nil
+        }
     }
 
     private struct Record: Codable {

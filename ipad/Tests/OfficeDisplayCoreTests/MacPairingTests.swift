@@ -847,6 +847,47 @@ final class MacPairingTests: XCTestCase {
     }
 
     @MainActor
+    func testOnlyMissingFullDesktopGrantsFollowCurrentHostScope() async throws {
+        let host = try Host()
+        let full = Host.Key(), view = Host.Key(), control = Host.Key(), denied = Host.Key()
+        defer { host.receiver?.stop() }
+        func saved(_ key: Host.Key, _ display: Bool, _ input: Bool) -> [String: Any] {
+            ["id": key.publicKey.rawRepresentation.hex, "name": "Handy Apple",
+             "display": display, "input": input]
+        }
+        var explicit = saved(denied, true, true)
+        explicit["access"] = ["deviceFiles": false, "fileWrite": false, "clipboard": false]
+        let peers = [saved(full, true, true), saved(view, true, false), saved(control, false, true), explicit]
+        host.ledger.bytes = try JSONSerialization.data(withJSONObject: [
+            "version": 1, "host": host.identity.fingerprint, "peers": peers
+        ])
+        let original = host.ledger.bytes
+        try await host.listen(device: true, writable: true, clipboard: true)
+        for key in [view, control, denied] {
+            try await host.access(key, channel: .fileBrowser, error: -2)
+        }
+        try await host.access(denied, mode: .desktop, input: true, clipboard: false, files: false)
+        try await host.access(full, mode: .desktop, input: true, clipboard: true, files: true)
+        try await host.listen(device: true, writable: false, clipboard: false)
+        let (link, stream, _) = try await host.prove(full, .fileBrowser)
+        defer { link.cancel() }
+        let greeting = try await host.read(stream)
+        XCTAssertEqual(greeting["type"] as? String, "files")
+        XCTAssertEqual(greeting["writable"] as? Bool, false)
+        link.cancel()
+        try await host.listen(device: false, clipboard: false)
+        try await host.access(full, channel: .fileBrowser, error: -2)
+        try await host.access(full, mode: .desktop, clipboard: false, files: false)
+        XCTAssertEqual(host.reviews, 0)
+        XCTAssertEqual(host.ledger.bytes, original)
+        explicit["access"] = NSNull()
+        host.ledger.bytes = try JSONSerialization.data(withJSONObject: [
+            "version": 1, "host": host.identity.fingerprint, "peers": [explicit]
+        ])
+        XCTAssertThrowsError(try host.ledger.open(host.identity.fingerprint))
+    }
+
+    @MainActor
     func testFullDesktopWithExplicitDenyStoresThatDistinction() throws {
         let ledger = Ledger()
         let key = Host.Key().publicKey.rawRepresentation.hex

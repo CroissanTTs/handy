@@ -1860,8 +1860,12 @@ private struct MacTrustedDevices: View {
 
     private func scope(_ peer: MacPairings.Peer) -> String {
         var items = [peer.display ? (peer.input ? "屏幕与键鼠" : "仅查看屏幕") : "仅键鼠"]
-        if peer.deviceFiles { items.append(peer.fileWrite ? "文件读写" : "文件只读") }
-        if peer.clipboard { items.append("剪贴板") }
+        if peer.followsHostScope {
+            items.append("文件与剪贴板跟随本机")
+        } else {
+            if peer.deviceFiles { items.append(peer.fileWrite ? "文件读写" : "文件只读") }
+            if peer.clipboard { items.append("剪贴板") }
+        }
         return items.joined(separator: " · ") + " · " + peer.id.suffix(8).uppercased()
     }
 
