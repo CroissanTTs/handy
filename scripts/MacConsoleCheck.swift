@@ -40,10 +40,11 @@ struct MacConsoleCheck {
     enum Mode: String, CaseIterable {
         case launchOff, launchLocked, retain, detectLater, backgroundUnlock, lateUnlock, missedUnlock, loginWindow
         case pausedLockedReturn, readOnlyLocked, visibleLogin, interactiveLogin, retainedLogin
+        case wakeOnly, missingLogin, deniedLogin, timedOutLogin
     }
 
     @available(macOS 14, *)
-    static func run(_ mode: Mode, observe: Bool = false) async throws {
+    static func run(_ mode: Mode, observe: Bool = false, androidSession: URL? = nil) async throws {
         typealias Snapshot = MacConsoleState.Snapshot
         let awake = Snapshot(active: true, displayAsleep: false, lockReported: false)
         let asleep = Snapshot(active: true, displayAsleep: true, lockReported: false)
@@ -52,9 +53,12 @@ struct MacConsoleCheck {
         var console: Snapshot
         switch mode {
         case .launchOff: console = asleep
+        case .wakeOnly, .missingLogin, .deniedLogin, .timedOutLogin:
+            console = Snapshot(active: true, displayAsleep: false, lockReported: true, systemLoginActive: true)
         case .launchLocked, .backgroundUnlock, .readOnlyLocked, .visibleLogin, .interactiveLogin: console = restricted
         case .retain, .detectLater, .lateUnlock, .missedUnlock, .loginWindow, .pausedLockedReturn, .retainedLogin: console = awake
         }
+        if androidSession != nil { console = awake }
         if observe {
             console = .current()
             guard mode == .launchLocked, console.active, console.lockReported else {
@@ -75,8 +79,10 @@ struct MacConsoleCheck {
         let identity = try MacHostIdentity(), privateKey = Curve25519.Signing.PrivateKey()
         var stored: Data?
         let ledger = try MacPairings(host: identity.fingerprint, data: nil) { _, new in stored = new }
-        try ledger.remember(key: privateKey.publicKey.rawRepresentation.hex, name: "Handy Apple",
-                            display: true, input: mode != .readOnlyLocked)
+        if androidSession == nil {
+            try ledger.remember(key: privateKey.publicKey.rawRepresentation.hex, name: "Handy Apple",
+                                display: true, input: mode != .readOnlyLocked)
+        }
         var port: UInt16?, captures = 0, events = 0, admissions = 0, sessions = 0
         var disconnects = 0, screenRequests = 0, reloads = 0, reviews = 0
         var strayInput = false, pauses = [Bool]()
@@ -86,13 +92,14 @@ struct MacConsoleCheck {
             return { holds -= 1 }
         }, begin: { {} })
         var loginStreams = [LoginStream]()
+        var screenAllowed = true
         let tray = MacMenuBar()
         let session = MacSharingSession(preferences: defaults, power: power,
             inspectConsole: { snapshot() }, reloadPairings: { host in
                 reloads += 1
                 if mode == .backgroundUnlock && reloads == 1 { throw Devices.Failure.keychain }
                 return try MacPairings(host: host, data: stored) { _, _ in throw Failure.unsafe }
-            }, checkPermissions: { MacSharingPermissions(screen: true, input: true) },
+            }, checkPermissions: { MacSharingPermissions(screen: screenAllowed, input: true) },
             makeLoginStream: {
                 let stream = LoginStream()
                 loginStreams.append(stream)
@@ -134,7 +141,7 @@ struct MacConsoleCheck {
                 try await Task.sleep(for: .milliseconds(50))
             }
         }
-        if mode == .visibleLogin { session.loginAccess = .view }
+        if [.visibleLogin, .missingLogin, .deniedLogin, .timedOutLogin].contains(mode) { session.loginAccess = .view }
         if [.interactiveLogin, .readOnlyLocked, .retainedLogin].contains(mode) { session.loginAccess = .control }
         if observe { tray.observeConsoleForCheck(session) }
         session.launch(in: tray)
@@ -143,6 +150,73 @@ struct MacConsoleCheck {
         try await wait { session.listening }
         guard let port, port != 0, port != OfficeWire.port,
               session.protected == console.lockReported else { throw Failure.loopback }
+        if let folder = androidSession {
+            // Pair only with the matching synthetic peer in the runner's fresh
+            // directory. All screen, power, identity and input hooks are fakes.
+            guard !observe, mode == .wakeOnly, folder.lastPathComponent == "session",
+                  folder.deletingLastPathComponent().lastPathComponent.hasPrefix("handy-android-lock-"),
+                  (try FileManager.default.contentsOfDirectory(atPath: folder.path)).isEmpty
+            else { throw Failure.fixture }
+            func mark(_ file: String, _ body: String = "") throws {
+                try body.write(to: folder.appendingPathComponent(file), atomically: true, encoding: .utf8)
+            }
+            func has(_ file: String) -> Bool {
+                FileManager.default.fileExists(atPath: folder.appendingPathComponent(file).path)
+            }
+            try mark("port", String(port))
+            try await wait { session.review != nil && has("check") }
+            guard let review = session.review,
+                  try String(contentsOf: folder.appendingPathComponent("check"), encoding: .utf8) == review.2
+            else { throw Failure.loopback }
+            session.approvePrimary(review.0)
+            try await wait { disconnects == 1 }
+            let locked = Snapshot(active: true, displayAsleep: false, lockReported: true, systemLoginActive: true)
+            console = locked
+            session.consoleChanged(.locked, snapshot: console)
+            try mark("locked")
+            try await wait { has("first") && !session.resizing }
+            try await Task.sleep(for: .milliseconds(200))
+            guard session.lastCover == .wakeOnly, session.protected, loginStreams.isEmpty,
+                  captures == 0, screenRequests == 0, !strayInput, events == 0 else { throw Failure.unsafe }
+
+            console = awake
+            session.consoleChanged(.unlocked, snapshot: console)
+            try await wait { !session.protected && captures > 0 && !session.resizing }
+            try mark("desktop-ready")
+            try await wait { events == 1 }
+            let baseline = captures
+            session.loginAccess = .view
+            console = locked
+            session.consoleChanged(.locked, snapshot: console)
+            try await wait { has("waiting") && !session.resizing }
+            guard session.lastCover == .preparing, let stream = loginStreams.first else { throw Failure.mismatch }
+            stream.failure = .noWindow
+            stream.handler?(nil)
+            try await wait { session.lastCover == .retry && !session.resizing }
+            try await Task.sleep(for: .milliseconds(800))
+            try mark("retry-ready")
+            try await wait { loginStreams.count == 2 && screenRequests == 1 }
+            let source = loginStreams[1]
+            try source.emit()
+            try await wait { !session.resizing && session.lastLoginResult == .captured }
+            try mark("login-ready")
+            try await wait { has("viewed") }
+            try await Task.sleep(for: .milliseconds(200))
+            guard session.protected, captures == baseline, stream.stopped,
+                  source.inputs.isEmpty, events == 1, !strayInput else { throw Failure.unsafe }
+
+            console = awake
+            session.consoleChanged(.unlocked, snapshot: console)
+            try await wait { !session.protected && captures > baseline && !session.resizing }
+            try mark("second-ready")
+            try await wait { events == 2 }
+            guard source.stopped, source.inputs.isEmpty, reviews == 1, sessions == 1, reloads == 2,
+                  disconnects == 1, !strayInput, screenRequests == 1 else { throw Failure.unsafe }
+            try mark("done")
+            try await wait { disconnects == 2 }
+            print("OK Android Mac covers, one pairing, same-size retry, two local returns, no stale input")
+            return
+        }
         var loginFrames = 0
         var cards = 0, testScreens = 0, wrong = false, closed = false
         let viewer = PCConnection(host: "127.0.0.1", port: port, pin: identity.fingerprint,
@@ -191,6 +265,7 @@ struct MacConsoleCheck {
         let prior = testScreens, before = captures
         guard !wrong, !closed, session.listening, cards == 1, reloads == 0, events == 0 else { throw Failure.unsafe }
         if mode == .readOnlyLocked {
+            guard session.lastCover == .restricted else { throw Failure.privateSource }
             console = Snapshot(active: true, displayAsleep: false, lockReported: true, systemLoginActive: true)
             session.consoleChanged(.displayOn, snapshot: console)
             viewer.input(.click(40, 40, 1, true))
@@ -210,18 +285,71 @@ struct MacConsoleCheck {
                   tray.state == .protected else { throw Failure.unsafe }
             viewer.input(.text("ignored"))
         }
-        if mode == .retainedLogin {
-            guard loginStreams.isEmpty else { throw Failure.unsafe }
+        if [.missingLogin, .wakeOnly, .deniedLogin, .timedOutLogin].contains(mode) {
+            guard screenRequests == 0, captures == 0, session.protected else { throw Failure.unsafe }
+            if mode == .deniedLogin {
+                guard session.lastCover == .preparing, let stream = loginStreams.first else { throw Failure.mismatch }
+                try stream.emit()
+                try await wait { loginFrames == 1 && !session.resizing }
+                screenAllowed = false
+                session.consoleChanged(.check, snapshot: console)
+                try await wait { cards == 2 && !session.resizing }
+                viewer.input(.click(40, 40, 1, true))
+                viewer.input(.click(40, 40, 1, false))
+                try stream.emit()
+                try await Task.sleep(for: .milliseconds(200))
+                guard session.lastCover == .permission, session.lastLoginResult == .denied,
+                      screenRequests == 0, cards == 2, loginFrames == 1, stream.stopped else { throw Failure.unsafe }
+                screenAllowed = true
+                session.consoleChanged(.check, snapshot: console)
+                try await wait { cards == 3 && !session.resizing }
+                guard session.lastCover == .preparing else { throw Failure.mismatch }
+            } else if mode == .timedOutLogin {
+                guard let stream = loginStreams.first else { throw Failure.mismatch }
+                try await wait { cards == 2 && !session.resizing }
+                guard stream.stopped, session.lastLoginResult == .timeout,
+                      session.lastCover == .retry else { throw Failure.mismatch }
+                try stream.emit()
+                guard loginFrames == 0, session.lastCover == .retry else { throw Failure.unsafe }
+            } else if mode == .missingLogin {
+                // No login frame has ever arrived. A transition from loading to a
+                // retryable failure must refresh even a previously static cover.
+                guard session.lastCover == .preparing, let stream = loginStreams.first else { throw Failure.mismatch }
+                stream.failure = .noWindow
+                stream.handler?(nil)
+                try await wait { cards == 2 && !session.resizing }
+                guard stream.stopped, session.lastLoginResult == .noWindow,
+                      session.lastCover == .retry else { throw Failure.mismatch }
+            } else {
+                viewer.input(.click(40, 40, 1, true))
+                viewer.input(.click(40, 40, 1, false))
+                session.consoleChanged(.check, snapshot: console)
+                try await Task.sleep(for: .milliseconds(300))
+                guard session.loginAccess == .wake, session.lastCover == .wakeOnly,
+                      loginStreams.isEmpty, cards == 1, screenRequests == 0 else { throw Failure.unsafe }
+                // The lock bit disappears first. Do not keep claiming that the
+                // user is locked out or show a desktop before revalidation.
+                console = awake
+                session.consoleChanged(.check, snapshot: console)
+                try await wait { cards == 2 && !session.resizing }
+                guard session.lastCover == .restoring, session.protected else { throw Failure.unsafe }
+            }
+            guard captures == 0, !strayInput, !closed, events == 0 else { throw Failure.unsafe }
+            console = awake
+            session.consoleChanged(.unlocked, snapshot: console)
+        } else if mode == .retainedLogin {
+            guard session.lastCover == .wake, loginStreams.isEmpty else { throw Failure.unsafe }
             console = Snapshot(active: true, displayAsleep: false, lockReported: true)
             session.consoleChanged(.displayOn, snapshot: console)
             try await wait { cards == 2 && !session.resizing }
-            guard let first = loginStreams.first else { throw Failure.unsafe }
+            guard session.lastCover == .preparing, let first = loginStreams.first else { throw Failure.unsafe }
             try first.emit()
             try await wait { loginFrames == 1 && !session.resizing }
-            guard session.lastLoginResult == .captured else { throw Failure.mismatch }
+            guard session.lastCover == nil, session.lastLoginResult == .captured else { throw Failure.mismatch }
             try first.emit(0) // WindowServer delivered an opaque black replacement.
             guard session.lastLoginResult == .blank else { throw Failure.mismatch }
             try await wait { cards == 3 && !session.resizing }
+            guard session.lastCover == .retry else { throw Failure.mismatch }
             viewer.input(.key(9, true))
             viewer.input(.key(9, false))
             try first.emit() // A late callback must not expose a discarded source.
@@ -359,7 +487,8 @@ struct MacConsoleCheck {
         }
         try await wait { closed || wrong || (testScreens > prior && !session.resizing) }
         let expectedReads = mode == .backgroundUnlock ? 2 : (mode == .launchOff ? 0 : 1)
-        guard !wrong, !closed, !session.protected, session.canReceiveInput, tray.state == .sharing,
+        guard !wrong, !closed, !session.protected, session.lastCover == nil,
+              session.canReceiveInput, tray.state == .sharing,
               reloads == expectedReads, events == 0, holds == 1,
               session.lastTransition?.locked == (mode != .launchOff),
               session.lastTransition?.outcome == (retained ? .retained : .joined) else { throw Failure.mismatch }
@@ -381,9 +510,18 @@ struct MacConsoleCheck {
         NSApplication.shared.setActivationPolicy(.prohibited)
         Task { @MainActor in
             do {
-                if CommandLine.arguments.contains("--observe-console") {
+                if CommandLine.arguments.contains("--android-covers") {
+                    guard let path = ProcessInfo.processInfo.environment["HANDY_ANDROID_LOCK_HOST"] else {
+                        throw Failure.fixture
+                    }
+                    try await run(.wakeOnly, androidSession: URL(fileURLWithPath: path))
+                } else if CommandLine.arguments.contains("--observe-console") {
                     try await run(.launchLocked, observe: true)
                 } else if CommandLine.arguments.contains("--login") {
+                    try await run(.deniedLogin)
+                    try await run(.timedOutLogin)
+                    try await run(.missingLogin)
+                    try await run(.wakeOnly)
                     try await run(.visibleLogin)
                     try await run(.interactiveLogin)
                     try await run(.readOnlyLocked)

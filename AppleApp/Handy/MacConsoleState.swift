@@ -132,7 +132,21 @@ struct MacReceptionTransition {
 /// for credentials. The affordance describes the action the viewer can take.
 @MainActor
 enum MacPrivacyFrame {
-    enum Action { case wake, retry, unavailable }
+    enum Action: String, CaseIterable {
+        case wake, wakeOnly, preparing, retry, permission, restoring, restricted
+
+        var copy: (title: String, hint: String, symbol: String) {
+            switch self {
+            case .wake: return ("轻点唤醒屏幕", "唤醒显示器会保留 Mac 的锁屏设置", "sun.max")
+            case .wakeOnly: return ("此 Mac 仅允许唤醒", "可在 Mac「共享本机」中更改锁屏选项", "lock")
+            case .preparing: return ("正在获取系统画面", "连接已保留", "display")
+            case .retry: return ("轻点重试画面", "Mac 暂未提供可显示的锁屏画面", "arrow.clockwise")
+            case .permission: return ("需在 Mac 上检查共享权限", "请检查 Handy 的屏幕录制权限", "display")
+            case .restoring: return ("正在核对桌面状态", "连接已保留", "arrow.triangle.2.circlepath")
+            case .restricted: return ("画面已隐藏", "此连接不显示受保护内容", "eye.slash")
+            }
+        }
+    }
 
     static func make(_ action: Action = .wake) throws -> HostPicture {
         guard let context = CGContext(data: nil, width: 960, height: 540, bitsPerComponent: 8,
@@ -149,12 +163,7 @@ enum MacPrivacyFrame {
             context.drawRadialGradient(glow, startCenter: center, startRadius: 0, endCenter: center,
                                        endRadius: 375, options: [])
         }
-        let label: String, symbol: String
-        switch action {
-        case .wake: (label, symbol) = ("轻点唤醒屏幕", "sun.max")
-        case .retry: (label, symbol) = ("轻点重试画面", "arrow.clockwise")
-        case .unavailable: (label, symbol) = ("画面暂不可用", "display")
-        }
+        let (label, hint, symbol) = action.copy
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
         defer { NSGraphicsContext.restoreGraphicsState() }
@@ -167,11 +176,11 @@ enum MacPrivacyFrame {
         let accent = NSColor(srgbRed: 0.68, green: 0.85, blue: 1, alpha: 1)
         if let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 38, weight: .medium).applying(.init(hierarchicalColor: accent))) {
-            icon.draw(at: CGPoint(x: 480 - icon.size.width / 2, y: 322 - icon.size.height / 2),
+            icon.draw(at: CGPoint(x: 480 - icon.size.width / 2, y: 338 - icon.size.height / 2),
                       from: .zero, operation: .sourceOver, fraction: 1)
         }
-        centered(label, y: 244, size: 26, color: .white)
-        centered("Handy", y: 208, size: 17, color: accent)
+        centered(label, y: 248, size: 32, color: .white)
+        centered(hint, y: 207, size: 22, color: accent)
         guard let image = context.makeImage() else { throw PCDecoder.Failure.image }
         return HostPicture(waitingScreen: image)
     }

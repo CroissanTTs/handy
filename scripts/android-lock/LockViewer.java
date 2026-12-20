@@ -111,8 +111,87 @@ public final class LockViewer implements OfficeConnection.Listener {
         return image.getRGB(image.getWidth() / 2, image.getHeight() / 2) & 0xffffff;
     }
 
+    // This optional fixture renders real app-generated covers on a test-only
+    // socket. Compare the synthetic title pixels in memory; never infer a
+    // session state from an image in the product or persist an image here.
+    private boolean covers;
+    private final java.util.Set<java.util.BitSet> titles = new java.util.HashSet<>();
+    private java.util.BitSet title;
+
+    private void receiveCover(OfficeFrame frame) throws IOException {
+        int next = shown + 1;
+        boolean card = next == 1 || next == 3 || next == 4;
+        int w = card ? 960 : next == 5 ? 480 : 128;
+        int h = card ? 540 : next == 5 ? 270 : 64;
+        require(next <= 6 && w == frame.width && h == frame.height, "unexpected cover geometry or extra frame");
+        if (order.accept(frame)) {
+            require(frame.reset && frame.copies.isEmpty(), "source changed without an independent frame");
+            title = new java.util.BitSet();
+        }
+        for (OfficeFrame.Patch p : frame.patches) {
+            byte[] rgb = p.source == 0 ? null : p.rgb(null);
+            BufferedImage image = rgb == null ? ImageIO.read(new ByteArrayInputStream(p.png)) : null;
+            require(rgb != null || (image != null && image.getWidth() == p.width && image.getHeight() == p.height),
+                    "invalid synthetic surface");
+            if (!card) continue;
+            for (int y = Math.max(0, 245 - p.y); y < Math.min(305 - p.y, p.height); y++) {
+                for (int x = 0; x < p.width; x++) {
+                    int green = rgb == null ? image.getRGB(x, y) >> 8 & 255 : rgb[(y*p.width+x)*3+1] & 255;
+                    if (green > 185) title.set((p.y + y - 245) * w + p.x + x);
+                }
+            }
+        }
+        if (frame.last) {
+            if (card) {
+                require(title.cardinality() > 150, "empty cover");
+                for (var previous : titles) {
+                    var difference = (java.util.BitSet) previous.clone();
+                    difference.xor(title);
+                    require(difference.cardinality() > 150, "repeated cover");
+                }
+                titles.add(title);
+            }
+            link.acknowledgeFrame(frame.sequence);
+            shown = next;
+        }
+    }
+
+    private void verifyCovers() throws Exception {
+        covers = true;
+        waitFor("locked");
+        link.start();
+        try {
+            await("wake-only", () -> shown == 1 && link.isInputChannelReady());
+            click();
+            link.sendUtf8Text("stale");
+            Files.createFile(session.resolve("first"));
+            await("desktop", () -> shown == 2 && link.isInputChannelReady());
+            waitFor("desktop-ready");
+            link.sendUtf8Text("resumed");
+            await("checking", () -> shown == 3 && link.isInputChannelReady());
+            Files.createFile(session.resolve("waiting"));
+            await("retry", () -> shown == 4 && link.isInputChannelReady());
+            waitFor("retry-ready");
+            click();
+            await("view-only", () -> shown == 5 && link.isInputChannelReady());
+            waitFor("login-ready");
+            link.sendUtf8Text("stale");
+            click();
+            Files.createFile(session.resolve("viewed"));
+            await("second desktop", () -> shown == 6 && link.isInputChannelReady());
+            waitFor("second-ready");
+            link.sendUtf8Text("resumed");
+            waitFor("done");
+            require(failure == null && titles.size() == 3 && shown == 6, "lost lock cover");
+            System.out.println("Android JVM: 3 different Mac covers, view-only sample, 2 desktop returns");
+        } finally {
+            link.close();
+        }
+    }
+
     @Override public void onFrame(OfficeFrame frame) {
         try {
+            if (covers) { receiveCover(frame); return; }
             if (order.accept(frame)) color = -1;
             for (OfficeFrame.Patch patch : frame.patches) {
                 if (color == -1 && patch.png.length > 0) color = sample(patch);
@@ -211,6 +290,8 @@ public final class LockViewer implements OfficeConnection.Listener {
         });
         var peers = PcIdentity.saved(context);
         require(peers.size() == 1, "expected one disposable peer");
-        new LockViewer(session, context, port, peers.get(0), args[2]).verify(args[1].equals("idle"));
+        LockViewer viewer = new LockViewer(session, context, port, peers.get(0), args[2]);
+        if (args[1].equals("covers")) viewer.verifyCovers();
+        else viewer.verify(args[1].equals("idle"));
     }
 }

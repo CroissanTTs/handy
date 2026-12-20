@@ -552,9 +552,11 @@ struct MacEntryCheck {
               console.update(.check, owner, now: t + .seconds(3)) else {
             throw Failure("Login window evidence crossed a fresh lock")
         }
-        do {
-            let picture = try MacPrivacyFrame.make()
-            guard picture.isWaitingScreen, picture.cursor == nil, picture.captureGeometry == nil,
+        var titles = Set<String>()
+        for action in MacPrivacyFrame.Action.allCases {
+            let picture = try MacPrivacyFrame.make(action)
+            guard titles.insert(action.copy.title).inserted, !action.copy.hint.isEmpty,
+                  picture.isWaitingScreen, picture.loginSession == nil, picture.cursor == nil, picture.captureGeometry == nil,
                   picture.image.width == 960, picture.image.height == 540 else { throw Failure("Waiting screen") }
             // A self-contained, opaque fallback with a visible central affordance.
             // No pixels from the prior desktop, system prompt or account data.
@@ -574,10 +576,16 @@ struct MacEntryCheck {
             }
             guard visible else { throw Failure("Sleeping or unavailable lock surface is featureless black") }
             if let dir = try sampleDirectory() {
-                let file = dir.appendingPathComponent("mac-privacy.png")
                 let image = NSBitmapImageRep(cgImage: picture.image)
-                guard let data = image.representation(using: .png, properties: [:]) else { throw Failure("PNG") }
-                try data.write(to: file, options: .withoutOverwriting)
+                if action == .wake {
+                    guard let data = image.representation(using: .png, properties: [:]) else { throw Failure("PNG") }
+                    try data.write(to: dir.appendingPathComponent("mac-privacy.png"), options: .withoutOverwriting)
+                }
+                // Synthetic local artwork only. No real login image may enter this fixture.
+                guard let sample = image.representation(using: .jpeg, properties: [.compressionFactor: 0.93]) else {
+                    throw Failure("Cover sample")
+                }
+                try sample.write(to: dir.appendingPathComponent("cover-\(action.rawValue).jpg"), options: .withoutOverwriting)
             }
         }
         print("Display sleep, protected TCP, revalidation, power changes and user switch passed")

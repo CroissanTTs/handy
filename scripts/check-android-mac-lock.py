@@ -1,4 +1,4 @@
-"""Run the Android RC 10/11 transport against a disposable, loopback-only Mac receiver.
+"""Run a pinned Android desktop transport against a disposable, loopback-only Mac receiver.
 
 No emulator, phone, screen capture, system input, downloads or persistent identities.
 The JDK supplies TLS and image decoding. FFmpeg checks optional AVC keyframes.
@@ -74,7 +74,7 @@ def sources(commit, digest):
     return files
 
 
-def run(temporary, provider, idle, policy, patches):
+def run(temporary, provider, idle, policy, patches, covers=False):
     first, latest = (sources(*spec) for spec in patches)
     if first != latest:
         raise ValueError("The two Android transports now need separate tests")
@@ -96,12 +96,15 @@ def run(temporary, provider, idle, policy, patches):
     subprocess.run([jdk / "javac", *("-J" + option for option in limits), "-proc:none", "-encoding", "UTF-8",
                     "-cp", jar, "-d", temporary, *sorted(temporary.glob("*.java")),
                     ROOT / "scripts/android-lock/LockViewer.java"], env=java_env, cwd=temporary, check=True, timeout=45)
-    print("Verified identical RC 10/11 sources for the 18 transport classes", flush=True)
+    versions = "12/13" if patches == RC12_RC13 else "10/11"
+    print(f"Verified identical RC {versions} sources for the {len(SOURCES)} transport classes", flush=True)
     session = temporary / "session"
     session.mkdir(mode=0o700)
     env = dict(os.environ, HANDY_ANDROID_LOCK_HOST=str(session))
     test = "MacPairingTests/testAndroidViewerUsesFreshLockFrames"
     cmd = ["swift", "test", "-j", "1", "--no-parallel", "-Xswiftc", "-j1", "--package-path", "ipad", "--filter", test]
+    if covers:
+        cmd = ["bash", "scripts/check-mac-entry.sh", "--android-covers"]
     with subprocess.Popen(cmd, cwd=ROOT, env=env) as host:
         try:
             deadline = time.monotonic() + 180
@@ -111,7 +114,7 @@ def run(temporary, provider, idle, policy, patches):
                 time.sleep(0.08)
             subprocess.run([jdk / "java", *limits, "-Djava.awt.headless=true", "-Duser.home=" + str(temporary),
                             "-cp", os.pathsep.join([str(temporary), str(jar)]),
-                            "com.limelight.control.LockViewer", session, "idle" if idle else "quick", policy],
+                            "com.limelight.control.LockViewer", session, "covers" if covers else "idle" if idle else "quick", policy],
                            cwd=temporary, env=java_env, check=True, timeout=65)
             if host.wait(timeout=15) != 0:
                 raise RuntimeError("Mac receiver assertions failed")
@@ -134,12 +137,15 @@ def main():
     parser.add_argument("--rc13", action="store_true", help="test the reviewed RC 12 and RC 13 transport")
     parser.add_argument("--idle", action="store_true", help="hold the synthetic lock beyond the Android media timeout")
     parser.add_argument("--policy", choices=("office", "auto", "video"), default="office")
+    parser.add_argument("--covers", action="store_true", help="Mac app lock covers and two local returns, with --rc13")
     args = parser.parse_args()
+    if args.covers and (not args.rc13 or args.policy != "office" or args.idle):
+        parser.error("--covers needs --rc13 and the standard office test without --idle")
     if sys.platform != "darwin":
         parser.error("Requires a Mac, Xcode and JDK 21")
     os.nice(15)
     with tempfile.TemporaryDirectory(prefix="handy-android-lock-") as temporary:
-        run(Path(temporary), args.provider, args.idle, args.policy, RC12_RC13 if args.rc13 else PATCHES)
+        run(Path(temporary), args.provider, args.idle, args.policy, RC12_RC13 if args.rc13 else PATCHES, args.covers)
 
 
 if __name__ == "__main__":

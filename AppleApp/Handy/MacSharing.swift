@@ -316,6 +316,8 @@ final class MacSharingSession: ObservableObject {
     private var loginStream: (any MacLoginStream)?
     private var loginID: UUID?
     private var loginPicture: HostPicture?
+    private var loginNotice: MacPrivacyFrame.Action = .preparing
+    private(set) var lastCover: MacPrivacyFrame.Action?
     @Published private(set) var lastLoginResult: MacLoginResult?
     private var loginDeadline: Task<Void, Never>?
     private var loginAttempts = 0
@@ -523,11 +525,14 @@ final class MacSharingSession: ObservableObject {
         trackTransition()
         if restricted { suspend(.locked) } else { resume(.locked) }
         if protected {
-            let hadPicture = loginPicture != nil
-            updateLogin()
-            if wasProtected && wasAsleep != displayAsleep && !hadPicture {
+            // A power change must cancel an in-flight sample even before the
+            // first protected cover is rendered. A real login image is retired
+            // by updateLogin below, so the transition needs only one fence.
+            if wasProtected && wasAsleep != displayAsleep && loginPicture == nil {
+                lastCover = nil
                 receiver?.refreshDesktop()
             }
+            updateLogin()
         }
         finishTransition()
         if !restricted && !displayAsleep {
@@ -608,7 +613,7 @@ final class MacSharingSession: ObservableObject {
 
     private func requestDisplay(tapped: Bool = false) {
         // Waking a sleeping display never lifts the OS lock or grants access.
-        let retry = tapped && loginPicture == nil && mayShowLogin
+        let retry = tapped && loginPicture == nil && loginNotice == .retry && mayShowLogin
         guard pairedControlDesktop, !displayPaused, displayAsleep || retry, console.ownerActive,
               pauses.isEmpty || pauses == [.locked] else { return }
         power?.requestDisplay(loginRetry: retry)
@@ -630,11 +635,40 @@ final class MacSharingSession: ObservableObject {
                       connected: streaming || transfers != 0, desktop: desktop)
     }
 
-    private var mayShowLogin: Bool {
-        guard protected, pauses == [.locked], !console.unlockPending, console.ownerActive,
-              pairedControlDesktop, !displayPaused, !displayAsleep, review == nil,
-              loginAccess != .wake, makeLoginStream != nil, let state = inspectConsole?() else { return false }
-        return state.active && !state.displayAsleep && (state.lockReported || state.systemLoginActive)
+    // A nil restriction allows only the existing isolated login-window path.
+    // A dark display, an access decision and missing WindowServer pixels are
+    // independent. Only an eligible viewer learns the host's lock policy.
+    private var loginRestriction: MacPrivacyFrame.Action? {
+        guard protected, console.ownerActive, pairedControlDesktop, !displayPaused,
+              review == nil else { return .restricted }
+        guard pauses == [.locked] else { return .restoring }
+        if displayAsleep { return .wake }
+        guard !console.unlockPending, let state = inspectConsole?(), state.active,
+              !state.displayAsleep, state.lockReported || state.systemLoginActive else { return .restoring }
+        guard loginAccess != .wake else { return .wakeOnly }
+        guard makeLoginStream != nil else { return .restricted }
+        return nil
+    }
+
+    private var mayShowLogin: Bool { loginRestriction == nil }
+
+    /// Static covers are sampled once. A change of meaning needs a new frame
+    /// even if a login image never arrived. Do not refresh on every timer tick.
+    private func refreshLoginCover(replacingPicture: Bool = false) {
+        guard protected, streaming, !displayPaused, loginPicture == nil else { return }
+        guard replacingPicture || (lastCover != nil && lastCover != (loginRestriction ?? loginNotice)) else { return }
+        lastCover = nil
+        receiver?.refreshDesktop()
+    }
+
+    private func failLogin(_ reason: MacLoginResult) {
+        let replace = loginPicture != nil
+        lastLoginResult = reason
+        // A permission change is a new eligibility decision. Once granted
+        // again, do not leave a spent retry counter on a loading cover.
+        stopLogin(resetAttempts: reason == .denied)
+        loginNotice = reason == .denied ? .permission : .retry
+        refreshLoginCover(replacingPicture: replace)
     }
 
     private func stopLogin(resetAttempts: Bool = true) {
@@ -645,6 +679,7 @@ final class MacSharingSession: ObservableObject {
         loginStream?.stop()
         loginStream = nil
         if resetAttempts {
+            loginNotice = .preparing
             loginAttemptTime = nil
             loginAttempts = 0
         }
@@ -656,16 +691,15 @@ final class MacSharingSession: ObservableObject {
         guard mayShowLogin, let makeLoginStream else {
             let replace = loginPicture != nil
             stopLogin()
-            if replace { receiver?.refreshDesktop() }
+            refreshLoginCover(replacingPicture: replace)
             return
         }
         guard checkPermissions().screen else {
-            let replace = loginPicture != nil
-            lastLoginResult = .denied
-            stopLogin()
-            if replace { receiver?.refreshDesktop() }
+            failLogin(.denied)
             return
         }
+        if loginNotice == .permission { loginNotice = .preparing }
+        refreshLoginCover()
         guard loginStream == nil else { return }
         if let last = loginAttemptTime {
             let delay = tapped ? 0.75 : (loginAttempts == 1 ? 1.0 : 4.0)
@@ -679,26 +713,28 @@ final class MacSharingSession: ObservableObject {
         loginDeadline = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: .seconds(4)) } catch { return }
             guard let self, self.loginID == id, self.loginPicture == nil else { return }
-            self.lastLoginResult = .timeout
-            self.stopLogin(resetAttempts: false)
+            self.failLogin(.timeout)
         }
         stream.start { [weak self] image in
             guard let self, self.loginID == id else { return }
-            let eligible = self.mayShowLogin
-            guard eligible, let image, MacLoginSurface.visible(image) else {
-                if eligible {
-                    self.lastLoginResult = image == nil ? self.loginStream?.failure : .blank
-                }
+            guard self.mayShowLogin else {
                 let replace = self.loginPicture != nil
-                self.stopLogin(resetAttempts: false)
-                if replace { self.receiver?.refreshDesktop() }
+                self.stopLogin()
+                self.refreshLoginCover(replacingPicture: replace)
+                return
+            }
+            guard let image, MacLoginSurface.visible(image) else {
+                self.failLogin(image == nil ? (self.loginStream?.failure ?? .interrupted) : .blank)
                 return
             }
             self.loginDeadline?.cancel()
             self.loginDeadline = nil
             self.loginAttempts = 0
             let first = self.loginPicture == nil
-            if first { self.lastLoginResult = .captured }
+            if first {
+                self.lastLoginResult = .captured
+                self.lastCover = nil
+            }
             self.loginPicture = HostPicture(loginWindow: image, session: id)
             // A new canvas requires a full ACK and input fence. Subsequent
             // changes use standard deltas and the existing network budget.
@@ -710,15 +746,16 @@ final class MacSharingSession: ObservableObject {
     private func protect(_ receiver: any MacListener) -> Bool {
         guard display, receiver.protectDesktop(capture: { [weak self] in
             guard let self, self.protected else { throw CancellationError() }
-            guard self.pairedControlDesktop else { return try MacPrivacyFrame.make(.unavailable) }
-            if self.displayAsleep { return try MacPrivacyFrame.make(.wake) }
-            guard self.mayShowLogin else { return try MacPrivacyFrame.make(.unavailable) }
-            if let picture = self.loginPicture { return picture }
-            return try MacPrivacyFrame.make(.retry)
+            let restriction = self.loginRestriction
+            if restriction == nil, let picture = self.loginPicture { return picture }
+            let action = restriction ?? self.loginNotice
+            self.lastCover = action
+            return try MacPrivacyFrame.make(action)
         }) else { return false }
         unlockRetry?.cancel()
         unlockRetry = nil
         lastLoginResult = nil
+        lastCover = nil
         protected = true
         updateAvailability()
         announcement.stop()
@@ -758,6 +795,7 @@ final class MacSharingSession: ObservableObject {
             savedPairings = book
             paired = book.peers
             protected = false
+            lastCover = nil
             updateAvailability()
             if streaming {
                 captureSession = UUID()
@@ -1079,6 +1117,7 @@ final class MacSharingSession: ObservableObject {
                 guard let self, self.listenerID == generation, self.streaming else { return }
                 self.displayPaused = paused
                 if paused {
+                    self.lastCover = nil
                     self.cancelConsoleCheck()
                     self.stopLogin()
                     self.stopFeed()
@@ -1187,6 +1226,7 @@ final class MacSharingSession: ObservableObject {
                     }
                     if self.streaming && !self.controllerOnly { self.transition?.disconnected() }
                     self.streaming = false
+                    self.lastCover = nil
                     self.stopLogin()
                     self.controllerOnly = false
                     self.cancelConsoleCheck()
@@ -1250,6 +1290,7 @@ final class MacSharingSession: ObservableObject {
         transition = nil
         lastTransition = nil
         lastLoginResult = nil
+        lastCover = nil
         cancelConsoleCheck()
         unlockRetry?.cancel()
         unlockRetry = nil
@@ -1334,7 +1375,7 @@ final class MacSharingSession: ObservableObject {
         guard !protected, let session = captureSession else { throw CancellationError() }
         if displayAsleep {
             if let sleepingPicture { return sleepingPicture }
-            let picture = try MacPrivacyFrame.make(pairedControlDesktop ? .wake : .unavailable)
+            let picture = try MacPrivacyFrame.make(pairedControlDesktop ? .wake : .restricted)
             sleepingPicture = picture
             return picture
         }
