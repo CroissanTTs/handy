@@ -467,6 +467,7 @@ class _EncoderWorker:
     def __init__(self, adaptive=False, max_fps=60, *, pc_tiles=False, mobile_tiles=False, dict_tiles=False,
                  regions=False, mobile_60=False):
         self.adaptive = adaptive
+        self.interaction = None
         self.pc_tiles = pc_tiles
         self.mobile_tiles = mobile_tiles
         self.dict_tiles = dict_tiles
@@ -540,8 +541,12 @@ class _EncoderWorker:
                                 from windows.office_pointer_wait import PointerWait
                                 timer = PointerWait()
                             timer.wait(argument)
-                        else:
-                            result = encoder.encode(*argument)
+                        elif operation == 'encode':
+                            image, cursor, scroll = argument
+                            if scroll is None:
+                                result = encoder.encode(image, cursor)
+                            else:
+                                result = encoder.encode(image, cursor, last_scroll=scroll)
                         if operation != 'pace' and hasattr(encoder, 'diagnostics'):
                             self.last_snapshot = dict(encoder.diagnostics())
                 except Exception as exc:
@@ -575,7 +580,10 @@ class _EncoderWorker:
             return await future
 
     async def encode(self, image, cursor):
-        return await self._submit('encode',(image,cursor))
+        # Snapshot an input timestamp on the loop. No event, callback or
+        # worker-owned input object crosses into the encoder thread.
+        scroll = self.interaction.recent_scroll() if self.adaptive and self.interaction else None
+        return await self._submit('encode',(image,cursor,scroll))
 
     async def wait_until(self, deadline):
         if self._precise_wait and deadline > time.perf_counter():
@@ -647,18 +655,37 @@ class _InteractionPacer:
     """Let the PC see a change soon after a discrete action, even at low adaptive FPS.
 
     Only the existing capture loop may sample. Media budget, ACK debt, mode,
-    the configured maximum FPS and cancellation all still apply. Motion and
-    wheel samples never trigger a poll. Ignore extra edges inside a burst.
+    the configured maximum FPS and cancellation all still apply. A real scroll
+    may undo the idle cap briefly, never a network or encoder limit.
     """
     def __init__(self):
         self._loop = asyncio.get_running_loop()
         self._wake = asyncio.Event()
         self._last = self._posted = float('-inf')
+        self._wheel = self._wheel_posted = self._reset_at = float('-inf')
+
+    def reset(self):
+        self._reset_at = time.perf_counter()
+        self._last = self._wheel = float('-inf')
+        self._wake.clear()
 
     def submitted(self, event):
         # Single input worker. The worker has completed the input call, so
         # the foreground application can now process the event.
         kind = event['type']
+        if kind in ('wheel', 'pointer_wheel'):
+            if not (event['vertical'] or event['horizontal']):
+                return  # A positioning marker, not a scroll.
+            now = time.perf_counter()
+            # Only coalesce wakeups. Every signed delta still reaches the
+            # input owner in its original order, including reversals.
+            if now - self._wheel_posted >= .032 or self._wheel_posted < self._reset_at:
+                self._wheel_posted = now
+                try:
+                    self._loop.call_soon_threadsafe(self.signal_wheel, now)
+                except RuntimeError:
+                    pass
+            return
         if kind in ('pointer_button', 'button'):
             if event['button'] == 3 and event['down']:
                 return  # Standard context menus act on release.
@@ -673,12 +700,26 @@ class _InteractionPacer:
                 pass  # Input cleanup outlived the connection's event loop.
 
     def signal(self, now):
-        if now - self._last >= .12:
+        if now >= self._reset_at and now - self._last >= .12:
             self._last = now
             self._wake.set()
 
-    def due(self, started, fps, maximum):
+    def signal_wheel(self, now):
+        if now >= self._reset_at:
+            self._wheel = now
+            self._wake.set()
+
+    def recent_scroll(self):
+        return self._wheel if time.perf_counter() - self._wheel <= 1.25 else None
+
+    def due(self, started, fps, maximum, *, wheel_fps=0):
         normal = started + 1 / fps
+        # Allow time for the foreground app to paint the first change. Keep
+        # sampling through delayed scroll animation, even if the first sample
+        # was unchanged. After a real patch the normal adaptive clock takes over.
+        if wheel_fps > fps and started < self._wheel + .160:
+            slot = started + 1 / min(wheel_fps, maximum)
+            normal = min(normal, max(slot, self._wheel + .006))
         earliest = started + 1 / min(20, maximum)
         for offset in (.020, .140):
             poll = self._last + offset
@@ -686,13 +727,13 @@ class _InteractionPacer:
                 return min(normal, max(earliest, poll))
         return normal
 
-    async def wait(self, started, fps, maximum, *, delivery=None):
-        if fps >= min(20, maximum):
+    async def wait(self, started, fps, maximum, *, delivery=None, wheel_fps=0):
+        if fps >= min(max(20, wheel_fps), maximum):
             await asyncio.sleep(max(0, started + 1 / fps - time.perf_counter()))
             return
         while True:
             self._wake.clear()
-            delay = self.due(started, fps, maximum) - time.perf_counter()
+            delay = self.due(started, fps, maximum, wheel_fps=wheel_fps) - time.perf_counter()
             if delay <= 0:
                 await asyncio.sleep(0)
                 break
@@ -703,8 +744,10 @@ class _InteractionPacer:
         # Early sampling is for an idle link. Never use it to stack another
         # picture behind a previous one that has not yet been acknowledged.
         remaining = started + 1 / fps - time.perf_counter()
-        if remaining > 0 and delivery is not None and delivery()[0]:
-            await asyncio.sleep(remaining)
+        if remaining > 0 and delivery is not None:
+            pending, _, constrained = delivery()
+            if pending or constrained:
+                await asyncio.sleep(remaining)
 
 
 class _InputWorker:
@@ -2309,6 +2352,7 @@ class OfficeReceiver:
         announced = False
         applied_stream = None
         cadence = _FrameCadence() if view.mobile_60 or encoder.pc_cadence else None
+        encoder.interaction = view.interaction
         view.feedback = encoder.policy
         pause = view.pause
         last_sent = time.monotonic()
@@ -2316,6 +2360,8 @@ class OfficeReceiver:
             if pause is not None and (pause.paused or pause.pending is not None):
                 # This task alone owns the capture, encoder and media stream.
                 # The acknowledgement therefore follows all earlier packets.
+                if view.interaction is not None:
+                    view.interaction.reset()
                 image = cursor = frames = body = None
                 await self._display_pause(writer, lock, encoder, ready, view)
                 continue
@@ -2324,6 +2370,8 @@ class OfficeReceiver:
             config = dict(view.config)
             generation = view.generation
             if view.applied != generation:
+                if view.interaction is not None:
+                    view.interaction.reset()
                 # A strategy/rate edit must not drop unacknowledged pictures,
                 # re-apply the monitor mode, or send another startup JPEG.
                 stream = {key: value for key,value in config.items() if key not in ('strategy','rate_kbps')}
@@ -2544,8 +2592,14 @@ class OfficeReceiver:
                        (view.mobile_60 or (view.codec == 'h264' and config['video'] and
                                            config['strategy'] in ('auto', 'video') and
                                            image.width * image.height <= 1920 * 1080)))
+            # Only the idle reduction below can be undone by scrolling.
+            # Retain the adaptive, negotiated and startup limits above.
+            wheel_fps = 0
             if precise:
+                active_fps = fps
                 view.sampling_fps = fps = cadence.sample(started, fps, bool(frames))
+                if fps < active_fps:
+                    wheel_fps = active_fps
             if view.version3:
                 reason = encoder.last_snapshot.get('reason')
                 view.reason = reason if reason in STATUS_REASONS else 'office'
@@ -2557,7 +2611,8 @@ class OfficeReceiver:
                   and image.width * image.height <= 1920 * 1080 and encoder.policy.preview_pending()):
                 await _wait_preview_ack(view.delivery_changed, encoder.policy, started, fps)
             elif view.interaction is not None:
-                await view.interaction.wait(started, fps, self.fps, delivery=encoder.policy.delivery)
+                await view.interaction.wait(started, fps, self.fps, delivery=encoder.policy.delivery,
+                                            wheel_fps=wheel_fps)
             else:
                 await asyncio.sleep(max(0, 1/fps - (time.perf_counter()-started)))
 

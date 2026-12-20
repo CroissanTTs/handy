@@ -3,6 +3,7 @@ package com.limelight.control;
 import android.content.Context;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -17,7 +18,10 @@ public final class PcConfirmedPasteTest implements OfficeConnection.Listener {
     final LinkedBlockingQueue<Runnable> main=new LinkedBlockingQueue<>();
     final AtomicInteger failures=new AtomicInteger();
     final OfficeConnection link;
-    volatile String error;
+    volatile String error, note;
+    static final String BLOCK="  甲  乙\n\n\n\t丙  \r\n\r\n丁　e\u0301🙂\n\n";
+    static final String DENSE="\n".repeat(7900)+"\t".repeat(100)+BLOCK;
+    static final String EXACT=" ".repeat(16384-DENSE.getBytes(StandardCharsets.UTF_8).length)+DENSE;
     boolean focused=true;
     PcConfirmedPasteTest(Context context,PcIdentity.Entry entry,int port) {
         link=new OfficeConnection(context,entry.host,entry.pin,this,
@@ -31,7 +35,7 @@ public final class PcConfirmedPasteTest implements OfficeConnection.Listener {
     public void onClosed() {}
     public void onError(String stage,int code,String text) {error=stage;}
     void begin(String text) {
-        link.pasteLocal(text,main::add,()->focused,msg->failures.incrementAndGet());
+        link.pasteLocal(text,main::add,()->focused,msg->{note=msg;failures.incrementAndGet();});
     }
     Runnable waitReceipt() throws Exception {
         Runnable receipt=main.poll(6,TimeUnit.SECONDS);
@@ -39,9 +43,16 @@ public final class PcConfirmedPasteTest implements OfficeConnection.Listener {
         return receipt;
     }
     static void matrix() throws Exception {
-        ConfirmedPaste.payload("中文🙂\r\n\"/\\");
-        ConfirmedPaste.payload("x".repeat(16384));
-        for(String bad:Arrays.asList(null,"","\0","\ud800","中".repeat(5462),"\n".repeat(6000))) {
+        for(String plain:Arrays.asList("中文🙂\r\n\"/\\","x".repeat(16384),"\n\n","\n".repeat(8),
+                "\t \n\n\n  \t","\r\n".repeat(3000),"\n".repeat(6000),"\n".repeat(16371)+" ",
+                BLOCK,BLOCK.repeat(220),DENSE,EXACT.substring(1),EXACT,"🙂".repeat(4096))) {
+            byte[] bytes=ConfirmedPaste.payload(plain);
+            check(bytes.length<=32768);
+            var parsed=OfficeAuth.parseMessage(bytes);
+            check(parsed.size()==2&&"text".equals(parsed.get("type"))&&plain.equals(parsed.get("text")));
+        }
+        for(String bad:Arrays.asList(null,"","\0","\ud800","中".repeat(5462),"x".repeat(16381)+"🙂",
+                EXACT+"\n","\n".repeat(16384),"\t".repeat(16372))) {
             try {ConfirmedPaste.payload(bad);throw new AssertionError("Invalid text");}
             catch(IOException expected) {}
         }
@@ -49,6 +60,19 @@ public final class PcConfirmedPasteTest implements OfficeConnection.Listener {
         byte[] edge={1};
         check(q.offer(edge)&&!q.offerBatch(edge,edge,edge,edge)&&q.size()==1);
         check(q.poll()==edge&&q.offerBatch(edge,edge,edge,edge)&&q.size()==4);
+        for(int mod:new int[]{17,91}) {
+            for(int sent=0;sent<=4;sent++) {
+                q.clear();
+                check(q.offer(edge)&&!q.offerChord(mod,86,edge,edge,edge,edge)&&q.size()==1);
+                check(q.poll()==edge&&q.offerChord(mod,86,edge,edge,edge,edge));
+                for(int n=0;n<sent;n++)check(q.poll()==edge);
+                var held=new java.util.ArrayList<Integer>();
+                q.retireActions(held);
+                check(q.isEmpty());
+                check(held.equals(sent==2?Arrays.asList(mod,86):sent==1||sent==3?
+                        Arrays.asList(mod):java.util.Collections.emptyList()));
+            }
+        }
         ConfirmedPaste operation=new ConfirmedPaste();
         ConfirmedPaste.Attempt old=operation.begin();
         check(operation.begin()==null);
@@ -74,9 +98,17 @@ public final class PcConfirmedPasteTest implements OfficeConnection.Listener {
                 check(!link.canPasteLocal());
                 begin("never");
                 check(failures.get()==1);
+            } else if(mode.equals("oversize")) {
+                check(link.canPasteLocal());
+                begin("a".repeat(16381)+"🙂");
+                check(failures.get()==1&&note.contains("16 KiB"));
+                begin("\n".repeat(16384));
+                check(failures.get()==2&&note.contains("32 KiB")&&main.isEmpty());
+            } else if(mode.equals("text")) {
+                check(link.offerText(EXACT));
             } else {
                 check(link.canPasteLocal());
-                begin("联调 🖱\n下一行");
+                begin(mode.equals("exact")?EXACT:"联调 🖱\n下一行");
                 begin("duplicate");
                 check(failures.get()==1);
                 Runnable ui=waitReceipt();
@@ -95,6 +127,7 @@ public final class PcConfirmedPasteTest implements OfficeConnection.Listener {
     }
     public static void main(String[] args)throws Exception {
         matrix();
+        if(args.length==0)return;
         Context context=new Context(new File(args[0]));
         int port=Integer.parseInt(args[1]);
         PcPairing pair=new PcPairing(context,"127.0.0.1",port);

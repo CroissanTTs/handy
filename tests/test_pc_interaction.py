@@ -132,6 +132,77 @@ def test_input_worker_wakes_an_idle_display_only_for_deliberate_actions():
     asyncio.run(run())
 
 
+@pytest.mark.parametrize('kind,vertical,horizontal', [
+    ('wheel', 120, 0), ('pointer_wheel', 0, -12),
+])
+def test_scroll_only_restores_idle_samples_and_never_replays_input(kind, vertical, horizontal):
+    from windows.office_server import _InputWorker, _InteractionPacer
+
+    async def run():
+        events = []
+        class Sink:
+            def apply(self, event):
+                events.append(event)
+            def release_all(self):
+                pass
+        pacer = _InteractionPacer()
+        worker = _InputWorker(Sink, interaction=pacer)
+        try:
+            marker = dict(type='pointer_wheel', x=5, y=8, vertical=0, horizontal=0)
+            inputs = [marker, dict(marker, type=kind, vertical=vertical, horizontal=horizontal),
+                      dict(marker, type=kind, vertical=-vertical, horizontal=-horizontal)]
+            if kind == 'wheel':
+                for event in inputs[1:]:
+                    del event['x'], event['y']
+            for event in inputs:
+                worker.apply(dict(event))
+            await asyncio.wait_for(pacer._wake.wait(), timeout=1)
+            for _ in range(100):
+                if len(events) == 3:
+                    break
+                await asyncio.sleep(.005)
+            assert events == inputs
+            assert pacer._last == float('-inf')  # No competing click boost.
+            assert pacer._wheel > 0
+        finally:
+            worker.close()
+            assert await asyncio.to_thread(worker.finished.wait, 2)
+    asyncio.run(run())
+
+
+def test_idle_wheel_deadlines_obey_caps_and_expire_on_pause():
+    from windows.office_server import _InteractionPacer
+    async def run():
+        p = _InteractionPacer()
+        p.submitted(dict(type='pointer_wheel', x=5, y=8, vertical=0, horizontal=0))
+        await asyncio.sleep(0)
+        assert not p._wake.is_set()
+        t = time.perf_counter()
+        p.signal_wheel(t)
+        assert p.due(t, 15, 60, wheel_fps=60) == pytest.approx(t+1/60)
+        assert p.due(t, 15, 60, wheel_fps=30) == pytest.approx(t+1/30)
+        assert p.due(t, 5, 5, wheel_fps=60) == pytest.approx(t+.2)
+        assert p.due(t, 12, 60) == pytest.approx(t+1/12)
+        assert p.due(t+.1, 15, 60, wheel_fps=30) == pytest.approx(t+.1+1/30)
+        assert p.due(t+.2, 15, 60, wheel_fps=60) == pytest.approx(t+.2+1/15)
+        p.reset()
+        p.signal_wheel(t-1)  # A worker notification queued before the pause.
+        assert p.due(t, 15, 60, wheel_fps=60) == pytest.approx(t+1/15)
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('delivery', [(1000, 30, False), (0, 50, True)])
+def test_wheel_cannot_override_ack_debt_or_route_backoff(delivery):
+    from windows.office_server import _InteractionPacer
+    async def run():
+        pacer = _InteractionPacer()
+        start = time.perf_counter()
+        pacer.signal_wheel(start)
+        await pacer.wait(start, 8, 60, delivery=lambda: delivery, wheel_fps=60)
+        assert time.perf_counter()-start >= .115
+    asyncio.run(run())
+
+
 def test_extra_poll_waits_for_outstanding_picture_to_clear():
     from windows.office_server import _InteractionPacer
 

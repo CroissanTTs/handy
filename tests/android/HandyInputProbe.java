@@ -308,18 +308,94 @@ final class HandyInputProbe {
         });
     }
 
-    private static View rotationButton(View view) {
+    private static View rotationButton(View view) {return target(view,"旋转");}
+
+    private static View target(View view,String name) {
         if (view==null || !view.isShown())return null;
-        if (view.isClickable() && view.isEnabled() && "旋转".contentEquals(String.valueOf(view.getContentDescription())))
+        if (view.isClickable() && view.isEnabled() && (name.contentEquals(String.valueOf(view.getContentDescription()))
+                || (view instanceof Button && name.contentEquals(((Button)view).getText()))))
             return view;
         if (view instanceof ViewGroup) {
             ViewGroup group=(ViewGroup)view;
             for(int n=0;n<group.getChildCount();n++){
-                View button=rotationButton(group.getChildAt(n));
+                View button=target(group.getChildAt(n),name);
                 if(button!=null)return button;
             }
         }
         return null;
+    }
+
+    // The current desktop opens the computer keyboard through the input
+    // rail. Scroll a cap fully into view, then hit it through root dispatch.
+    // Never invoke a key listener, a network method or a real IME directly.
+    private void railTap(String name,boolean cap) throws Exception {
+        onUi("tap-"+name,()->{
+            View button=null;
+            if(cap) {
+                ViewGroup board=(ViewGroup)get(get(dock,"computer"),"board");
+                for(int i=0;i<board.getChildCount();i++) {
+                    View child=board.getChildAt(i);
+                    if(name.equals(get(child,"token"))) {button=child;break;}
+                }
+            } else button=target(root,name);
+            if(button==null||!button.isShown()||!button.isClickable()||!button.isEnabled()||
+                    !activity.hasWindowFocus()||button.getWidth()==0||button.getHeight()==0)return false;
+            if(cap&&(button.getWidth()<getDp(44)-1||button.getHeight()<getDp(44)-1))
+                throw new IllegalStateException("Small "+name);
+            Rect area=new Rect();
+            if(!button.getGlobalVisibleRect(area)||area.width()<button.getWidth()-1||area.height()<button.getHeight()-1) {
+                button.requestRectangleOnScreen(new Rect(0,0,button.getWidth(),button.getHeight()),true);
+                return false;
+            }
+            int[] offset=new int[2];
+            root.getLocationInWindow(offset);
+            float x=area.exactCenterX()-offset[0],y=area.exactCenterY()-offset[1];
+            long t=SystemClock.uptimeMillis();
+            touch(root,t,0,MotionEvent.ACTION_DOWN,0,x,y);
+            touch(root,t,40,MotionEvent.ACTION_UP,0,x,y);
+            return true;
+        });
+        SystemClock.sleep(125);
+    }
+
+    private void railInput(boolean rotateScreen) throws Exception {
+        if(rotateScreen) {
+            rotationOnly(false);
+            output.remove("complete");
+        }
+        railTap("输入",false);
+        onUi("railIME",()->{
+            View live=(View)get(dock,"ime");
+            if(!live.isFocused()||!live.isShown())return false;
+            ime=live.onCreateInputConnection(new EditorInfo());
+            if(ime==null||!ime.setComposingText("han",1)||!ime.setComposingText("hanzi",1)
+                    ||!ime.commitText("汉字",1)||!ime.finishComposingText()||!ime.commitText("A🙂",1))
+                throw new IllegalStateException("Rail composition failed");
+            return true;
+        });
+        SystemClock.sleep(500);
+        railTap("打开电脑键盘",false);
+        onUi("railBoard",()->{
+            if(!((View)get(dock,"computer")).isShown())return false;
+            if(ime.commitText("迟到",1))throw new IllegalStateException("Inactive IME still accepting input");
+            return true;
+        });
+        SystemClock.sleep(500);
+        boolean mac=(Boolean)get(dock,"macPeer");
+        railTap(mac?"CMD":"CTRL",true);
+        railTap("C",true);
+        railTap("SHIFT",true);
+        railTap("取消已选修饰键",false);
+        railTap("数字与导航",false);
+        railTap("NUM7",true);
+        railTap("NUMENTER",true);
+        railTap("RCTRL",true);
+        railTap("主键盘",false);
+        railTap("A",true);
+        SystemClock.sleep(500);
+        output.putString("surface","side-rail");
+        output.putBoolean("macKeyboard",mac);
+        output.putBoolean("complete",true);
     }
 
     // Hit the visible rail through the root dispatch path, not an internal
@@ -423,11 +499,103 @@ final class HandyInputProbe {
         });
     }
 
-    void run(boolean rotateScreen) throws Exception {
+    // Only the isolated, re-signed test app uses this fixture. Observe natural
+    // Android draws. Never force redraws, request screenshots or send an ACK.
+    @SuppressWarnings("unchecked")
+    void scroll(String pattern,int limit,long expected) throws Exception {
+        onUi("scrollReady",()->{
+            Object s=get(activity,"session");
+            return s!=null && activity.hasWindowFocus() && (boolean)get(s,"firstRendered")
+                    && (boolean)get(s,"controlsEnabled");
+        });
+        Object session=get(activity,"session"),link=get(session,"connection"),view=get(activity,"desktop");
+        if((int)get(get(session,"picture"),"refresh")!=limit)throw new IllegalStateException("Profile");
+        View surface=(View)get(activity,"chrome");
+        float density=activity.getResources().getDisplayMetrics().density;
+        float x=surface.getWidth()*.42f, b=x+45*density, y=surface.getHeight()*.29f;
+        boolean first=pattern.equals("first"),slow=pattern.equals("slow"),reverse=pattern.equals("reverse");
+        if(!first&&!slow&&!reverse&&!pattern.equals("fast"))throw new IllegalArgumentException();
+        final int moves=first?1:slow?14:39;
+        final long[] stamp=new long[5]; // gesture start, last move, marker paint, exact text, down time
+        final java.util.List<Runnable> after=(java.util.List<Runnable>)get(view,"drawComplete");
+        class Observe implements Runnable {
+            boolean failed;
+            final int[] pixels=new int[512*96];
+            @Override public void run() {
+                long now=System.nanoTime();
+                try {
+                    android.graphics.Bitmap image=(android.graphics.Bitmap)get(view,"desktop");
+                    if(image!=null&&!image.isRecycled()&&image.getWidth()==1920&&image.getHeight()==1080) {
+                        int serial=0;
+                        for(int i=0;i<8;i++)if(android.graphics.Color.red(image.getPixel(48+i*32,16))>127)serial|=1<<i;
+                        if(serial>0&&serial<=moves&&stamp[2]==0)stamp[2]=now;
+                        if(stamp[1]!=0&&serial==moves&&stamp[3]==0) {
+                            image.getPixels(pixels,0,512,96,96,512,96);
+                            int sum=1;
+                            for(int pixel:pixels)sum=31*sum+(pixel&0xffffff);
+                            if((sum&0xffffffffL)==expected)stamp[3]=now;
+                        }
+                    }
+                    if(stamp[3]==0)after.add(this);
+                } catch(Exception failure){failed=true;}
+            }
+        }
+        Observe observer=new Observe();
+        SystemClock.sleep(1800);
+        onUi("scrollDown",()->{
+            after.add(observer);
+            stamp[4]=SystemClock.uptimeMillis();
+            touch(surface,stamp[4],0,MotionEvent.ACTION_DOWN,0,x,y);
+            touch(surface,stamp[4],1,SECOND_DOWN,0,x,y,b,y);
+            return true;
+        });
+        long begin=SystemClock.uptimeMillis();
+        for(int n=0;n<moves;n++) {
+            long wait=begin+n*(slow?85:16)-SystemClock.uptimeMillis();
+            if(wait>0)SystemClock.sleep(wait);
+            final int step=n;
+            float dy=first?24:slow?14+n*5:12+3*(reverse&&n>19?38-n:n);
+            float current=y+(dy+.125f)*density;
+            onUi("scrollMove",()->{
+                int dt=Math.max(2,(int)(SystemClock.uptimeMillis()-stamp[4]));
+                if(step==0)stamp[0]=System.nanoTime();
+                if(step==moves-1)stamp[1]=System.nanoTime();
+                touch(surface,stamp[4],dt,MotionEvent.ACTION_MOVE,0,x,current,b,current);
+                if(step==moves-1) {
+                    touch(surface,stamp[4],dt+1,SECOND_UP,0,x,current,b,current);
+                    touch(surface,stamp[4],dt+2,MotionEvent.ACTION_UP,0,x,current);
+                }
+                return true;
+            });
+        }
+        SystemClock.sleep(3200);
+        onUi("scrollComplete",()->{
+            after.remove(observer);
+            if(observer.failed||session!=get(activity,"session")||!(boolean)get(session,"controlsEnabled"))
+                throw new IllegalStateException("Lost scroll owner");
+            long[] times=(long[])get(link,"presentedNs");
+            StringBuilder data=new StringBuilder();
+            synchronized(times) {
+                for(long t:times)if(t>=stamp[0]){
+                    if(data.length()>0)data.append(',');
+                    data.append((t-stamp[0])/1000);
+                }
+            }
+            output.putString("scrollUs",data.toString());
+            output.putLong("gestureUs",(stamp[1]-stamp[0])/1000);
+            output.putLong("firstUs",stamp[2]==0?-1:(stamp[2]-stamp[0])/1000);
+            output.putLong("sharpUs",stamp[3]==0?-1:(stamp[3]-stamp[1])/1000);
+            output.putBoolean("complete",true);
+            return true;
+        });
+    }
+
+    void run(boolean rotateScreen,boolean pcPeer) throws Exception {
         onUi("ready",()->{
             Object session=get(activity,"session");
             if(session==null||!activity.hasWindowFocus()||!(Boolean)get(session,"controlsEnabled"))return false;
-            if(!(Boolean)call(get(session,"connection"),"canSync"))throw new IllegalStateException("ALPN");
+            if(!(Boolean)call(get(session,"connection"),pcPeer?"isInputChannelReady":"canSync"))
+                throw new IllegalStateException("ALPN");
             panel=get(activity,"panel");dock=get(panel,"dock");
             root=(View)get(activity,"root");
             return root.isShown()&&root.getWidth()>0;
@@ -435,7 +603,21 @@ final class HandyInputProbe {
         SystemClock.sleep(450);
         boolean wide=activity.getResources().getConfiguration().orientation==
                 android.content.res.Configuration.ORIENTATION_LANDSCAPE;
-        if(!wide)throw new IllegalStateException("Remote desktop did not open in landscape");
+        // Phones start in landscape. Tablets follow the user's orientation.
+        if(!wide&&activity.getResources().getConfiguration().smallestScreenWidthDp<600)
+            throw new IllegalStateException("Phone desktop did not open in landscape");
+        boolean[] modern={false};
+        onUi("desktopSurface",()->{
+            modern[0]=!((View)get(activity,"toolbarScroll")).isShown() && rotationButton(root)!=null;
+            return modern[0] || ((View)get(activity,"toolbarScroll")).isShown();
+        });
+        if(modern[0]) {
+            railInput(rotateScreen);
+            return;
+        }
+        if(pcPeer)throw new IllegalStateException("Missing PC input rail");
+        // Preserve the original toolbar, clipboard and editor battery for
+        // builds exposing the legacy UI. The side rail has a separate receipt.
         if(rotateScreen) {
             Object session=get(activity,"session");
             rotate(!wide,session);

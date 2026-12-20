@@ -87,6 +87,33 @@ public final class OfficeRecoveryUiTest {
             check(limit==0||gate.waitNs(gap)>0,"no catch-up burst");
             gate.reset();check(gate.waitNs(gap)==0,"invalidation must not delay the first image");
         }
+        // Android can post before VSYNC and finish a few milliseconds late.
+        // Both halves must retain cadence without a catch-up burst.
+        for(int limit:new int[]{30,60}) {
+            final long frame=1_000_000_000L/limit;
+            for(long tick:new long[]{1_000_000L,3_000_000L,4_000_000L,5_000_000L,15_625_000L}) {
+                OfficePresentation gate=new OfficePresentation(limit);
+                long previous=-frame,source=-1;
+                int shown=0;
+                for(long now=0;now<20_000_000_000L;now+=tick) {
+                    long available=now*60/1_000_000_000L;
+                    if(source==available||gate.waitNs(now)>0)continue;
+                    check(now-previous>=frame*2/3,"no adjacent clock bursts");
+                    gate.delivered(now);
+                    previous=now;source=available;shown++;
+                }
+                check(Math.abs(shown-20*limit)<=1,"drift at "+limit+" Hz and "+tick+" ns, got "+shown);
+            }
+            OfficePresentation gate=new OfficePresentation(limit);
+            gate.delivered(0);
+            gate.delivered(frame-2_000_000L); // Intentional pre-VSYNC handoff
+            check(gate.waitNs(2*frame-1)>0,"early post must not advance the next slot");
+            long late=3*frame-1_000_000L;
+            gate.delivered(late);
+            check(gate.waitNs(late+frame/2)>0,"do not burst after a missed slot");
+            gate.reset();
+            check(gate.waitNs(late)==0,"next desktop has its own clock");
+        }
         OfficeRecovery r=new OfficeRecovery();
         check(r.retryDelay(1)==-1,"no opening retry");
         r.presented(500);
@@ -313,6 +340,48 @@ public final class OfficeRecoveryUiTest {
             finish(app);
         }
     }
+    private static void appleSourceReplacement(X509Certificate pin)throws Exception {
+        for(boolean useVideo:new boolean[]{false,true}) {
+            OfficeActivity app=page(pin,new OfficePicture(),false);
+            hello(app,false,true);image(app,1);
+            OfficeActivity.Session current=session(app);
+            OfficeConnection link=current.connection;
+            RemoteInput input=actions(app);
+            input.sendMouseButtonDown((byte)1);
+            LocalPointer cursor=(LocalPointer)get(app,"pointer");
+            check(cursor.isHeld(),"The previous source should have a held drag");
+            Runnable late;
+            if(useVideo) {
+                reader(()->current.onVideo(new OfficeVideoFrame(2)));Handler.drain();
+                OfficeVideoSurface.Callback old=((OfficeVideoSurface)get(app,"video")).callback;
+                late=()->{old.onRendered(2);old.onFailure();};
+            } else {
+                reader(()->current.onFrame(new OfficeFrame(2,true,true)));Handler.drain();
+                late=canvas(app).completions.get(0);
+            }
+            int resets=current.decoder.resets;
+            long epoch=++link.epoch;
+            // A new source and its complete reset may arrive before the main
+            // thread is able to retire the old controls and pending display.
+            reader(()->{
+                current.onSourceChanged(epoch);
+                current.onState(800,400,true,false,"disabled");
+                current.onFrame(new OfficeFrame(3,true,true));
+            });
+            Handler.drain();late.run();Handler.drain();
+            check(!cursor.isHeld()&&current.decoder.resets==resets+1&&current.awaitingPicture&&
+                    !app.tabletControl()&&!current.closed&&!current.failed.get()&&link.videoErrors==0,
+                    "A stale surface callback or drag crossed the source boundary");
+            link.inputs.clear();oldAction(input);
+            check(link.inputs.isEmpty()&&link.acks.equals(List.of(1L)),"Neither decoded nor retired media permits input");
+            canvas(app).paint();Handler.drain();late.run();Handler.drain();
+            check(link.acks.equals(List.of(1L,3L))&&app.tabletControl()&&current.slots.availablePermits()==2,
+                    "Only the new independent picture can release control");
+            input.sendUtf8Text("fresh");
+            check(link.inputs.equals(List.of("text")),"New control is operational");
+            finish(app);
+        }
+    }
     private static void composite(X509Certificate pin)throws Exception {
         OfficePicture p=new OfficePicture();p.refresh=30;
         OfficeActivity app=page(pin,p,false);hello(app,true,true);image(app,1);
@@ -330,8 +399,9 @@ public final class OfficeRecoveryUiTest {
     public static void run(X509Certificate pin)throws Exception {
         Handler.timers=true;
         try {
-            profiles();clocks();permissions(pin);pause(pin);reconnect(pin);localOverride(pin);retiredCallbacks(pin);composite(pin);
-            System.out.println("OfficeRecoveryUiTest passed: local profiles, frame budget, 7 permission, 12 pause, 16 reconnect, 2 host override, 5 stale owner and composite cases");
+            profiles();clocks();permissions(pin);pause(pin);reconnect(pin);localOverride(pin);retiredCallbacks(pin);
+            appleSourceReplacement(pin);composite(pin);
+            System.out.println("OfficeRecoveryUiTest passed: local profiles, frame budget, 7 permission, 12 pause, 16 reconnect, 2 host override, 5 stale owner, 2 Mac source and composite cases");
         } finally {Handler.timers=false;OfficeSessions.clear();}
     }
 }

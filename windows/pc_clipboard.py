@@ -3,13 +3,14 @@ import asyncio
 from contextvars import ContextVar
 import ctypes as c
 from html import escape
+import json
 from pathlib import Path
 import struct
 import threading
 import time
 
 from windows import file_transfer as files
-from windows.mobile_paste import Paste, html_clipboard
+from windows.mobile_paste import Paste, html_clipboard, windows_unicode
 
 MAX_FILES = 16
 
@@ -46,6 +47,16 @@ def text_value(text):
     return text
 
 
+def text_message(text):
+    """Keep the original UTF-8 on the wire, or reject the entire operation."""
+    message = dict(type='text', text=text_value(text))
+    # Match Channel.encode and OfficeReceiver._write. Escaped whitespace can
+    # exceed the framing limit even when the source is exactly 16 KiB.
+    if len(json.dumps(message, ensure_ascii=False, separators=(',', ':')).encode()) > 32768:
+        raise ValueError('文字编码后超过 32 KiB，未发送，请缩短后重试')
+    return message
+
+
 def styled_value(request):
     """Convert A-007 UTF-16 ranges into local markup. No remote markup is parsed."""
     if (type(request) is not dict or set(request) != {'type', 'text', 'runs'}
@@ -73,7 +84,8 @@ def styled_value(request):
         markup.append(portion(start, end))
         markup.extend(f'</{tag}>' for tag in reversed(tags))
     markup.extend((portion(end, len(raw)//2), '</span>'))
-    return Paste(raw + b'\0\0', html_clipboard(''.join(markup)))
+    # Runs index the original UTF-16; CRLF expansion before slicing shifts them.
+    return Paste(windows_unicode(request['text']), html_clipboard(''.join(markup)))
 
 
 def names_value(names):
@@ -154,7 +166,7 @@ def clipboard(value=None, *, text_guard=None):
         if isinstance(value, Paste):
             fmt, raw = 13, value.unicode
         elif isinstance(value, str):
-            fmt, raw = 13, (text_value(value) + '\0').encode('utf-16-le')
+            fmt, raw = 13, windows_unicode(text_value(value))
         else:
             names_value([path.name for path in value])
             fmt = 15
@@ -253,7 +265,7 @@ async def serve(data, writer, receive, send, authorize, *, check_active=None, au
             value = await asyncio.to_thread(clipboard)
             authorize()
             if isinstance(value, str):
-                await send(dict(type='text', text=text_value(value)))
+                await send(text_message(value))
             else:
                 # Only local Explorer selections supply paths. Never accept a read path from the peer.
                 names = names_value([p.name for p in value])
@@ -263,7 +275,7 @@ async def serve(data, writer, receive, send, authorize, *, check_active=None, au
                     await files._download(path.parent, path.name, writer, send, check_active or authorize)
             return
         if set(request) == {'type', 'text'} and request['type'] == 'text':
-            value = text_value(request['text'])
+            value = text_message(request['text'])['text']
         elif set(request) == {'type', 'names'} and request['type'] == 'names':
             folder = files.transfer_folder(data)
             value = []
@@ -317,7 +329,7 @@ def exchange(peer, push, progress, copy=None, *, text_sequence=None):
             if isinstance(value, str):
                 if automatic:
                     check()
-                channel.send(dict(type='text', text=text_value(value)))
+                channel.send(text_message(value))
                 receipt(channel)
                 if automatic:
                     check()

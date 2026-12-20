@@ -133,13 +133,18 @@ class Paste:
     html: bytes | None
 
 
+def windows_unicode(text):
+    """CF_UNICODETEXT wants CRLF. Convert only here, after byte and style checks."""
+    local = re.sub(r'\r\n?|\n', '\r\n', text)
+    return (local + '\0').encode('utf-16-le')
+
+
 def prepare(plain, markup):
     if not 0 < len(plain) <= MAX_TEXT or len(markup) > MAX_HTML:
         raise ValueError('Invalid paste size')
     text = plain.decode('utf-8')
     if re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', text):
         raise ValueError('Invalid paste text')
-    text = re.sub(r'\r\n?|\n', '\r\n', text)
     rich = None
     if markup and b'\0' not in markup:
         parser = _Fragment()
@@ -151,4 +156,4 @@ def prepare(plain, markup):
         except (ValueError, AssertionError):
             # A malformed optional representation must not destroy the plain text.
             pass
-    return Paste((text + '\0').encode('utf-16-le'), rich)
+    return Paste(windows_unicode(text), rich)

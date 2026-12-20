@@ -4,6 +4,8 @@ import asyncio
 import base64
 import json
 from pathlib import Path
+import re
+import struct
 import tempfile
 
 from cryptography import x509
@@ -12,6 +14,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from tests.office_emulator_benchmark import Capture, Lab, Loopback, OFFICE
 from tests.test_office_server import identity
 from tests.test_mobile_paste import fragment
+from windows import pc_pairing
 
 
 MOUSE_COMMANDS = ('move', 'move_abs', 'button', 'wheel', 'pointer_button', 'pointer_wheel')
@@ -35,8 +38,9 @@ def typing_target():
 class InputFixture(Loopback):
     fixture_codecs = Loopback.fixture_codecs + ('mobile-output-v1','mobile-sync-v1')
 
-    def __init__(self, root):
+    def __init__(self, root, mac_keyboard=False):
         super().__init__(root, 'static', fixed_pointer=True)
+        self.mac_keyboard = mac_keyboard
         self.capture_factory = typing_target
         self.batch = []
         self.attempts = 0
@@ -48,7 +52,7 @@ class InputFixture(Loopback):
 
     async def _read(self, reader):
         request = await super()._read(reader)
-        if request['type'] == 'auth':
+        if request['type'] in ('auth','pc_auth'):
             self.channels.append(request['codec'])
         # Atomic clicks themselves position the synthetic cursor. Count wire
         # movement separately so those positions cannot mask a broken trackpad.
@@ -58,6 +62,10 @@ class InputFixture(Loopback):
 
     async def _write(self, writer, lock, typ, value, *args, **kwargs):
         note = value.get('type') if isinstance(value, dict) else None
+        if self.mac_keyboard and note == 'ready' and value.get('codec') == 'adaptive-v4':
+            # Change only the announced keyboard target. The authenticated
+            # input sink stays the in-memory fixture, never the OS backend.
+            value = dict(value, platform='macos', capabilities=['input', 'input-v1', 'keyboard-104-v1'])
         if note == 'sync_ready':
             raise RuntimeError('Guest clipboard access is never authorized.')
         if note == 'output_result' and self.attempts in (3, 4):
@@ -171,7 +179,88 @@ def check(host, info):
                 committed=5, zoom_percent=int(info['zoomPercent']), key_events=len(keys), batches=len(host.batch), declined=host.declined)
 
 
-def run(lab, *, rotate=False, rail_only=False, view_only=False):
+def scroll_target(host, pattern):
+    from tests.pc_scroll_smoke import Trial
+    # 4 dp of slop, then six high-resolution wheel units per dp.
+    # The first sample is 1/8 dp beyond the step to avoid density rounding.
+    # The carried 0.75 unit makes the first reverse step -17.25, truncated
+    # toward zero. Subsequent reverse steps carry the remaining -0.25 unit.
+    deltas = {'first': [120], 'slow': [60]+[30]*13, 'fast': [48]+[18]*38,
+              'reverse': [48]+[18]*19+[-17]+[-18]*18}[pattern]
+    scene = Trial(1, 0, 4, 10000)
+    host.link = scene.link
+    host.capture_factory = lambda: scene
+    original = host.keys.apply
+
+    def record(event):
+        original(event)
+        scene.input(event)
+
+    host.keys.apply = record
+    top = scene.position(1, [(0, step) for step in deltas])
+    stamp = 1
+    pixels = scene.page_at(top).crop((96,96,608,192)).tobytes()
+    for r, g, b in struct.iter_unpack('BBB', pixels):
+        stamp = (31*stamp + (r << 16) + (g << 8) + b) & 0xffffffff
+    return scene, deltas, stamp
+
+
+def scroll_receipt(host, info, setup, pattern, refresh):
+    from tests.pc_scroll_smoke import p95, peak_kb
+    scene, deltas, _ = setup
+    if (info.get('complete') != 'true' or host.modes != [True] or host.attempts
+            or host.channels != ['adaptive-v4', 'input-v1'] or not host.feedback
+            or any(m['type'] != 'pointer_wheel' or m['horizontal'] for m in host.mouse_packets)
+            or [m['vertical'] for m in host.mouse_packets] != deltas
+            or [step for _, step in scene.strokes] != deltas):
+        mismatches = [(i, x, y) for i, (x, (_, y)) in enumerate(zip(deltas, scene.strokes)) if x != y]
+        raise AssertionError(f'Unexpected synthetic {pattern} input: {len(host.mouse_packets)} packets, '
+                             f'{len(scene.strokes)} applied, {len(host.feedback)} ACKs, {host.channels}, '
+                             f'first differing synthetic steps {mismatches[:4]}')
+    start = scene.strokes[0][0]
+    end = scene.strokes[-1][0]+3.2
+    packets = sorted((t,n) for t,n in host.link.down.delivered if start <= t < end)
+    times = sorted(int(t)/1000 for t in info['scrollUs'].split(','))
+    if not times or len(times) >= 120 or int(info['firstUs']) < 0:
+        raise AssertionError('Missing first draw or overwritten presentation history')
+    stop = int(info['gestureUs'])/1000 + 90
+    active = [0, *(t for t in times if t < stop), stop]
+    gaps = [b-a for a,b in zip(active,active[1:])]
+    return dict(scene=pattern, refresh=refresh, actions=len(deltas), signed=sum(deltas),
+                first_ms=round(int(info['firstUs'])/1000, 1), first_250=sum(t < 250 for t in times),
+                gap_p95_ms=p95(gaps), max_gap_ms=round(max(gaps), 1),
+                sharp_ms=round(int(info['sharpUs'])/1000, 1) if int(info['sharpUs']) >= 0 else None,
+                presented=len(times), tls_bytes=sum(n for _,n in packets), peak_tls_kB_s=peak_kb(packets))
+
+
+def check_side_rail(host, info, mac):
+    if (info.get('surface') != 'side-rail' or info.get('complete') != 'true'
+            or info.get('macKeyboard') != str(mac).lower() or not host.packets or not host.feedback
+            or host.modes != [True] or host.channels != ['adaptive-v4', 'input-v1']
+            or host.attempts or host.mouse_packets):
+        raise RuntimeError('Incomplete side-rail input receipt or unexpected channel.')
+    keys, text = [], []
+    for event in host.keys.events:
+        if event['type'] == 'key':
+            keys.append((event['code'], event['down']))
+        elif event['type'] == 'text' and not keys:
+            text.append(event['text'])
+        else:
+            raise RuntimeError('Unexpected side-rail event or late text.')
+    if ''.join(text) != '汉字A🙂':
+        raise RuntimeError('Unexpected IME commits.')
+    # Preserve physical scan codes including the extended Enter and right
+    # Control. Cancelling Shift must not send any key or modify the next one.
+    chords = [(91 if mac else 0x11d, 0x12e), (0x147,), (0x19c,), (0x19d, 0x11e)]
+    expected = [(k, down) for chord in chords for down in (True, False)
+                for k in (chord if down else reversed(chord))]
+    if keys != expected:
+        raise RuntimeError(f'Synthetic physical key sequence mismatch: {keys[:16]}')
+    return dict(surface='side-rail', target='mac' if mac else 'windows',
+                key_events=len(keys), committed=len(''.join(text)), acks=len(host.feedback))
+
+
+def run(lab, *, rotate=False, rail_only=False, view_only=False, scroll=None, refresh=0, keyboard=None):
     if view_only and not rail_only:
         raise ValueError('View-only verification requires the isolated rotation scenario.')
     if lab.execute('shell','getprop','ro.boot.qemu.avd_name') not in ('HandyPure013', 'HandyPerf014'):
@@ -185,28 +274,52 @@ def run(lab, *, rotate=False, rail_only=False, view_only=False):
         (credentials/'cert.pem').write_bytes(cert.public_bytes(encoding.PEM))
         (credentials/'key.pem').write_bytes(key.private_bytes(encoding.PEM, serialization.PrivateFormat.PKCS8,
                                                               serialization.NoEncryption()))
-        der = base64.b64decode(lab.instrument('identity')['testPublic'], validate=True)
-        client = x509.load_der_x509_certificate(der)
-        if not isinstance(client.public_key(), rsa.RSAPublicKey):
-            raise ValueError('Invalid AVD identity.')
-        device = dict(name='AVD fixture', enabled=True, cert=client.public_bytes(encoding.PEM).decode('ascii'))
-        (root/'paired-state.json').write_text(json.dumps({'root':{'named_devices':[device]}}), encoding='utf8')
-        host = InputFixture(root)
+        public = base64.b64encode(cert.public_bytes(encoding.DER)).decode('ascii')
+        peer = {}
+        host = InputFixture(root, mac_keyboard=keyboard == 'mac')
+        if scroll:
+            setup = scroll_target(host, scroll)
         try:
+            if keyboard == 'mac':
+                # Mac controllers use PC authentication. A platform field in
+                # the legacy mobile handshake should be rejected, not ignored.
+                host.fixture_alpn = pc_pairing.PC_SPLIT_ALPN
+                client = lab.instrument('pcIdentity', hostTestPublic=public)['testPcPublic']
+                if not re.fullmatch(r'[a-f0-9]{64}', client):
+                    raise ValueError('Invalid synthetic peer.')
+                peer['testPcPublic'] = client
+                host.pc_pairs._store({}, client, 'AVD fixture', pc_pairing.Access(control=True))
+            else:
+                der = base64.b64decode(lab.instrument('identity')['testPublic'], validate=True)
+                client = x509.load_der_x509_certificate(der)
+                if not isinstance(client.public_key(), rsa.RSAPublicKey):
+                    raise ValueError('Invalid AVD identity.')
+                device = dict(name='AVD fixture', enabled=True, cert=client.public_bytes(encoding.PEM).decode('ascii'))
+                (root/'paired-state.json').write_text(json.dumps({'root':{'named_devices':[device]}}), encoding='utf8')
             host.start()
             if host.host != '127.0.0.1' or host.port <= 0:
                 raise RuntimeError('Loopback unavailable.')
             lab.execute('reverse','--no-rebind',OFFICE,'tcp:'+str(host.port))
             try:
-                info = lab.instrument('rotation' if rail_only else 'input', mode=4,
-                                      readonly=str(view_only).lower(), rotate=str(rotate).lower(),
-                                      hostTestPublic=base64.b64encode(cert.public_bytes(encoding.DER)).decode('ascii'))
+                if scroll:
+                    info = lab.instrument('scroll', mode=0, pattern=scroll, refresh=refresh, target=setup[2],
+                                          hostTestPublic=public)
+                else:
+                    info = lab.instrument('rotation' if rail_only else 'input', mode=4,
+                                          readonly=str(view_only).lower(), rotate=str(rotate).lower(),
+                                          hostTestPublic=public, **peer)
             except RuntimeError as exc:
                 raise RuntimeError(f'{exc}  Phases: {host.events[:8]}') from None
             finally:
                 lab.execute('reverse','--remove',OFFICE)
         finally:
-            host.stop()
+            try:
+                host.stop()
+            finally:
+                if peer and lab.instrument('pcForget', **peer).get('removed') != 'true':
+                    raise RuntimeError('Temporary keyboard identity not removed.')
+        if scroll:
+            return scroll_receipt(host, info, setup, scroll, refresh)
         if (rotate or rail_only) and info.get('rotation') != 'true':
             raise RuntimeError('No round trip rotation')
         if rail_only:
@@ -222,6 +335,8 @@ def run(lab, *, rotate=False, rail_only=False, view_only=False):
                                    f'mouse={len(host.mouse_packets)}, attempts={host.attempts}, roles={host.modes}')
             return dict(view_only=view_only, rotated_twice=True, acknowledgements=len(host.feedback),
                         inputs=len(host.keys.events), configs=host.commands['config'], channels=host.channels)
+        if keyboard or info.get('surface') == 'side-rail':
+            return dict(rotated=rotate, **check_side_rail(host, info, keyboard == 'mac'))
         return dict(rotated=rotate, portrait_rows=int(info.get("portraitRows", 0)), **check(host, info))
 
 
@@ -254,12 +369,22 @@ if __name__ == '__main__':
     rotation = parser.add_mutually_exclusive_group()
     rotation.add_argument('--rotate', action='store_true')
     rotation.add_argument('--rotation-only', action='store_true', help='Hit the visible rail twice in both desktop roles')
+    rotation.add_argument('--desktop-keys', action='store_true',
+                          help='Exercise IME and physical keys through the current rail for both keyboard targets')
+    rotation.add_argument('--scroll', choices=('first','slow','fast','reverse','all'),
+                          help='Send two-finger gestures through the installed synthetic desktop')
+    parser.add_argument('--refresh', type=int, choices=(0,30,60), default=0)
     parser.add_argument('--layouts', action='store_true', help='Also cover home and mouse layout sizes at 340 dpi.')
     args = parser.parse_args()
     lab = Lab(args.serial, args.port)
     results = check_layouts(lab) if args.layouts else {}
-    if args.rotation_only:
+    if args.scroll:
+        patterns = ['first','slow','fast','reverse'] if args.scroll == 'all' else [args.scroll]
+        results['scroll'] = [run(lab, scroll=pattern, refresh=args.refresh) for pattern in patterns]
+    elif args.rotation_only:
         results['rotation'] = [run(lab, rail_only=True, view_only=only) for only in (False, True)]
+    elif args.desktop_keys:
+        results['keyboards'] = [run(lab, rotate=True, keyboard=target) for target in ('windows','mac')]
     else:
         results.update(run(lab, rotate=args.rotate))
     print(json.dumps(results))

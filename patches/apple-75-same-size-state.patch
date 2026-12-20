@@ -1,0 +1,55 @@
+diff --git a/ipad/Sources/OfficeDisplayCore/MacReceiver.swift b/ipad/Sources/OfficeDisplayCore/MacReceiver.swift
+--- a/ipad/Sources/OfficeDisplayCore/MacReceiver.swift
++++ b/ipad/Sources/OfficeDisplayCore/MacReceiver.swift
+@@ -1863,7 +1863,10 @@
+         }
+ 
+         if geometry == nil, !ready(width: w, height: h, source: picture.captureGeometry) { return }
+-        if geometry?.0 != w || geometry?.1 != h || sourceChanged {
++        // replaceSource must revoke the old login immediately. Its cleared
++        // identity cannot distinguish two equal-size anonymous sources. A
++        // fresh encoder and input fence also need a media-side state boundary.
++        if geometry?.0 != w || geometry?.1 != h || sourceChanged || resize == .resampling {
+             capturedSource = picture.captureGeometry
+             geometry = (w, h)
+             send(["type": "state", "width": w, "height": h, "display": true,
+diff --git a/ipad/Tests/OfficeDisplayCoreTests/MacPairingTests.swift b/ipad/Tests/OfficeDisplayCoreTests/MacPairingTests.swift
+--- a/ipad/Tests/OfficeDisplayCoreTests/MacPairingTests.swift
++++ b/ipad/Tests/OfficeDisplayCoreTests/MacPairingTests.swift
+@@ -436,6 +436,7 @@
+         XCTAssertEqual(inputReady["type"] as? String, "input_ready")
+         let decoder = PCDecoder()
+         func frame() async throws -> PCFrame {
++            var states = 0
+             for _ in 0..<10 {
+                 let header = try OfficeWire.header(await screen.read(5, timeout: 3))
+                 var payload = Data()
+@@ -445,7 +446,11 @@
+                 if header.kind == .json {
+                     let fields = try JSONSerialization.jsonObject(with: payload) as? [String: Any]
+                     XCTAssertEqual(fields?["type"] as? String, "state")
+-                } else if let decoded = try decoder.decode(header.kind, payload) { return decoded }
++                    states += 1
++                } else if let decoded = try decoder.decode(header.kind, payload) {
++                    XCTAssertEqual(states, 1, "One state must precede each replacement, even with the same pixels")
++                    return decoded
++                }
+             }
+             throw PCDecoder.Failure.header
+         }
+@@ -474,6 +479,15 @@
+         XCTAssertEqual(host.loginInputs.map(\.1), [click])
+         XCTAssertTrue(host.incoming.isEmpty)
+         XCTAssertEqual(host.captures, 0)
++        // A login-to-cover and a cover-to-desktop transition both clear
++        // login identity and can have identical dimensions and pixels.
++        picture = HostPicture(waitingScreen: base)
++        host.receiver.refreshDesktop()
++        let waiting = try await frame()
++        XCTAssertEqual(waiting.image.width, login.image.width)
++        try await drain(waiting)
++        XCTAssertTrue(host.incoming.isEmpty)
++        host.nextPicture = { HostPicture(image: base, cursor: nil) }
+         try host.receiver.restoreDesktop(pairings: host.ledger.open(host.identity.fingerprint))
+         let desktop = try await frame()
+         try await input.send(PCInput.text("stale").packet(.desktop))

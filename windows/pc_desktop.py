@@ -447,6 +447,8 @@ class Desktop:
         self.text_detail = False
         self._lock = threading.RLock()
         self._geometry = None
+        self._received_source = False
+        self.surface_revision = 0
         self.display_result = None
         self.local_display_override = False
         self.picture = None
@@ -604,6 +606,7 @@ class Desktop:
                 # checking until we actually decode an independent picture.
                 self._resume_sequence = (self._last_sequence + bool(value[1] & 2)) & 0xffffffff
             self._packets.put_nowait((kind, value, time.perf_counter(), self._generation))
+            self._received_source = True
 
     @staticmethod
     def _configuration(config, allow_resize):
@@ -832,10 +835,27 @@ class Desktop:
             if not self._display_stage:
                 self._display_stage = True
                 self._request_pause_locked()
-            if not self._suspended() and self._geometry is not None and self._geometry != (w, h):
+            # A Mac can replace its source while retaining the same pixel size.
+            # Treat a new state *after media* as one boundary. Duplicate state
+            # receipts before new data, status samples, and ordinary full frames
+            # do not retire a surface. Earlier senders keep their resize path.
+            replacement = (self.receiver.platform == 'macos' and self.pause_supported
+                           and self._received_source)
+            if not self._suspended() and (replacement or self._geometry is not None and self._geometry != (w, h)):
                 self._generation += 1
                 self._invalidate_locked()
+                if replacement:
+                    self._require_reset = True
+                    if self._last_sequence is not None:
+                        self._resume_sequence = (self._last_sequence + 1) & 0xffffffff
+                    self._video_fallback = False
+                    self.surface_revision = self._generation
+                self._received_source = False
             self._geometry = w, h
+
+    def pending_picture(self, sequence):
+        with self._lock:
+            return sequence in self._pending and not self._suspended()
 
     def presented(self, sequence):
         """Confirm an applied frame cumulatively. Never ACK a resize or stale callback."""
@@ -1093,6 +1113,8 @@ class Desktop:
                 self.pause_supported = (config.get('role') == 'display' and config.get('display') is True
                                         and channel.codec in ('adaptive-v3', 'adaptive-v4')
                                         and self.receiver.supports('display-pause-v1'))
+                if self.ack_on_paint and self.pause_supported and self.receiver.platform == 'macos':
+                    self.waiting_for_frame = True
                 self.dict_tiles = v4 and channel.dict_tiles
                 if v4 and self.receiver.supports('input'):
                     side = self.peer.connect_input(channel.nonce, traffic=_InputTraffic(self.traffic))

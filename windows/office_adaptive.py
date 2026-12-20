@@ -1260,9 +1260,9 @@ class AdaptiveEncoder:
                 break
         return best
 
-    def encode(self, image, cursor=(0, 0, False), now=None):
+    def encode(self, image, cursor=(0, 0, False), now=None, *, last_scroll=None):
         if self.strategy is not None:
-            return self._encode_strategy(image, cursor, now)
+            return self._encode_strategy(image, cursor, now, last_scroll)
         cursor = TileEncoder.validate(image, cursor)
         image = image.convert('RGB')
         now = time.perf_counter() if now is None else now
@@ -1560,7 +1560,7 @@ class AdaptiveEncoder:
             return dirty >= total * .55 and new.getcolors(64) is None
         return self._video_region or (box[2]-box[0]) * (box[3]-box[1]) >= total * .6
 
-    def _encode_strategy(self, image, cursor, now):
+    def _encode_strategy(self, image, cursor, now, last_scroll=None):
         """Office is exact; auto/video classify PNG cost before choosing output.
 
         The private PNG canvas models actual incremental compression/cache cost
@@ -1774,6 +1774,15 @@ class AdaptiveEncoder:
         dwell = 4 if constrained else 2
         if mobile_avc and self.strategy == 'auto':
             dwell = .28 if constrained else .65
+        # Only a recently scrolled page that actually stopped is eligible.
+        # Keep the normal movie dwell on slow routes, pending frames,
+        # continuing animation, or a scroll unrelated to the last picture.
+        if (last_scroll is not None and active_video and not changed and not constrained
+                and (self.pc_cadence or mobile_avc) and self.strategy == 'auto'
+                and self.limit_kbps == 4096 and .45 <= now-last_scroll <= 1.25
+                and self.last_change >= last_scroll-.1 and now-self.last_change >= .45
+                and not self.policy.delivery()[0]):
+            dwell = .45
         settled = self._quiet_since is not None and now - self._quiet_since >= dwell
         leaving_video = self._force_png or (active_video and (not can_video or settled))
         window = None

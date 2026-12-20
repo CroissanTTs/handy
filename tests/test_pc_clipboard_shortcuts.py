@@ -223,7 +223,7 @@ def test_windows_copy_to_macos_pastes_once_after_ack(service, monkeypatch, tmp_p
 
 
 @pytest.mark.parametrize('reason', ['read_denied', 'changed', 'files', 'failed_ack', 'extra_ack',
-                                    'late_change', 'no_pin', 'switched', 'cancelled'])
+                                    'late_change', 'no_pin', 'switched', 'cancelled', 'utf8_limit', 'wire_limit'])
 def test_do_not_paste_stale_or_unsupported_content(tmp_path, monkeypatch, reason):
     _, _, view = active(tmp_path)
     revision = [73]
@@ -243,6 +243,10 @@ def test_do_not_paste_stale_or_unsupported_content(tmp_path, monkeypatch, reason
         text_guard()
         if reason == 'files':
             return [tmp_path/'never-sent.txt']
+        if reason == 'utf8_limit':
+            return 'a' * 16381 + '🙂'
+        if reason == 'wire_limit':
+            return '\n' * 16384
         return 'pending'
 
     monkeypatch.setattr(pc_clipboard, 'sequence', lambda: revision[0])
@@ -276,6 +280,8 @@ def test_do_not_paste_stale_or_unsupported_content(tmp_path, monkeypatch, reason
             view.desktop._generation += 1
         else:
             assert job.error
+            if reason in ('utf8_limit', 'wire_limit'):
+                assert ('16 KiB' if reason == 'utf8_limit' else '32 KiB') in job.error
         view.poll()
     assert not view.desktop._take_commands() and not upload.called
     if reason not in ('failed_ack', 'extra_ack', 'late_change', 'switched', 'cancelled'):

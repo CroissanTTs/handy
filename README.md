@@ -2,11 +2,13 @@
 
 用手机操作电脑，在平板上看桌面，或在另一台电脑上切换多个已连接的桌面。Handy 直接连接双方设备，局域网内无需注册账号或搭建中转服务器。已有虚拟局域网也可使用，链路是否经过中继由该网络决定。
 
-**Windows 0.15.0-rc.21 · Android 0.15.0-rc.11**　Windows 主程序为 `Handy.exe`。新设备首次使用安全码申请常规配对时，机主可以在画面、键鼠、文件和剪贴板四项预选权限中取消不需要的项目。已有记录保持原权限。只帮一次忙时，选择[临时共享与临时访问](docs/release-0.15.0-rc.9.md)。默认 7 分钟、仅显示。
+**Windows 0.15.0-rc.22 · Android 0.15.0-rc.12**　Windows 主程序为 `Handy.exe`。新设备首次使用安全码申请常规配对时，机主可以在画面、键鼠、文件和剪贴板四项预选权限中取消不需要的项目。已有记录保持原权限。只帮一次忙时，选择[临时共享与临时访问](docs/release-0.15.0-rc.9.md)。默认 7 分钟、仅显示。
 
-**[Android 更新](docs/release-android-0.15.0-rc.11.md)**　远程桌面侧边栏可直接切换横竖屏，「仅显示」也能用。在「设置 → 外观 → 应用图标」预览并应用六款桌面图标。[iPhone 与 iPad 外观适配](docs/collaboration/mobile-appearance-73.md)待 Apple 端验证。
+**[Android](docs/release-0.15.0-rc.22.md)**　电脑键盘按被控端切换 Mac 和 Windows 布局。侧栏可切换横竖屏，「仅显示」也能用。在「设置 → 外观 → 应用图标」预览并应用六款桌面图标。
 
-**[Windows 更新](docs/release-0.15.0-rc.21.md)**　Windows 和 Android 可为每台电脑保存画面设置，恢复连接时保留上一帧作提示。安卓手机和平板整合了可移动的连接状态、104 键电脑键盘和拖拽提示。Windows 可分别设置登录启动和自动接收。
+**[Windows 与 Android](docs/release-0.15.0-rc.22.md)**　改善固定帧率下的画面节奏和多行粘贴。Mac 通知切换画面来源时，即使尺寸相同，也会等新画面显示后再开放控制。
+
+**[iPhone 与 iPad](docs/collaboration/mobile-appearance-73.md)**　Apple 分支构建 74 已加入「跟随系统、浅色、深色」。在「设置 → 本机与连接 → 界面外观」选择。主屏幕图标由系统控制。
 
 **[104 键与数字小键盘](docs/release-0.15.0-rc.19.md)**　Windows 控制 Mac 时，可单独设置小键盘的数字、运算符和回车。Mac 构建 64–67 兼容普通数字和运算符输入。Apple 构建 68 起已合入双向 104 键支持。[离线验键页](docs/collaboration/keyboard-104-check.html)可下载到被控电脑上打开，详见[验证方法和兼容范围](docs/collaboration/apple-physical-keys.md)。
 
@@ -24,7 +26,7 @@
 
 **手机与平板**　Android 在「电脑、文件、快捷操作、设置」之间切换。连接 Mac 或 Handy PC 可以单独选择[画面策略](docs/release-0.15.0-rc.3.md)。iPhone 与 iPad 的最低部署目标为 15.0。Apple 端的独立开发进度见 [Apple 协作状态](https://github.com/CroissanTTs/handy/blob/codex/apple/docs/collaboration/apple-status.json)。[工作台与手势](docs/release-0.15.0-rc.2.md) · [iPad 直连 Windows](docs/ipad-handoff.md)
 
-[本版说明](docs/release-0.15.0-rc.21.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
+[本版说明](docs/release-0.15.0-rc.22.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
 
 在 0.12 的 1080p 合成代码页中，固定光标，图标每秒变化 30 次，Windows 到 Android 模拟器的加密下行由 **55.98 降至 24.51 kB/s**。另一次混合测试中，小窗和全屏视频每秒确认 29.89 和 29.67 次，媒体流量约为 407 和 427 kB/s。这些是[特定负载下的实测值](docs/performance-012.md)，实际用量取决于内容、链路和设备。
 
@@ -148,7 +150,7 @@ Android 状态卡显示最近一秒的画面更新、操作或画面心跳往返
 
 ## 在 Mac 上继续开发
 
-**给 iPadOS 15.0 和 iOS 15.0 用户**　请直接使用[构建 39 兼容工程与验收流程](docs/ipad-handoff.md)。iPad 连 Windows 时，Mac 只用于编译和安装。
+**给 iPadOS 15.0 和 iOS 15.0 用户**　请从 [Apple 分支的构建与验收流程](https://github.com/CroissanTTs/handy/blob/codex/apple/docs/apple-first-release.md)开始。构建 74 保留最低目标 15.0。iPad 可直接连 Windows，Mac 用于编译和安装。[构建 39 兼容工程](docs/ipad-handoff.md)供旧版复现。
 
 **复现旧版 Mac 构建 29**　在已有 Handy 克隆中执行下列命令。脚本从公开 Apple 构建 27 和本分支的补丁创建独立的构建 29 目录，保留本机正在开发的工程。
 
@@ -175,7 +177,7 @@ $python = ".\.venv\Scripts\python.exe"
 .\scripts\package.ps1 -Python $python -WindowsOnly
 ```
 
-Windows 只生成 `dist\Handy-Windows-0.15.0-rc.21.zip` 及其解压目录。需要 Windows 离线语音时，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再为打包命令增加 `-Voice`。旧脚本 `package-handy-pc.py` 也会构建同一份 Windows 包，已有同版本产物时会停止，避免覆盖。
+Windows 只生成 `dist\Handy-Windows-0.15.0-rc.22.zip` 及其解压目录。需要 Windows 离线语音时，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再为打包命令增加 `-Voice`。旧脚本 `package-handy-pc.py` 也会构建同一份 Windows 包，已有同版本产物时会停止，避免覆盖。
 
 </details>
 

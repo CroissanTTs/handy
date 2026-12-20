@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..0f6ae5b22b1cb8f617d8a143f5237878bf626239 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..d9cdd82f202f578ab25d011abc761ccbc53403ad 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,47 @@
@@ -58,8 +58,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..0f6ae5b22b1cb8f617d8a143f5237878
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.15.0-rc.11"
-+        versionCode = 50
++        versionName "0.15.0-rc.12"
++        versionCode = 51
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -3992,10 +3992,10 @@ index 0000000000000000000000000000000000000000..78ce613b11df6e5c8316083bfbec2bb9
 +}
 diff --git a/app/src/main/java/com/limelight/control/ConfirmedPaste.java b/app/src/main/java/com/limelight/control/ConfirmedPaste.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..04ced88d388fd149e18bed3cb981c0391ecfed54
+index 0000000000000000000000000000000000000000..59a684b08ce4f66f69241f18e21381aea5050054
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/ConfirmedPaste.java
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,98 @@
 +package com.limelight.control;
 +
 +import java.io.IOException;
@@ -4012,11 +4012,13 @@ index 0000000000000000000000000000000000000000..04ced88d388fd149e18bed3cb981c039
 +    enum Result { WRITTEN, DENIED, UNCONFIRMED }
 +    private static final int TIMEOUT_MS=15000;
 +    private Attempt active;
++    static final class FrameTooLarge extends IOException {}
 +
 +    static byte[] payload(String text) throws IOException {
 +        if(text==null||text.isEmpty()||text.indexOf('\0')>=0)throw new IOException("No plain text");
-+        OfficeAuth.utf8(text,16384);
-+        return OfficeAuth.utf8("{\"type\":\"text\",\"text\":"+OfficeAuth.quote(text)+"}",32768);
++        String message=OfficeAuth.textMessage(text);
++        try { return OfficeAuth.utf8(message,32768); }
++        catch(IOException tooLarge) { throw new FrameTooLarge(); }
 +    }
 +
 +    static final class Attempt {
@@ -5632,41 +5634,219 @@ index 0000000000000000000000000000000000000000..e027e1d443657bb2c7ade0f06aee300a
 +
 +    private static double clamp(double value,double max){return Math.max(-max,Math.min(max,value));}
 +}
+diff --git a/app/src/main/java/com/limelight/control/DesktopKeyCap.java b/app/src/main/java/com/limelight/control/DesktopKeyCap.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..758807c8f203442f722b1781a689b8aa8a3876d1
+--- /dev/null
++++ b/app/src/main/java/com/limelight/control/DesktopKeyCap.java
+@@ -0,0 +1,172 @@
++package com.limelight.control;
++
++import android.graphics.Canvas;
++import android.graphics.Paint;
++import android.graphics.Path;
++import android.graphics.Typeface;
++import android.view.View;
++import android.view.accessibility.AccessibilityNodeInfo;
++
++import com.limelight.ui.HandyUi;
++
++/** The visual gutter belongs to the clickable cell. Draw the laptop symbols
++ * as paths so keys remain legible without an Apple symbol font. */
++final class DesktopKeyCap extends View {
++    private static final String LOWER="\u00601234567890-=[]\\;',./";
++    private static final String UPPER="~!@#$%^&*()_+{}|:\"<>?";
++    private final HandyUi ui;
++    private final boolean mac,extended;
++    private final String token,label,shifted;
++    private final int modifier;
++    private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
++    private final Path glyph=new Path();
++    private final float density,fontScale;
++    final int position;
++
++    DesktopKeyCap(HandyUi ui,DesktopKeys.Slot slot,boolean mac,boolean extended,boolean allowed) {
++        super(ui.context);
++        this.ui=ui;this.mac=mac;this.extended=extended;
++        density=getResources().getDisplayMetrics().density;
++        fontScale=Math.min(1.15f,getResources().getConfiguration().fontScale);
++        position=slot.position;token=slot.name;
++        modifier=PanelInput.modifier(position);
++        label=legend();
++        int shift=label.length()==1&&!token.startsWith("NUM")?LOWER.indexOf(label):-1;
++        shifted=shift<0?null:String.valueOf(UPPER.charAt(shift));
++        paint.setTypeface(Typeface.create(mac?"sans-serif":"sans-serif-medium",Typeface.NORMAL));
++        paint.setStrokeCap(Paint.Cap.ROUND);
++        paint.setStrokeJoin(Paint.Join.ROUND);
++        String title="ENTER".equals(token)?"主键区 回车":ShortcutKeys.label(token,mac);
++        if(modifier!=0&&!title.startsWith("右 "))title="左 "+title;
++        setContentDescription(allowed?title:title+"，请升级 Mac 端");
++        setFocusable(allowed);
++        setEnabled(allowed);
++        setAlpha(allowed?1:.4f);
++    }
++    @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo node) {
++        super.onInitializeAccessibilityNodeInfo(node);
++        node.setClassName(android.widget.Button.class.getName());
++        if(modifier!=0){node.setCheckable(true);node.setChecked(isSelected());}
++        switch(token) {
++            case "LEFT":node.setContentDescription("向左方向键");break;
++            case "RIGHT":node.setContentDescription("向右方向键");break;
++            case "UP":node.setContentDescription("向上方向键");break;
++            case "DOWN":node.setContentDescription("向下方向键");break;
++            case "DELETE":node.setContentDescription("向前删除");break;
++            case "BACKSPACE":node.setContentDescription("向后删除，退格");break;
++            case "CMD":node.setContentDescription("左 Command");break;
++            case "RCMD":node.setContentDescription("右 Command");break;
++        }
++    }
++    private String legend() {
++        switch(token) {
++            case "SPACE":return "";
++            case "ESC":return mac?"esc":"Esc";
++            case "TAB":return mac?"tab":"Tab";
++            case "CAPSLOCK":return mac?"caps lock":"Caps Lock";
++            case "ENTER":return mac?"return":"Enter";
++            case "NUMENTER":return "Enter";
++            case "BACKSPACE":return mac?"delete":"Backspace";
++            case "DELETE":return "Del";
++            case "PAGEUP":return "PgUp";case "PAGEDOWN":return "PgDn";
++            case "MENU":return "Menu";
++            case "CTRL":return mac?(extended?"L ctrl":"control"):extended?"L Ctrl":"Ctrl";
++            case "RCTRL":return mac?"R ctrl":extended?"R Ctrl":"Ctrl";
++            case "CMD":case "RCMD":return "command";
++            case "OPTION":case "ROPTION":return "option";
++            default:return ShortcutKeys.cap(token,mac);
++        }
++    }
++    @Override protected void drawableStateChanged(){super.drawableStateChanged();invalidate();}
++    @Override protected void onDraw(Canvas canvas) {
++        float w=getWidth()/density,h=getHeight()/density,r=mac?6:3;
++        int save=canvas.save();
++        canvas.scale(density,density);
++        if(isPressed())canvas.translate(0,1);
++        paint.setStyle(Paint.Style.FILL);
++        paint.setColor(mac?0x80000000:0x38000000);
++        canvas.drawRoundRect(2,3,w-2,h-2,r,r,paint);
++        paint.setColor(isSelected()?ui.accent:mac?0xff2b2b2b:ui.dark?0xff33363a:0xfffdfefe);
++        canvas.drawRoundRect(2,2,w-2,h-3,r,r,paint);
++        paint.setStyle(Paint.Style.STROKE);
++        paint.setStrokeWidth(isFocused()?1.7f:.7f);
++        paint.setColor(isFocused()?ui.accent:mac?0x20ffffff:0x1a000000);
++        canvas.drawRoundRect(2,2,w-2,h-3,r,r,paint);
++        paint.setStyle(Paint.Style.FILL);
++        paint.setColor(isSelected()?ui.onAccent:mac?0xffffffff:ui.dark?0xfff5f6f7:0xff222a35);
++        if(isPressed())paint.setAlpha(175);
++        face(canvas,w,h/2f-.5f);
++        canvas.restoreToCount(save);
++    }
++    private void face(Canvas canvas,float w,float y) {
++        if(mac&&modifier!=0) {
++            if(modifier==1) {shift(canvas,token.startsWith("R")?w-17:17,y);return;}
++            boolean right=token.startsWith("R");
++            symbol(canvas,right?15:w-15,y-7);
++            text(canvas,label,11,right?Paint.Align.LEFT:Paint.Align.RIGHT,w,y+8);
++        } else if(shifted!=null) {
++            Paint.Align side=mac?Paint.Align.CENTER:Paint.Align.LEFT;
++            text(canvas,shifted,12,side,w,y-8);
++            text(canvas,label,15,side,w,y+7);
++        } else if((extended&&token.equals("BACKSPACE"))||(mac&&token.equals("DELETE"))) {
++            erase(canvas,w/2,y,token.equals("DELETE"));
++        } else if(mac&&(token.equals("RIGHT")||token.equals("UP")||token.equals("LEFT")||token.equals("DOWN"))) {
++            canvas.translate(w/2,y);
++            canvas.rotate(token.equals("UP")?-90:token.equals("DOWN")?90:token.equals("LEFT")?180:0);
++            glyph.rewind();glyph.moveTo(-4,-6);glyph.lineTo(5,0);glyph.lineTo(-4,6);glyph.close();
++            canvas.drawPath(glyph,paint);
++        } else if(!label.isEmpty()) {
++            Paint.Align side=Paint.Align.CENTER;
++            if(!extended) {
++                switch(token) {
++                    case "SHIFT":case "TAB":case "CAPSLOCK":side=Paint.Align.LEFT;break;
++                    case "RSHIFT":case "BACKSPACE":case "ENTER":side=Paint.Align.RIGHT;break;
++                }
++            }
++            text(canvas,label,label.length()==1?18:13,side,w,y);
++        }
++    }
++    private void text(Canvas canvas,String value,float size,Paint.Align align,float w,float y) {
++        paint.setStyle(Paint.Style.FILL);
++        paint.setTextAlign(align);
++        paint.setTextSize(size*fontScale);
++        float inset=align==Paint.Align.CENTER?4:7;
++        float measured=paint.measureText(value),room=w-inset*2;
++        if(measured>room)paint.setTextSize(paint.getTextSize()*room/measured);
++        float x=align==Paint.Align.LEFT?inset:align==Paint.Align.RIGHT?w-inset:w/2;
++        canvas.drawText(value,x,y-(paint.ascent()+paint.descent())/2,paint);
++    }
++    private void symbol(Canvas canvas,float x,float y) {
++        paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.4f);
++        glyph.rewind();
++        if(modifier==8) {
++            for(int dx=-1;dx<=1;dx+=2) {
++                glyph.moveTo(x+dx*2.5f,y-5);glyph.lineTo(x+dx*2.5f,y+5);
++                glyph.moveTo(x-5,y+dx*2.5f);glyph.lineTo(x+5,y+dx*2.5f);
++                for(int dy=-1;dy<=1;dy+=2)glyph.addCircle(x+dx*5,y+dy*5,2.5f,Path.Direction.CW);
++            }
++        } else if(modifier==4) {
++            glyph.moveTo(x-7,y-5);glyph.lineTo(x-3,y-5);glyph.lineTo(x+3,y+5);glyph.lineTo(x+7,y+5);
++            glyph.moveTo(x+2,y-5);glyph.lineTo(x+7,y-5);
++        } else {
++            glyph.moveTo(x-5,y+2);glyph.lineTo(x,y-3);glyph.lineTo(x+5,y+2);
++        }
++        canvas.drawPath(glyph,paint);
++    }
++    private void shift(Canvas canvas,float x,float y) {
++        paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.5f);
++        glyph.rewind();glyph.moveTo(x,y-7);glyph.lineTo(x+7,y);
++        glyph.lineTo(x+3,y);glyph.lineTo(x+3,y+6);glyph.lineTo(x-3,y+6);
++        glyph.lineTo(x-3,y);glyph.lineTo(x-7,y);glyph.close();
++        canvas.drawPath(glyph,paint);
++    }
++    private void erase(Canvas canvas,float x,float y,boolean forward) {
++        paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.4f);
++        canvas.translate(x,y);if(forward)canvas.scale(-1,1);
++        glyph.rewind();glyph.moveTo(-9,0);glyph.lineTo(-3,-6);glyph.lineTo(9,-6);
++        glyph.lineTo(9,6);glyph.lineTo(-3,6);glyph.close();
++        glyph.moveTo(0,-2.5f);glyph.lineTo(5,2.5f);
++        glyph.moveTo(0,2.5f);glyph.lineTo(5,-2.5f);
++        canvas.drawPath(glyph,paint);
++    }
++}
 diff --git a/app/src/main/java/com/limelight/control/DesktopKeyboard.java b/app/src/main/java/com/limelight/control/DesktopKeyboard.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..cffa266331e9a05683799a3a7ac3081fe22fa727
+index 0000000000000000000000000000000000000000..4cf5647e1b8fdd765c111334c0435f77e37f682e
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/DesktopKeyboard.java
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,146 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
 +import android.view.Gravity;
-+import android.view.View;
 +import android.widget.Button;
++import android.widget.FrameLayout;
 +import android.widget.HorizontalScrollView;
 +import android.widget.LinearLayout;
 +import android.widget.ScrollView;
 +
 +import com.limelight.ui.HandyUi;
 +
-+import java.util.HashMap;
-+import java.util.Map;
++import java.util.ArrayList;
++import java.util.List;
 +import java.util.function.Consumer;
 +
-+/** Full-size key caps remain scrollable on a phone in either orientation.
-+ * The top row and the close affordance remain visible while scrolling. */
++/** The V key opens a local physical keyboard for the connected OS. The page
++ * controls stay pinned while either axis of the key surface can scroll. */
 +final class DesktopKeyboard extends LinearLayout {
 +    private final HandyUi ui;
 +    private final Consumer<int[]> send;
 +    private final DesktopKeys.Pending pending=new DesktopKeys.Pending();
-+    private final Map<Integer,Button> caps=new HashMap<>();
-+    private final Button main,number,alone;
++    private final List<DesktopKeyCap> modifiers=new ArrayList<>(8);
++    private final Button main,number,alone,clear;
 +    private final ScrollView viewport;
 +    private final HorizontalScrollView across;
-+    private final LinearLayout board;
-+    private boolean mac,extended,complete=true;
-+    private int generation;
++    private final FrameLayout board;
++    private boolean open,mac,extended,complete;
++    private int generation,layoutWidth;
 +
 +    DesktopKeyboard(Context context,Consumer<int[]> send) {
 +        super(context);
@@ -5674,108 +5854,122 @@ index 0000000000000000000000000000000000000000..cffa266331e9a05683799a3a7ac3081f
 +        ui=HandyUi.of(context);
 +        setOrientation(VERTICAL);
 +        setClickable(true);
++        setBackgroundColor(ui.rail);
 +        LinearLayout tools=ui.row();
 +        main=ui.button("主键盘",HandyUi.CHOSEN,()->page(false));
 +        number=ui.button("数字与导航",HandyUi.QUIET,()->page(true));
++        clear=ui.button("取消",HandyUi.QUIET,this::cancel);
++        clear.setContentDescription("取消已选修饰键");
 +        alone=ui.button("单发修饰键",HandyUi.QUIET,()->{
-+            if(!pending.empty()){send.accept(pending.take());paint();}
++            if(open&&!pending.empty()){send.accept(pending.take());paint();}
 +        });
-+        for(Button b:new Button[]{main,number,alone}) {
-+            tools.addView(b,ui.weight(b==main?1:1.3f,40));
++        for(Button button:new Button[]{main,number,clear,alone}) {
++            ui.pad(button,1,0);
++            button.setTextSize(12);
++            tools.addView(button,button==clear?ui.box(48,44):ui.weight(button==main?1:1.3f,44));
 +        }
-+        addView(tools,ui.box(-1,42));
-+        board=ui.column();
++        addView(tools,ui.box(-1,44));
++        board=new FrameLayout(context);
 +        board.setContentDescription("电脑键盘按键区");
-+        across=new HorizontalScrollView(context);
++        // Stop at the user's finger. A fling on one axis would otherwise
++        // swallow the next key tap or drag along the other axis.
++        across=new HorizontalScrollView(context) {
++            @Override public void fling(int velocityX) {}
++        };
 +        across.setFillViewport(true);
 +        across.addView(board,new HorizontalScrollView.LayoutParams(-2,-2));
-+        viewport=ui.scroll(across);
-+        viewport.setFillViewport(false);
-+        viewport.setVerticalScrollBarEnabled(true);
++        viewport=new ScrollView(context) {
++            @Override public void fling(int velocityY) {}
++        };
++        viewport.addView(across,new ScrollView.LayoutParams(-1,-2));
 +        addView(viewport,ui.rest());
 +    }
 +    void open(boolean mac,boolean complete) {
++        open=true;
 +        this.mac=mac;this.complete=complete;pending.clear();
++        board.setBackgroundColor(mac?(ui.dark?0xff101113:0xffd1d2d6):(ui.dark?0xff1c1e21:0xffe5e9ef));
 +        page(false);
 +    }
-+    void close(){generation++;pending.clear();caps.clear();board.removeAllViews();}
++    void close() {
++        open=false;
++        generation++;
++        pending.clear();modifiers.clear();board.removeAllViews();
++    }
 +    void cancel(){pending.clear();paint();}
 +    boolean applyTo(String shortcut) {
-+        if(pending.empty())return false;
++        if(!open||pending.empty())return false;
 +        if(shortcut.indexOf('+')>=0){cancel();return false;}
-+        int[] stroke=pending.tap(DesktopKeys.position(shortcut));
-+        if(stroke!=null)send.accept(stroke);
-+        paint();
++        press(DesktopKeys.position(shortcut));
 +        return true;
 +    }
++    private void press(int position) {
++        int[] stroke=pending.tap(position);
++        if(stroke!=null)send.accept(stroke);
++        paint();
++    }
 +    private void paint() {
-+        main.setSelected(!extended);number.setSelected(extended);
-+        ui.paint(main,extended?HandyUi.QUIET:HandyUi.CHOSEN);
-+        ui.paint(number,extended?HandyUi.CHOSEN:HandyUi.QUIET);
-+        alone.setEnabled(!pending.empty());
-+        alone.setAlpha(pending.empty()?.45f:1);
-+        for(Button b:new Button[]{main,number,alone}){ui.pad(b,1,0);b.setTextSize(12);}
-+        for(Map.Entry<Integer,Button> item:caps.entrySet()) {
-+            int code=item.getKey();
-+            if(PanelInput.modifier(code)==0)continue;
-+            Button b=item.getValue();
-+            boolean on=pending.selected(code);
-+            b.setSelected(on);
-+            ui.paint(b,on?HandyUi.CHOSEN:HandyUi.NORMAL);
-+            b.setTextSize(12);
-+            ui.pad(b,0,0);
++        boolean empty=pending.empty();
++        clear.setVisibility(empty?GONE:VISIBLE);
++        alone.setEnabled(!empty);
++        alone.setAlpha(empty?.45f:1);
++        for(DesktopKeyCap cap:modifiers) {
++            boolean selected=pending.selected(cap.position);
++            boolean enabled=selected||!pending.full();
++            cap.setSelected(selected);
++            cap.setEnabled(enabled);
++            cap.setAlpha(enabled?1:.4f);
 +        }
 +    }
 +    private void page(boolean extra) {
-+        int current=++generation;
++        if(!open)return;
 +        extended=extra;
++        main.setSelected(!extended);number.setSelected(extended);
++        ui.paint(main,extended?HandyUi.QUIET:HandyUi.CHOSEN);
++        ui.paint(number,extended?HandyUi.CHOSEN:HandyUi.QUIET);
++        for(Button b:new Button[]{main,number}){ui.pad(b,1,0);b.setTextSize(12);}
++        // Keep selected modifiers through a page change, never through a
++        // peer change. Invalidate the old listeners before the next layout.
++        generation++;
++        layoutWidth=0;
++        if(getWidth()>0)mount(getWidth());
++        else requestLayout();
++        viewport.scrollTo(0,0);across.scrollTo(0,0);
++        paint();
++    }
++    @Override protected void onMeasure(int widthSpec,int heightSpec) {
++        int width=MeasureSpec.getSize(widthSpec);
++        if(open&&width>0&&width!=layoutWidth)mount(width);
++        super.onMeasure(widthSpec,heightSpec);
++    }
++    private void mount(int width) {
++        int current=++generation;
++        layoutWidth=width;
++        DesktopKeys.Layout layout=new DesktopKeys.Layout(mac,extended,width,ui.dp(44),ui.dp(72),ui.dp(3));
 +        board.removeAllViews();
-+        caps.clear();
-+        for(String[] keys:DesktopKeys.rows(mac,extra)) {
-+            LinearLayout line=ui.row();
-+            for(String token:keys) {
-+                int code=DesktopKeys.position(token);
-+                boolean allowed=complete||!PanelInput.needs104(code);
-+                String label="NUMENTER".equals(token)?"数↵":ShortcutKeys.cap(token,mac);
-+                if(mac&&PanelInput.modifier(code)==2)label="Ctrl";
-+                if(mac&&PanelInput.modifier(code)==4)label="⌥";
-+                if(mac&&PanelInput.modifier(code)==8)label="⌘";
-+                String title="ENTER".equals(token)?"主键区 回车":ShortcutKeys.label(token,mac);
-+                if(PanelInput.modifier(code)!=0&&!title.startsWith("右 "))title="左 "+title;
-+                Button b=ui.button(label,HandyUi.NORMAL,()->{
-+                    if(!allowed||current!=generation)return;
-+                    int[] stroke=pending.tap(code);
-+                    if(stroke!=null)send.accept(stroke);
-+                    paint();
-+                });
-+                b.setEnabled(allowed);
-+                b.setAlpha(allowed?1f:.42f);
-+                b.setFocusable(false);
-+                b.setTextSize(label.length()==1?15:12);
-+                ui.pad(b,0,0);
-+                b.setContentDescription(allowed?title:title+"，请升级 Mac 端");
-+                float weight=code==0x139?2.5f:label.length()>=4?1.36f:1f;
-+                LayoutParams p=ui.weight(weight,40);
-+                p.setMargins(ui.dp(1),ui.dp(2),ui.dp(1),ui.dp(2));
-+                line.addView(b,p);
-+                caps.put(code,b);
-+            }
-+            board.addView(line,ui.box(-1,44));
++        modifiers.clear();
++        board.setMinimumWidth(layout.width);
++        board.setMinimumHeight(layout.height);
++        for(DesktopKeys.Slot slot:layout.keys) {
++            boolean allowed=complete||!PanelInput.needs104(slot.position);
++            DesktopKeyCap cap=new DesktopKeyCap(ui,slot,mac,extended,allowed);
++            cap.setOnClickListener(v->{
++                if(open&&allowed&&current==generation&&v.isEnabled())press(slot.position);
++            });
++            if(PanelInput.modifier(slot.position)!=0)modifiers.add(cap);
++            FrameLayout.LayoutParams params=new FrameLayout.LayoutParams(slot.right-slot.left,
++                    slot.bottom-slot.top,Gravity.LEFT|Gravity.TOP);
++            params.leftMargin=slot.left;params.topMargin=slot.top;
++            board.addView(cap,params);
 +        }
-+        // The numeric layer fits a narrow phone. For the 14-key main row,
-+        // permit horizontal scrolling rather than shrinking to unreadable caps.
-+        board.setMinimumWidth(ui.dp(extra?364:630));
-+        viewport.scrollTo(0,0);
-+        across.scrollTo(0,0);
 +        paint();
 +    }
 +}
 diff --git a/app/src/main/java/com/limelight/control/DesktopKeys.java b/app/src/main/java/com/limelight/control/DesktopKeys.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..a6876c11502745a6a83531d737b30d18c595aeac
+index 0000000000000000000000000000000000000000..45344843bca9f3f91c459bf3797de37e25e41a34
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/DesktopKeys.java
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,180 @@
 +package com.limelight.control;
 +
 +import java.util.ArrayList;
@@ -5786,24 +5980,123 @@ index 0000000000000000000000000000000000000000..a6876c11502745a6a83531d737b30d18
 +final class DesktopKeys {
 +    private DesktopKeys() {}
 +
++    /** Every slot owns its complete touch rectangle, including the visual
++     * gutters. Round shared boundaries once so fractional densities line up. */
++    static final class Slot {
++        final String name;
++        final int position,left,top,right,bottom;
++        Slot(String name,int left,int top,int right,int bottom) {
++            this.name=name;position=position(name);
++            this.left=left;this.top=top;this.right=right;this.bottom=bottom;
++        }
++    }
++
++    static final class Layout {
++        final List<Slot> keys=new ArrayList<>(104);
++        final int width,height;
++        private final boolean mac,extended;
++        private final double origin,unit;
++        private final int rowHeight;
++
++        Layout(boolean mac,boolean extended,int available,int minimum,int maximum,int padding) {
++            this.mac=mac;this.extended=extended;
++            rowHeight=minimum;
++            height=6*rowHeight;
++            double capacity=(available-2.0*padding)/minimum;
++            double padStart=Math.min(3.25,Math.max(3,capacity-4));
++            boolean full=!mac&&!extended&&capacity>=22.5;
++            double units=extended?padStart+4:mac?15.5:full?22.5:18.25;
++            unit=Math.min(maximum,Math.max(minimum,(available-2.0*padding)/units));
++            width=Math.max(available,(int)Math.ceil(minimum*units)+2*padding);
++            origin=(width-unit*units)/2;
++            if(extended) {
++                navigation(0);
++                if(mac)row(0,padStart,"CTRL","RCTRL","MENU","BACKSPACE");
++                else row(0,padStart,"CTRL","WIN","ALT","BACKSPACE");
++                // Keep the main Return and modifiers within reach on the
++                // Android numeric page. These three navigation slots are free.
++                if(mac)row(3,0,"OPTION","CMD","ENTER");
++                else row(3,0,"SHIFT","RCTRL","ENTER");
++                numberPad(padStart);
++                return;
++            }
++            if(mac) {
++                row(0,0,"ESC","F1","F2","F3","F4","F5","F6","F7","F8","F9","F10","F11","F12","DELETE");
++            } else {
++                row(0,0,"ESC");
++                row(0,2,"F1","F2","F3","F4");
++                row(0,6.5,"F5","F6","F7","F8");
++                row(0,11,"F9","F10","F11","F12");
++            }
++            row(1,0,"GRAVE","1","2","3","4","5","6","7","8","9","0","MINUS","EQUAL","BACKSPACE");
++            row(2,0,"TAB","Q","W","E","R","T","Y","U","I","O","P","LBRACKET","RBRACKET","BACKSLASH");
++            row(3,0,"CAPSLOCK","A","S","D","F","G","H","J","K","L","SEMICOLON","QUOTE","ENTER");
++            row(4,0,"SHIFT","Z","X","C","V","B","N","M","COMMA","DOT","SLASH","RSHIFT");
++            if(mac) {
++                // An inverted T with full-size touch targets, even on a phone.
++                row(4,13.5,"UP");
++                row(5,0,"CTRL","OPTION","CMD","SPACE","RCMD","ROPTION","LEFT","DOWN","RIGHT");
++            } else {
++                row(5,0,"CTRL","WIN","ALT","SPACE","RALT","RWIN","MENU","RCTRL");
++                navigation(15.25);
++                if(full)numberPad(18.5);
++            }
++        }
++        private void navigation(double x) {
++            if(mac)row(0,x,"F13","F14","F15");
++            else row(0,x,"PRINTSCREEN","SCROLLLOCK","PAUSE");
++            row(1,x,mac?"HELP":"INSERT","HOME","PAGEUP");
++            row(2,x,"DELETE","END","PAGEDOWN");
++            row(4,x+1,"UP");
++            row(5,x,"LEFT","DOWN","RIGHT");
++        }
++        private void numberPad(double x) {
++            row(1,x,mac?"CLEAR":"NUMLOCK","NUMDIV","NUMMUL","NUMMINUS");
++            row(2,x,"NUM7","NUM8","NUM9","NUMPLUS");
++            row(3,x,"NUM4","NUM5","NUM6");
++            row(4,x,"NUM1","NUM2","NUM3","NUMENTER");
++            row(5,x,"NUM0","NUMDOT");
++        }
++        private double span(String name) {
++            if(name.equals("NUM0"))return 2;
++            if(extended)return 1;
++            switch(name) {
++                case "ESC":case "DELETE":return mac?1.75:1;
++                case "BACKSPACE":return mac?2.5:2;
++                case "TAB":return 1.5;
++                case "BACKSLASH":return mac?2:1.5;
++                case "CAPSLOCK":return 1.75;
++                case "ENTER":return mac?2.75:2.25;
++                case "SHIFT":return 2.25;
++                case "RSHIFT":return mac?1.25:2.75;
++                case "SPACE":return mac?5.75:6.25;
++                case "CMD":case "RCMD":return 1.5;
++                case "CTRL":case "RCTRL":case "ALT":case "RALT":case "WIN":case "RWIN":
++                case "OPTION":case "ROPTION":case "MENU":return 1.25;
++                default:return 1;
++            }
++        }
++        private int edge(double x) {return (int)Math.round(origin+unit*x);}
++        private void row(int y,double x,String... names) {
++            for(String name:names) {
++                double next=x+span(name);
++                int tall=name.equals("NUMPLUS")||name.equals("NUMENTER")?2:1;
++                keys.add(new Slot(name,edge(x),y*rowHeight,edge(next),(y+tall)*rowHeight));
++                x=next;
++            }
++        }
++    }
++
++    // Expose the two compact pages for the physical-key contract check.
 +    static String[][] rows(boolean mac,boolean extended) {
-+        String ctrl="CTRL",meta=mac?"CMD":"WIN",option=mac?"OPTION":"ALT";
-+        if(!extended)return new String[][]{
-+                {"ESC","F1","F2","F3","F4","F5","F6","F7","F8","F9","F10","F11","F12","DELETE"},
-+                {"GRAVE","1","2","3","4","5","6","7","8","9","0","MINUS","EQUAL","BACKSPACE"},
-+                {"TAB","Q","W","E","R","T","Y","U","I","O","P","LBRACKET","RBRACKET","BACKSLASH"},
-+                {"CAPSLOCK","A","S","D","F","G","H","J","K","L","SEMICOLON","QUOTE","ENTER"},
-+                {"SHIFT","Z","X","C","V","B","N","M","COMMA","DOT","SLASH","RSHIFT","UP"},
-+                {ctrl,meta,option,"SPACE","R"+option,"R"+meta,"RCTRL","LEFT","DOWN","RIGHT"}
-+        };
-+        return new String[][]{
-+                {"ESC",mac?"F13":"PRINTSCREEN",mac?"F14":"SCROLLLOCK",mac?"F15":"PAUSE",mac?"CLEAR":"NUMLOCK","NUMDIV","NUMMUL","NUMMINUS"},
-+                {mac?"HELP":"INSERT","HOME","PAGEUP","BACKSPACE","NUM7","NUM8","NUM9","NUMPLUS"},
-+                {"DELETE","END","PAGEDOWN","MENU","NUM4","NUM5","NUM6","NUMENTER"},
-+                {"TAB","UP","ENTER","SPACE","NUM1","NUM2","NUM3","NUM0"},
-+                {"LEFT","DOWN","RIGHT","CAPSLOCK","SHIFT","RSHIFT","NUMDOT"},
-+                {ctrl,meta,option,"R"+option,"R"+meta,"RCTRL"}
-+        };
++        Layout layout=new Layout(mac,extended,390,44,72,3);
++        String[][] rows=new String[6][];
++        for(int row=0;row<rows.length;row++) {
++            List<String> names=new ArrayList<>();
++            for(Slot key:layout.keys)if(key.top==row*44)names.add(key.name);
++            rows[row]=names.toArray(new String[0]);
++        }
++        return rows;
 +    }
 +
 +    private static final int[] LETTERS={30,48,46,32,18,33,34,35,23,36,37,38,50,
@@ -5836,10 +6129,11 @@ index 0000000000000000000000000000000000000000..a6876c11502745a6a83531d737b30d18
 +        private final List<Integer> mods=new ArrayList<>();
 +        boolean selected(int position){return mods.contains(position);}
 +        boolean empty(){return mods.isEmpty();}
++        boolean full(){return mods.size()>=4;}
 +        void clear(){mods.clear();}
 +        int[] tap(int position) {
 +            if(PanelInput.modifier(position)!=0) {
-+                if(!mods.remove(Integer.valueOf(position))&&mods.size()<4)mods.add(position);
++                if(!mods.remove(Integer.valueOf(position))&&!full())mods.add(position);
 +                return null;
 +            }
 +            int[] keys=new int[mods.size()+1];
@@ -11561,10 +11855,10 @@ index 0000000000000000000000000000000000000000..e2b9802a4376c8a435cbe1e56452f494
 +}
 diff --git a/app/src/main/java/com/limelight/control/InputDock.java b/app/src/main/java/com/limelight/control/InputDock.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..3f08ca616ab35e3c3a7d61b366f8940c096ff5f3
+index 0000000000000000000000000000000000000000..d287e26829d9ffb36926322a9aedbe02b446eeca
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/InputDock.java
-@@ -0,0 +1,627 @@
+@@ -0,0 +1,632 @@
 +package com.limelight.control;
 +
 +import com.limelight.ui.HandyUi;
@@ -11889,7 +12183,12 @@ index 0000000000000000000000000000000000000000..3f08ca616ab35e3c3a7d61b366f8940c
 +        b.setContentDescription(ChineseUi.keyLabel(sequence).replace('\n',' '));
 +    }
 +    void setMacPeer(boolean mac) {
-+        if(macPeer!=mac&&office)fold();
++        if(macPeer!=mac&&office) {
++            // A V keyboard that is still open follows the active host. Starting
++            // a page invalidates old key listeners and clears local modifiers.
++            if(physical)computer.open(mac,host.fullKeyboard());
++            else fold();
++        }
 +        macPeer=mac;
 +        quick.removeAllViews();
 +        String mod=mac?"CMD+":"CTRL+";
@@ -13645,7 +13944,7 @@ index 0000000000000000000000000000000000000000..f0951bcf64f285b0528970fdef22b5bb
 +}
 diff --git a/app/src/main/java/com/limelight/control/Macro.java b/app/src/main/java/com/limelight/control/Macro.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..d655c1f2321084d99623f55af9691b4e2f70cf99
+index 0000000000000000000000000000000000000000..124293640ea45199bf98c4b9b2759f290d329b54
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/Macro.java
 @@ -0,0 +1,96 @@
@@ -13699,12 +13998,12 @@ index 0000000000000000000000000000000000000000..d655c1f2321084d99623f55af9691b4e
 +        if(!StandardCharsets.UTF_8.newEncoder().canEncode(value))throw new IllegalArgumentException("文字包含无效字符");
 +        int size=value.getBytes(StandardCharsets.UTF_8).length;
 +        if(size>MAX_TEXT_BYTES)throw new IllegalArgumentException("文字最多 16 KiB");
-+        // Match OfficeAuth.quote() exactly. A 16 KiB raw string can still exceed the
++        // Match OfficeAuth.textMessage() exactly. A 16 KiB raw string can still exceed the
 +        // 32 KiB framed JSON limit after escaping quotes, backslashes or newlines.
 +        int wire=size+"{\"type\":\"text\",\"text\":\"\"}".length();
 +        for(int i=0;i<value.length();i++) {
 +            char c=value.charAt(i);
-+            if(c=='\n'||c=='\r'||c=='\t')wire+=5;
++            if(c=='\n'||c=='\r'||c=='\t')wire++;
 +            else if(Character.isISOControl(c))throw new IllegalArgumentException("文字包含不支持的控制字符");
 +            else if(c=='"'||c=='\\')wire++;
 +        }
@@ -15363,10 +15662,10 @@ index 0000000000000000000000000000000000000000..90c0e5a18f0cd6fefffee32f3cb60983
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeActivity.java b/app/src/main/java/com/limelight/control/OfficeActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..aa9fa87c667f9100edb71e855772c93b32c92c78
+index 0000000000000000000000000000000000000000..5303890569461ef0e1612296f1c5eb97a4850527
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeActivity.java
-@@ -0,0 +1,2360 @@
+@@ -0,0 +1,2393 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -17238,13 +17537,46 @@ index 0000000000000000000000000000000000000000..aa9fa87c667f9100edb71e855772c93b
 +            return !closed&&!failed.get()&&connection.displayEpoch()==epoch&&connection.acceptsDisplayFrames();
 +        }
 +
-+        @Override public void onDisplayPaused(boolean paused,long epoch) {
++        @Override public void onSourceChanged(long epoch) {
++            // Runs on the media reader. Retire the old delivery tickets before
++            // admitting a new packet. A later UI cancellation could accidentally
++            // drop the first frame of this source, leaving the host waiting.
++            awaitingPicture=true;
++            resetSourceDecoder();
++            cancelRender();
++            OfficeVideoSurface target=video;
++            if(target!=null)target.pause();
++            main.postAtTime(()->{
++                OfficeActivity activity=owner.get();
++                if(activity==null||activity.session!=this||closed||failed.get())return;
++                still=null;
++                activity.connectionScreen.clearStill();
++                if(!presentable(epoch))return;
++                latestBitmapSequence=-1;
++                videoShowing=previewShowing=regionalShowing=pixelReset=false;
++                activity.stopTilt();
++                activity.cancelInput();
++                activity.controlsReady(this,false);
++                if(activity.panel!=null)activity.panel.resetTypingContext();
++                activity.pointerWidth=activity.pointerHeight=0;
++                activity.pointerFrameInitialized=activity.localMovePending=activity.remotePointerValid=false;
++                activity.pointerEcho.clear();
++                activity.cursor.setActive(false);
++                activity.videoLayer.clearFrame();
++                activity.desktop.retireSource();
++                activity.desktop.setVisibility(View.VISIBLE);
++            },this,SystemClock.uptimeMillis());
++        }
++        private void resetSourceDecoder() {
 +            // This callback is serialized on the primary reader before the
 +            // next F/V/H. Neither a delta dictionary nor an H reference from
 +            // the withdrawn surface may cross the pause boundary.
 +            decoder.resetForResume();
 +            previousVideoSequence=-1;
 +            previousVideoWidth=previousVideoHeight=previousStreamWidth=previousStreamHeight=0;
++        }
++        @Override public void onDisplayPaused(boolean paused,long epoch) {
++            resetSourceDecoder();
 +            main.postAtTime(()->{
 +                OfficeActivity activity=owner.get();
 +                if(activity==null||activity.session!=this||closed||failed.get()||connection.displayEpoch()!=epoch)return;
@@ -17729,10 +18061,10 @@ index 0000000000000000000000000000000000000000..aa9fa87c667f9100edb71e855772c93b
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeAuth.java b/app/src/main/java/com/limelight/control/OfficeAuth.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..89f3408178a1a96905279b351b391f4edbf967fa
+index 0000000000000000000000000000000000000000..f07f59435233a152d6e0485b4a8a337de7569447
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeAuth.java
-@@ -0,0 +1,249 @@
+@@ -0,0 +1,260 @@
 +package com.limelight.control;
 +
 +import java.nio.charset.StandardCharsets;
@@ -17877,11 +18209,22 @@ index 0000000000000000000000000000000000000000..89f3408178a1a96905279b351b391f4e
 +        byte[] bytes=new byte[encoded.remaining()];encoded.get(bytes);return bytes;
 +    }
 +    static String quote(String text) throws IOException {
-+        utf8(text,32768);
++        return quote(text,false);
++    }
++    /** The clipboard and direct typing share the same bounded text envelope.
++     * JSON's short escapes retain whitespace with two bytes per LF, CR or tab. */
++    static String textMessage(String text) throws IOException {
++        return "{\"type\":\"text\",\"text\":"+quote(text,true)+"}";
++    }
++    private static String quote(String text,boolean textMessage) throws IOException {
++        utf8(text,textMessage?16384:32768);
 +        StringBuilder out=new StringBuilder("\"");
 +        for(int i=0;i<text.length();i++) {
 +            char c=text.charAt(i);
 +            if(c=='"'||c=='\\') out.append('\\').append(c);
++            else if(textMessage&&c=='\n')out.append("\\n");
++            else if(textMessage&&c=='\r')out.append("\\r");
++            else if(textMessage&&c=='\t')out.append("\\t");
 +            else if(c<32) { String hex=Integer.toHexString(c);out.append("\\u");for(int n=hex.length();n<4;n++)out.append('0');out.append(hex); }
 +            else out.append(c);
 +        }
@@ -18167,10 +18510,10 @@ index 0000000000000000000000000000000000000000..547cbabd2e5e7a193f0f2a393defac6a
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeConnection.java b/app/src/main/java/com/limelight/control/OfficeConnection.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..e10d1b153351ff5bb0bc4bb8d428088053e091a0
+index 0000000000000000000000000000000000000000..326f615e2a9e83a0a5cf7b1d375256be748a0baf
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeConnection.java
-@@ -0,0 +1,1350 @@
+@@ -0,0 +1,1380 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -18254,6 +18597,8 @@ index 0000000000000000000000000000000000000000..e10d1b153351ff5bb0bc4bb8d4280880
 +        default void onInputReady() { }
 +        /** Ordered on the primary reader, before any media in the resumed epoch. */
 +        default void onDisplayPaused(boolean paused,long epoch) { }
++        /** A new Mac source can have the same width and height as its predecessor. */
++        default void onSourceChanged(long epoch) { }
 +        /** First fresh presentation, after the renderer submitted its ACK. */
 +        default void onDisplayResumed(long epoch) { }
 +        default void onStatus(OfficeStatus status) { }
@@ -18277,6 +18622,7 @@ index 0000000000000000000000000000000000000000..e10d1b153351ff5bb0bc4bb8d4280880
 +    // writing all key/button releases, then wakes the primary writer.
 +    private static final byte[] RELEASES_WRITTEN=new byte[0];
 +    private boolean pauseNegotiated,displayStage,pauseWanted,displayPaused,awaitingPresentation,needBase,wireContinuation;
++    private boolean sourceHasMedia,sourceNeedsPaint;
 +    private long displayEpoch,pauseDeadline,lastWireSequence=-1,firstAck=-1,lastAck;
 +    private byte[] pauseRequest;
 +    private ResumeTiles resumeTiles;
@@ -18592,6 +18938,7 @@ index 0000000000000000000000000000000000000000..e10d1b153351ff5bb0bc4bb8d4280880
 +                if(closed.get())return false;
 +                pauseNegotiated=version3&&!controllerOnly&&features instanceof java.util.Set&&
 +                        ((java.util.Set<?>)features).contains("display-pause-v1");
++                sourceNeedsPaint=macPeer&&pauseNegotiated;
 +                authenticatedVersion2=version2;
 +                channel.writer=daemon("Office writer",() -> writeInputs(channel,primaryQueue()));
 +                enqueueDesiredConfig();
@@ -18720,8 +19067,9 @@ index 0000000000000000000000000000000000000000..e10d1b153351ff5bb0bc4bb8d4280880
 +                if(closed.get())return;
 +                if(!queue.offer(pong))fail("input",-1,"办公心跳队列已满，连接已关闭以释放按键");
 +                else if(waitingResizeFence&&queue==inputs&&message.containsKey("fence")) {
-+                    // Windows only accepts input after this exact pong. Every new command
-+                    // will follow it in the same queue, even on a slow input connection.
++                    // A negotiated Windows resize waits for this pong. Mac may
++                    // fence before resume or after ACK. Always echo the current
++                    // marker on its lane, never synthesize or replay one.
 +                    resizing=waitingResizeFence=false;fenceDeadline=0;ready=true;
 +                }
 +            }
@@ -18921,6 +19269,7 @@ index 0000000000000000000000000000000000000000..e10d1b153351ff5bb0bc4bb8d4280880
 +            throw new OfficePacketReader.ProtocolException("state_role");
 +        if(pcPeer!=null&&!pcReconfigure&&display==controllerOnly)
 +            throw new OfficePacketReader.ProtocolException("pc_state_role");
++        long replacement=-1;
 +        synchronized(lifecycle) {
 +            // A repeated state can mean decoder fallback without any geometry change. Close the
 +            // old gestures before gating input; the UI may not cancel its local controls until later.
@@ -18928,6 +19277,19 @@ index 0000000000000000000000000000000000000000..e10d1b153351ff5bb0bc4bb8d4280880
 +                throw new OfficePacketReader.ProtocolException("display_pause_state");
 +            confirmedPaste.cancel();
 +            displayStage=display;
++            if(macPeer&&pauseNegotiated&&display&&sourceHasMedia&&pauseRequest==null&&!displayPaused) {
++                // Only media followed by a new state constitutes a boundary.
++                // Ordinary status, duplicate state before media, and a full
++                // refresh within the same source do not change generations.
++                inputs.retireActions(heldInputs);
++                sourceHasMedia=false;
++                if(!awaitingPresentation||!needBase||wireContinuation)displayEpoch++;
++                replacement=displayEpoch;
++                firstAck=-1;
++                resumeTiles=null;
++                pointerX=dimension(message,"width",4096)/2;
++                pointerY=dimension(message,"height",4096)/2;
++            }
 +            if(pcViewport&&"user_changed".equals(message.get("reason"))) {
 +                // Windows stopped owning the lease. Never reassert it on rotation, resume or a rate edit.
 +                boolean current=configForVersion(version4?4:3).equals(sentConfig);
@@ -18942,6 +19304,7 @@ index 0000000000000000000000000000000000000000..e10d1b153351ff5bb0bc4bb8d4280880
 +            }
 +            if(display)releaseHeldInputs();
 +            if(closed.get())return;
++            if(replacement>=0)sourceNeedsPaint=needBase=true;
 +            if(awaitingPresentation) {
 +                // A replacement state supersedes even a decoded frame waiting on the UI queue.
 +                firstAck=-1;
@@ -18951,6 +19314,7 @@ index 0000000000000000000000000000000000000000..e10d1b153351ff5bb0bc4bb8d4280880
 +            setPcSize(dimension(message,"width",4096),dimension(message,"height",4096));
 +            inputReady=!display;
 +        }
++        if(replacement>=0)listener.onSourceChanged(replacement);
 +        listener.onState(dimension(message,"width",4096),dimension(message,"height",4096),display,bool(message,"adapted"),string(message,"reason"));
 +    }
 +    private void acceptVideo(byte[] payload) throws IOException {
@@ -19006,7 +19370,10 @@ index 0000000000000000000000000000000000000000..e10d1b153351ff5bb0bc4bb8d4280880
 +            lastWireSequence=sequence;
 +            wireContinuation=frame!=null&&!frame.last;
 +            if(pauseRequest!=null)return false; // Still in flight. Never present or ACK.
++            sourceHasMedia=true;
 +            if(needBase) {
++                if(sourceNeedsPaint&&macPeer&&(width!=pcWidth||height!=pcHeight))
++                    throw new OfficePacketReader.ProtocolException("source_size_mismatch");
 +                if(resumeTiles==null) {
 +                    if(!reset||regional)
 +                        throw new OfficePacketReader.ProtocolException("display_resume_reset");
@@ -19022,7 +19389,7 @@ index 0000000000000000000000000000000000000000..e10d1b153351ff5bb0bc4bb8d4280880
 +                    if(firstResizeFrame<0)firstResizeFrame=sequence;
 +                    lastResizeFrame=sequence;
 +                }
-+                if(displayEpoch!=0) {
++                if(displayEpoch!=0||sourceNeedsPaint) {
 +                    if(firstAck<0)firstAck=sequence;
 +                    lastAck=sequence;
 +                }
@@ -19070,12 +19437,15 @@ index 0000000000000000000000000000000000000000..e10d1b153351ff5bb0bc4bb8d4280880
 +        return enqueue(json,false);
 +    }
 +    private boolean enqueue(String json,boolean move) {
++        return enqueue(json,move,0,false);
++    }
++    private boolean enqueue(String json,boolean move,int token,boolean down) {
 +        if(suspended || !inputReady || !isInputChannelReady())return false;
 +        final byte[] bytes;
 +        try {bytes=OfficeAuth.utf8(json,32768);}catch(IOException e) {throw new IllegalArgumentException("输入内容超过办公通道限制");}
 +        synchronized(lifecycle) {
 +            if(suspended || !inputReady || !isInputChannelReady())return false;
-+            if(move?inputs.offerMove(bytes):inputs.offer(bytes))return true;
++            if(move?inputs.offerMove(bytes):inputs.offerAction(bytes,token,down))return true;
 +            fail("input",-1,"办公输入队列已满，连接已关闭以释放按键");
 +            return false;
 +        }
@@ -19086,7 +19456,7 @@ index 0000000000000000000000000000000000000000..e10d1b153351ff5bb0bc4bb8d4280880
 +            int index=heldInputs.indexOf(token);
 +            // A late UI release after a state reset must not move the pointer or release another gesture.
 +            if(!down&&index<0)return;
-+            if(!enqueue(json))return;
++            if(!enqueue(json,false,down&&index>=0?0:token,down))return;
 +            if(!down)heldInputs.remove(index);
 +            else if(index<0)heldInputs.add(token);
 +        }
@@ -19096,7 +19466,7 @@ index 0000000000000000000000000000000000000000..e10d1b153351ff5bb0bc4bb8d4280880
 +        while(!heldInputs.isEmpty()) {
 +            int token=heldInputs.remove(heldInputs.size()-1);
 +            enqueue(token<0?"{\"type\":\"button\",\"button\":"+(-token)+",\"down\":false}":
-+                    "{\"type\":\"key\",\"code\":"+token+",\"down\":false}");
++                    "{\"type\":\"key\",\"code\":"+token+",\"down\":false}",false,token,false);
 +        }
 +    }
 +    /** May be called before start. Duplicate desired configurations produce no extra packet. */
@@ -19226,7 +19596,8 @@ index 0000000000000000000000000000000000000000..e10d1b153351ff5bb0bc4bb8d4280880
 +    boolean canUseInput() {return !displayOnly&&(pcPeer==null||pcInput);}
 +    public boolean isInputChannelReady() {
 +        synchronized(lifecycle) {
-+            return canUseInput()&&acceptsDisplayFrames()&&!awaitingPresentation&&!resizing&&(version4?inputBound:inputReady);
++            return canUseInput()&&acceptsDisplayFrames()&&!awaitingPresentation&&!sourceNeedsPaint&&
++                    !resizing&&(version4?inputBound:inputReady);
 +        }
 +    }
 +    void suspendInput(boolean value) {
@@ -19283,17 +19654,18 @@ index 0000000000000000000000000000000000000000..e10d1b153351ff5bb0bc4bb8d4280880
 +            byte[] ack=OfficeAuth.utf8("{\"type\":\"ack\",\"sequence\":"+sequence+"}",32768);
 +            synchronized(lifecycle) {
 +                if(!acceptsDisplayFrames())return;
-+                if(displayEpoch!=0) {
++                if(displayEpoch!=0||sourceNeedsPaint) {
 +                    // Only cumulative feedback within this epoch's complete, unacknowledged
 +                    // interval is legal, including a sequence wrap at 0xffffffff.
 +                    if(firstAck<0||((sequence-firstAck)&0xffffffffL)>((lastAck-firstAck)&0xffffffffL)||
-+                            awaitingPresentation&&!displayed)return;
++                            (awaitingPresentation||sourceNeedsPaint)&&!displayed)return;
 +                    firstAck=sequence==lastAck?-1:(sequence+1)&0xffffffffL;
 +                }
 +                if(!primaryQueue().offer(ack)) {
 +                    fail("feedback",-1,"桌面反馈队列已满，连接已关闭以释放按键 [ack_queue_full]");
 +                    return;
 +                }
++                if(displayed)sourceNeedsPaint=false;
 +                if(displayed&&resizing&&firstResizeFrame>=0&&
 +                        ((sequence-firstResizeFrame)&0xffffffffL)<=((lastResizeFrame-firstResizeFrame)&0xffffffffL)) {
 +                    firstResizeFrame=-1;
@@ -19385,7 +19757,8 @@ index 0000000000000000000000000000000000000000..e10d1b153351ff5bb0bc4bb8d4280880
 +                    java.util.function.BooleanSupplier focused,java.util.function.Consumer<String> message) {
 +        final byte[] payload;
 +        try {payload=ConfirmedPaste.payload(text);}
-+        catch(IOException invalid) {message.accept("请复制不超过 16 KiB 的纯文字");return;}
++        catch(ConfirmedPaste.FrameTooLarge encoded) {message.accept("文字编码后超过 32 KiB，未发送，请缩短后重试");return;}
++        catch(IOException invalid) {message.accept("未发送，请复制不超过 16 KiB 的纯文字");return;}
 +        final ConfirmedPaste.Attempt attempt;
 +        final String desktop;
 +        synchronized(lifecycle) {
@@ -19405,7 +19778,7 @@ index 0000000000000000000000000000000000000000..e10d1b153351ff5bb0bc4bb8d4280880
 +                    else if(outcome!=ConfirmedPaste.Result.WRITTEN)status="未收到写入确认，未发送粘贴按键";
 +                    else {
 +                        int mod=macPeer?91:17;
-+                        if(pasteTarget()&&inputs.offerBatch(edge(mod,true),edge(86,true),edge(86,false),edge(mod,false)))return;
++                        if(pasteTarget()&&inputs.offerChord(mod,86,edge(mod,true),edge(86,true),edge(86,false),edge(mod,false)))return;
 +                        status="电脑剪贴板已写入，输入目标已改变或忙，未粘贴";
 +                    }
 +                }
@@ -19514,9 +19887,9 @@ index 0000000000000000000000000000000000000000..e10d1b153351ff5bb0bc4bb8d4280880
 +    public void sendUtf8Text(String text) {offerText(text);}
 +    boolean offerText(String text) {
 +        try {
-+            OfficeAuth.utf8(text,16384);
++            String message=OfficeAuth.textMessage(text);
 +            confirmedPaste.cancel();
-+            return enqueue("{\"type\":\"text\",\"text\":"+OfficeAuth.quote(text)+"}");
++            return enqueue(message);
 +        }
 +        catch(IOException e) {throw new IllegalArgumentException("文字必须是有效 UTF-8，且最多 16 KiB");}
 +    }
@@ -19652,10 +20025,10 @@ index 0000000000000000000000000000000000000000..3c1b457e5028dde8fc28081edb791181
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeDesktopView.java b/app/src/main/java/com/limelight/control/OfficeDesktopView.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..6ca1601c8f6eb90ac815173e3ec43e6dda650801
+index 0000000000000000000000000000000000000000..63466221b14f082e2d25c82b528516f63de3b93c
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeDesktopView.java
-@@ -0,0 +1,611 @@
+@@ -0,0 +1,614 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -20114,14 +20487,17 @@ index 0000000000000000000000000000000000000000..6ca1601c8f6eb90ac815173e3ec43e6d
 +        List<Runnable> complete = new ArrayList<>(drawComplete); drawComplete.clear();
 +        for (Runnable callback : complete) callback.run();
 +    }
-+    @Override public void close() {
++    /** Retire a replaced source without detaching the live viewport or its listener. */
++    void retireSource() {
 +        videoWindow(0,0,0,0);
++        completeComposite=false;
 +        grid=null;
 +        dropScroll();
 +        desktopCanvas = null; releaseComposite(desktop); desktop = null; recycle(beforeCopies); beforeCopies = null;
 +        stagingCanvas = null; recycle(stagingDesktop); stagingDesktop = null; desktopJpeg = false;
-+        cursorVisible = false; pointer = -1; drawComplete.clear(); transformListener = null; invalidate();
++        cursorVisible = false; pointer = -1; drawComplete.clear(); invalidate();
 +    }
++    @Override public void close() { retireSource();transformListener=null; }
 +    private static void recycle(Bitmap bitmap) { if (bitmap != null && !bitmap.isRecycled()) bitmap.recycle(); }
 +
 +    /** All cache mutation is on the single reader; close serializes with an in-flight decode. */
@@ -20685,10 +21061,10 @@ index 0000000000000000000000000000000000000000..c49ec1fd74e5794f58bb4216412b79fd
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeInputQueue.java b/app/src/main/java/com/limelight/control/OfficeInputQueue.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..c4b75d01e723c15def7dbd1726bffe17ba14ec23
+index 0000000000000000000000000000000000000000..a48846ae680bb56569954aaada0858a74523ecbe
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeInputQueue.java
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,82 @@
 +package com.limelight.control;
 +
 +import java.util.AbstractQueue;
@@ -20702,28 +21078,56 @@ index 0000000000000000000000000000000000000000..c4b75d01e723c15def7dbd1726bffe17
 +/** Only contiguous, still-unsent absolute positions can replace each other. */
 +public final class OfficeInputQueue extends AbstractQueue<byte[]> {
 +    private static final class Entry {
-+        byte[] bytes;final boolean move;
-+        Entry(byte[] bytes,boolean move){this.bytes=bytes;this.move=move;}
++        byte[] bytes;
++        final boolean move,action,down;
++        final int token;
++        Entry(byte[] bytes,boolean move,boolean action,int token,boolean down) {
++            this.bytes=bytes;this.move=move;this.action=action;this.token=token;this.down=down;
++        }
 +    }
 +    private final int capacity;
 +    private final ArrayDeque<Entry> entries=new ArrayDeque<>();
 +    public OfficeInputQueue(int capacity){if(capacity<1)throw new IllegalArgumentException("capacity");this.capacity=capacity;}
-+    @Override public synchronized boolean offer(byte[] bytes){return append(bytes,false);}
-+    public synchronized boolean offerMove(byte[] bytes){return append(bytes,true);}
++    @Override public synchronized boolean offer(byte[] bytes){return append(bytes,false,false,0,false);}
++    public synchronized boolean offerMove(byte[] bytes){return append(bytes,true,true,0,false);}
++    synchronized boolean offerAction(byte[] bytes,int token,boolean down) {
++        return append(bytes,false,true,token,down);
++    }
++    synchronized boolean offerChord(int modifier,int key,byte[] modDown,byte[] keyDown,byte[] keyUp,byte[] modUp) {
++        if(capacity-entries.size()<4)return false;
++        offerAction(modDown,modifier,true);offerAction(keyDown,key,true);
++        offerAction(keyUp,key,false);offerAction(modUp,modifier,false);
++        return true;
++    }
++    /** Rewind only the pending UI edges. The writer owns anything already
++     * polled, so only dispatched presses will need a release. Keep protocol
++     * traffic, including input-lane pongs, in its original order. */
++    synchronized void retireActions(java.util.List<Integer> held) {
++        Iterator<Entry> pending=entries.descendingIterator();
++        while(pending.hasNext()) {
++            Entry entry=pending.next();
++            if(!entry.action)continue;
++            if(entry.token!=0) {
++                if(entry.down)held.remove(Integer.valueOf(entry.token));
++                else if(!held.contains(entry.token))held.add(entry.token);
++            }
++            pending.remove();
++        }
++    }
 +    /** The writer sees either the complete shortcut in order or none of its edges. */
 +    synchronized boolean offerBatch(byte[]... batch) {
 +        if(batch.length>capacity-entries.size())return false;
 +        for(byte[] bytes:batch)Objects.requireNonNull(bytes);
-+        for(byte[] bytes:batch)entries.addLast(new Entry(bytes,false));
++        for(byte[] bytes:batch)entries.addLast(new Entry(bytes,false,false,0,false));
 +        notifyAll();
 +        return true;
 +    }
-+    private boolean append(byte[] bytes,boolean move){
++    private boolean append(byte[] bytes,boolean move,boolean action,int token,boolean down){
 +        Objects.requireNonNull(bytes);
 +        Entry tail=entries.peekLast();
 +        if(move&&tail!=null&&tail.move){tail.bytes=bytes;notifyAll();return true;}
 +        if(entries.size()>=capacity)return false;
-+        entries.addLast(new Entry(bytes,move));notifyAll();return true;
++        entries.addLast(new Entry(bytes,move,action,token,down));notifyAll();return true;
 +    }
 +    @Override public synchronized byte[] poll(){Entry e=entries.pollFirst();return e==null?null:e.bytes;}
 +    public synchronized byte[] poll(long timeout,TimeUnit unit)throws InterruptedException{
@@ -20963,30 +21367,32 @@ index 0000000000000000000000000000000000000000..24fe0b2784ecffb34e6834d040c7fe13
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficePresentation.java b/app/src/main/java/com/limelight/control/OfficePresentation.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..a808b0321d64bfde62b7e3baf831969b736e5d23
+index 0000000000000000000000000000000000000000..df31b01179369dda3f1653002956be4e7803ea18
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficePresentation.java
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,26 @@
 +package com.limelight.control;
 +
 +/** Local presentation clock shared by the bitmap compositor and the codec output worker. */
 +final class OfficePresentation {
 +    private final long period;
-+    private long next;
++    private long deadline, earliest;
 +    private boolean started;
 +
 +    OfficePresentation(int rate) {
 +        period=rate==30||rate==60?1_000_000_000L/rate:0;
 +    }
 +    synchronized long waitNs(long now) {
-+        return !started||period==0 ? 0 : Math.max(0,next-now);
++        return !started||period==0 ? 0 : Math.max(0,earliest-now);
 +    }
 +    synchronized void delivered(long now) {
 +        if(period==0)return;
-+        // Retain the nominal cadence across millisecond timer rounding. Never
-+        // catch up after a gap by releasing multiple frames in one burst.
-+        long drift=now-next;
-+        next=(started&&drift>=-2_000_000L&&drift<=2_000_000L?next:now)+period;
++        // Keep the intended slot across ordinary timer rounding and the
++        // activity's 2 ms pre-VSYNC post. Rebase after a full missed period.
++        long drift=now-deadline;
++        deadline=(started&&drift>=-2_000_000L&&drift<period?deadline:now)+period;
++        // An unusually late render must not release the next frame at once.
++        earliest=now+Math.max(deadline-now,period*2/3);
 +        started=true;
 +    }
 +    synchronized void reset() {started=false;}

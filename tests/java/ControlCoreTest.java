@@ -66,8 +66,8 @@ public class ControlCoreTest {
         reject(() -> Macro.parse("text abc\u0000xyz"));
         reject(() -> Macro.parse("text abc\u007fxyz"));
         reject(() -> Macro.parse("text "+"\"".repeat(16384)));
-        reject(() -> Macro.parse("text "+"\t".repeat(5458)));
-        Macro.parse("text "+"\t".repeat(5457));
+        reject(() -> Macro.parse("text "+"\t".repeat(16372)));
+        Macro.parse("text "+"\t".repeat(16371));
         Macro.parse("wait 60000\nkey CMD+S");
         reject(() -> Macro.parse("key WIN+META+Q"));
         reject(() -> Macro.parse("key COMMAND+CMD+Q"));
@@ -96,6 +96,14 @@ public class ControlCoreTest {
         check(events.contains("83:true:2") && events.contains("83:false:2"), "latched CTRL participates in S combo");
         check(events.contains("162:false:0"), "cancel releases modifier");
         input.text("你好 👋"); check(events.contains("你好 👋"), "composed Unicode is preserved");
+        String multiline="\t 甲　e\u0301🙂  \r\n".repeat(600);
+        input.text(multiline);
+        check(events.get(events.size()-1).equals(multiline),"multi-line plain text stays one output");
+        String boundary="\n".repeat(16371)+" ";
+        input.text(boundary);
+        check(events.get(events.size()-1).equals(boundary),"32 KiB JSON envelope is accepted");
+        reject(()->input.text(boundary+" "));
+        reject(()->input.text("a".repeat(16381)+"🙂"));
         reject(() -> input.text("\udc00"));
         input.toggle("WIN"); input.setReady(false);
         check(events.contains("91:false:0"), "disconnect releases Win");

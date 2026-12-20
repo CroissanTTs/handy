@@ -26,6 +26,27 @@ public final class ShortcutKeysTest {
             for(int i=0;i<ShortcutKeys.PAGES.length;i++)
                 for(String[] row:ShortcutKeys.rows(i,mac))for(String token:row)editorKeys.add(DesktopKeys.position(token));
             eq(positions.size(),104);eq(editorKeys,positions);
+            for(float density:new float[]{1,1.25f,2.625f,3.5f}) {
+                int min=Math.round(44*density),pad=Math.round(3*density);
+                for(int dp:new int[]{280,320,390,640,768,995,996,1024,1366,2048}) {
+                    int width=Math.round(dp*density);
+                    Set<Integer> union=new TreeSet<>();
+                    for(boolean extra:new boolean[]{false,true}) {
+                        DesktopKeys.Layout deck=new DesktopKeys.Layout(mac,extra,width,min,Math.round(72*density),pad);
+                        if(extra&&dp>=320)eq(deck.width,width);
+                        if(!extra&&!mac&&2*width>=45*min+4*pad)eq(deck.keys.size(),104);
+                        Set<Integer> single=new TreeSet<>();
+                        for(DesktopKeys.Slot slot:deck.keys) {
+                            eq(slot.left>=0&&slot.right<=deck.width&&slot.top>=0&&slot.bottom<=deck.height,true);
+                            eq(slot.right-slot.left>=min&&slot.bottom-slot.top>=min,true);
+                            eq(single.add(slot.position),true);union.add(slot.position);
+                            for(DesktopKeys.Slot peer:deck.keys)if(slot!=peer)
+                                eq(slot.left<peer.right&&peer.left<slot.right&&slot.top<peer.bottom&&peer.top<slot.bottom,false);
+                        }
+                    }
+                    eq(positions,union);
+                }
+            }
             if(!contract.isEmpty())eq(positions,contract);
             eq(DesktopKeys.position("NUMENTER"),0x19c);
             eq(DesktopKeys.position("ENTER"),0x11c);
@@ -34,6 +55,12 @@ public final class ShortcutKeysTest {
             eq(DesktopKeys.position("RCTRL"),0x19d);
             eq(DesktopKeys.position("CTRL"),0x11d);
         }
+        // The V keyboard has two different physical layouts. The standalone
+        // shortcut editor above must keep covering the same wire positions.
+        eq(Arrays.asList(DesktopKeys.rows(true,false)[5]),
+                List.of("CTRL","OPTION","CMD","SPACE","RCMD","ROPTION","LEFT","DOWN","RIGHT"));
+        eq(Arrays.asList(DesktopKeys.rows(false,false)[5]).subList(0,8),
+                List.of("CTRL","WIN","ALT","SPACE","RALT","RWIN","MENU","RCTRL"));
         String key=ShortcutKeys.pick("","SPACE");
         eq(ShortcutKeys.pick(key,"CMD"),"CMD+SPACE");
         eq(ShortcutKeys.pick("cmd+space","K"),"CMD+K");

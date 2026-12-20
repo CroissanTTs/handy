@@ -414,7 +414,8 @@ public final class HandyAppProbe extends Instrumentation {
      * Ignore the animated top bar and the live text insertion line. */
     private void exercisePc(Context ctx) throws Exception {
         boolean video="true".equals(options.getString("pcVideo"));
-        if(!"media".equals(options.getString("fixture")) || (video && Build.VERSION.SDK_INT<29))
+        boolean input="input".equals(options.getString("fixture"));
+        if((!"media".equals(options.getString("fixture")) && !input) || (video && (input||Build.VERSION.SDK_INT<29)))
             throw new IllegalArgumentException("Wrong PC fixture or API");
         Class<?> type=Class.forName("com.limelight.control.PcIdentity");
         java.util.List<?> saved=(java.util.List<?>)call(type,"saved",new Class<?>[]{Context.class},ctx);
@@ -639,6 +640,17 @@ public final class HandyAppProbe extends Instrumentation {
         if(!options.containsKey("testPcPublic"))ctx.getSharedPreferences("office_policy",Context.MODE_PRIVATE).edit()
                 .putString("strategy", mode==4 ? "office" : "auto")
                 .putInt("rate_kbps",rate).putInt("scale_mode",mode%4).commit();
+        boolean scroll="scroll".equals(options.getString("fixture"));
+        int limit=Integer.parseInt(options.getString("refresh","0"));
+        if(scroll) {
+            if(only || mode!=0 || (limit!=0&&limit!=30&&limit!=60))throw new IllegalArgumentException();
+            byte[] der=Base64.decode(options.getString("hostTestPublic"),Base64.DEFAULT);
+            StringBuilder id=new StringBuilder("desktop/host:");
+            for(byte b:java.security.MessageDigest.getInstance("SHA-256").digest(der))
+                id.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
+            ctx.getSharedPreferences("handy_picture_v1",Context.MODE_PRIVATE).edit()
+                    .putString(id.toString(),"auto|0|"+limit+"|4096|0").commit();
+        }
         Intent i=new Intent();
         i.setClassName(TARGET,"com.limelight.control.OfficeActivity");
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -651,12 +663,18 @@ public final class HandyAppProbe extends Instrumentation {
         long before=SystemClock.elapsedRealtime();
         view=startActivitySync(i);
         output.putString("activity",view.getClass().getSimpleName());
+        if(scroll) {
+            new HandyInputProbe(this,view,output).scroll(options.getString("pattern"),limit,
+                    Long.parseLong(options.getString("target")));
+            return;
+        }
         if ("rotation".equals(options.getString("fixture"))) {
             new HandyInputProbe(this, view, output).rotationOnly(only);
             return;
         }
         if("input".equals(options.getString("fixture"))) {
-            new HandyInputProbe(this,view,output).run(Boolean.parseBoolean(options.getString("rotate","false")));
+            new HandyInputProbe(this,view,output).run(Boolean.parseBoolean(options.getString("rotate","false")),
+                    options.containsKey("testPcPublic"));
             return;
         }
         final boolean[] state={false,false,false};

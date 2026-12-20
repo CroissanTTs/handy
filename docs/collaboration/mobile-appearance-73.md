@@ -1,6 +1,8 @@
 # W-046 · iPhone 和 iPad 外观
 
-基于 `codex/apple` 构建 73，提交 `982c4bf5f9980b0af846e9cb8a80dfb9c23f7b9e`。Windows 分支提供 [Apple 候选补丁](../../patches/apple-73-mobile-appearance.patch)，尚未在 Xcode 编译或签名。Windows 和安卓均不需要更新协议。
+[Apple 构建 74](https://github.com/CroissanTTs/handy/commit/c408686a583a8a6c8e0e289cf39fb7a0970fe32c) 已接入。Apple 端回报四份移动导出通过签名、最低目标和图标资源检查。隐藏窗口覆盖四种尺寸、重启状态和连接保持。iPhone 模拟器切到深色后因负载中断，iPad 模拟器和两代系统的真机验收仍待完成。详见 [Apple 验收记录](https://github.com/CroissanTTs/handy/blob/codex/apple/docs/apple-first-release.md)。
+
+构建 74 及以上无需再次应用下方补丁。[原候选补丁](../../patches/apple-73-mobile-appearance.patch)基于 `codex/apple` 构建 73，提交 `982c4bf5f9980b0af846e9cb8a80dfb9c23f7b9e`，供复现与差异检查。Windows 和安卓均不需要更新协议。
 
 ## 用户可见效果
 
@@ -9,7 +11,7 @@
 - iOS 和 iPadOS 最低目标保持 15.0。系统支持深色主屏图标时，由主屏幕外观控制图标。Handy 内的外观开关只调整应用界面。参见 [Apple 主屏幕图标说明](https://support.apple.com/en-us/121162)。
 - Android RC 11 在「设置 → 外观」增加了本地桌面图标选择。在桌面会话的侧栏恢复了独立旋转键，覆盖「仅显示」与控制模式。Apple 若增加手动旋转，请保持本机旋转与远端分辨率设置独立。
 
-## 在 Apple 工作副本核验
+## 在构建 73 工作副本复现
 
 先确认分支已有改动是否重叠，再执行检查。补丁包含二进制资源，请通过 Git 取出，避免复制粘贴改动编码。
 

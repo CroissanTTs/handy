@@ -76,9 +76,10 @@ public final class LiveImeViewTest {
         check(r.errors == 1 && context.clipboard.reads == 0);
         check(!view.requestPaste());
         check(r.errors == 2);
-        context.clipboard.data = new ClipData("甲\n乙");
+        String block="  甲  乙\n\n\n\t丙  \r\n\r\n丁　e\u0301🙂\n\n";
+        context.clipboard.data = new ClipData(block);
         check(c.performContextMenuAction(android.R.id.paste));
-        r.expect(":甲\n乙");
+        r.expect(":"+block);
         context.clipboard.data = new ClipData("URI label");
         context.clipboard.data.uri = new Object();
         check(!view.requestPaste());
@@ -106,6 +107,11 @@ public final class LiveImeViewTest {
         BaseInputConnection c = attach(view);
         check(c.setComposingText("ni",1));
         check(!view.requestPaste()); // rejected paste must preserve the live draft
+        context.clipboard.data = new ClipData("q".repeat(16381)+"🙂");
+        check(!c.performContextMenuAction(android.R.id.paste));
+        context.clipboard.data = new ClipData("\n".repeat(16384));
+        check(!c.performContextMenuAction(android.R.id.pasteAsPlainText));
+        r.expect();
         check(c.getEditable().toString().equals("ni"));
         context.clipboard.data = new ClipData("甲");
         check(view.requestPaste());

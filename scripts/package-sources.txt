@@ -26,9 +26,12 @@ patches/apple-69-control-parity.patch
 patches/apple-72-device-check.patch
 patches/apple-73-mobile-appearance.patch
 patches/apple-73-mobile-check.patch
+patches/apple-75-same-size-state.patch
+patches/apple-75-mobile-check.patch
 docs/collaboration/mobile-appearance-73.md
 docs/collaboration/windows-apple-rc20.md
 docs/collaboration/windows-apple-rc21.md
+docs/collaboration/windows-apple-rc22.md
 docs/collaboration/windows-apple-rc9.md
 docs/collaboration/windows-bonjour.md
 docs/collaboration/windows-cadence-015.md
@@ -116,6 +119,7 @@ docs/release-0.15.0-rc.18.md
 docs/release-0.15.0-rc.19.md
 docs/release-0.15.0-rc.20.md
 docs/release-0.15.0-rc.21.md
+docs/release-0.15.0-rc.22.md
 docs/release-android-0.15.0-rc.11.md
 docs/release-0.2.0.md
 docs/release-0.3.0.md
@@ -175,6 +179,7 @@ scripts/train-detail.py
 scripts/voice.lock.json
 tests/HandyNetworkTest.cs
 tests/android/tablet/TabletUiTest.java
+tests/android/tablet/DesktopKeyboardTest.java
 tests/android/tablet/DragBadgeUiTest.java
 tests/android/tablet/PictureSettingsUiTest.java
 tests/android/tablet/LauncherIconUiTest.java
@@ -291,6 +296,7 @@ tests/pc_keypad_page_smoke.py
 tests/pc_device_page_smoke.py
 tests/pc_shortcut_smoke.py
 tests/pc_performance_smoke.py
+tests/pc_scroll_smoke.py
 tests/pc_region_probe.py
 tests/pc_sessions_window_smoke.py
 tests/pc_share_window_smoke.py
@@ -413,6 +419,8 @@ tests/test_pc_identity_continuity.py
 tests/test_pc_ime.py
 tests/test_pc_input_status.py
 tests/test_pc_interaction.py
+tests/test_pc_mac_surfaces.py
+tests/test_pc_scroll_smoke.py
 tests/test_pc_interop_fixture.py
 tests/test_pc_keyboard_104.py
 tests/test_pc_keyboard_contract.py

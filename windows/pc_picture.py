@@ -115,17 +115,22 @@ class PictureClock:
     """Pace UI delivery only. The decoder owns a single replaceable complete frame."""
     def __init__(self, limit):
         self.period = 1 / limit if limit in (30, 60) else 0
-        self.generation = self.deadline = None
+        self.generation = self.deadline = self.earliest = None
 
     def due(self, now, generation):
         return (not self.period or self.generation != generation
-                or self.deadline is None or now >= self.deadline)
+                or self.earliest is None or now >= self.earliest)
 
     def deliver(self, now, generation):
         if not self.period:
             return
-        # Absorb normal timer rounding without a catch-up burst after a gap.
-        base = self.deadline if (generation == self.generation and self.deadline is not None
-                                 and abs(now - self.deadline) < .002) else now
+        # Charge a late poll to the intended slot. Restart after a missed
+        # period or generation change. Even a very late poll must not release
+        # two frames back to back. The polling frequency itself is unchanged.
+        base = now
+        if (generation == self.generation and self.deadline is not None
+                and 0 <= now - self.deadline < self.period):
+            base = self.deadline
         self.deadline = base + self.period
+        self.earliest = max(self.deadline, now + self.period * 2 / 3)
         self.generation = generation

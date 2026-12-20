@@ -146,6 +146,23 @@ public final class LiveImeTest {
     }
 
     private static void explicitPaste() {
+        String block="  甲  乙\n\n\n\t丙  \r\n\r\n丁　e\u0301🙂\n\n";
+        String dense="\n".repeat(8000)+block;
+        String exact=" ".repeat(16384-dense.getBytes(java.nio.charset.StandardCharsets.UTF_8).length)+dense;
+        for(String source:new String[]{"\r\n","\n\n","\n".repeat(8),"\t　 ",block,exact}) {
+            Fake paste=new Fake();
+            check(paste.editor.paste(source));
+            paste.expect(":"+source);
+        }
+        Fake oversized=new Fake();
+        check(oversized.editor.paste("old")); oversized.expect(":old");
+        check(oversized.editor.setSelection(0,3));
+        for(String bad:new String[]{exact+"\n","\n".repeat(16384),"a".repeat(16381)+"🙂"}) {
+            try { oversized.editor.paste(bad); throw new AssertionError("oversized paste accepted"); }
+            catch(IllegalArgumentException expected) { /* no selection deletion on failure */ }
+            oversized.expect();
+            eq("old",oversized.editor.text());
+        }
         Fake f = new Fake(); LiveIme e = f.editor;
         check(e.commitText("abc",1));
         check(e.setComposingRegion(0,3)); // suggestion, not a selection

@@ -78,16 +78,18 @@ class Scene(FakeCapture):
 @patch.object(device_profiles, 'warm_up', lambda: None)
 @patch.object(device_profiles, 'local_kind', lambda: 'laptop')
 @patch.object(pc_viewer, 'WindowMessages', lambda *a, **kw: Mock(enabled=False, shortcut_gate=None, win_shortcuts=False))
-def run(strategy, seconds, viewport, rate=4096, refresh=0):
+def run(strategy, seconds, viewport, rate=4096, refresh=0, *, workload=None):
     if refresh not in pc_picture.LIMITS:
         raise ValueError('Unknown local display rate')
-    scene = Scene()
+    scene = Scene() if workload is None else workload
     issued, applied, echoed = {}, {}, {}
     records, errors = [], []
 
     class Input(FakeInput):
         def apply(self, event):
             super().apply(event)
+            if workload is not None:
+                workload.input(event)
             if event['type'] == 'move_abs':
                 applied[event['x']] = clock()
                 scene.cursor = event['x'], event['y'], True
@@ -103,6 +105,8 @@ def run(strategy, seconds, viewport, rate=4096, refresh=0):
         receiver.display_factory = lambda _: Display()
         receiver.readonly_display_factory = lambda _: Display()
         try:
+            if workload is not None:
+                workload.setup(receiver)
             peer = approved((receiver, Path(folder)))
             assert peer.address == '127.0.0.1'
             pin = pc_pairing.read_map(peer.data/'pc-peers.json')[peer.address]
@@ -134,6 +138,8 @@ def run(strategy, seconds, viewport, rate=4096, refresh=0):
                         if accepted:
                             now = clock()
                             records.append((now, sequence))
+                            if workload is not None:
+                                workload.paint(now, viewer.frame[1])
                             x, _, visible = viewer.frame[2]
                             if visible and x in applied:
                                 echoed.setdefault(x, now)
@@ -177,13 +183,19 @@ def run(strategy, seconds, viewport, rate=4096, refresh=0):
                             root.quit()
                         else:
                             begin(index+1)
-                    root.after(1, begin, 0)
+                    if workload is None:
+                        root.after(1, begin, 0)
+                    else:
+                        workload.start(root, desk, refresh)
                     root.mainloop()
                     if errors:
                         raise errors[0]
                     if task.done():
                         task.result()
                         raise RuntimeError('Disconnected')
+                    if workload is not None:
+                        assert records, 'No painted frames'
+                        return
                     assert records and echoed, 'No displayed cursor feedback'
                     print(json.dumps(dict(first_ms=round(1000 * (records[0][0]-started)),
                                           input_median_ms=round(1000 * statistics.median(applied[x]-issued[x] for x in applied), 2),

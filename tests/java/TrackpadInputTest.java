@@ -112,6 +112,14 @@ public final class TrackpadInputTest {
             p.expect("scroll 120 0","scroll -120 0");
             check(p.zooms.isEmpty(),"a parallel wheel gesture must not zoom");
         });
+        test("full screen scrolling starts after both fingers move eight dp and retains signed units", () -> {
+            Pad p=new Pad(); p.input.setFullScreen(true);
+            p.input.begin(7,0,0,0); p.addSecond(0,0,100,0,10);
+            p.two(0,7,100,7,20); p.expect();
+            p.two(0,8,100,8,30); p.expect("scroll 24 0");
+            p.two(0,24,100,24,40); p.expect("scroll 96 0");
+            p.two(0,4,100,4,50); p.input.end(60); p.expect("scroll -120 0");
+        });
         test("asymmetric pinch owns focus, midpoint drift and both lifts without host input", () -> {
             Pad p=new Pad(); p.input.setFullScreen(true);
             p.input.begin(7,20,40,0);p.addSecond(20,40,20,80,20);

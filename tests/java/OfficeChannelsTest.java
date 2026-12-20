@@ -89,9 +89,12 @@ public final class OfficeChannelsTest {
         }
         void visual(int number) throws IOException { visual(number,false); }
         void visual(int number,boolean restored) throws IOException {
-            byte[] jpeg=image("JPEG",32,16,restored?0x2878a0:0);
+            surface(number,32,16,restored?0x2878a0:0);
+        }
+        void surface(int number,int width,int height,int color) throws IOException {
+            byte[] jpeg=image("JPEG",width,height,color);
             packet('V',ByteBuffer.allocate(19+jpeg.length).put((byte)1).put((byte)3).putInt(number)
-                    .putShort((short)32).putShort((short)16).putInt(0).put((byte)0).putInt(jpeg.length).put(jpeg).array());
+                    .putShort((short)width).putShort((short)height).putInt(0).put((byte)0).putInt(jpeg.length).put(jpeg).array());
         }
         void keyframe(int number) {
             // Synthetic baseline 32x16 progressive SPS, PPS and IDR envelope.
@@ -152,6 +155,8 @@ public final class OfficeChannelsTest {
         final AtomicInteger opened=new AtomicInteger(),errors=new AtomicInteger(),closes=new AtomicInteger();
         final BlockingQueue<String> displayEvents=new LinkedBlockingQueue<>();
         volatile boolean manualPresentation;
+        volatile boolean sampleSurface;
+        volatile int width,height,color;
         final OfficeConnection connection;
         volatile int error;
         volatile String errorStage,errorDetail;
@@ -197,6 +202,10 @@ public final class OfficeChannelsTest {
         }
         public void onFrame(OfficeFrame frame) {
             if(manualPresentation) {
+                if(sampleSurface)try {
+                    var image=javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(frame.patches.get(0).png));
+                    width=image.getWidth();height=image.getHeight();color=image.getRGB(width/2,height/2);
+                } catch(IOException error) {throw new IllegalStateException(error);}
                 displayEvents.add((frame.last?"frame:":"partial:")+frame.sequence);
                 return;
             }
@@ -903,6 +912,128 @@ public final class OfficeChannelsTest {
         check(session.displayEvents.isEmpty()&&session.errors.get()==0&&session.opened.get()==2,
                 "Silent still changed display state, failed or redialed");
     }
+    private static void marker(Wire side,int value) throws Exception {
+        String token=String.format(java.util.Locale.ROOT,"0C0ADE00-0000-0000-0000-%012x",value);
+        side.json("{\"type\":\"ping\",\"fence\":\""+token+"\"}");
+        check(side.take("pong").equals(Map.of("type","pong","fence",token)),"Wrong marker or input replay");
+    }
+    /** A-043: generated colors only. No console, credentials, OS input or actual desktop. */
+    private static void appleSurfaces(X509Certificate pin,String host) throws Exception {
+        final int[] palette={0xf00000,0x00f000,0xf0f000,0xf000f0,0x0000f0};
+        for(boolean resize:new boolean[]{false,true})for(int pauseAt:new int[]{2,4}) {
+            Wire media=new Wire(host,560).splitCapable(),side=new Wire(host,561).splitCapable();
+            try(Session s=new Session(pin,media,side)) {
+                s.manualPresentation=s.sampleSurface=true;
+                OfficeConnection c=s.connection;
+                openPcSplit(s,host,media,side,false);
+                media.json(splitReady("macos",PAUSE_CAPS));
+                side.take("pc_auth");side.json("{\"type\":\"input_ready\"}");await(s.bound,"Missing split input");
+                for(int sequence=1;sequence<=5;sequence++) {
+                    final int width=sequence==5&&resize?1024:960,height=sequence==5&&resize?640:540;
+                    // Third image is an ordinary refresh within the same source.
+                    boolean changed=sequence!=3;
+                    if(sequence==pauseAt) {
+                        check(c.setDisplayPaused(true),"No pause");
+                        media.expectPause(true);media.paused(true);s.event("true:"+c.displayEpoch());
+                        check(!c.offerText("hidden"),"Background text");
+                        check(c.setDisplayPaused(false),"No resume");media.expectPause(false);
+                        marker(side,100+sequence);
+                        media.paused(false);s.event("false:"+c.displayEpoch());
+                    }
+                    if(changed) {
+                        media.state(true,width,height);media.ping();
+                        long active=c.displayEpoch();
+                        media.state(true,width,height);media.ping();
+                        check(c.displayEpoch()==active,"Duplicate state purged a second surface");
+                        check(!c.offerText("old"),"Input pending replacement");
+                    }
+                    int expected=palette[sequence-1];
+                    media.surface(sequence,width,height,expected);s.event("frame:"+sequence);
+                    check(s.width==width&&s.height==height,"Wrong surface geometry");
+                    for(int shift:new int[]{0,8,16})
+                        check(Math.abs((s.color>>shift&255)-(expected>>shift&255))<4,"Old or missing pixels");
+                    if(changed) {
+                        c.sendMouseButtonDown((byte)1);
+                        check(!c.offerText("early"),"A decoded image is not a presented image");
+                        c.acknowledgeFrame(sequence-1);c.acknowledgeFrame(sequence,false);
+                        check(!c.isInputChannelReady(),"A stale or implicit ACK reopened input");
+                        media.ping();side.ping();
+                    } else check(c.isInputChannelReady(),"Ordinary refresh blocked input");
+                    c.acknowledgeFrame(sequence);
+                    if(sequence==pauseAt)s.event("shown:"+c.displayEpoch());
+                    check(Long.valueOf(sequence).equals(media.take("ack").get("sequence")),"Incorrect source ACK");
+                    if(changed&&sequence!=1)marker(side,sequence);
+                    if(sequence==2||sequence==5) {
+                        c.positionForAction(40,30);
+                        c.sendMouseButtonDown((byte)1);c.sendMouseButtonUp((byte)1);
+                        for(boolean down:new boolean[]{true,false}) {
+                            var event=side.take("pointer_button");
+                            check(event.get("down").equals(down)&&event.get("x").equals(40L)&&event.get("y").equals(30L),
+                                    "Old click or coordinates replayed");
+                        }
+                        for(boolean down:new boolean[]{true,false}) {
+                            c.sendKeyboardInput((short)0x8009,(byte)(down?3:4),(byte)0,(byte)0);
+                            check(side.take("key").equals(Map.of("type","key","code",9L,"down",down)),"Unexpected key");
+                        }
+                    }
+                    String label="current-"+sequence;
+                    check(c.offerText(label)&&label.equals(side.take("text").get("text")),"Wrong current target");
+                }
+                check(s.errors.get()==0&&s.opened.get()==2&&s.displayEvents.isEmpty(),"Changed connection or authorization");
+            }
+        }
+    }
+    private static void appleInvalidSurface(X509Certificate pin,String host) throws Exception {
+        for(String fault:new String[]{"previous","delta","cache","incomplete","geometry"}) {
+            Wire media=new Wire(host,580).splitCapable(),side=new Wire(host,581).splitCapable();
+            try(Session s=new Session(pin,media,side)) {
+                OfficeConnection c=s.connection;
+                openPcSplit(s,host,media,side,false);
+                media.json(splitReady("macos",PAUSE_CAPS));side.take("pc_auth");
+                side.json("{\"type\":\"input_ready\"}");await(s.bound,"No split link");
+                media.state(true,32,16);media.visual(1);media.take("ack");
+                media.state(true,32,16);
+                switch(fault) {
+                    case "previous":media.visual(1);break;
+                    case "delta":media.frame(2,32,16,false);break;
+                    case "cache":media.tile(2,3,0,true);break;
+                    case "incomplete":media.tile(2,3,0,false);break;
+                    case "geometry":media.surface(2,64,32,0xff0000);break;
+                }
+                await(s.closed,"Unsafe replacement accepted: "+fault);
+                check(s.errors.get()==1&&!c.isInputChannelReady()&&s.opened.get()==2&&
+                        media.sent.stream().noneMatch(item->"ack".equals(item.get("type"))),
+                        "Invalid source became live: "+fault);
+            }
+        }
+    }
+    private static void appleQueueBoundary(X509Certificate pin,String host) throws Exception {
+        Wire media=new Wire(host,570).splitCapable(),side=new Wire(host,571).splitCapable();
+        try(Session s=new Session(pin,media,side)) {
+            OfficeConnection c=s.connection;
+            openPcSplit(s,host,media,side,false);
+            media.json(splitReady("macos",PAUSE_CAPS));side.take("pc_auth");
+            side.json("{\"type\":\"input_ready\"}");await(s.bound,"Missing input binding");
+            media.state(true,32,16);media.visual(1);media.take("ack");
+            c.sendKeyboardInput((short)0x80a2,(byte)3,(byte)0,(byte)0);side.take("key");
+            c.sendMouseButtonDown((byte)1);side.take("pointer_button");
+            side.blockRelease=true;
+            c.sendMouseButtonUp((byte)1);await(side.blocked,"Release not dispatched");
+            // These pending edges and text have not been sent. Only the Ctrl
+            // release is owed. An ordinary ping still belongs to its own lane.
+            c.sendKeyboardInput((short)0x80a2,(byte)4,(byte)0,(byte)0);
+            c.sendMouseButtonDown((byte)2);c.sendMouseButtonUp((byte)2);
+            c.sendKeyboardInput((short)0x8009,(byte)3,(byte)0,(byte)0);
+            c.sendMouseAbsolute(2,2);c.sendUtf8Text("stale");
+            media.state(true,32,16);media.ping();side.unblock.countDown();
+            check(Boolean.FALSE.equals(side.take("pointer_button").get("down")),"Missing dispatched release");
+            check(side.take("key").equals(Map.of("type","key","code",17L,"down",false)),"Lost held control");
+            marker(side,11);
+            s.manualPresentation=true;media.visual(2);s.event("frame:2");
+            c.acknowledgeFrame(2);media.take("ack");marker(side,12);
+            check(c.offerText("current")&&"current".equals(side.take("text").get("text")),"Queued action replayed");
+        }
+    }
     /** A-032 uses a black JPEG with no cursor, followed by ordinary same-size resets. */
     private static void appleStaticWait(X509Certificate pin,String host) throws Exception {
         Wire media=new Wire(host,532).splitCapable(),side=new Wire(host,533).splitCapable();
@@ -1123,12 +1254,13 @@ public final class OfficeChannelsTest {
         mobileHints(pin,host);pcHints(pin,host);hintBoundaries(pin,host);
         pauseRoutes(pin,host);pauseSplit(pin,host,true);pauseSplit(pin,host,false);
         pauseGeometry(pin,host);pauseBoundaries(pin,host);appleStaticWait(pin,host);
+        appleSurfaces(pin,host);appleQueueBoundary(pin,host);appleInvalidSurface(pin,host);
         String signed=OfficeAuth.filesAuthJson(pin,host,nonce(90),pin,pair.getPrivate());
         Map<String,Object> files=OfficeAuth.parseMessage(signed.getBytes(StandardCharsets.UTF_8));
         check("files-v2".equals(files.get("codec"))&&files.size()==4,"Invalid file challenge shape");
         Signature verify=Signature.getInstance("SHA256withRSA");verify.initVerify(pair.getPublic());
         verify.update(("LRO1\n"+host+"\n"+nonce(90)+"\nfiles-v2").getBytes(StandardCharsets.UTF_8));
         check(verify.verify(Base64.getUrlDecoder().decode((String)files.get("signature"))),"File authentication reused desktop signature");
-        System.out.println("OfficeChannelsTest passed: authenticated binding, pause/resume ordering, fresh presentation, role isolation and bounded fallback");
+        System.out.println("OfficeChannelsTest passed: authenticated binding, pause/resume ordering, Mac surface replacement, fresh presentation, role isolation and bounded fallback");
     }
 }

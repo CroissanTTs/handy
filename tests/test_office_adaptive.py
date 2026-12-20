@@ -556,6 +556,43 @@ def test_v3_leaving_h_on_strategy_or_geometry_repairs_with_full_png(monkeypatch)
         e.close()
 
 
+@pytest.mark.parametrize('reason', ['settled', 'no_wheel', 'video', 'stale', 'debt',
+                                   'route', 'changed_again', 'still_scrolling', 'low_rate'])
+def test_auto_finishes_a_scroll_only_after_observed_stillness(monkeypatch, reason):
+    from windows.office_video import H264Encoder
+    monkeypatch.setattr(H264Encoder, 'encode', lambda *args: b'\0\0\0\1\x65\x01')
+    e = v3('video' if reason == 'video' else 'auto', 1024 if reason == 'low_rate' else 4096)
+    e.pc_cadence = e.dict_tiles = e.pc_tiles = True
+    first = Image.new('RGB', (640, 480), 'white')
+    try:
+        e.encode(first, now=0)
+        e.encode(first, now=.4)
+        image = noise(4, first.size)
+        assert e.encode(image, now=2.0)[0][0] == b'H'
+        wheel = {'no_wheel': None, 'stale': .5}.get(reason, 1.99)
+        # One late sample is not evidence that the whole gap was still.
+        assert e.encode(image, now=2.10, last_scroll=wheel) == []
+        assert e.encode(image, now=2.39, last_scroll=wheel) == []
+        if reason == 'debt':
+            monkeypatch.setattr(e.policy, 'delivery', lambda: (2, 90, False))
+        if reason == 'route':
+            monkeypatch.setattr(e.policy, 'constrained', lambda: True)
+        if reason == 'changed_again':
+            image = noise(5, image.size)
+        if reason == 'still_scrolling':
+            wheel = 2.59
+        frames = e.encode(image, now=2.60, last_scroll=wheel)
+        if reason == 'settled':
+            assert frames and frames[0][0] == b'F'
+            assert Decoder().apply([body for _, body in frames]).tobytes() == image.tobytes()
+            assert not e.encode(image, now=2.62, last_scroll=wheel)
+        else:
+            assert e.video_encoder is not None
+            assert all(kind == b'H' for kind, _ in frames)
+    finally:
+        e.close()
+
+
 def test_v3_motion_observation_hysteresis_ignores_sampling_gap(monkeypatch):
     from windows.office_video import H264Encoder
     monkeypatch.setattr(H264Encoder, 'encode', lambda *args: b'\0\0\0\1\x65\x01')

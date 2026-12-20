@@ -187,8 +187,143 @@ def test_plain_text_checks_same_viewer_after_empty_and_before_receipt(memory, mo
         assert not memory.user.SetClipboardData.called and not memory.data
         assert replies == [dict(type='clipboard'), dict(type='error', code=-9)]
     else:
-        assert memory.data == {13: '文字 🖱\n下一行\0'.encode('utf-16-le')}
+        assert memory.data == {13: '文字 🖱\r\n下一行\0'.encode('utf-16-le')}
         assert replies == [dict(type='clipboard'), dict(type='done')]
+
+
+_BLOCK = '  甲  乙\n\n\n\t丙  \r\n\r\n丁　e\u0301🙂\n\n'
+
+
+@pytest.mark.parametrize('text', [
+    pytest.param(_BLOCK, id='mixed'),
+    pytest.param('\n' * 2, id='blank-only'),
+    pytest.param('\t \n\n\n  \t', id='blanks-tabs'),
+    pytest.param('\n' * 8 + '\t' + '\r\n' * 8, id='eight'),
+    pytest.param('\n' * 8000, id='dense'),
+    pytest.param('　 \r\n' + _BLOCK * 220 + '\r　 ', id='spaces'),
+    pytest.param(' ' * (16_383 - len(_BLOCK.encode())) + _BLOCK, id='below'),
+    pytest.param(' ' * (16_384 - len(_BLOCK.encode())) + _BLOCK, id='exact'),
+    pytest.param('🙂' * 4096, id='emoji-limit'),
+])
+def test_apple_plain_packet_to_windows_retains_whitespace_once(memory, monkeypatch, text):
+    """Synthetic PCClipboardValue envelope, real parser, fake Windows handles."""
+    from windows.office_server import OfficeReceiver
+    fake_text_publisher(memory, monkeypatch)
+    replies, parsed = [], []
+
+    async def receive_note():
+        raw = json.dumps(dict(type='text', text=text), ensure_ascii=False, separators=(',', ':')).encode()
+        reader = asyncio.StreamReader()
+        reader.feed_data(struct.pack('!I', len(raw) + 1) + b'J' + raw)
+        note = await OfficeReceiver._read(None, reader)
+        parsed.append(note['text'].encode())
+        return note
+
+    async def send_note(note):
+        replies.append(note)
+
+    asyncio.run(pc_clipboard.serve(None, None, receive_note, send_note, lambda: None, authorize_styled=lambda: True))
+    assert parsed == [text.encode()]
+    assert replies == [dict(type='clipboard'), dict(type='done')]
+    assert memory.user.SetClipboardData.call_count == 1
+    expected = text.replace('\r\n', '\n').replace('\r', '\n').replace('\n', '\r\n')
+    assert memory.data == {13: (expected + '\0').encode('utf-16-le')}
+
+
+def test_styled_offsets_remain_in_original_utf16_across_lf_and_emoji():
+    value = pc_clipboard.styled_value(dict(type='styled', text='甲\n\n🙂\r\n\t  ',
+                                          runs=[dict(start=3, length=2, style=1)]))
+    assert value.unicode.decode('utf-16-le') == '甲\r\n\r\n🙂\r\n\t  \0'
+    assert '甲\n\n<b>🙂</b>\r\n\t  ' in mobile_clipboard._fragment(value.html).decode()
+
+
+@pytest.mark.parametrize('text', [
+    pytest.param('a' * 16381 + '🙂', id='emoji-crossing-limit'),
+    pytest.param('a' * 16382 + '甲', id='chinese-crossing-limit'),
+    pytest.param('\n' * 16384, id='encoded-overflow'),
+])
+def test_unrepresentable_text_does_not_change_windows_or_ack(memory, monkeypatch, text):
+    fake_text_publisher(memory, monkeypatch)
+    memory.data[13] = b'old synthetic value'
+    replies = []
+
+    async def receive_note():
+        return dict(type='text', text=text)
+
+    async def send_note(note):
+        replies.append(note)
+
+    asyncio.run(pc_clipboard.serve(None, None, receive_note, send_note, lambda: None, authorize_styled=lambda: True))
+    assert replies == [dict(type='clipboard'), dict(type='error', code=-9)]
+    assert memory.data == {13: b'old synthetic value'}
+    assert not memory.user.OpenClipboard.called and not memory.user.SetClipboardData.called
+
+
+def test_copy_does_not_send_oversized_json_to_apple(monkeypatch):
+    replies = []
+    monkeypatch.setattr(pc_clipboard, 'clipboard', lambda: '\r\n' * 8192)
+
+    async def receive_note():
+        return dict(type='get')
+
+    async def send_note(note):
+        replies.append(note)
+
+    asyncio.run(pc_clipboard.serve(None, None, receive_note, send_note, lambda: None))
+    assert replies == [dict(type='clipboard'), dict(type='error', code=-9)]
+
+
+@pytest.mark.parametrize('mode', ['exact', 'publish_failed', 'over_limit', 'resized'])
+def test_apple_clipboard_v1_to_win32_with_synthetic_target(service, memory, monkeypatch, mode):
+    """Emulate Apple PCClipboard + PCKeys on loopback. No Apple runtime or native input."""
+    setup(service[0])
+    monkeypatch.setattr(pc_pairing, 'WINDOWS_NAME_PREFIX', '')
+    monkeypatch.setattr(pc_pairing, 'windows_name', lambda: 'Handy Apple')
+    fake_text_publisher(memory, monkeypatch)
+    peer = scoped(service, ACCESS)
+    screen, session, features = display(service, peer)
+    assert {'input', 'clipboard-v1'} <= features
+    with closing(screen), closing(connect(service, peer, session=session)[0]) as side:
+        assert receive(side)[1] == {'type':'input_ready'}
+        target, = service[4]
+        applied, sink = target.apply, []
+
+        def key(event):
+            if event == dict(type='key', code=86, down=True):
+                sink.append(memory.data[13])
+            applied(event)
+
+        monkeypatch.setattr(target, 'apply', key)
+        memory.data[13] = b'old synthetic content'
+        if mode == 'publish_failed':
+            memory.fail = 13
+        body = '\n' * 8000 + _BLOCK
+        source = ' ' * (16_384 - len(body.encode())) + body
+        if mode == 'over_limit':
+            # Deliberately exceed the raw limit inside a still-valid JSON frame.
+            source = 'x' * 16381 + '🙂'
+        with closing(channel(service, peer)) as link:
+            assert receive(link) == (b'J', dict(type='clipboard'))
+            if mode == 'resized':
+                send(screen, configured(role='display', display=True, width=96, adapt=True))
+                assert until(screen, 'state')['adapted']
+            raw = json.dumps(dict(type='text', text=source), ensure_ascii=False, separators=(',', ':')).encode()
+            link.sendall(struct.pack('!I', len(raw) + 1) + b'J' + raw)
+            reply = receive(link)[1]
+        assert not sink and not target.events
+        if mode != 'exact':
+            assert reply['type'] == 'error' and reply['code'] == (-8 if mode == 'resized' else -9)
+            if mode != 'publish_failed':
+                assert not memory.user.EmptyClipboard.called
+            return
+        assert reply == dict(type='done') and memory.user.SetClipboardData.call_count == 1
+        chord = [(17, True), (86, True), (86, False), (17, False)]
+        for code, down in chord:
+            send(side, dict(type='key', code=code, down=down))
+        wait_for(lambda: len(target.events) >= len(chord))
+        assert [(e['code'], e['down']) for e in target.events] == chord
+        expected = source.replace('\r\n', '\n').replace('\n', '\r\n') + '\0'
+        assert sink == [expected.encode('utf-16-le')]
 
 
 @pytest.mark.parametrize('plain', [False, True])

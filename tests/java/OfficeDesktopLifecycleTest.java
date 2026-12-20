@@ -980,6 +980,16 @@ public final class OfficeDesktopLifecycleTest {
                     decoder=new OfficeDesktopView.Decoder();
                     apply(view,decoder,frame(3,3,0,4,0xff2060ff));
                     shown(view);check(paints[0]==2,"new content painted after cancellation must not fire either stale callback");
+                    // A-043 replaces pixels without replacing the Activity or
+                    // its viewport listener, including on identical geometry.
+                    Runnable transform=()->{};
+                    view.setTransformListener(transform);
+                    view.afterDraw(() -> paints[0]++);
+                    decoder.resetForResume();view.retireSource();
+                    check(!view.hasBitmap()&&Bitmap.live==0&&field(view,"transformListener")==transform,
+                            "replaced Mac source must keep layout and discard old pixels");
+                    apply(view,decoder,frame(4,3,0,4,0xff90f000));
+                    check(shown(view)[0]==0xff90f000&&paints[0]==2,"retired surface must not ACK or cover its replacement");
                     view.close();decoder.close();
                     check(Bitmap.live==0,"video transition must not retain PNG bitmaps");
                 }

@@ -230,6 +230,7 @@ public final class OfficeActivityLifecycleTest {
                     default void onSecuring(){}
                     default void onInputReady(){}
                     default void onDisplayPaused(boolean paused,long epoch){}
+                    default void onSourceChanged(long epoch){}
                     default void onDisplayResumed(long epoch){}
                     void onState(int w,int h,boolean d,boolean a,String r);void onCapabilities(boolean v);
                     void onError(String s,int c,String m);void onClosed();default void onStatus(OfficeStatus s){}
@@ -338,6 +339,7 @@ public final class OfficeActivityLifecycleTest {
                 void apply(Batch b)throws java.io.IOException{if(!b.frame.patches.isEmpty())bitmap=true;}
                 void afterDraw(Runnable r){completions.add(r);}void cancelDraw(){completions.clear();}public void paint(){if(content&&visibility==VISIBLE){var ready=new java.util.ArrayList<>(completions);completions.clear();for(Runnable r:ready)r.run();}}
                 public void close(){cancelDraw();}
+                void retireSource(){cancelDraw();bitmap=false;}
                 static class Decoder {
                     int resets;
                     void resetForResume(){resets++;}

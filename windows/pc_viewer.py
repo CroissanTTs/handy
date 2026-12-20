@@ -184,6 +184,7 @@ class Viewer:
     paint_clock = picture_selection = pending_resolution = None
     _minimized = False
     _epoch = 0
+    _surface_revision = 0
     _return_generation = None
     _mac_copy_sequence = None
     ime_anchor = None
@@ -557,6 +558,9 @@ class Viewer:
                 self.paint_ack = None
             self.frame_wait = True
             self.desktop.set_foreground(False)
+            if self.desktop.surface_revision != self._surface_revision:
+                # The state may have arrived between two Tk polls.
+                self._still = self._last_presented = None
             if self.pause_supported and self._still is None:
                 self._still = pc_recovery.Still.remember(self)
             self._last_presented = None
@@ -930,7 +934,22 @@ class Viewer:
         self.win_next = False
 
     def wait_for_display(self):
-        if self.frame_wait or not self.desktop.waiting_for_frame:
+        revision = self.desktop.surface_revision
+        replaced = revision != self._surface_revision
+        if replaced:
+            # Retire all references to the old Mac surface, including the
+            # optional switch preview. A lock transition can be the same size.
+            self._surface_revision = revision
+            self._epoch += 1
+            self._last_presented = self._still = None
+            if self._recovery is not None:
+                self._recovery.discard()
+            self.canvas.itemconfigure(self.background, image='')
+            self.photo = self.rendered = self.frame = None
+            panel = getattr(self, 'actions_panel', None)
+            if panel is not None:
+                panel.stop()
+        if (self.frame_wait and not replaced) or not self.desktop.waiting_for_frame:
             return
         self.frame_wait = True
         self.ime_anchor = None
@@ -1313,10 +1332,13 @@ class Viewer:
         if not self.foreground:
             return
         incoming = self.next_picture(time.perf_counter())
+        self.wait_for_display()
+        if (incoming is not None and self._surface_revision
+                and not self.desktop.pending_picture(incoming[0])):
+            return
         new = incoming is not None
         if new:
             self.frame = incoming
-        self.wait_for_display()
         if not self.frame:
             return
         sequence, image, _ = self.frame
@@ -1488,6 +1510,8 @@ class Viewer:
         self.release()
         self.native.close()
         self.desktop.cancel()
+        if self.desktop.surface_revision != self._surface_revision:
+            self._still = self._last_presented = None
         self._hide_recovery()
         try:
             # Install a pinned retry's read-only window before removing this
