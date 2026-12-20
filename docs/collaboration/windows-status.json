@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 71,
+  "revision": 72,
   "phase": "paused",
-  "tested_commit": "99c65b4a2a214eabb31aeab21d8fceafb2528fb5",
+  "tested_commit": "72e564c8fe366a40f849ca2e38c04cdc407a624a",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
@@ -97,7 +97,8 @@
     "已核对 Apple 68–69 的 21 项提交和 W-043 回执。双方 104 键表、离线验键页和 desktop-release-v1 逐字一致。Windows RC 20 保留独立 Esc 退出全屏，左右 Alt + Esc 按远端布局传递。Apple 68 已配对原生右键事件，沿用双方原有鼠标键值。",
     "Windows 0.15.0-rc.20、Android 0.15.0-rc.9 对齐接入提示、已配对桌面交接、确认写入后粘贴和五档临时分辨率。Android 平板重排设备详情、分组控制与键盘。见 docs/collaboration/windows-apple-rc20.md 和 docs/release-0.15.0-rc.20.md。",
     "已核对 Apple 69 至 72 共 10 个提交与状态 119。W-044 已在 Apple 71 处理。双方 104 键表、离线验键页、桌面交接和暂停协议逐字一致。Windows 仍只在单独按 Esc 时退出全屏。",
-    "Windows 0.15.0-rc.21、Android 0.15.0-rc.10 对齐 A-037 第二版至 A-041 第三版。按已配对电脑记录画面策略和本地显示上限，恢复时保护静帧和输入。整合 Windows 登录选项、安卓操作栏、104 键键盘、分组快捷操作和拖拽反馈。见 docs/collaboration/windows-apple-rc21.md 和 docs/release-0.15.0-rc.21.md。"
+    "Windows 0.15.0-rc.21、Android 0.15.0-rc.10 对齐 A-037 第二版至 A-041 第三版。按已配对电脑记录画面策略和本地显示上限，恢复时保护静帧和输入。整合 Windows 登录选项、安卓操作栏、104 键键盘、分组快捷操作和拖拽反馈。见 docs/collaboration/windows-apple-rc21.md 和 docs/release-0.15.0-rc.21.md。",
+    "Android 0.15.0-rc.11，版本号 50。手机与平板的控制及仅显示侧栏均可直接旋转本机画面。设置新增六款可预览的桌面图标。Windows 仍为 RC 21。Apple 73 候选补丁和接入说明见 docs/collaboration/mobile-appearance-73.md。"
   ],
   "checks": [
     "Android 0.14.0-rc.2 已通过 1876 项 Python 测试、Java 与 JNI 检查。模拟器核对横竖屏、五种尺寸和大字体，验证长按回调先于拖拽、实际按键顺序及双指捏放不发鼠标消息。1080p 合成代码页在 60 Hz 回环上全屏每秒绘制 59.38 次。振动强度与真机体验待确认。见 docs/release-0.14.0-rc.2.md。",
@@ -208,10 +209,13 @@
     "Windows 与 Android 受测产品提交 99c65b4。最终 Python 回归 3239 项通过。JDK 21、JNI 与离线 Gradle 构建通过，36 项 Android 组件检查含 20 项 API 21、28、34、35 拖拽检查。Android 补丁对锁定的上游源码重新应用并逐项核对。APK 版本 49，与 RC 9 签名一致，权限清单无变化。",
     "Windows 隐藏窗口核对 204 条合成键盘消息、18 次暂停布局、3 次恢复移交、3 次取消。两台模拟电脑之间切换回原桌面，暂停 15 秒画面流量为零，连接保活。Edge 离线核对两个方向各 17 个数字区位置和 12 种布局。Apple 验收页候选补丁可应用、回退，8 个方向与 24 种布局通过测试，合成数据与真机记录隔离。",
     "完整包 2401 个文件与 ZIP 逐一核验，包内 688 个源码及资源文件排除换行差异后与 99c65b4 一致。交付路径自检通过 1920 × 1080 合成编解码 8 帧、移动刷新 49 帧与离线语音。网络辅助程序与内置摘要一致，未调用该程序或变更防火墙。",
-    "交付后仅在 Git 补齐测试脚本 tests/pc_performance_smoke.py 的临时环境，支持 --native --refresh 0、30、60。Windows 本机 TLS 回环，自动策略、4096 kbps、1080p 合成画面。三档按自动、30、60 排列，单次三秒打字场景绘制 79.6、30.0、58.3 帧/秒，移动渐变 57.1、29.3、56.7 帧/秒。60 帧档的光标和滚动分别为 59.7 和 43.8 帧/秒。静止画面样本期间媒体新增为 0 字节，保活仍有流量。数据截至 Tk 绘制确认，不能推算真机、跨网或物理显示器表现。"
+    "交付后仅在 Git 补齐测试脚本 tests/pc_performance_smoke.py 的临时环境，支持 --native --refresh 0、30、60。Windows 本机 TLS 回环，自动策略、4096 kbps、1080p 合成画面。三档按自动、30、60 排列，单次三秒打字场景绘制 79.6、30.0、58.3 帧/秒，移动渐变 57.1、29.3、56.7 帧/秒。60 帧档的光标和滚动分别为 59.7 和 43.8 帧/秒。静止画面样本期间媒体新增为 0 字节，保活仍有流量。数据截至 Tk 绘制确认，不能推算真机、跨网或物理显示器表现。",
+    "3,241 项 Python 回归通过，补齐验收页后再跑 110 项相关测试和独立工作树的 50 项检查。Java 与 JNI 测试、55 项 Android 界面测试通过。APK 与 RC 10 签名、权限和原生库一致。空白 API 36.1 模拟器完成覆盖升级、预览、换色、单入口、应用列表冷启动和恢复默认。",
+    "独立签名的安装包副本与合成回环主机完成六轮点按旋转，两种角色覆盖手机、平板与 568 × 240 dp 横屏。每轮转回原方向，保持同一会话、一次初始配置、零键鼠事件。仅显示使用单一画面通道，控制另有独立输入通道。未验证厂商桌面、真机方向传感器、真实远端或 Xcode。",
+    "两份补丁均在 Apple 982c4bf 验证可套用和还原。Swift 共 18 组平台与编译条件组合加图标导出脚本通过语法解析。离线浏览器验证 Apple 72 与 73 共 16 组方向、48 种布局，旧链接可用，RC 10 与 RC 11 的 Android 记录隔离。"
   ],
   "next": [
-    "Apple 分支按需审阅 W-045 的验收页候选补丁。保持手动 Git 协作，不自动启动任务。",
+    "Apple 73 已回执 W-045。本轮请按需审阅 W-046、W-047。Windows 端的 A-042 画面时钟对照仍单独待验证。保持手动 Git 协作。",
     "机主在场时，按控制方向和实际设备分别核对恢复输入、Windows 桌面尺寸、不同马达的触感、后台遮挡、登录选择与刷新率。请将实测与合成结果分开，无需提交截图、真实输入或设备标识。"
   ],
   "requests": [
@@ -472,6 +476,18 @@
       "revision": 1,
       "task": "请在 Apple 分支审阅 patches/apple-72-device-check.patch，基线 f6ff49f。仅修改 docs/collaboration/handy-device-check.html。若已有新版可按逻辑合并，保留后续构建。",
       "acceptance": "选择 Windows RC 21 和 Android RC 10。确认旧版无后缀的 Apple 72 链接仍按 RC 20 解读，新链接保留 -rc21，实际端点不变的记录继续共享，端点版本变化时分开保存。可在隔离浏览器对照 Windows 分支 tests/pc_device_page_smoke.py。不要将合成结果作为真机验收。"
+    },
+    {
+      "id": "W-046",
+      "revision": 1,
+      "task": "请在 Apple 分支审阅 patches/apple-73-mobile-appearance.patch。以 982c4bf 为基线，iPhone、iPad 默认跟随系统，另可在设置中选择深色或浅色。普通与深色主屏图标独立于应用内主题。接入步骤见 docs/collaboration/mobile-appearance-73.md。",
+      "acceptance": "请用 Xcode 构建并检查 iOS 和 iPadOS 15 部署目标、设置与窗口即时切换和冷启动，以及 18 及以上系统的主屏图标。确认切换时会话和远端像素保持不变。请区分模拟器验证与实机验收。"
+    },
+    {
+      "id": "W-047",
+      "revision": 1,
+      "task": "可独立审阅 patches/apple-73-mobile-check.patch。仅修改 Apple 73 的 docs/collaboration/handy-device-check.html，保留旧版组合与默认值，增加可选的 Windows RC 21 和 Android RC 11 组合。",
+      "acceptance": "检查链接后缀 -rc21a11，核对仅 Android 参与的记录分开保存。RC 11 支持侧栏旋转和图标颜色，RC 10 仍按旧布局。离线校验可参考 tests/pc_device_page_smoke.py 的 --mobile11。"
     }
   ],
   "replies": [
