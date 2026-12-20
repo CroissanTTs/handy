@@ -179,8 +179,33 @@ struct ShortcutEdits {
 }
 
 /// No session or input callback is available in either level of the editor.
+extension View {
+    // Own the editor at a stable ancestor. A lazy settings row can leave
+    // the hierarchy while UIKit resizes a form to show or hide the keyboard.
+    @ViewBuilder func shortcutButtonEditor(isPresented: Binding<Bool>,
+                                           target: SavedShortcut.Target = .windows) -> some View {
+        #if os(iOS)
+        self.allowsHitTesting(!isPresented.wrappedValue)
+            .accessibilityHidden(isPresented.wrappedValue)
+            .overlay {
+                if isPresented.wrappedValue {
+                    ShortcutButtonEditor(target: target, close: { isPresented.wrappedValue = false })
+                        .frame(maxWidth: 660, maxHeight: .infinity)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+                        .accessibilityAddTraits(.isModal)
+                }
+            }
+            .interactiveDismissDisabled(isPresented.wrappedValue)
+        #else
+        sheet(isPresented: isPresented) { ShortcutButtonEditor(target: target) }
+        #endif
+    }
+}
+
 struct ShortcutButtonEditor: View {
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dismiss) private var dismissSheet
+    private let close: (() -> Void)?
     @Environment(\.colorScheme) private var scheme
     private var palette: HandyPalette { HandyPalette(scheme: scheme) }
     private var shelf = ShortcutShelf()
@@ -190,8 +215,20 @@ struct ShortcutButtonEditor: View {
     @State private var notice = ""
     @State private var discarding = false
 
-    init(target: SavedShortcut.Target = .windows) {
+    init(target: SavedShortcut.Target = .windows, close: (() -> Void)? = nil) {
         _target = State(initialValue: target)
+        self.close = close
+    }
+
+    #if HANDY_ENTRY_CHECK && os(iOS)
+    init(composing draft: SavedShortcut, close: @escaping () -> Void) {
+        self.init(target: draft.target, close: close)
+        _editing = State(initialValue: draft)
+    }
+    #endif
+
+    private func dismiss() {
+        if let close { close() } else { dismissSheet() }
     }
 
     var body: some View {
@@ -391,14 +428,27 @@ struct ShortcutComposer: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    TextField("名称（选填）", text: $draft.name)
-                        .textFieldStyle(.plain).focused($enteringName)
-                        .submitLabel(.done).onSubmit { enteringName = false }
-                        .padding(.horizontal, 14).frame(minHeight: 50)
-                        .background(palette.surface, in: RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(palette.border))
-                        .accessibilityLabel("快捷键名称").accessibilityIdentifier("chord.name")
-                        .onChange(of: draft.name) { _ in notice = "" }
+                    HStack(spacing: 4) {
+                        TextField("名称（选填）", text: $draft.name)
+                            .textFieldStyle(.plain).focused($enteringName)
+                            .submitLabel(.done).onSubmit { enteringName = false }
+                            .accessibilityLabel("快捷键名称").accessibilityIdentifier("chord.name")
+                            .onChange(of: draft.name) { _ in notice = "" }
+                        #if os(iOS)
+                        if enteringName {
+                            Button { enteringName = false } label: {
+                                Image(systemName: "keyboard.chevron.compact.down")
+                                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).foregroundStyle(palette.accent)
+                            .accessibilityLabel("收起键盘").accessibilityIdentifier("chord.hideKeyboard")
+                        }
+                        #endif
+                    }
+                    .submitScope()
+                    .padding(.leading, 14).padding(.trailing, 6).frame(minHeight: 50)
+                    .background(palette.surface, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(palette.border).allowsHitTesting(false))
                     HStack(spacing: 8) {
                         Text(verbatim: draft.keys.isEmpty ? "选择 \(draft.target.rawValue) 按键" : draft.summary)
                             .font(.body.weight(.semibold)).fixedSize(horizontal: false, vertical: true)

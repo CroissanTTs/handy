@@ -1522,8 +1522,14 @@ struct Desktop: View {
                              expanded: floating ? floatingExpanded : expanded,
                              allowPortrait: !stretch && remote.mobilePointing == .mouse,
                              floating: floating, interactive: interactive,
-                             placement: floatingPlacement, physical: physicalVisible,
-                             shortcutCollapsed: remote.keyboardDock == .collapsed)
+                             placement: floatingPlacement, physical: physicalVisible)
+    }
+
+    private func canUseLowerBand(_ size: CGSize) -> Bool {
+        guard !stretch, remote.desktopZoom == DesktopZoom(), let image = remote.frame?.image,
+              image.width > 0 else { return false }
+        let fitHeight = size.width * CGFloat(image.height) / CGFloat(image.width)
+        return size.height - fitHeight >= 2 * DirectTypingPanel.height
     }
     #endif
 
@@ -1533,42 +1539,41 @@ struct Desktop: View {
         let dock = remote.keyboardDock
         return GeometryReader { area in
             let computerHeight = dock == .computer ? DesktopComputerKeyboard.height(in: area.size) : 0
-            let hasBar = dock == .bar || dock == .computer
-            let height = max(0, area.size.height - computerHeight - (hasBar ? DirectTypingPanel.height : 0))
+            let parked = dock == .bar || dock == .collapsed
+            let bar = parked || dock == .computer ? DirectTypingPanel.height : 0
+            let height = max(0, area.size.height - computerHeight - bar)
+            let stage = mobileStage(CGSize(width: area.size.width, height: height))
+            // Both states use a single viewport. Where the width-fitted
+            // desktop already has a black band, put the row in that band.
+            let lowerBand = parked && stage?.floating == true && canUseLowerBand(area.size)
+            let underlap = lowerBand ? bar : 0
+            let blocked = CGRect(x: 0, y: height, width: dock == .bar ? area.size.width : 44, height: bar)
             VStack(spacing: 0) {
-                let stage = mobileStage(CGSize(width: area.size.width, height: height))
-                let handle = CGRect(x: 6, y: height - 50 - (stage?.touchTop ?? 0), width: 44, height: 44)
-                desktop(stage: stage, shortcutHandle: dock == .collapsed ? handle : nil)
-                    .frame(width: area.size.width, height: height)
+                desktop(stage: stage, shortcutHandle: lowerBand ? blocked : nil, toolsInset: underlap)
+                    .frame(width: area.size.width, height: height + underlap)
+                    .frame(height: height + (parked ? bar : 0), alignment: .top)
+                    .background(Color.black)
                     .overlay(alignment: .bottomLeading) {
                         if dock == .collapsed {
-                            Button { remote.setKeyboardDock(.bar, generation: generation) } label: {
-                                Image(systemName: "chevron.right").font(.body.bold()).foregroundStyle(.white)
-                                    .frame(width: 44, height: 44)
-                                    .background(Color.black.opacity(0.76), in: Capsule())
-                            }
-                            .buttonStyle(.plain).accessibilityLabel("展开快捷栏")
-                            .accessibilityIdentifier("desktop.unfoldKeys")
-                            .measuredForLayoutCheck("unfoldKeys")
-                            .padding(6)
+                            KeyboardBarHandle(remote: remote, generation: generation, folded: true)
+                        } else if dock == .bar {
+                            DesktopKeyboardBar(remote: remote, generation: generation)
+                                .id(generation)
+                                .measuredForLayoutCheck("restingBar")
                         }
                     }
-                if hasBar {
+                if dock == .computer {
                     DesktopKeyboardBar(remote: remote, generation: generation)
                         .id(generation)
                         .measuredForLayoutCheck("restingBar")
-                }
-                if dock == .computer {
                     DesktopComputerKeyboard(remote: remote, generation: generation)
                         .frame(height: computerHeight).id(generation)
                 }
             }
         }
-        .sheet(isPresented: Binding(get: { remote.keyboardDock == .editing }, set: { open in
+        .shortcutButtonEditor(isPresented: Binding(get: { remote.keyboardDock == .editing }, set: { open in
             if !open { remote.setKeyboardDock(.bar, generation: generation) }
-        })) {
-            ShortcutButtonEditor(target: remote.features?.macOS == true ? .mac : .windows)
-        }
+        }), target: remote.features?.macOS == true ? .mac : .windows)
         #else
         desktop(stage: nil)
         #endif
@@ -1579,7 +1584,7 @@ struct Desktop: View {
             .foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func desktop(stage: PCMobileStage?, shortcutHandle: CGRect? = nil) -> some View {
+    private func desktop(stage: PCMobileStage?, shortcutHandle: CGRect? = nil, toolsInset: CGFloat = 0) -> some View {
         #if os(iOS)
         // A SwiftUI tap gesture alone cannot exclude the underlying UIKit
         // view from hit testing. Temporarily reserve the whole desktop.
@@ -1669,6 +1674,7 @@ struct Desktop: View {
                                showDraft: $showDraft, placement: $floatingPlacement, physicalVisible: $physicalVisible,
                                portrait: portrait, tabletBar: stage?.tablet == true,
                                floating: stage?.floating == true, railSelection: $railSelection, signalPanel: $signalOpen)
+                    .padding(.bottom, toolsInset)
             } else if !showTools {
                 Color.clear.allowsHitTesting(false)
                     .task {

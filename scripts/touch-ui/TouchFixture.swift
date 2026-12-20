@@ -14,11 +14,15 @@ struct TouchFixture: App {
         if CommandLine.arguments.contains("--hide-hardware") {
             UserDefaults.standard.removeObject(forKey: "handy.mobile.showHardware")
         }
+        return prefs
+    }()
+
+    init() {
         if CommandLine.arguments.contains("--fresh-buttons") {
             UserDefaults.standard.removeObject(forKey: "handy.shortcutButtons.v1")
         }
-        return prefs
-    }()
+    }
+
     private static let samples = ["home.invalid", "studio.invalid"].enumerated().map { index, host in
         TabletComputer(row: ComputerRow(host: host, preferred: index == 0, saved: true, nearby: index == 1),
                        profile: PCDeviceProfile(name: index == 0 ? "Home" : "Studio Workstation",

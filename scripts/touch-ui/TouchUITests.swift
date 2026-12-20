@@ -292,6 +292,69 @@ final class TouchUITests: XCTestCase {
     }
 
     @MainActor
+    func testShortcutNameSurvivesKeyboardDismissalInSettings() throws {
+        try checkShortcutKeyboard(fromDesktop: false)
+    }
+
+    @MainActor
+    func testShortcutNameSurvivesKeyboardDismissalOnDesktop() throws {
+        try checkShortcutKeyboard(fromDesktop: true)
+    }
+
+    @MainActor
+    private func checkShortcutKeyboard(fromDesktop: Bool) throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = fromDesktop ? ["--rates", "--tablet-keys", "--fresh-buttons"] :
+            ["--directory", "--fresh-buttons"]
+        app.launch()
+        func tap(_ id: String) {
+            let button = app.buttons[id].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 6), "Missing \(id)")
+            if !button.isHittable { app.swipeUp() }
+            button.tap()
+        }
+        if fromDesktop {
+            tap("工具栏")
+            tap("desktop.quickInput")
+            tap("desktop.directShortcuts")
+        } else {
+            tap("home.settings")
+            tap("settings.shortcutList")
+        }
+        tap("chord.add")
+        let editor = app.textFields["chord.name"].firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 4))
+        editor.tap()
+        editor.typeText("Alpha")
+        let board = app.keyboards.firstMatch
+        XCTAssertTrue(board.waitForExistence(timeout: 4), "This test needs the iPad software keyboard")
+        let collapse = board.buttons.matching(NSPredicate(
+            format: "label MATCHES[c] %@", ".*(hide keyboard|dismiss keyboard|隐藏键盘|收起键盘).*")).firstMatch
+        if collapse.exists { collapse.tap() }
+        else { board.coordinate(withNormalizedOffset: CGVector(dx: 0.965, dy: 0.91)).tap() }
+        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: board)
+        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 4), .completed)
+        XCTAssertTrue(editor.exists, "Hiding the keyboard also dismissed the editor")
+        XCTAssertEqual(editor.value as? String, "Alpha")
+        XCTAssertFalse(app.buttons["chord.done"].isEnabled)
+        tap("chord.key.59")
+        editor.tap()
+        editor.typeText("B\n")
+        XCTAssertTrue(editor.exists)
+        XCTAssertTrue(app.buttons["chord.key.59"].firstMatch.isSelected)
+        XCTAssertEqual(editor.value as? String, "AlphaB")
+        tap("chord.key.124")
+        tap("chord.done")
+        XCTAssertTrue(app.buttons["chord.item"].firstMatch.waitForExistence(timeout: 4))
+        tap("chord.save")
+        XCTAssertTrue(app.buttons[fromDesktop ? "desktop.directShortcuts" : "settings.shortcutList"]
+            .firstMatch.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.staticTexts["fixture.events"].exists)
+    }
+
+    @MainActor
     func testShortcutButtonsAreLocalAndEditable() {
         continueAfterFailure = false
         let app = XCUIApplication()

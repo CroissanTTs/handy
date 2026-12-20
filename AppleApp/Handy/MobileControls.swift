@@ -51,6 +51,7 @@ private struct DetailsHeight: PreferenceKey {
 /// split view and keyboard resizes cannot put controls on top of one another.
 struct MobileControls<Stats: View, Sender: View>: View {
     @Environment(\.handySessions) private var workspace
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @ObservedObject var remote: Remote
     @Binding var stretch: Bool
     // Most frames and pointer updates never need the detail or draft view.
@@ -559,7 +560,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
     }
 
     private func connectionGroup(in size: CGSize) -> some View {
-        let rect = placement.groupRect(in: size, shortcutCollapsed: remote.keyboardDock == .collapsed)
+        let rect = placement.groupRect(in: size)
         let timing = remote.isParked || !remote.ready ? nil : remote.metrics?.transport
         return HStack(spacing: 0) {
             TabletSignalBars(timing: timing)
@@ -592,9 +593,9 @@ struct MobileControls<Stats: View, Sender: View>: View {
         }
         .foregroundStyle(.white).tint(.white)
         .frame(width: rect.width, height: rect.height)
-        .background(Color(white: 0.10).opacity(0.94), in: Capsule())
-        .overlay(Capsule().stroke(.white.opacity(0.18)).allowsHitTesting(false))
-        .shadow(color: .black.opacity(0.23), radius: 8, y: 3)
+        .shadow(color: .black.opacity(0.90), radius: 1.5, y: 1)
+        .background(Color(white: 0.06).opacity(reduceTransparency ? 0.96 : 0.36), in: Capsule())
+        .overlay(Capsule().stroke(.white.opacity(0.26), lineWidth: 0.75).allowsHitTesting(false))
         .measuredForLayoutCheck("connectionGroup")
         .position(x: rect.midX, y: rect.midY)
     }
@@ -710,7 +711,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
                 Color.black.opacity(0.12).contentShape(Rectangle())
                     .onTapGesture { signalPanel.wrappedValue = false }.accessibilityHidden(true)
                 TabletSignalDetails(remote: remote, size: size,
-                                    anchor: placement.groupRect(in: size, shortcutCollapsed: remote.keyboardDock == .collapsed),
+                                    anchor: placement.groupRect(in: size),
                                     close: { signalPanel.wrappedValue = false }, diagnostics: statistics)
             }
         }
@@ -1237,7 +1238,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
             }
         }
         .accessibilityLabel("输入")
-        .accessibilityHint(quickKeyboard ? "打开虚拟键盘和快捷栏" : "虚拟键盘、快捷键、文字和语音输入或实体键位")
+        .accessibilityHint(quickKeyboard ? "打开虚拟键盘和功能栏" : "虚拟键盘、快捷键、文字和语音输入或实体键位")
         .accessibilityIdentifier("desktop.quickInput")
         .buttonStyle(.plain)
         .onChange(of: generation) { _ in legacyInput = nil }

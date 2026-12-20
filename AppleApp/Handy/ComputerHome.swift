@@ -65,6 +65,7 @@ struct ComputerPanelContent: View {
                 }
         }
         .navigationViewStyle(.stack)
+        .shortcutButtonEditor(isPresented: $editingKeys)
         .measuredForLayoutCheck("appearanceSettings")
         .preferredColorScheme(appearance.scheme)
         #else
@@ -148,7 +149,6 @@ struct ComputerPanelContent: View {
                     Label("快捷键设置", systemImage: "keyboard")
                 }
                 .accessibilityIdentifier("settings.shortcutList")
-                .sheet(isPresented: $editingKeys) { ShortcutButtonEditor() }
                 NavigationLink { shortcutEditor } label: { Label("快捷操作", systemImage: "command") }
                     .accessibilityIdentifier("settings.shortcuts")
                 NavigationLink { keyboardSettings } label: {

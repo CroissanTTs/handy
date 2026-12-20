@@ -2,6 +2,34 @@
 import OfficeDisplayCore
 import SwiftUI
 
+/// The same hit target and baseline are used on both sides of a fold.
+struct KeyboardBarHandle: View {
+    let remote: Remote
+    let generation: UUID
+    let folded: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let palette = HandyPalette(scheme: scheme)
+        let id = folded ? "unfoldKeys" : "foldKeys"
+        return Button {
+            remote.setKeyboardDock(folded ? .bar : .collapsed, generation: generation)
+        } label: {
+            Image(systemName: folded ? "chevron.right" : "chevron.left")
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 32, height: 32)
+                .foregroundStyle(palette.onAccent)
+                .background(palette.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .frame(width: 44, height: DirectTypingPanel.height)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(folded ? "展开功能栏" : "收起功能栏")
+        .accessibilityIdentifier("desktop." + id)
+        .measuredForLayoutCheck(id)
+    }
+}
+
 /// Only the user's shortcuts for this host appear at the left. The computer
 /// keyboard and the native input method deliberately have separate lifetimes.
 struct DesktopKeyboardBar: View {
@@ -24,9 +52,7 @@ struct DesktopKeyboardBar: View {
     var body: some View {
         HStack(spacing: 0) {
             if parked {
-                tool("收起快捷栏", id: "foldKeys", image: "chevron.left") {
-                    remote.setKeyboardDock(.collapsed, generation: generation)
-                }
+                KeyboardBarHandle(remote: remote, generation: generation, folded: false)
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {

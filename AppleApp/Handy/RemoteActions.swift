@@ -214,6 +214,7 @@ struct RemoteActions: View {
             } else { editor(wide: false) }
         }
         .buttonStyle(.bordered)
+        .shortcutButtonEditor(isPresented: $editingButton)
         .onChange(of: remote.canExchangeClipboard) { available in
             if !available && page == .clipboard { page = .recipes }
         }
@@ -240,7 +241,6 @@ struct RemoteActions: View {
                             .fixedSize(horizontal: true, vertical: false).frame(minHeight: 32)
                     }
                     .accessibilityIdentifier("settings.keyButtons")
-                    .sheet(isPresented: $editingButton) { ShortcutButtonEditor() }
                 }
                 if let onClose {
                     Button("关闭") { stop(); onClose() }.frame(minHeight: wide ? 44 : nil)

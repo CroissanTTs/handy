@@ -267,6 +267,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         if CommandLine.arguments.contains("--keys-only") {
             try checkKeyboardTouchPreference()
             try checkDesktopPaste()
+            try checkShortcutDraft()
             try checkComputerLayouts()
             try checkComputerSurfaces()
             try liveKeyboard()
@@ -1823,6 +1824,73 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         print("Tablet shortcuts and file navigation passed")
     }
 
+    // Run the actual editor and SwiftUI text field through the same layout
+    // contraction/expansion as the tablet IME, entirely inside a private window.
+    private static func checkShortcutDraft() throws {
+        let domain = "HandyEditorCheck." + UUID().uuidString
+        guard let prefs = UserDefaults(suiteName: domain) else { throw Failure(detail: "No editor prefs") }
+        defer { prefs.removePersistentDomain(forName: domain) }
+        var closed = false
+        func findName(_ parent: UIView) -> UITextField? {
+            if let field = parent as? UITextField { return field }
+            for child in parent.subviews {
+                if let field = findName(child) { return field }
+            }
+            return nil
+        }
+        for target in SavedShortcut.Target.allCases {
+            let size = CGSize(width: 540, height: 680)
+            let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+            let draft = SavedShortcut(target: target)
+            let view = ShortcutButtonEditor(composing: draft) { closed = true }
+                .defaultAppStorage(prefs).environment(\.locale, Locale(identifier: "zh-Hans"))
+            let host = UIHostingController(rootView: view)
+            window.rootViewController = host
+            guard let root = host.view else { throw Failure(detail: "Missing name editor") }
+            if root.superview == nil { window.addSubview(root) }
+            host.beginAppearanceTransition(true, animated: false)
+            host.endAppearanceTransition()
+            defer {
+                host.beginAppearanceTransition(false, animated: false)
+                host.endAppearanceTransition()
+                root.removeFromSuperview()
+                window.rootViewController = nil
+            }
+            func name(_ height: CGFloat) throws -> UITextField {
+                window.frame.size.height = height
+                root.frame = window.bounds
+                root.setNeedsLayout()
+                _ = controlFrames("", in: root)
+                guard !closed, let field = findName(root) else {
+                    throw Failure(detail: "Keyboard transition lost the shortcut editor at \(height)")
+                }
+                return field
+            }
+            let field = try name(size.height)
+            _ = field.becomeFirstResponder()
+            let compact = try name(358)
+            let value = "测试 42"
+            compact.text = value
+            compact.sendActions(for: .editingChanged)
+            _ = try name(358)
+            _ = compact.resignFirstResponder()
+            NotificationCenter.default.post(name: UIResponder.keyboardDidHideNotification, object: nil)
+            let restored = try name(size.height)
+            guard restored.text == value, !closed, prefs.data(forKey: "handy.shortcutButtons.v1") == nil else {
+                throw Failure(detail: "Hiding the keyboard lost the name or committed a partial shortcut")
+            }
+            _ = restored.becomeFirstResponder()
+            _ = try name(365)
+            _ = restored.delegate?.textFieldShouldReturn?(restored)
+            _ = root.endEditing(true)
+            let returned = try name(size.height)
+            guard returned.text == value, !closed else {
+                throw Failure(detail: "Return dismissed shortcut settings or lost the draft")
+            }
+        }
+        print("UIKit shortcut draft retained through field resignation, keyboard hide, Return and resize on both platforms")
+    }
+
     private static func shortcutButtons(_ size: CGSize) throws {
         let suite = "HandyButtonsCheck." + UUID().uuidString
         guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No isolated storage") }
@@ -2400,6 +2468,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
     }
 
     private static func checkTabletKeyboardViewport() throws {
+        try checkShortcutDraft()
         try checkComputerLayouts()
         let suite = "HandyKeyboardViewport." + UUID().uuidString
         guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No viewport domain") }
@@ -2541,19 +2610,40 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         let resting = try dockFrames(tablet, "toolbar")
         guard let bar = resting["restingBar"], bar.height == 44, bar.maxY == tablet.height,
               resting["native"] == nil, resting["foldKeys"]?.minX == 0,
-              resting["touch"]?.maxY == bar.minY,
+              resting["touch"]?.maxY == tablet.height, let video = resting["bitmap"], video.maxY <= bar.minY,
+              !(root.hitTest(CGPoint(x: bar.midX, y: bar.midY), with: nil) is TouchCanvas),
               remote.setKeyboardDock(.collapsed, generation: remote.inputGeneration) else {
             throw Failure(detail: "Parked toolbar \(resting)")
         }
         let folded = try dockFrames(tablet, "folded")
         remote.releaseTouchesKeepingBar()
         guard remote.keyboardDock == .collapsed, let handle = folded["unfoldKeys"], handle.width == 44,
-              folded["restingBar"] == nil,
+              folded["restingBar"] == nil, folded["foldKeys"] == nil,
+              handle == resting["foldKeys"],
+              folded["touch"] == resting["touch"], folded["bitmap"] == resting["bitmap"],
               !(root.hitTest(CGPoint(x: handle.midX, y: handle.midY), with: nil) is TouchCanvas),
-              folded["touch"]?.maxY == tablet.height,
-              remote.setKeyboardDock(.bar, generation: remote.inputGeneration),
-              remote.setKeyboardDock(.computer, generation: remote.inputGeneration) else {
-            throw Failure(detail: "Folded toolbar \(folded)")
+              remote.setKeyboardDock(.bar, generation: remote.inputGeneration) else {
+            throw Failure(detail: "Folding moved the desktop or changed the handle baseline \(folded)")
+        }
+        for size in [CGSize(width: 1024, height: 620), CGSize(width: 810, height: 1080),
+                     CGSize(width: 736, height: 535),
+                     CGSize(width: 390, height: 844), CGSize(width: 667, height: 320)] {
+            let opened = try dockFrames(size, "toolbar-open")
+            guard remote.setKeyboardDock(.collapsed, generation: remote.inputGeneration) else {
+                throw Failure(detail: "Cannot fold keyboard bar")
+            }
+            let closed = try dockFrames(size, "toolbar-closed")
+            guard let arrow = closed["unfoldKeys"], arrow == opened["foldKeys"],
+                  arrow.height == 44, arrow.minX == 0, arrow.maxY == size.height,
+                  closed["touch"] != nil, closed["bitmap"] != nil,
+                  closed["touch"] == opened["touch"], closed["bitmap"] == opened["bitmap"],
+                  !(root.hitTest(CGPoint(x: arrow.midX, y: arrow.midY), with: nil) is TouchCanvas),
+                  remote.setKeyboardDock(.bar, generation: remote.inputGeneration) else {
+                throw Failure(detail: "Toolbar changed bitmap, hit surface or baseline at \(size)")
+            }
+        }
+        guard remote.setKeyboardDock(.computer, generation: remote.inputGeneration) else {
+            throw Failure(detail: "Computer keyboard no longer reachable from parked toolbar")
         }
         try assertKeyboardIsolation("computer-locked", field: "computerKeys")
         for size in [tablet, CGSize(width: 820, height: 1180), CGSize(width: 667, height: 320)] {
@@ -2757,6 +2847,14 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         grid.lineWidth = 2
         grid.stroke()
         UIColor(red: 1, green: 0.7, blue: 0.38, alpha: 1).setStroke()
+        // Synthetic high-contrast words underneath the movable signal pill.
+        UIColor.white.setFill()
+        context.fill(CGRect(x: 8, y: 8, width: 506, height: 132))
+        for y in [16, 55, 94] {
+            ("示例文字  Aa  123  测试文档" as NSString).draw(at: CGPoint(x: 22, y: y),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 30, weight: .medium),
+                                 .foregroundColor: UIColor.black])
+        }
         let edge = UIBezierPath(rect: bounds.insetBy(dx: 4, dy: 4))
         edge.lineWidth = 6
         edge.stroke()
