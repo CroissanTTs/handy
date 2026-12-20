@@ -1,6 +1,6 @@
 // From the repository root, run "nice -n 17 swift -j 1 scripts/ExportAppleIcons.swift".
 // Package the existing transparent Handy mark, retaining the 68% design
-// width. Only macOS needs a rounded tile and transparent outside corners.
+// width. The dark iOS slot lets the system supply its background.
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -8,10 +8,18 @@ import UniformTypeIdentifiers
 
 private struct IconSet: Decodable {
     struct Slot: Decodable {
-        let size, scale, filename: String
+        struct Appearance: Decodable { let appearance, value: String }
+        let size, filename: String
+        let scale: String?
+        let appearances: [Appearance]?
+        var dark: Bool {
+            appearances?.contains { $0.appearance == "luminosity" && $0.value == "dark" } ?? false
+        }
         var pixels: Int {
-            let points = Double(size.split(separator: "x")[0])!
-            return Int(points * Double(scale.dropLast())!)
+            guard let width = size.split(separator: "x").first, let points = Double(width),
+                  let ratio = Double((scale ?? "1x").dropLast()),
+                  (16...1024).contains(points * ratio) else { return 0 }
+            return Int(points * ratio)
         }
     }
     let images: [Slot]
@@ -34,8 +42,8 @@ private func export() throws {
     try files.createDirectory(at: iconset, withIntermediateDirectories: true)
     defer { try? files.removeItem(at: folder) }
 
-    func tile(_ size: Int, mac: Bool, to url: URL) throws {
-        let alpha: CGImageAlphaInfo = mac ? .premultipliedLast : .noneSkipLast
+    func tile(_ size: Int, mac: Bool, dark: Bool = false, to url: URL) throws {
+        let alpha: CGImageAlphaInfo = (mac || dark) ? .premultipliedLast : .noneSkipLast
         guard let canvas = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
                                      bytesPerRow: size * 4, space: rgb, bitmapInfo: alpha.rawValue),
               let output = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
@@ -48,6 +56,8 @@ private func export() throws {
             let radius = rect.width * 0.23
             canvas.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
             canvas.fillPath()
+        } else if dark {
+            canvas.clear(outer)
         } else { canvas.fill(rect) }
         let inset = rect.width * 0.16
         canvas.interpolationQuality = .high
@@ -61,7 +71,7 @@ private func export() throws {
         let name = slot.filename
         guard name.hasPrefix("Handy-"), name.hasSuffix(".png"), !name.contains("/"),
               (16...1024).contains(slot.pixels) else { throw ExportError.invalidSlot }
-        try tile(slot.pixels, mac: false, to: folder.appendingPathComponent(name))
+        try tile(slot.pixels, mac: false, dark: slot.dark, to: folder.appendingPathComponent(name))
     }
     for points in [16, 32, 128, 256, 512] {
         for scale in [1, 2] {

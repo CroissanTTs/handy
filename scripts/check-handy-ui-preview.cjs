@@ -15,10 +15,21 @@ async function run(){
   page.setDefaultTimeout(6000)
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
   await page.goto(sheet)
-  assert.equal(await page.inputValue("#build"),"73mac74")
+  assert.equal(await page.inputValue("#build"),"74")
   assert.equal(await page.inputValue("#suite"),"rc21")
   for(const route of ['androidmac','pcmac','phone','pad','androidpc','macpc','phonepc','padpc']){
     const host=['androidmac','pcmac','phone','pad'].includes(route)
+    for(const build of ['74','74mac71','74mac73']){
+      await page.goto(sheet+'#apple'+build+'-'+route+'-rc21')
+      await page.waitForFunction(([build,route])=>$('build').value===build&&$('route').value===route,[build,route])
+      const mobile=['phone','pad','phonepc','padpc'].includes(route)
+      assert.equal(await page.locator('[data-id=appearance74]').count(),Number(mobile))
+      assert.equal(await page.locator('[data-id=login74]').count(),Number(host&&build==='74'))
+      if(mobile){
+        const detail=await page.innerText('[data-id=appearance74]')
+        assert(detail.includes('跟随系统')&&detail.includes('主屏幕')&&detail.includes('冷启动'))
+      }
+    }
     for(const mobile of ['73','71','72']){
       await page.goto(sheet+'#apple'+mobile+'mac74-'+route+'-rc21')
       await page.waitForFunction(([mobile,route])=>$('build').value===mobile+'mac74'&&$('route').value===route,[mobile,route])
@@ -27,6 +38,7 @@ async function run(){
         ids:[...document.querySelectorAll('#list [data-id]')].map(node=>node.dataset.id),
         text:$('list').innerText
       }),route)
+      assert(!snapshot.ids.includes('appearance74'))
       for(const id of ['login74','loginRetry74','loginScope74'])assert.equal(snapshot.ids.includes(id),host,route+' '+id)
       if(host){
         assert(snapshot.label.includes('74'))
@@ -69,7 +81,7 @@ async function run(){
   assert((await page.innerText('#list')).includes('应只见黑底'))
   assert.equal(await page.locator('[data-id="login74"]').count(),0)
   assert.deepEqual(bad,[])
-  console.log('Mac 74 login scope, window, retry, legacy isolation and 3 viewport sizes passed offline')
+  console.log('Apple 74 appearance, Mac login, retry, legacy isolation and 3 viewport sizes passed offline')
   if(process.argv.includes('--login'))return
   await page.setViewportSize({width:1310,height:954})
   await page.goto(pathToFileURL(path.resolve("docs/collaboration/handy-ui-preview.html")).href)
@@ -586,7 +598,7 @@ async function run(){
   await page.goto(pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href)
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
-  assert.equal(await page.inputValue("#build"),"73mac74")
+  assert.equal(await page.inputValue("#build"),"74")
   assert.equal(await page.inputValue("#suite"),"rc21")
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{

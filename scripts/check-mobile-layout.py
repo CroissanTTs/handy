@@ -17,6 +17,7 @@ def main():
     suite.add_argument("--home-only", action="store_true", help="run the connection layouts only")
     suite.add_argument("--tablet-only", action="store_true", help="run the tablet session layouts only")
     suite.add_argument("--keys-only", action="store_true", help="measure the live shortcut keyboard only")
+    suite.add_argument("--appearance-only", action="store_true", help="check theme updates and relaunch with a synthetic session")
     suite.add_argument("--names-only", action="store_true", help="relaunch with a synthetic paired device list")
     parser.add_argument("--home-samples", type=Path,
                         help="render synthetic home and tablet session views to a new directory inside .tmp")
@@ -24,9 +25,9 @@ def main():
     args = parser.parse_args()
     if args.paste_only and not args.link:
         parser.error("--paste-only requires --link")
-    if args.link and (args.home_only or args.tablet_only or args.keys_only or args.names_only or args.home_samples):
+    if args.link and (args.home_only or args.tablet_only or args.keys_only or args.names_only or args.appearance_only or args.home_samples):
         parser.error("run network and layout fixtures separately")
-    if (args.keys_only or args.names_only) and args.home_samples:
+    if (args.keys_only or args.names_only or args.appearance_only) and args.home_samples:
         parser.error("the selected check does not export home samples")
     if sys.platform != "darwin":
         raise SystemExit("Requires Xcode on a Mac")
@@ -47,6 +48,12 @@ def main():
             from hidden import run_suite
             run_suite(binary, paste_only=args.paste_only)
             return
+        if args.appearance_only or not (args.names_only or args.keys_only or args.tablet_only or args.home_samples):
+            suite_id = str(uuid.uuid4())
+            for phase in ("record", "reopen"):
+                subprocess.run([binary, "--appearance", phase, suite_id], check=True, timeout=25)
+            if args.appearance_only:
+                return
         if args.names_only or not (args.keys_only or args.home_samples):
             suite_id = str(uuid.uuid4())
             for phase in ("record", "reopen"):

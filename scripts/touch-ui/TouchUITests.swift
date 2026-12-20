@@ -22,6 +22,85 @@ final class TouchUITests: XCTestCase {
         #endif
     }
 
+    #if targetEnvironment(simulator)
+    // Sample only the isolated fixture, never a connected device or the simulator's whole screen.
+    @MainActor
+    private func centerColor(_ app: XCUIApplication) throws -> [Int] {
+        XCTAssertEqual(app.state, .runningForeground)
+        let image = try XCTUnwrap(app.screenshot().image.cgImage)
+        let sample = try XCTUnwrap(image.cropping(to: CGRect(x: image.width / 3, y: image.height / 3,
+                                                           width: image.width / 3, height: image.height / 3)))
+        let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                             space: CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.interpolationQuality = .high
+        context.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        return (0..<3).map { Int(bytes[$0]) }
+    }
+
+    @MainActor
+    private func expectAppearance(_ app: XCUIApplication, dark: Bool) throws {
+        let deadline = Date().addingTimeInterval(3)
+        var brightness = 0
+        repeat {
+            brightness = try centerColor(app).reduce(0, +) / 3
+            if dark ? brightness < 110 : brightness > 150 { return }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        } while Date() < deadline
+        XCTFail("Unexpected appearance, dark=\(dark), brightness=\(brightness)")
+    }
+
+    @MainActor
+    private func chooseAppearance(_ app: XCUIApplication, _ title: String, dark: Bool) throws {
+        let menu = app.buttons["settings.appearance"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 4))
+        if !menu.isHittable { app.swipeDown() }
+        menu.tap()
+        let option = app.buttons[title].firstMatch
+        XCTAssertTrue(option.waitForExistence(timeout: 3))
+        option.tap()
+        try expectAppearance(app, dark: dark)
+        app.buttons["connection.done"].firstMatch.tap()
+    }
+
+    @MainActor
+    func testMobileAppearanceFollowsSystemAndPersists() throws {
+        continueAfterFailure = false
+        let device = XCUIDevice.shared, origin = device.appearance, orientation = device.orientation
+        defer { device.appearance = origin; device.orientation = orientation }
+        device.orientation = .portrait
+        device.appearance = .light
+        let app = XCUIApplication()
+        app.launchArguments = ["--directory", "--reset-appearance"]
+        app.launch()
+        let settings = app.buttons["home.settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 8))
+        try expectAppearance(app, dark: false)
+        settings.tap()
+        try chooseAppearance(app, "深色", dark: true)
+        try expectAppearance(app, dark: true)
+        app.terminate()
+        app.launchArguments = ["--directory"]
+        app.launch()
+        XCTAssertTrue(settings.waitForExistence(timeout: 8))
+        try expectAppearance(app, dark: true)
+        device.orientation = .landscapeLeft
+        device.appearance = .dark
+        settings.tap()
+        try chooseAppearance(app, "浅色", dark: false)
+        try expectAppearance(app, dark: false)
+        settings.tap()
+        try chooseAppearance(app, "跟随系统", dark: true)
+        try expectAppearance(app, dark: true)
+        device.appearance = .light
+        try expectAppearance(app, dark: false)
+        device.appearance = .dark
+        try expectAppearance(app, dark: true)
+    }
+
+    #endif
+
     @MainActor
     private func openStatistics(controller: Bool) -> XCUIApplication {
         continueAfterFailure = false

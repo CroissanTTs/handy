@@ -65,6 +65,8 @@ struct ComputerPanelContent: View {
                 }
         }
         .navigationViewStyle(.stack)
+        .measuredForLayoutCheck("appearanceSettings")
+        .preferredColorScheme(appearance.scheme)
         #else
         VStack(alignment: .leading, spacing: 0) {
             HStack {
@@ -94,6 +96,7 @@ struct ComputerPanelContent: View {
     @AppStorage("mobile.macClipboard") private var syncMacText = true
     @State private var editingKeys = false
     @AppStorage("handy.mobile.showHardware") private var physicalVisible = false
+    @AppStorage(HandyMobileAppearance.key) private var appearance = HandyMobileAppearance.system
     var keyPreferences = PhysicalKeyPreferences()
 
     private var mobileSettings: some View {
@@ -103,6 +106,12 @@ struct ComputerPanelContent: View {
                 Toggle("短暂断线后自动重连", isOn: Binding(get: { remote.autoReconnect },
                                                          set: remote.setAutoReconnect))
                 .accessibilityIdentifier("settings.reconnect")
+                Picker("界面外观", selection: $appearance) {
+                    ForEach(HandyMobileAppearance.allCases, id: \.self) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .accessibilityIdentifier("settings.appearance")
             }
             Section("远程桌面") {
                 NavigationLink {

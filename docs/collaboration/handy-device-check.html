@@ -103,7 +103,9 @@ footer{padding:20px 2px}
 </header>
 <div class="title"><h1>真机功能验收</h1>
 <div class="selectors">
- <select id="build" aria-label="Apple 构建"><option value="73mac74">移动 73 · Mac 74</option>
+ <select id="build" aria-label="Apple 构建"><option value="74">Apple 74</option>
+ <option value="74mac71">移动 74 · Mac 71</option><option value="74mac73">移动 74 · Mac 73</option>
+ <option value="73mac74">移动 73 · Mac 74</option>
  <option value="71mac74">移动 71 · Mac 74</option><option value="72mac74">移动 72 · Mac 74</option>
  <option value="73">Apple 73</option><option value="73mac71">移动 73 · Mac 71</option><option value="71mac73">移动 71 · Mac 73</option>
  <option value="73mac72">移动 73 · Mac 72</option><option value="72mac73">移动 72 · Mac 73</option>
@@ -317,6 +319,9 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
    ['login74','闲置锁屏后接入','机主在场，在 Mac「共享本机 → 自动接收与配对 → Mac 锁屏时」记录原值，选择「查看并操作系统锁屏」。等系统自然锁屏后，从已配对且获准控制的设备连接。核对真实系统锁屏可见，点击和 Tab 有反馈，解锁由系统验证。不要在测试记录里填入账户、口令、通知或截图。只有提示卡、黑屏、无法操作都记为有问题。',true],
    ['loginRetry74','锁屏画面更新与恢复','连接中锁屏。熄屏时点按唤醒，系统暂未返回画面时轻点重试。切到后台再回来，检查系统画面更新。机主正常解锁后应在同一连接恢复新桌面，无输入重放。核对「共享本机」上次锁屏记录。看到提示卡只能证明连接保持。',true],
    ['loginScope74','锁屏访问范围','对照「仅唤醒」和「查看系统锁屏」，前者应隐藏真实锁屏，后者不应转发操作。只读、临时或未配对设备不能取得真实锁屏。锁屏期间不能访问旧桌面、文件或剪贴板。结束后恢复应用内原选项。',true]
+ ]:[]),
+ ...(appleMobile&&build>=74?[
+  ['appearance74','界面外观与主屏幕图标','在「设置 → 本机与连接 → 界面外观」依次试跟随系统、浅色和深色。横竖屏下检查首页、弹层和设置立即生效，冷启动保留选择。切换外观不能重连或改变远端画面。15 系列核对普通图标，18 及以上另试主屏幕浅色、深色、自动，图标不随应用内选项改变。',true]
  ]:[]),
  ...(macHost&&hostBuild>=73?[
    ['window73','拖动窗口与滚动','用空白测试窗口连续斜拖并改变方向，再竖向拖动。观察窗口是否突然停顿，松手后文字是否恢复清晰。随后持续滚动文档，分别记录最长停顿、实显帧数和下载量。若手势被取消，核对鼠标已经松开。',true]

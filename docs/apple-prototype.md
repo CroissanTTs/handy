@@ -18,6 +18,14 @@
 
 接收端使用 [ScreenCaptureKit 的应用包含过滤器](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/init%28display%3Aincludingapplications%3Aexceptingwindows%3A%29) 限定系统登录窗口，输入只发给对应的 [系统进程](https://developer.apple.com/documentation/coregraphics/cgevent/posttopid%28_%3A%29)。未得到真实画面时不尝试整屏采集。普通录屏和辅助功能授权不能证明特定系统版本允许显示、操作登录窗口。没有开启系统屏幕共享服务，也没有更改锁屏或密码要求。
 
+## iPhone 和 iPad 74 的外观
+
+在「设置 → 本机与连接 → 界面外观」选择「跟随系统」「浅色」或「深色」。初次使用跟随系统。选择保存在当前设备，关闭设置和冷启动后仍然生效。切换时只更新本机界面，远端桌面的像素、会话和分辨率保持不变。
+
+应用内的选项与主屏幕图标分开。普通图标沿用白底。在支持深色图标的主屏幕上，系统可根据主屏幕外观选择深色图标。iOS 和 iPadOS 的最低部署目标仍为 15.0。
+
+可用 `nice -n 19 python3 -B scripts/check-mobile-layout.py --appearance-only` 在隐藏的 UIKit 窗口中检查两次进程启动、四种横竖屏尺寸、设置与主窗口的深浅色，以及同一测试连接和桌面合成像素。模拟器触控用例为 `TouchUITests/testMobileAppearanceFollowsSystemAndPersists`。图标仍需在主屏幕上检查。
+
 ## Apple 73 的画面刷新
 
 73 沿用 72 的界面。点已配对电脑右上角的「…」，进入「画面」中的「更多设置」。默认用自动。选 30 或 60 帧/秒时，本机按固定节奏交付最新画面，避免多次小延迟累积成降帧。暂停、切换和恢复后从新画面继续。30 帧/秒可减少本机界面更新，主机仍可能按 60 帧/秒发送，流量需用码率选项另行控制。

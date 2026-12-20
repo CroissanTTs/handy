@@ -1,16 +1,24 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。主对照为 Mac 74 和移动 73，Windows 为 0.15 RC 21，Android 默认为 0.15 RC 10，另可选择 0.15 RC 11。保留 Android 0.15 RC 2 至 RC 9 和 Windows 0.15 RC 20、0.15 RC 19、0.15 RC 18、0.15 RC 17、0.15 RC 16、0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。主对照为 Mac 74 和移动 74，Windows 为 0.15 RC 21，Android 默认为 0.15 RC 10，另可选择 0.15 RC 11。保留 Android 0.15 RC 2 至 RC 9 和 Windows 0.15 RC 20、0.15 RC 19、0.15 RC 18、0.15 RC 17、0.15 RC 16、0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
 
 ## Mac 74 锁屏实机验收
 
-按 [Mac 锁屏接入说明](apple-prototype.md#mac-74-的锁屏接入) 在本机选择范围。先让 Mac 自然闲置并锁屏，再从已配对的 Android 手机进入。区分纯熄屏、真正锁屏与合盖睡眠。对照 [Android RC 10](collaboration/handy-device-check.html#apple73mac74-androidmac-rc21)、[Android RC 11](collaboration/handy-device-check.html#apple73mac74-androidmac-rc21a11)、[Windows RC 21](collaboration/handy-device-check.html#apple73mac74-pcmac-rc21)、[iPhone](collaboration/handy-device-check.html#apple73mac74-phone-rc21) 和 [iPad](collaboration/handy-device-check.html#apple73mac74-pad-rc21)。RC 11 的图标和旋转入口单独验收，其他端点相同的结果保持原记录。
+按 [Mac 锁屏接入说明](apple-prototype.md#mac-74-的锁屏接入) 在本机选择范围。先让 Mac 自然闲置并锁屏，再从已配对的 Android 手机进入。区分纯熄屏、真正锁屏与合盖睡眠。对照 [Android RC 10](collaboration/handy-device-check.html#apple74-androidmac-rc21)、[Android RC 11](collaboration/handy-device-check.html#apple74-androidmac-rc21a11)、[Windows RC 21](collaboration/handy-device-check.html#apple74-pcmac-rc21)、[iPhone](collaboration/handy-device-check.html#apple74-phone-rc21) 和 [iPad](collaboration/handy-device-check.html#apple74-pad-rc21)。RC 11 的图标和旋转入口单独验收，其他端点相同的结果保持原记录。
 
 1. 在「查看并操作系统锁屏」下核对真实登录窗口、点按和 Tab 的可见反馈。保持机主在场，认证由机主完成。点按提示卡可唤醒或重试，不能把提示卡、连接保持或主机显示「已取得系统锁屏画面」算作实机验收通过。
 2. 连接中锁屏，切换前后台，确认旧画面被替换。系统正常解锁后，原连接恢复，新输入可用。先前的按键不能落到已解锁桌面。出现问题时只记是否有窗口、是否能操作、Mac 本机诊断类别和版本，不记录账户、口令、通知或截图。
 3. 比较「仅唤醒」「查看系统锁屏」与只读设备，检查权限隔离。覆盖系统不提供窗口、返回空白、断开和撤销配对。结束后恢复原选项。
 
 本机验证可用 `nice -n 19 bash scripts/check-mac-entry.sh --login`，完整控制台回归使用 `--console`。这两条命令只使用临时身份和测试画面。Android 双通道测试使用协议替身。Windows RC 21 在本机用固定版本源码和合成桌面回环。真实 macOS 系统锁屏与手机操作仍需单独确认。
+
+## 移动 74 的界面外观
+
+在 [iPhone](collaboration/handy-device-check.html#apple74-phonepc-rc21) 和 [iPad](collaboration/handy-device-check.html#apple74-padpc-rc21) 试「设置 → 本机与连接 → 界面外观」。不同步到主机。仍使用 Mac 71 或 73 时，选[移动 74 连 Mac 71](collaboration/handy-device-check.html#apple74mac71-pad-rc21)或[移动 74 连 Mac 73](collaboration/handy-device-check.html#apple74mac73-phone-rc21)。
+
+1. 在竖屏选择深色，检查设置和首页同时切换。冷启动仍为深色。横屏选择浅色，再回到跟随系统，切换系统外观并检查弹层和导航栏。
+2. 连接桌面时切换外观，确认保持原会话、清晰度和画面颜色。应用内选择不能改变主屏幕图标。
+3. 在 iOS 和 iPadOS 15 测普通图标和三种界面选择。在 18 及以上分别检查主屏幕浅色、深色和自动图标。签名和模拟器结果与实机结果分开记录。
 
 ## Apple 72 和 73 的连接与操作
 

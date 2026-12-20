@@ -200,9 +200,36 @@ struct MobileSessionLifecycle: ViewModifier {
 }
 #endif
 
+#if os(iOS)
+/// One choice for every iPhone/iPad window. Nil releases the override back to iOS.
+enum HandyMobileAppearance: String, CaseIterable {
+    static let key = "handy.mobile.appearance"
+    case system, light, dark
+
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "浅色"
+        case .dark: return "深色"
+        }
+    }
+}
+#endif
+
 struct Home: View {
     @StateObject private var workspace: ControllerWorkspace
     private let controllerOnly: Bool
+    #if os(iOS)
+    @AppStorage(HandyMobileAppearance.key) private var appearance = HandyMobileAppearance.system
+    #endif
 
     #if HANDY_ENTRY_CHECK
     init(rendering workspace: ControllerWorkspace) {
@@ -220,6 +247,10 @@ struct Home: View {
         WorkspacePage(filePage: workspace.filePage, workspace: workspace, remote: workspace.current.remote,
                       controllerOnly: controllerOnly)
             .environment(\.handySessions, workspace)
+            #if os(iOS)
+            .measuredForLayoutCheck("appearanceHome")
+            .preferredColorScheme(appearance.scheme)
+            #endif
     }
 }
 

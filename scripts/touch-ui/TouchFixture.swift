@@ -8,6 +8,9 @@ struct TouchFixture: App {
         let prefs = UserDefaults(suiteName: "HandyDirectoryFixture")!
         prefs.set(["home.invalid", "studio.invalid"], forKey: "devices")
         prefs.set("home.invalid", forKey: "preferredHost")
+        if CommandLine.arguments.contains("--reset-appearance") {
+            UserDefaults.standard.removeObject(forKey: "handy.mobile.appearance")
+        }
         if CommandLine.arguments.contains("--hide-hardware") {
             UserDefaults.standard.removeObject(forKey: "handy.mobile.showHardware")
         }

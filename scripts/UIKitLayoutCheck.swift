@@ -17,7 +17,11 @@ struct MobileLayoutMarker: UIViewRepresentable {
         return mark
     }
 
-    func updateUIView(_ view: UIView, context: Context) {}
+    func updateUIView(_ view: UIView, context: Context) {
+        if name.hasPrefix("appearance") {
+            view.accessibilityValue = context.environment.colorScheme == .dark ? "dark" : "light"
+        }
+    }
 }
 
 private enum PictureStore: ClientDeviceStore {
@@ -87,6 +91,124 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
 
     private struct Failure: Error { let detail: String }
 
+    private static func appearance(_ phase: String, id: UUID) throws {
+        let suite = "HandyAppearance." + id.uuidString, key = HandyMobileAppearance.key
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No test domain") }
+        var keep = false
+        defer { if !keep { defaults.removePersistentDomain(forName: suite) } }
+        guard phase == "record" ? defaults.string(forKey: key) == nil : defaults.string(forKey: key) == "dark" else {
+            throw Failure(detail: "Unexpected initial appearance in \(phase)")
+        }
+        let remote = Remote(preferences: defaults), sink = LayoutInput()
+        let workspace = ControllerWorkspace(initial: remote), page = workspace.current.id
+        let area = CGSize(width: 320, height: 180)
+        guard let image = UIGraphicsImageRenderer(size: area).image(actions: { context in
+            UIColor(red: 0.13, green: 0.68, blue: 0.38, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: area))
+        }).cgImage else { throw Failure(detail: "No synthetic frame") }
+        remote.attachFixture(sink)
+        remote.mode = .desktop
+        remote.busy = true
+        remote.features = try PCFeatures(platform: "windows", capabilities: ["input", "h264"])
+        remote.frame = PCFrame(sequence: 1, image: image, x: 0, y: 0, visible: false)
+        remote.ready = true
+
+        func install<V: View>(_ view: V, size: CGSize) -> UIWindow {
+            let rect = CGRect(origin: .zero, size: size)
+            let window = UIWindow(frame: rect)
+            window.overrideUserInterfaceStyle = .light
+            let host = UIHostingController(rootView: view.defaultAppStorage(defaults)
+                .environment(\.scenePhase, .active)
+                .environment(\.horizontalSizeClass, size.width < 600 ? .compact : .regular)
+                .environment(\.locale, Locale(identifier: "zh-Hans"))
+                .frame(width: size.width, height: size.height).ignoresSafeArea())
+            window.rootViewController = host
+            if host.view.superview == nil { window.addSubview(host.view) }
+            host.view.frame = rect
+            host.beginAppearanceTransition(true, animated: false)
+            host.endAppearanceTransition()
+            return window
+        }
+
+        func scheme(_ root: UIView, name: String) -> String? {
+            if root.accessibilityIdentifier == "fixture.appearance" + name { return root.accessibilityValue }
+            for child in root.subviews {
+                if let value = scheme(child, name: name) { return value }
+            }
+            return nil
+        }
+
+        // The phone's portrait layout reserves the lower part for its trackpad.
+        // Read the composed screen at the bitmap's actual position in each layout.
+        func bitmap(_ layer: CALayer) -> CALayer? {
+            if (layer.contents as AnyObject?) === image { return layer }
+            for child in layer.sublayers ?? [] {
+                if let found = bitmap(child) { return found }
+            }
+            return nil
+        }
+        var reference: [UInt8]?
+        for size in [CGSize(width: 390, height: 844), CGSize(width: 844, height: 390),
+                     CGSize(width: 810, height: 1080), CGSize(width: 1080, height: 810)] {
+            let home = install(Home(rendering: workspace), size: size)
+            let panel = install(ComputerPanelContent(page: .settings, remote: workspace.settingsRemote, close: {}), size: size)
+            defer { home.rootViewController = nil; panel.rootViewController = nil }
+            func expect(_ value: String) throws {
+                let deadline = Date().addingTimeInterval(1)
+                repeat {
+                    home.layoutIfNeeded()
+                    panel.layoutIfNeeded()
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.04))
+                    if scheme(home, name: "Home") == value && scheme(panel, name: "Settings") == value { break }
+                } while Date() < deadline
+                let a = scheme(home, name: "Home"), b = scheme(panel, name: "Settings")
+                guard a == value, b == value else {
+                    throw Failure(detail: "Expected \(value) at \(size), home=\(a ?? "nil"), settings=\(b ?? "nil")")
+                }
+                guard workspace.current.id == page, workspace.current.remote === remote, remote.frame?.image === image,
+                      remote.ready, remote.busy, sink.stops == 0, sink.backgroundTransitions.isEmpty,
+                      sink.choices.isEmpty, sink.changes.isEmpty, sink.resolutions.isEmpty else {
+                    throw Failure(detail: "Appearance altered the synthetic session or picture")
+                }
+                guard home.isHidden, !home.isKeyWindow, let root = home.rootViewController?.view,
+                      let pixel = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                            space: CGColorSpaceCreateDeviceRGB(),
+                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                      let rgb = pixel.data?.assumingMemoryBound(to: UInt8.self) else {
+                    throw Failure(detail: "Cannot inspect isolated desktop")
+                }
+                guard let canvas = bitmap(root.layer), !canvas.bounds.isEmpty else {
+                    throw Failure(detail: "Missing desktop bitmap at \(size)")
+                }
+                let point = canvas.convert(CGPoint(x: canvas.bounds.width * 0.45, y: canvas.bounds.midY), to: root.layer)
+                pixel.translateBy(x: -point.x, y: -point.y)
+                root.layer.render(in: pixel)
+                let sample = [rgb[0], rgb[1], rgb[2]]
+                guard sample[1] > 140, sample[0] < 70, sample[2] < 130,
+                      reference == nil || sample == reference else {
+                    throw Failure(detail: "Desktop color changed at \(size), \(value): \(sample)")
+                }
+                reference = sample
+            }
+            try expect(defaults.string(forKey: key) == "dark" ? "dark" : "light")
+            defaults.set("dark", forKey: key)
+            try expect("dark")
+            defaults.set("light", forKey: key)
+            try expect("light")
+            for window in [home, panel] { window.overrideUserInterfaceStyle = .dark }
+            try expect("light")
+            defaults.set("system", forKey: key)
+            try expect("dark")
+            for window in [home, panel] { window.overrideUserInterfaceStyle = .light }
+            try expect("light")
+        }
+        if phase == "record" {
+            defaults.set("dark", forKey: key)
+            keep = true
+        }
+        print("UIKit appearance \(phase): home, settings, system follow, same link, frame and RGB at four sizes passed")
+    }
+
     private static func pairedNames(_ phase: String, id: UUID) throws {
         let suite = "HandyPairedNames." + id.uuidString
         guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No test domain") }
@@ -118,6 +240,10 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
 
     private static func check() throws {
         let args = CommandLine.arguments
+        if args.count == 4, args[1] == "--appearance", let id = UUID(uuidString: args[3]) {
+            try appearance(args[2], id: id)
+            return
+        }
         if args.count == 4, args[1] == "--paired-names", let id = UUID(uuidString: args[3]) {
             try pairedNames(args[2], id: id)
             return
