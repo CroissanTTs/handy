@@ -1,0 +1,57 @@
+# Handy 77 开发计划 · 锁屏接入与移动端统一
+
+**结论**　Android 连接已经锁屏的 Mac，有时会看到「画面暂不可用」和 Handy。要让用户知道连接还在、当前能做什么，以及恢复后何时可以开始操作。手机和平板共同使用 [Apple 76 的 V2 交互稿](handy-design-v2.md)，新增规则细化当前稿的信号与键盘。现有版本继续可用，本文不代表已发布或通过实机验收。
+
+## 本轮分工
+
+| 优先级 | 任务 | Apple 端负责 | Windows 端负责 | 合入前交付 |
+|---|---|---|---|---|
+| P0 | A-054　锁屏接入 | 保护画面显示具体原因，复核冷接入、已连接后锁屏与恢复 | Android、Windows 实际接收同一组 Mac 画面，验证状态、首帧、断开和输入丢弃 | 分开回报主机产生的画面、接收端实际显示和系统是否接受操作 |
+| P1 | A-055　移动端状态与输入 | 以 iPad 76 为准，提供两端共用的颜色、图形、交互和测试向量 | 将同一套控件用于 Android 手机和平板，核对 Windows 和 Mac 两类目标 | 对照正反转、深浅色、读屏、空列表与自定义列表，记录折叠前后画面边界 |
+| 已排期 | A-052　滚动和停手补清 | 继续按[滚动实验](handy-reference-study.md)拆分首包与回显 | 保留整格兼容，分应用测试细粒度滚动 | 单独回报性能数据，不能拿界面一致性替代流畅度验收 |
+
+两项可以分别开发。先用现有受保护画面和现有 TCP 样本，不增设握手、探测包或对端权限。不修改系统电源、亮度和锁屏策略。限于主机确认的认证界面，不能在 Handy 里仿制登录或输入密码。
+
+## A-054 · 从手机进入已锁屏的 Mac
+
+### 问题边界
+
+- Mac 74、76 均有「仅唤醒」「查看系统锁屏」「查看并操作系统锁屏」三个本机选项，默认仅唤醒。登录窗口可能包含账户和通知。只能由机主在 Mac 上选择查看或操作。取证见 [MacLoginScreen.swift:6–28](https://github.com/CroissanTTs/handy/blob/c408686a583a8a6c8e0e289cf39fb7a0970fe32c/AppleApp/Handy/MacLoginScreen.swift#L6-L28)、[MacSharing.swift:390–397](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/MacSharing.swift#L390-L397) 和 [MacSharing.swift:1898–1906](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/MacSharing.swift#L1898-L1906)。
+- 已找到与反馈吻合的画面。Mac 把「画面暂不可用」和 Handy 画进同一张等待图，发送给控制端。策略限制、短暂换源等多条路径会共用这一张图。仅凭看到这张图不能认定网络断开，也无法确证当时设备的权限或系统采集结果。见 [MacConsoleState.swift:130–177](https://github.com/CroissanTTs/handy/blob/c408686a583a8a6c8e0e289cf39fb7a0970fe32c/AppleApp/Handy/MacConsoleState.swift#L130-L177) 与 [MacSharing.swift:710–718](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/AppleApp/Handy/MacSharing.swift#L710-L718)。
+- 已有 W-048 修正同尺寸换源。A-043 的真机部分仍未关闭。本轮补充的是主机占位图含义和现场接入验收，保留现有主机校验、前后台控制、输入隔离与旧客户端兼容。
+
+### 用户应看到的结果
+
+| 情形 | 显示与操作 | 必须避免 |
+|---|---|---|
+| 仅熄屏，机主桌面仍可用 | 对已配对且获准控制的前台连接尝试唤醒。若仍在熄屏则显示「轻点唤醒屏幕」。桌面恢复后直接返回 | 把熄屏当锁屏。把唤醒点击投到恢复后的桌面 |
+| 确认锁屏，机主选仅唤醒 | 保留连接。用一行说明「此 Mac 仅允许唤醒」，附 Mac 端设置位置。机主解锁后恢复 | 泛称不可用、要求重配对、给出无效重试按钮 |
+| 确认锁屏，已允许查看或操作 | 尝试获取真实系统登录窗口。等待时指明在取画面，成功后只显示有效的系统窗口。仅查看时不能控制 | 退回旧桌面、透出其他用户画面、自制登录框 |
+| 取不到窗口、返回空白、超时或中断 | 撤下旧画面。仅在有资格重试时显示轻点重试。Mac 本地保留最近一次原因，避免把详细系统信息发给对端 | 用黑屏表示成功、后台持续采集、无限高频重试 |
+| 主机会话正在回到桌面 | 保持中性过渡，重新检查主机权限和配对。切回有效桌面并完成新首帧同步后再允许输入 | 过早提示已解锁、越过首帧接收确认、回放旧输入 |
+| 临时、只读、无对应范围或用户切换 | 维持原权限边界。仅给出必要的受保护状态或结束连接，按已有授权范围处理 | 暴露锁屏细节、提升权限、允许唤醒或登录操作 |
+| 连接确实中断或整机休眠 | 由真实传输状态驱动断开、重连或失败。主动断开、撤销权限立即停止 | 根据图片内容判定连接状态、误导为仍在线 |
+
+Android、Windows 不扫描图中文字。Mac 负责绘制保护画面。接收端只处理实际的会话代次、画面、输入与断开。对照 [Android 换源代码](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/patches/android.patch#L19275-L19302) 和 [已有跨端验收](apple-windows-controls.md#a-043android-和-windows-连接锁屏中的-mac)。
+
+### 联调步骤
+
+1. 用已配对设备依次测两种进入顺序。先锁屏后从安卓连接，再试连接后锁屏。单测只熄屏、本地解锁、控制端切后台再恢复、同尺寸换源。Windows 重复同一组。每轮只使用一台控制端。
+2. 三种主机选项分别记录。对机主未选择的范围，只用隔离用例验证。测试机和机主在场时，再验证真实系统窗口是否出现。权限受限或系统不给画面，按受限或阻塞记录。
+3. 分别核对占位图、系统画面、解锁后的第一张新桌面。点击唤醒或重试最多触发一次对应操作。页面变化时丢弃旧按键、拖拽、粘贴和晚到的帧。用返回、断开和重新连接核对占用释放。
+4. 真实系统登录仅由机主操作。锁屏和回到桌面各自记录是否成功与耗时。画面获取成功、对端显示成功、可操作是三个独立结果。不要上传屏幕内容、凭证、设备标识、网络地址或实际按键。
+
+## A-055 · 手机和平板共用一份交互规格
+
+Android RC13 已经使用桌面 TCP 往返样本，阈值与 iPad 相同。差异来自绘制、入口及数据来源。不能用可调主题色表示连接质量。
+
+| 对照项 | Android RC13 | 统一目标 |
+|---|---|---|
+| 信号 | [按时延分格](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/patches/android.patch#L6403-L6420)，[所有有效格都用 accent](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/patches/android.patch#L29551-L29589) | 4、3 格薄荷绿 #78E8BD，2 格琥珀 #FFB45F，1 格珊瑚红 #FF8C82。失效为四根半透明空柱。保持分格和读屏信息 |
+| 顶部 | [带流量文字和分栏图标](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/patches/android.patch#L29342-L29357) | 信号与叠窗图标加会话数，统一组合 104 × 48。流量和延迟点开再看，松手吸附上、左、下。右边留给侧栏 |
+| 输入 | [设置、键盘、语音已有图形](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/patches/android.patch#L11995-L12041)，[键盘开合用字符](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/patches/android.patch#L12382-L12390) | 保留设置、电脑键盘加 V、语音、系统键盘开合，四个固定位置均使用矢量图标。开启状态可见，读屏有名称 |
+| 左侧快捷键 | [预置大量按键并混入收藏](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/patches/android.patch#L12185-L12224) | 只显示对应目标系统的已保存项。空列表留空。保留名称、Esc、Tab 等真实键名。方向和系统功能使用图形，不用字形拼图标。完整键位、远端粘贴及批量输入保留可达入口 |
+| 折叠 | [右下收起和展开，释放占位](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/patches/android.patch#L12024-L12039) | 收起系统键盘后只保留功能栏，左侧向左折叠，原位向右展开。折叠和展开都占相同一行，桌面不跳、点击位置不偏移。为极短横屏保留安全布局 |
+| 核对依据 | [Android 构建对应说明](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/docs/collaboration/mobile-keyboard-75.md) | 对照 iPad 实际 [信号](handy-design-v2.html#rail)、[功能栏](handy-design-v2.html#padbar)、[折叠](handy-design-v2.html#padfold)和[编辑草稿](handy-design-v2.html#edits)。界面与行为都对齐才可关闭 |
+
+**回执格式**　任务编号和构建、系统及窗口档位、对应设备方向、场景、预期、观察结果、通过或阻塞、实机或模拟。信号测无数据、29.999、30、60、120 毫秒及样本满 3 秒。键盘测手机和平板、横竖屏、深浅主题、切机、系统返回、外接键盘、折叠、语音中断及无权限。A-053 的其他界面继续沿用原清单，不重复要求合入已有交互。

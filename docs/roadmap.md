@@ -2,6 +2,8 @@
 
 [项目首页](../README.md#开发计划) 概括可用功能和计划。本页用于记录真机联调结果。基线为 Windows v0.10.0 和 Android v0.9.3。下文的实现顺序是开发建议，不承诺发布时间。
 
+[Handy 77 联合开发](collaboration/handy-77-plan.md) 优先处理 Android 连接锁屏中的 Mac、移动端信号颜色和键盘功能栏。Windows 与 Android 对应 A-054、A-055。实机与合成结果分开记录。
+
 [Apple 75 候选功能与跨端验收](collaboration/apple-windows-controls.md#apple-75-候选功能与跨端验收) 跟进移动端滚动流畅度、系统粘贴保留空白、Mac／Windows 两套自带键盘布局、键盘打开时操作桌面的本机偏好与侧栏定位。具体进度见 [Apple 协作状态](collaboration/apple-status.json)。
 
 [Apple 76 与第一版交互统一](collaboration/apple-windows-controls.md#apple-76-与第一版交互统一) 跟进常用设备文件权限、临时会话、远程粘贴、连接过渡和自带键盘。Windows 与 Android 请分别回报 A-048 至 A-050。
