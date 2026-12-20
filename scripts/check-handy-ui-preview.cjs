@@ -18,6 +18,112 @@ async function run(){
   assert.equal(await page.inputValue("#build"),"74")
   assert.equal(await page.inputValue("#suite"),"rc22a13")
   const routes75=['androidmac','pcmac','phone','pad','androidpc','macpc','phonepc','padpc']
+  const candidates=['76','76mac74','76mac75','74mac76','75mac76']
+  for(const build of candidates){
+    assert.equal(await page.locator('#build option[value="'+build+'"]').count(),1,build)
+    for(const route of routes75){
+      await page.goto(sheet+'#apple'+build+'-'+route)
+      await page.waitForFunction(([b,r])=>$('build').value===b&&$('route').value===r&&$('suite').value==='rc22a13',[build,route])
+      const mobile=build.startsWith('76')&&['pad','phone','padpc','phonepc'].includes(route)
+      const hosted=build.endsWith('76')&&['pad','phone','pcmac','androidmac'].includes(route)
+      const ids=await page.locator('#list [data-id]').evaluateAll(nodes=>nodes.map(node=>node.dataset.id))
+      assert.equal(ids.length,new Set(ids).size,'duplicate check '+build+' '+route)
+      const appleMobile=['pad','phone','padpc','phonepc'].includes(route)
+      const keyboardTouch=appleMobile&&Number(build.slice(0,2))>=75
+      assert.equal(ids.includes('touch75'),keyboardTouch,build+' '+route)
+      for(const code of ['transition76','layout76','draft76','paste76','fold76','scroll76']){
+        assert.equal(ids.includes(code),mobile,code+' '+build+' '+route)
+      }
+      for(const code of ['rail70','signal70']){
+        assert.equal(ids.includes(code),mobile||route.startsWith('pad'),code+' '+build+' '+route)
+      }
+      assert.equal(ids.includes('scope76'),hosted,build+' '+route)
+      assert.equal(ids.includes('temp76'),hosted,build+' '+route)
+      assert.equal(ids.includes('copy72'),route==='pad')
+      if(build.endsWith('76')&&route==='macpc')assert((await page.innerText('[data-id=buttons64]')).includes('连接设置 → 快捷操作'))
+      if(hosted)assert(!(await page.innerText('[data-id=scope57]')).includes('手动剪贴板'))
+      const labels=await page.innerText('#list')
+      if(hosted)assert(!labels.includes('桌面配对不能自动授予剪贴板和文件权限'))
+      if(mobile){
+        for(const old of ['layout75','input55','float69','buttons64','paste69'])assert(!ids.includes(old),old)
+        assert(!(labels.includes('六点把手')||labels.includes('拖左上六点')))
+        assert((await page.innerText('[data-id="layout76"]')).includes(route.endsWith('pc')?'104':'JIS'))
+        assert((await page.innerText('[data-id="paste76"]')).includes(route.endsWith('pc')?'Ctrl+V':'⌘V'))
+        assert((await page.innerText('[data-id="fold76"]')).includes('画面'))
+        assert((await page.innerText('[data-id="rail70"]')).includes('垂直居中'))
+      }
+    }
+  }
+  const record76=async (build,route='pad')=>{
+    await page.goto(sheet+'#apple'+build+'-'+route+'-rc22a13')
+    await page.waitForFunction(([b,r])=>$('build').value===b&&$('route').value===r&&$('suite').value==='rc22a13',[build,route])
+    if(!await page.isVisible('#scrollMode'))await page.click('#scrollDetails > summary')
+  }
+  await record76('76','padpc')
+  for(const link of ['handy-scroll-lab.html','handy-scroll-target.html']){
+    const entry=page.locator('#scrollDetails a[href="'+link+'"]')
+    assert.equal(await entry.count(),1,link)
+    assert.equal(await entry.getAttribute('rel'),'noopener')
+    assert.equal(await entry.getAttribute('target'),'_blank')
+  }
+  await record76('76mac74')
+  for(const [width,height] of [[320,568],[390,844],[667,320],[810,1080],[1180,820]]){
+    await page.setViewportSize({width,height})
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'scroll controls overflow '+width)
+  }
+  await page.click('[data-id=draft76] [data-status=pass]')
+  await page.fill('#scrollStart','105.75')
+  await page.fill('#scrollVisible','58.23')
+  assert((await page.innerText('#scrollHint')).includes('早于'))
+  await page.fill('#scrollVisible','175.68')
+  await page.fill('#scrollReverse','51')
+  await page.fill('#scrollBack','49')
+  assert((await page.innerText('#scrollHint')).includes('早于'))
+  await page.fill('#scrollBack','62')
+  await page.fill('#scrollClear','380')
+  await page.fill('#scrollGap','77.1')
+  assert(!(await page.innerText('#scrollHint')).includes('早于'))
+  assert((await page.inputValue('#note')).includes('175.68'))
+  assert((await page.inputValue('#note')).includes('起滚首条指令'))
+  await page.selectOption('#scrollMode','video')
+  assert.equal(await page.inputValue('#scrollStart'),'')
+  await page.fill('#scrollStart','-1')
+  assert((await page.inputValue('#note')).includes('起滚首条指令（ms）　未测'))
+  await page.selectOption('#scrollMode','office')
+  assert.equal(await page.inputValue('#scrollStart'),'')
+  await page.fill('#scrollStart','124.65')
+  await page.selectOption('#scrollMode','auto')
+  assert.equal(await page.inputValue('#scrollStart'),'105.75')
+  if(!await page.isVisible('#videoMode'))await page.click('#motionDetails > summary')
+  await page.selectOption('#videoMode','video')
+  await page.fill('#videoPeak','622.2')
+  assert.equal(await page.inputValue('#scrollStart'),'105.75')
+  await record76('76')
+  assert.equal(await page.inputValue('#scrollStart'),'')
+  assert.equal(await page.locator('[data-id=draft76] [aria-pressed=true]').getAttribute('data-status'),'pending')
+  await record76('75mac74')
+  assert.equal(await page.inputValue('#scrollStart'),'')
+  assert.equal(await page.locator('[data-id=draft76]').count(),0)
+  await record76('76mac74','phone')
+  assert.equal(await page.inputValue('#scrollStart'),'')
+  await record76('76mac74')
+  await page.reload()
+  await page.waitForSelector('[data-id=draft76]')
+  assert.equal(await page.inputValue('#scrollStart'),'105.75')
+  assert.equal(await page.locator('[data-id=draft76] [aria-pressed=true]').getAttribute('data-status'),'pass')
+  if(!await page.isVisible('#scrollMode'))await page.click('#scrollDetails > summary')
+  await page.selectOption('#scrollMode','office')
+  assert.equal(await page.inputValue('#scrollStart'),'124.65')
+  if(!await page.isVisible('#videoMode'))await page.click('#motionDetails > summary')
+  await page.selectOption('#videoMode','video')
+  assert.equal(await page.inputValue('#videoPeak'),'622.2')
+  await page.selectOption('#scrollMode','auto')
+  assert.deepEqual(await page.locator('#times [data-metric=scrollVisible] td').allTextContents(),['175.68','未测'])
+  await page.selectOption('#videoMode','')
+  await page.setViewportSize({width:1310,height:954})
+  assert.deepEqual(bad,[])
+  console.log('Apple 76 mobile/host flags on 40 routes, scroll timing by mode, legacy records and video separation passed')
+  if(process.argv.includes('--v2'))return
   // An implicit RC21 link must retain its records even when the default
   // selector for a fresh sheet points to newer partners.
   for(const build of ['74','75','75mac74','74mac75']){

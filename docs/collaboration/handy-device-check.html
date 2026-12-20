@@ -79,6 +79,9 @@ footer{padding:20px 2px}
 #times td{font-weight:600}
 #times td.empty{color:var(--muted);font-weight:400}
 #timing-hint.warn{color:var(--warn)}
+#scrollDetails p{margin-top:9px;line-height:1.55}
+#scrollDetails .metrics label{grid-template-rows:1fr auto}
+#scrollDetails select{max-width:100%;min-width:0}
 #compare .review{margin:14px 0 0;justify-content:space-between}
 @media(max-width:510px){
  #peer{flex:1;min-width:0;font-size:.89rem;padding:6px}
@@ -99,11 +102,14 @@ footer{padding:20px 2px}
 <body>
 <header>
 <div><b>Handy</b><span>跨端走查</span></div>
-<a href="handy-ui-preview.html">对照交互稿 ↗</a>
+<a href="handy-design-v2.html">交互设计 V2 ↗</a>
 </header>
 <div class="title"><h1>真机功能验收</h1>
 <div class="selectors">
  <select id="build" aria-label="Apple 构建"><option value="74">Apple 74</option>
+ <option value="76">Apple 76</option><option value="76mac74">移动 76 · Mac 74</option>
+ <option value="76mac75">移动 76 · Mac 75</option><option value="75mac76">移动 75 · Mac 76</option>
+ <option value="74mac76">移动 74 · Mac 76</option>
  <option value="75mac74">移动 75 · Mac 74</option><option value="75">Apple 75</option>
  <option value="74mac75">移动 74 · Mac 75</option>
  <option value="74mac71">移动 74 · Mac 71</option><option value="74mac73">移动 74 · Mac 73</option>
@@ -175,6 +181,27 @@ footer{padding:20px 2px}
 </div>
 <p>界面接收率、屏幕实显和物理点击延迟要另行测量。功能通过不能代替性能验收。</p>
 </section>
+<details id="scrollDetails">
+<summary>起滚、反向与停手实测</summary>
+<label>滚动画面策略
+<select id="scrollMode">
+<option value="auto">自动均衡 / 自动平衡</option>
+<option value="video">视频优先</option><option value="office">办公优先 / 办公清晰</option>
+</select></label>
+<p>两组使用相同文档、尺寸与手速。匀速滑动后立即折返。每次只填同一轮实测，按方向与策略分别保存，和视频记录独立。</p>
+<p>从开始移动或转向计时。首条指令用控制端计时，首个画面变化用同镜头录像。每组起止使用同一时钟，未测请留空。</p>
+<div class="metrics">
+<label>起滚首条指令（ms）<input type="number" min="0" max="600000" step="0.01" id="scrollStart"></label>
+<label>起滚首个变化（ms）<input type="number" min="0" max="600000" step="0.01" id="scrollVisible"></label>
+<label>反向首条指令（ms）<input type="number" min="0" max="600000" step="0.01" id="scrollReverse"></label>
+<label>反向首个变化（ms）<input type="number" min="0" max="600000" step="0.01" id="scrollBack"></label>
+<label>停手至文字清晰（ms）<input type="number" min="0" max="600000" step="0.01" id="scrollClear"></label>
+<label>持续滚动最长停帧（ms）<input type="number" min="0" max="600000" step="0.01" id="scrollGap"></label>
+</div>
+<p id="scrollHint" aria-live="polite"></p>
+<p><a href="handy-scroll-target.html" target="_blank" rel="noopener">在被控电脑打开测试文档 ↗</a>　<a href="handy-scroll-lab.html" target="_blank" rel="noopener">查看发包前的离线实验 ↗</a></p>
+<p>浏览器事件间隔、模型预测和模拟器读数请勿填入本页。没有事件时留空，按实际表现标记滚动检查结果。</p>
+</details>
 <details id="motionDetails">
 <summary>全屏视频实测</summary>
 <label>对照画面策略
@@ -216,10 +243,20 @@ footer{padding:20px 2px}
 const $=id=>document.getElementById(id)
 const routes={phone:'iPhone → Mac',pad:'iPad → Mac',padpc:'iPad → Windows',phonepc:'iPhone → Windows',macpc:'Mac → Windows',pcmac:'Windows → Mac',androidpc:'Android → Windows',androidmac:'Android → Mac'}
 const statuses={pending:'未测',pass:'通过',issue:'有问题'}
-const metrics={first:'首帧（ms）',recover:'恢复（ms）',width:'发送宽（px）',height:'发送高（px）'}
+const baseMetrics={first:'首帧（ms）',recover:'恢复（ms）',width:'发送宽（px）',height:'发送高（px）'}
 const videoMetrics={videoSeconds:'视频时长（秒）',videoRTT:'TCP 往返（ms）',videoMean:'视频平均下载（KB/s）',
  videoPeak:'一秒下载峰值（KB/s）',videoUI:'界面接收（帧/秒）',videoLayer:'视频图层（次/秒）',videoGap:'图层最长间隔（ms）',videoPaint:'屏幕实显（帧/秒）',videoResponse:'操作回显 P95（ms）'}
-Object.assign(metrics,videoMetrics)
+const scrollMetrics={scrollStart:'起滚首条指令（ms）',scrollVisible:'起滚首个变化（ms）',scrollReverse:'反向首条指令（ms）',
+ scrollBack:'反向首个变化（ms）',scrollClear:'停手至文字清晰（ms）',scrollGap:'持续滚动最长停帧（ms）'}
+const allMetrics={...baseMetrics,...scrollMetrics,...videoMetrics}
+const modeFields=[['videoMode',videoMetrics],['scrollMode',scrollMetrics]]
+function scrollHint(data){
+ if((data.scrollStart!=null&&data.scrollVisible!=null&&data.scrollVisible<data.scrollStart)||
+    (data.scrollReverse!=null&&data.scrollBack!=null&&data.scrollBack<data.scrollReverse)){
+  return '首个变化早于首条指令。请复核是否是同一段滚动、计时起点是否一致，以及是否混入惯性。'
+ }
+ return '首条指令之前的等待与画面回传分别核对。文字补清从手指停止到同一区域的小字重新清晰。'
+}
 function motionHint(data){
  const reasons=[]
  if(data.videoSeconds==null)reasons.push('时长未测')
@@ -305,11 +342,14 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
  const appleMobile=mobile&&!android&&build>=55
  const floating=tablet&&appleMobile
  const mobile69=appleMobile&&build>=69
- const tablet69=tablet&&mobile69
+ // Build 76 unifies the phone and tablet directory, rail and input flows.
+ const mobile76=appleMobile&&build>=76
+ const sharedLayout=tablet||mobile76
+ const tablet69=sharedLayout&&mobile69
  const mobile70=appleMobile&&build>=70
- const tablet70=tablet&&mobile70
+ const tablet70=sharedLayout&&mobile70
  const mobile72=appleMobile&&build>=72
- const tablet72=tablet&&mobile72
+ const tablet72=sharedLayout&&mobile72
  const mobile75=appleMobile&&build>=75
  const controller59=!android&&id!=='pcmac'&&build>=59
  const otherViewer=rc12&&(id==='pcmac'||android)
@@ -322,6 +362,18 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
   '试把右 Ctrl 改为右 '+(macHost?'⌘':'Win')+'，右 Shift 改为 Esc。核对左侧不变，切走即松键。检查取消、保存、重启和恢复默认，切换目标平台应使用独立配置。'
  const overlapping='将右 Ctrl 映射为右 '+(macHost?'⌘':'Win')+'，实体右 ⌘ 保持默认。按住两键，松开右 Ctrl，目标键应仍保持按下。最后松开右 ⌘ 时，目标键才应松开。交换按下、松开顺序再试。切换布局或失焦也应松键。'
  const required=[
+ ...(macHost&&hostBuild>=76?[
+   ['scope76','常用设备访问范围','仅用机主允许的合成测试目录。核对新设备默认未勾选「本次连接不授权文件系统」。机主核对身份并允许后，分别从文件和桌面重连，不重复配对。已明确拒绝的权限不能恢复。只有完整桌面控制且缺少附加权限记录的旧设备可跟随当前主机许可。撤权后立即停止。',true],
+   ['temp76','只允许本次桌面','机主用新的测试请求勾选「本次连接不授权文件系统」，检查范围和确认按钮一起改变。不得保存配对，不给文件或剪贴板访问。断开后或满 15 分钟失效，下一次新请求默认不勾选。',true]
+ ]:[]),
+ ...(mobile76?[
+   ['transition76','过渡页与恢复','选择已配对的电脑。核对身份后到首帧之间只能看到过渡或恢复画面，不能闪出旧地址表、调试栏或上个目标。切后台后返回，检查同一会话的新帧接手。取消或切换后旧画面和旧指令都应失效。',true],
+   ['fold76','功能栏与画面基线','收起系统键盘后连续折叠、展开功能栏。对照桌面四角和左箭头的中线，检查画面、点击坐标和箭头高度不跳。横竖屏分别试。拖动左上信号组，检查能透出下方文字，减少透明度开启时保留可读性。'],
+   ['draft76','收起输入法保留快捷键草稿','从设置和桌面功能栏分别打开快捷键设置。点添加，输入合成名称，收起输入法，旋转设备。编排页、名称和列表要保留。继续选键，连续完成两次添加，右上保存后再打开，核对结果。'],
+   ['layout76','配列、键帽和按键反馈',(macHost?'核对大陆、香港、美国、英国 ISO、日本 JIS 键帽和左右修饰键。试 Shift 文字、自定义标签和还原。地区附加键仅在主机支持时发送。':'对照 72、86 和 104 键。默认 86，精简配列的扩展无重复位置，104 不出现扩展。检查 Ctrl、Win、Alt 和数字区回车。')+'试配色、默认平面、下沉特效和减少动态效果。切换目标不能留下按住的修饰键。'],
+   ['paste76','本机粘贴与失效回执','只用合成文本，在获准共享的活动桌面分别试外接 ⌘V、自带键盘与已保存的'+(macHost?' ⌘V':' Ctrl+V')+'。每次换一段文字，只在目标出现一次。检查拒绝、超限、切换目标和断开时不发送旧粘贴。区分远端粘贴与使用本机内容。',true],
+   ['scroll76','起滚、反向和文字补清','用同一份空白测试文档和相同缩放，双指短划、匀速慢滚、快速折返并停手。核对首次更新、折返时卡住或方向错误、停手后文字恢复。分别测相对鼠标和直接触控。实测填入「起滚、反向与停手实测」，无法判断时留空。']
+ ]:[]),
  ...(macHost&&hostBuild>=74?[
    ['login74','闲置锁屏后接入','机主在场，在 Mac「共享本机 → 自动接收与配对 → Mac 锁屏时」记录原值，选择「查看并操作系统锁屏」。等系统自然锁屏后，从已配对且获准控制的设备连接。核对真实系统锁屏可见，点击和 Tab 有反馈，解锁由系统验证。不要在测试记录里填入账户、口令、通知或截图。只有提示卡、黑屏、无法操作都记为有问题。',true],
    ['loginRetry74','锁屏画面更新与恢复','连接中锁屏。熄屏时点按唤醒，系统暂未返回画面时轻点重试。切到后台再回来，检查系统画面更新。机主正常解锁后应在同一连接恢复新桌面，无输入重放。核对「共享本机」上次锁屏记录。看到提示卡只能证明连接保持。',true],
@@ -439,7 +491,7 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
    ['selection64','iPad 选择设备和返回设置','在横屏和竖屏中，交替点选长短名称的电脑。卡片已可见时，标题和连接按钮不应跳动。搜索后切换、返回设置，再检查所选设备。选中不会自动拨号。',true]
   ]:[]),
   ...(controller59&&build>=64?[
-   ['buttons64','快捷按钮按目标保存','在'+(mobile?'「设置 → 快捷操作」':'「快捷操作」')+'中点「快捷按钮」。选择目标键盘并点选组合，编辑时不发送。保存后从桌面的「快捷键」点选。核对左右修饰键、只读限制和切换设备后旧按钮失效。',true]
+   ['buttons64','快捷按钮按目标保存',id==='macpc'&&build>=76?'在「连接设置 → 快捷操作 → 快捷键设置」中选 Windows。添加组合并保存，返回设置再进入核对。切换目标不能沿用错误的按键。':'在'+(mobile?'「设置 → 快捷操作」':'「快捷操作」')+'中点「快捷按钮」。选择目标键盘并点选组合，编辑时不发送。保存后从桌面的「快捷键」点选。核对左右修饰键、只读限制和切换设备后旧按钮失效。',true]
   ]:[]),
   ...(macHost&&hostBuild>=63?[
    ['wake63','整机唤醒后恢复接收','与单纯熄屏分开测。启用自动接收，机主正常唤醒并解锁后，留几秒让钥匙串就绪，再由已配对设备连接。记录连接是否恢复、是否需要切回 Handy 或再次配对。整机睡眠前的 TCP 可能已断开。唤醒后才接入的设备不能标成原连接保持。',true]
@@ -472,7 +524,7 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
   ]:[]),
   ...(mac57?[
    ['receiver57','打开 Mac 后直接接收','确认「打开 Handy 时自动接收」已开启。新设备先核对安全码，机主点「安全码一致，允许并记住」。关闭窗口、重新开始接收、重启 Handy 后，已配对设备应能直接接入。手动停止后切换页面不能重启接收。',true],
-   ['scope57','常用设备与权限','新常用设备核对主屏幕、键鼠、文件和手动剪贴板范围。旧的仅查看设备应保持原权限。机主在无会话时从「自动接收与配对」查看配对设备，选「应用当前权限」并确认。重连后按新范围检查。系统授权仍由机主操作。',true]
+   ['scope57','常用设备与权限',hostBuild>=76?'由机主在共享本机核对可访问范围和已配对设备。检查允许与明确拒绝的状态，收窄文件和剪贴板权限后重连，旧权限不能恢复。系统授权仍由机主操作。':'新常用设备核对主屏幕、键鼠、文件和手动剪贴板范围。旧的仅查看设备应保持原权限。机主在无会话时从「自动接收与配对」查看配对设备，选「应用当前权限」并确认。重连后按新范围检查。系统授权仍由机主操作。',true]
   ]:macHost&&hostBuild>=55?[
    ['receiver55','打开 Mac 后直接接收','首次核对安全码，机主选「配对并记住」。关闭窗口、停止后重新开始、退出应用再打开，各试一次。停留在首页也应能接入。未知设备不能看到画面。手动停止后切换页面不能自动重启。',true],
    ['revoke55','一次授权与撤销','检查「仅允许本次」不会新增已配对设备。取消已配对设备后，其活动连接要结束，再连时应被拒绝。旧版未保存的授权，需由双方重新核对一次。桌面配对不能自动授予剪贴板和文件权限。',true]
@@ -644,6 +696,7 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
  // Keep earlier releases reproducible, including a new mobile client with an older Mac.
  const replaced=new Set(['files59','pointer55','point','hold'])
  if(tablet70)replaced.add('float69')
+ if(mobile76)for(const key of ['layout75','buttons64','paste69'])replaced.add(key)
  if(tablet69){
   for(const key of ['selection64','tabletHome53','input55','floating55','orientation','split','cursor','shortcuts',
                     'landscape','portrait','menu','homeControls','summaryRates','hostStatus51'])replaced.add(key)
@@ -651,12 +704,14 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
  function current(items){
   return items.filter(([key])=>!replaced.has(key)).map(([key,title,detail,...rest])=>{
    if(tablet72&&key==='rail70')detail='展开后依次检查画面、鼠标、输入、收起。没有旋转按钮。两种面板紧贴侧栏左侧，右上角断开按钮随侧栏隐藏。'
-   if(tablet&&mobile75&&key==='rail70')detail+=' 把收起时的箭头分别拖到顶部和底部，展开的工具栏应始终垂直居中。再次收起，箭头应回到原高度。'
+   if(sharedLayout&&mobile75&&key==='rail70')detail+=' 把收起时的箭头分别拖到顶部和底部，展开的工具栏应始终垂直居中。再次收起，箭头应回到原高度。'
    if(tablet72&&key==='signal70')detail+=' 松手只吸附上、左、下三边，避开右栏和键盘。点标题右侧详细诊断，可展开完整读数，不出现画面上限按钮。'
    if(tablet72&&key==='picture69'&&!macHost)detail=detail.replace('画面 → 分辨率','画面 → 调整分辨率')
    if(mobile70&&key==='paste69')detail=detail.replace('点虚拟键盘上方的粘贴','点带 V 的电脑键盘，再点粘贴本机文字')
    if(tablet70&&key==='keyboard69')detail='放大后点输入，桌面缩入可用区域，鼠标仍能移动、点击和缩放。收起输入法后保留快捷栏，原缩放恢复，手动调整过则保留新值。'
-   if(tablet&&mobile75&&key==='keyboard69')detail='放大后点输入，画面缩入可用区域。按本机开关检查画面操作。收起输入法后保留快捷栏，恢复原缩放，输入期间手动调整过则保留新值。'
+   if(sharedLayout&&mobile75&&key==='keyboard69')detail='放大后点输入，画面缩入可用区域。按本机开关检查画面操作。收起输入法后保留快捷栏，恢复原缩放，输入期间手动调整过则保留新值。'
+   if(mobile76&&key==='computer70')detail='点带 V 的自带键盘。核对 Esc、方向键、左右修饰键和'+(macHost?' ⌘C。':' Ctrl+C。')+'切换目标后不得保留上个目标的按键状态。'
+   if(mobile76&&key==='directory69')detail='竖屏先看设备列表，点设备进详情，返回后仍选中原设备。横屏空间足够时并排显示设备和操作。切换长短名称、调出输入法或缩窄窗口，不能错位或自动发起连接。文件入口指向选中电脑。'
    if(key==='keyboard')detail='用外接键盘验证左右修饰键和快捷键。显示「转发中」时按 ⌘. 或再点一次退出。切回后台时松开所有按键。'
    if(key==='voice'&&tablet69)detail='从键盘上方进入语音，不能自动录音。主动开始、预览、确认后只发送一次。'
    if(key==='windowsInput57'&&tablet69)detail='点「连接桌面」。被控端已允许键鼠时可直接操作，仅查看时不应出现可发送的快捷键。'
@@ -699,11 +754,12 @@ function saved(key) {
     target[m]=input.checkValidity()&&input.value!==''?input.valueAsNumber:null
    }
   }
-  numbers(row,raw?.[id],metrics)
+  numbers(row,raw?.[id],baseMetrics)
+  numbers(row,raw?.[id],videoMetrics)
   row.modes={}
   for(const mode of ['auto','office','video']){
    row.modes[mode]={}
-   numbers(row.modes[mode],raw?.[id]?.modes?.[mode],videoMetrics)
+   numbers(row.modes[mode],raw?.[id]?.modes?.[mode],{...videoMetrics,...scrollMetrics})
   }
   clean[id]=row
  }
@@ -713,7 +769,12 @@ function saved(key) {
 function current(id){return saved(storeKey(id))[id]}
 function recording(id){
  const data=current(id)
- return $('videoMode').value?{...data,...data.modes[$('videoMode').value]}:data
+ const result={...data}
+ for(const [selector,fields] of modeFields){
+  const mode=$(selector).value
+  if(mode)for(const key of Object.keys(fields))result[key]=data.modes[mode][key]
+ }
+ return result
 }
 function refreshPeers(id,previous){
  const partner=mobileRoute(id)?(id==='androidpc'?'phonepc':id==='androidmac'?'pad':'androidpc'):(id==='macpc'?'pcmac':'macpc')
@@ -727,8 +788,10 @@ function refreshPeers(id,previous){
 function timings(data,other){
  const body=$('times').tBodies[0]
  body.replaceChildren()
+ const hasScroll=Object.keys(scrollMetrics).some(k=>data[k]!=null||other[k]!=null)
  const hasVideo=Object.keys(videoMetrics).some(k=>data[k]!=null||other[k]!=null)
- for(const [code,label] of Object.entries(metrics)){
+ for(const [code,label] of Object.entries(allMetrics)){
+  if(!hasScroll&&Object.prototype.hasOwnProperty.call(scrollMetrics,code))continue
   if(!hasVideo&&Object.prototype.hasOwnProperty.call(videoMetrics,code))continue
   const row=body.insertRow()
   row.dataset.metric=code
@@ -747,6 +810,8 @@ function timings(data,other){
  hint.classList.toggle('warn',different)
  hint.textContent=different?'发送尺寸不同。请统一尺寸、网络和计时起点后再比较速度。':
   '首帧、恢复时间仅供对照。请核对发送尺寸、网络和计时起点。'
+ if(hasScroll)hint.textContent+=' 滚动策略为'+$('scrollMode').selectedOptions[0].textContent+'。'
+ if(hasVideo)hint.textContent+=' 全屏视频为'+$('videoMode').selectedOptions[0].textContent+'。'
 }
 function compare(){
  const id=$('route').value,peer=$('peer').value
@@ -800,11 +865,16 @@ function report(changed=false){
  $('result').textContent=(pending||issues?'待测 '+pending+' 项，有问题 '+issues+' 项。':'核心操作已逐项确认。')+
   '扩展通过 '+optional+' / '+extra.length+'，有问题 '+more+' 项。'
  $('stop').hidden=!all.some(([k,,,critical])=>critical&&data[k]==='issue')
+ $('scrollHint').textContent=scrollHint(data)
  $('motionHint').textContent=motionHint(data)
  const note=['Handy 真机手动记录 · '+routes[id],'参考版本 '+version(id),
   $('count').textContent,$('result').textContent,...all.map(([k,title])=>title+'　'+statuses[data[k]]),
+  ...Object.entries(baseMetrics).map(([k,label])=>label+'　'+(data[k]??'未测')),
+  '滚动 · '+$('scrollMode').selectedOptions[0].textContent,
+  ...Object.entries(scrollMetrics).map(([k,label])=>label+'　'+(data[k]??'未测')),
+  $('scrollHint').textContent,
   '全屏视频 · '+$('videoMode').selectedOptions[0].textContent,
-  ...Object.entries(metrics).map(([k,label])=>label+'　'+(data[k]??'未测')),
+  ...Object.entries(videoMetrics).map(([k,label])=>label+'　'+(data[k]??'未测')),
   $('motionHint').textContent,'性能另行验收']
  $('note').value=note.join('\n')
  compare()
@@ -869,7 +939,7 @@ function render(previousPeer=null){
    '在移动端核对目标，使用「显示与控制」和'+(latest?'「自动均衡」4096 kbps。':'「自动」。')+'测试图不能代替主屏幕验收。'
  }
  const fields=recording(id)
- for(const m of Object.keys(metrics))$(m).value=fields[m]??''
+ for(const m of Object.keys(allMetrics))$(m).value=fields[m]??''
  const groups=steps(id)
  $('keypadCheck').href='keyboard-104-check.html#'+target
  $('keypadCheck').hidden=!groups.extra.some(([key])=>key==='physical68'||key==='legacyKeys68')
@@ -914,16 +984,18 @@ function render(previousPeer=null){
  }
  report()
 }
-for(const name of Object.keys(metrics))$(name).oninput=()=>{
+for(const name of Object.keys(allMetrics))$(name).oninput=()=>{
  const el=$(name)
- const data=current($('route').value),mode=$('videoMode').value
- const values=mode&&Object.prototype.hasOwnProperty.call(videoMetrics,name)?data.modes[mode]:data
+ const data=current($('route').value)
+ const mode=Object.prototype.hasOwnProperty.call(scrollMetrics,name)?$('scrollMode').value:
+  Object.prototype.hasOwnProperty.call(videoMetrics,name)?$('videoMode').value:''
+ const values=mode?data.modes[mode]:data
  values[name]=el.value!==''&&el.checkValidity()?el.valueAsNumber:null
  report(true)
 }
-$('videoMode').onchange=()=>{
+for(const [selector,fields] of modeFields)$(selector).onchange=()=>{
  const data=recording($('route').value)
- for(const m of Object.keys(videoMetrics))$(m).value=data[m]??''
+ for(const m of Object.keys(fields))$(m).value=data[m]??''
  report()
 }
 function openBuild(){
@@ -935,6 +1007,7 @@ function openBuild(){
   supportsRC8()&&requested?.[3]==='-rc7'?'rc7':
   supportsRC8()&&requested?.[3]==='-rc22a13'?'rc22a13':
   supportsRC8()&&requested?.[3]==='-rc22'?'rc22':
+  requested&&!requested[3]&&Math.max(...requested[1].split('mac').map(Number))>=76?'rc22a13':
   requested&&!requested[3]&&Math.max(...requested[1].split('mac').map(Number))>=74?'rc21':
   supportsRC8()&&requested?.[3]==='-rc21a11'?'rc21a11':
   supportsRC8()&&requested?.[3]==='-rc21'?'rc21':
