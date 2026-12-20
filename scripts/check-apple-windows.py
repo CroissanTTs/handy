@@ -38,6 +38,7 @@ REVIEWED_015_RC18 = "659457f08f1371bd67220e02d924da4cd8b4e4b0"
 REVIEWED_015_RC19 = "e598d9a0f55c96cad1556f6dc8801dc7ef55b08e"
 REVIEWED_015_RC20 = "f8b390f8ac9bb8c1e79a0ddda11753b5cf0d9de2"
 REVIEWED_015_RC21 = "99c65b4a2a214eabb31aeab21d8fceafb2528fb5"
+REVIEWED_015_RC22 = "b5f19948093b7fdc3822f2ac9132e3263938573f"
 REVIEWED_015_DISPLAY_PHASE = "cfbee367b9953d2fc1c2904776246363d657d993"
 ROOT = Path(__file__).resolve().parents[1]
 CASES = (
@@ -77,8 +78,8 @@ def mobile_peer(folder):
 
 def limit_interop_codecs(peer, reviewed):
     """Only the reviewed private functional fixture can use the one-worker codecs."""
-    if reviewed not in (REVIEWED_015_RC20, REVIEWED_015_RC21):
-        raise ValueError("A single codec worker requires a reviewed RC 20 or 21 fixture")
+    if reviewed not in (REVIEWED_015_RC20, REVIEWED_015_RC21, REVIEWED_015_RC22):
+        raise ValueError("A single codec worker requires a reviewed RC 20–22 fixture")
     for filename, old, new, expected in (
         ("office_video.py", "self.workers = 4 if width * height >= 1280 * 720 and (os.cpu_count() or 1) >= 8 else 2",
          "self.workers = 1", 1),
@@ -165,6 +166,8 @@ def main():
                            help="check Windows 0.15 RC 18 with an optional Mac IME position")
     candidate.add_argument("--rc15-19", action="store_true",
                            help="check Windows 0.15 RC 19 with 104 physical keys")
+    candidate.add_argument("--rc15-22", action="store_true",
+                           help="check Windows 0.15 RC 22 with same-size replacement and paste limits")
     candidate.add_argument("--rc15-21", action="store_true",
                            help="check Windows 0.15 RC 21 including controller profiles and desktop recovery")
     candidate.add_argument("--rc15-20", action="store_true",
@@ -172,9 +175,9 @@ def main():
     candidate.add_argument("--pc-phase", choices=("off", "on"),
                            help="W-031, fixed experimental peer and prepared mobile video only")
     parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "caret", "handoff", "both"), const="both",
-                        help="test isolated TLS desktops with Windows RC 12 or RC 14–21")
+                        help="test isolated TLS desktops with Windows RC 12 or RC 14–22")
     parser.add_argument("--low-load-interop", action="store_true",
-                        help="extend RC 20 or 21 desktop or Catalyst checks with one video worker in the disposable copy")
+                        help="extend RC 20–22 desktop or Catalyst checks with one video worker in the disposable copy")
     parser.add_argument("--paste-only", action="store_true",
                         help="exercise explicit mobile Paste against the in-memory 0.15 RC 19–21 receiver")
     parser.add_argument("--input-only", action="store_true",
@@ -188,21 +191,22 @@ def main():
     parser.add_argument("--prepared-motion", action="store_true",
                         help="use the 16-frame ping-pong source from Windows video_path_probe")
     args = parser.parse_args()
-    handoff_peer = args.rc15_20 or args.rc15_21
+    recovery_peer = args.rc15_21 or args.rc15_22
+    handoff_peer = args.rc15_20 or recovery_peer
     if args.low_load_interop and (not (args.rc15 or args.rc15_link) or not handoff_peer
                                  or args.input_only or args.sessions_only):
-        parser.error("--low-load-interop requires full --rc15 or --rc15-link checks with --rc15-20 or --rc15-21")
+        parser.error("--low-load-interop requires full --rc15 or --rc15-link checks with --rc15-20 through --rc15-22")
     full_keys = args.rc15_19 or handoff_peer
     caret_peer = args.rc15_17 or args.rc15_18 or full_keys
     pause_peer = args.rc15_12 or args.rc15_14 or args.rc15_15 or args.rc15_16 or caret_peer
     if args.sessions_only and (not args.rc15 or not pause_peer or args.input_only):
-        parser.error("--sessions-only requires --rc15 and --rc15-12 or --rc15-14 through --rc15-21 without --input-only")
+        parser.error("--sessions-only requires --rc15 and --rc15-12 or --rc15-14 through --rc15-22 without --input-only")
     if args.sessions_only == "handoff" and not handoff_peer:
-        parser.error("--sessions-only handoff requires --rc15 and --rc15-20 or --rc15-21")
+        parser.error("--sessions-only handoff requires --rc15 and --rc15-20 through --rc15-22")
     if args.sessions_only == "caret" and not caret_peer:
-        parser.error("--sessions-only caret requires --rc15 and --rc15-17 through --rc15-21")
+        parser.error("--sessions-only caret requires --rc15 and --rc15-17 through --rc15-22")
     if args.paste_only and not (args.rc15_link and full_keys):
-        parser.error("--paste-only requires --rc15-link and --rc15-19 through --rc15-21")
+        parser.error("--paste-only requires --rc15-link and --rc15-19 through --rc15-22")
     if args.input_only and not args.rc15:
         parser.error("--input-only requires --rc15")
     film = args.rc15_video or args.rc15_video_mobile
@@ -288,7 +292,8 @@ def main():
                     reviewed = REVIEWED_015_RC19
                     os.environ["HANDY_PC_RC19_FIXTURE"] = "1"
                     if handoff_peer:
-                        reviewed = REVIEWED_015_RC21 if args.rc15_21 else REVIEWED_015_RC20
+                        reviewed = (REVIEWED_015_RC22 if args.rc15_22 else
+                                    REVIEWED_015_RC21 if args.rc15_21 else REVIEWED_015_RC20)
                         os.environ["HANDY_PC_RC20_FIXTURE"] = "1"
                 os.environ["HANDY_PC_CARET_FIXTURE"] = "1"
             os.environ["HANDY_PC_RC12_FIXTURE"] = "1"
@@ -359,7 +364,7 @@ def main():
             if handoff_peer:
                 from windows import desktop_release
                 modules.append(desktop_release)
-            if args.rc15_21:
+            if recovery_peer:
                 from windows import pc_picture, pc_recovery
                 modules.extend([pc_picture, pc_recovery])
             os.environ["HANDY_PC_RC9_FIXTURE"] = "1"

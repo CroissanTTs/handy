@@ -47,6 +47,7 @@ public struct PCClipboardValue: Equatable, Sendable, CustomStringConvertible, Cu
             body["runs"] = runs.map { ["start": $0.start, "length": $0.length, "style": $0.style] }
         }
         do { return try OfficeWire.message(body) }
+        catch OfficeWire.Failure.invalidLength { throw PCClipboardError.messageSize }
         catch { throw PCClipboardError.content }
     }
 
@@ -72,12 +73,13 @@ public struct PCClipboardValue: Equatable, Sendable, CustomStringConvertible, Cu
 }
 
 public enum PCClipboardError: Error, LocalizedError {
-    case denied, content, unsupported, unconfirmed, identity, disconnected, local
+    case denied, content, messageSize, unsupported, unconfirmed, identity, disconnected, local
 
     public var errorDescription: String? {
         switch self {
         case .denied: return "此桌面未允许剪贴板，或授权已失效"
         case .content: return "请选择 16 KiB 以内的非空文字。文件请用文件传输"
+        case .messageSize: return "换行或格式等编码后整条消息超过 32 KiB，请分段粘贴"
         case .unsupported: return "对端不支持此格式，未发送"
         case .unconfirmed: return "未收到写入回执，请先核对远端剪贴板，避免重复操作"
         case .identity: return "设备绑定或证书已变化，已停止剪贴板操作"

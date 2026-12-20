@@ -30,7 +30,31 @@ final class PCClipboardTests: XCTestCase {
         for bad in ["", "x\0y", String(repeating: "🙂", count: 4096) + "a"] {
             XCTAssertThrowsError(try PCClipboardValue(text: bad))
         }
-        XCTAssertThrowsError(try PCClipboardValue(text: String(repeating: "\n", count: 16384)).packet(allowStyled: false))
+    }
+
+    func testBodyAndEscapedMessageRejectDifferentLimitsBeforeExchange() throws {
+        let line = String(repeating: "\n", count: 16_384)
+        let value = try PCClipboardValue(text: line)
+        XCTAssertThrowsError(try value.packet(allowStyled: false)) { error in
+            XCTAssertEqual(error as? PCClipboardError, .messageSize)
+            XCTAssertTrue(error.localizedDescription.contains("32 KiB"))
+            XCTAssertFalse(error.localizedDescription.contains("16 KiB"))
+        }
+        XCTAssertThrowsError(try PCClipboardValue(text: line + " ")) { error in
+            XCTAssertEqual(error as? PCClipboardError, .content)
+            XCTAssertTrue(error.localizedDescription.contains("16 KiB"))
+        }
+        let overhead = try PCClipboardValue(text: "x").packet(allowStyled: false).count - OfficeWire.headerLength - 1
+        let escapes = 16_384 - overhead
+        let exact = String(repeating: "\n", count: escapes) + String(repeating: " ", count: overhead)
+        let boundary = try PCClipboardValue(text: exact)
+        let packet = try boundary.packet(allowStyled: false)
+        XCTAssertEqual(packet.count, 32_768 + OfficeWire.headerLength)
+        XCTAssertEqual(try PCClipboardValue.decode(Data(packet.dropFirst(5)), allowStyled: false), boundary)
+        let tooLarge = try PCClipboardValue(text: exact.dropLast() + "\n")
+        XCTAssertThrowsError(try tooLarge.packet(allowStyled: false)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("32 KiB"))
+        }
     }
 
     func testClipboardAndTextInputKeepExactWhitespaceAndUnicodeBytes() throws {

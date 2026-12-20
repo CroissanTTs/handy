@@ -1863,7 +1863,10 @@ private final class MacPeer {
         }
 
         if geometry == nil, !ready(width: w, height: h, source: picture.captureGeometry) { return }
-        if geometry?.0 != w || geometry?.1 != h || sourceChanged {
+        // replaceSource must revoke the old login immediately. Its cleared
+        // identity cannot distinguish two equal-size anonymous sources. A
+        // fresh encoder and input fence also need a media-side state boundary.
+        if geometry?.0 != w || geometry?.1 != h || sourceChanged || resize == .resampling {
             capturedSource = picture.captureGeometry
             geometry = (w, h)
             send(["type": "state", "width": w, "height": h, "display": true,

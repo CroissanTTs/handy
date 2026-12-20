@@ -16,8 +16,40 @@ async function run(){
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
   await page.goto(sheet)
   assert.equal(await page.inputValue("#build"),"74")
-  assert.equal(await page.inputValue("#suite"),"rc21")
+  assert.equal(await page.inputValue("#suite"),"rc22a13")
   const routes75=['androidmac','pcmac','phone','pad','androidpc','macpc','phonepc','padpc']
+  // An implicit RC21 link must retain its records even when the default
+  // selector for a fresh sheet points to newer partners.
+  for(const build of ['74','75','75mac74','74mac75']){
+    for(const route of routes75){
+      const used=new Set(), android=route.startsWith('android')
+      for(const suite of ['rc22a13','rc22','rc21a11','rc21','']){
+        await page.goto(sheet+'#apple'+build+'-'+route+(suite?'-'+suite:''))
+        const expected=suite||'rc21'
+        await page.waitForFunction(([b,r,s])=>$('build').value===b&&$('route').value===r&&$('suite').value===s,[build,route,expected])
+        const key=await page.evaluate(route=>storeKey(route),route)
+        const ids=await page.locator('#list [data-id]').evaluateAll(nodes=>nodes.map(node=>node.dataset.id))
+        const rc22=expected.startsWith('rc22')
+        assert.equal(ids.includes('androidKeys22'),rc22&&android)
+        for(const step of ['androidTouch13','androidRail13','androidIme13']){
+          assert.equal(ids.includes(step),android&&expected==='rc22a13',step+' '+key)
+        }
+        assert.equal(ids.includes('source22'),rc22&&['androidmac','pcmac'].includes(route))
+        used.add(key)
+      }
+      assert.equal(used.size,android?4:route.includes('pc')?2:1,'Version key collision on '+build+' '+route)
+    }
+  }
+  await page.goto(sheet+'#apple75-androidmac-rc22a13')
+  await page.click('[data-id=androidKeys22] [data-status=issue]')
+  await page.selectOption('#suite','rc22')
+  const selected22=()=>page.locator('[data-id=androidKeys22] [aria-pressed=true]').getAttribute('data-status')
+  assert.equal(await selected22(),'pending')
+  await page.selectOption('#suite','rc22a13')
+  await page.reload()
+  assert.equal(await selected22(),'issue')
+  await page.click('[data-id=androidKeys22] [data-status=pending]')
+  console.log('RC22 / Android 12 and 13, RC21 / Android 10 and 11 and legacy Apple 74/75 records isolated across 160 routes')
   for(const build of ['75mac74','75','74mac75','74']){
     assert.equal(await page.locator('#build option[value="'+build+'"]').count(),1,build)
     for(const route of routes75){
@@ -627,7 +659,7 @@ async function run(){
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
   assert.equal(await page.inputValue("#build"),"74")
-  assert.equal(await page.inputValue("#suite"),"rc21")
+  assert.equal(await page.inputValue("#suite"),"rc22a13")
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{
     await page.goto(sheet+'#apple'+build+'-'+route)

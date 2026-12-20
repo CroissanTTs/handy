@@ -1,6 +1,20 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。主对照为 Mac 74 和移动 74，Windows 为 0.15 RC 21，Android 默认为 0.15 RC 10，另可选择 0.15 RC 11。保留 Android 0.15 RC 2 至 RC 9 和 Windows 0.15 RC 20、0.15 RC 19、0.15 RC 18、0.15 RC 17、0.15 RC 16、0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。本轮对照为 Mac 74 和移动 75，Windows 为 0.15 RC 22，Android 默认为 0.15 RC 13，另可选择 0.15 RC 12。验收页旧链接保留 Windows RC 21 和 Android RC 10、RC 11。保留 Android 0.15 RC 2 至 RC 9 和 Windows 0.15 RC 20、0.15 RC 19、0.15 RC 18、0.15 RC 17、0.15 RC 16、0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+
+## Windows RC 22 和 Android RC 13
+
+[移动 75 连接 Windows](collaboration/handy-device-check.html#apple75mac74-padpc-rc22a13)、[Windows 连接 Mac 74](collaboration/handy-device-check.html#apple75mac74-pcmac-rc22a13) 与 [Android 连接 Mac 74](collaboration/handy-device-check.html#apple75mac74-androidmac-rc22a13) 可直接打开对应核对项。旧链接无后缀的 Apple 74、75 仍指向之前的组合。切换无关平台时复用记录，仅在参与测试的版本变化时新建记录。
+
+W-048 至 W-050 的代码检查使用合成画面、内存文字和临时配对。离线验收页仅检查路由、布局和记录读写。以下命令分别运行。Android 的依赖说明见下文。
+
+```sh
+nice -n 19 .venv/apple/bin/python -I -B scripts/check-apple-windows.py --rc15 --rc15-22 --sessions-only lock
+nice -n 19 .venv/apple/bin/python -I -B scripts/check-apple-windows.py --rc15-link --rc15-22 --low-load-interop --paste-only
+nice -n 19 python3 -I -B scripts/check-android-mac-lock.py --provider "$HANDY_BCPROV" --rc13 --policy auto --idle
+```
+
+恢复和锁屏测试只能使用机主主动授权的设备。记录同尺寸切换时画面和输入恢复的先后顺序，另核对连续换行、缩进以及正文与整条消息超限。真实屏幕、账户、剪贴板原文和安全码不进入仓库。
 
 ## 移动 75 候选验收
 

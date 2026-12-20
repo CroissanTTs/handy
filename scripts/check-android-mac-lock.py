@@ -20,6 +20,10 @@ PATCHES = (
     ("99c65b4a2a214eabb31aeab21d8fceafb2528fb5", "25127c6c479906ec261c0b631cbbf7f6747179ff21e4ef86ba056c99b2715b94"),
     ("72e564c8fe366a40f849ca2e38c04cdc407a624a", "73f9a6bd1cf487bf1db3799796358a3d7d1dbd62acf83754353199a29e6d5bd5"),
 )
+RC12_RC13 = (
+    ("810eade0e7d270222b5785a072e6bf4dfe5693c0", "3484896dec78e9fafc9e1a5ebc7b973aa4addd129489d30bda3918c604d95f67"),
+    ("7de816733394062b063cd5b4f8f32631116f9c44", "b7cdc9400bdd5c961cfc257dac624d9fe5c1dad29ba7e15c7dc312c664d78f8d"),
+)
 PROVIDER = "986b0fb92ec10e0c66b43e036ce0077e6150cfaecd1db9fb92b56672e157afe5"
 SOURCES = """ChineseUi ConfirmedPaste DesktopRelease FileTransfer HostAddress MobileSyncLink
 OfficeAuth OfficeChannel OfficeConnection OfficeFrame OfficeFrameOrder OfficeInputQueue
@@ -70,8 +74,8 @@ def sources(commit, digest):
     return files
 
 
-def run(temporary, provider, idle, policy):
-    first, latest = (sources(*spec) for spec in PATCHES)
+def run(temporary, provider, idle, policy, patches):
+    first, latest = (sources(*spec) for spec in patches)
     if first != latest:
         raise ValueError("The two Android transports now need separate tests")
     jar = temporary / "provider.jar"
@@ -127,6 +131,7 @@ def run(temporary, provider, idle, policy):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--provider", type=Path, required=True, help="local bcprov-jdk18on-1.85.2.jar")
+    parser.add_argument("--rc13", action="store_true", help="test the reviewed RC 12 and RC 13 transport")
     parser.add_argument("--idle", action="store_true", help="hold the synthetic lock beyond the Android media timeout")
     parser.add_argument("--policy", choices=("office", "auto", "video"), default="office")
     args = parser.parse_args()
@@ -134,7 +139,7 @@ def main():
         parser.error("Requires a Mac, Xcode and JDK 21")
     os.nice(15)
     with tempfile.TemporaryDirectory(prefix="handy-android-lock-") as temporary:
-        run(Path(temporary), args.provider, args.idle, args.policy)
+        run(Path(temporary), args.provider, args.idle, args.policy, RC12_RC13 if args.rc13 else PATCHES)
 
 
 if __name__ == "__main__":

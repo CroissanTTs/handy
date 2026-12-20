@@ -435,7 +435,8 @@ final class MacPairingTests: XCTestCase {
         let inputReady = try await host.read(input)
         XCTAssertEqual(inputReady["type"] as? String, "input_ready")
         let decoder = PCDecoder()
-        func frame() async throws -> PCFrame {
+        func frame(expectedStates: Int = 1) async throws -> PCFrame {
+            var states = 0
             for _ in 0..<10 {
                 let header = try OfficeWire.header(await screen.read(5, timeout: 3))
                 var payload = Data()
@@ -444,8 +445,18 @@ final class MacPairingTests: XCTestCase {
                 }
                 if header.kind == .json {
                     let fields = try JSONSerialization.jsonObject(with: payload) as? [String: Any]
+                    // A heartbeat follows each fourth frame. It does not
+                    // change the active surface or reset the input fence.
+                    if fields?["type"] as? String == "ping" {
+                        try await screen.message(["type": "pong"])
+                        continue
+                    }
                     XCTAssertEqual(fields?["type"] as? String, "state")
-                } else if let decoded = try decoder.decode(header.kind, payload) { return decoded }
+                    states += 1
+                } else if let decoded = try decoder.decode(header.kind, payload) {
+                    XCTAssertEqual(states, expectedStates, "Only a change of source should announce a replacement")
+                    return decoded
+                }
             }
             throw PCDecoder.Failure.header
         }
@@ -474,6 +485,15 @@ final class MacPairingTests: XCTestCase {
         XCTAssertEqual(host.loginInputs.map(\.1), [click])
         XCTAssertTrue(host.incoming.isEmpty)
         XCTAssertEqual(host.captures, 0)
+        // A login-to-cover and a cover-to-desktop transition both clear
+        // login identity and can have identical dimensions and pixels.
+        picture = HostPicture(waitingScreen: base)
+        host.receiver.refreshDesktop()
+        let waiting = try await frame()
+        XCTAssertEqual(waiting.image.width, login.image.width)
+        try await drain(waiting)
+        XCTAssertTrue(host.incoming.isEmpty)
+        host.nextPicture = { HostPicture(image: base, cursor: nil) }
         try host.receiver.restoreDesktop(pairings: host.ledger.open(host.identity.fingerprint))
         let desktop = try await frame()
         try await input.send(PCInput.text("stale").packet(.desktop))
@@ -482,6 +502,13 @@ final class MacPairingTests: XCTestCase {
         try await host.waitUntil { !host.incoming.isEmpty }
         XCTAssertEqual(host.incoming, [.text("current")])
         XCTAssertEqual(host.loginInputs.count, 1)
+        // An ordinary edit within that desktop must not start another fence.
+        let edited = try MacTestPicture.document(128, 64, edited: true).image
+        host.nextPicture = { HostPicture(image: edited, cursor: nil) }
+        let update = try await frame(expectedStates: 0)
+        XCTAssertNotEqual(update.sequence, desktop.sequence)
+        XCTAssertFalse(host.changing)
+        try await screen.send(OfficeWire.displayAck(update.sequence, refreshUS: nil))
     }
 
     @MainActor
