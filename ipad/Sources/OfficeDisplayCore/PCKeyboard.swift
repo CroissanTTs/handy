@@ -144,7 +144,7 @@ public struct MacKeyState {
     public var modifiers: Set<UInt16> { Set(pressed.filter(PCKeyLayout.modifiers.contains)) }
 
     public mutating func apply(code: Int, down: Bool) -> Transition? {
-        guard let key = PCKeys.macKey(code), pressed.contains(key) != down else { return nil }
+        guard let key = PCKeys.receivedMacKey(code), pressed.contains(key) != down else { return nil }
         if key == 57 && down { capsLock.toggle() }
         if down { pressed.append(key) } else { pressed.removeAll { $0 == key } }
         return transition(key, down)

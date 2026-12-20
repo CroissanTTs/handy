@@ -172,73 +172,98 @@ struct ComputerKeys {
     }
 }
 
+/// Desktop observes the session. Only copy keyboard-relevant properties here,
+/// so a new video frame doesn't invalidate every key or decode custom labels.
 struct DesktopComputerKeyboard: View {
-    @ObservedObject var remote: Remote
+    let remote: Remote
     let generation: UUID
+    private let mac, regional, legacy, clipboard: Bool
     @Environment(\.colorScheme) private var scheme
     @State private var keys = ComputerKeys()
     @State private var extended: Bool
+    private var options = KeyboardOptions()
 
     init(remote: Remote, generation: UUID, extended: Bool = false) {
         self.remote = remote
         self.generation = generation
+        mac = remote.features?.macOS == true
+        regional = remote.features?.regionalMacKeyboard == true
+        legacy = remote.features?.legacyMacKeyboard == true
+        clipboard = remote.canExchangeClipboard
         _extended = State(initialValue: extended)
     }
 
     private var palette: HandyPalette { HandyPalette(scheme: scheme) }
-    private var mac: Bool { remote.features?.macOS == true }
     private var target: SavedShortcut.Target { mac ? .mac : .windows }
+    private var hasExtra: Bool { mac || options.windows != .full104 }
+    private var onExtra: Bool { hasExtra && extended }
+    private var extraTitle: String {
+        if onExtra { return "主键盘" }
+        if mac { return "导航与数字" }
+        return options.windows == .compact72 ? "功能与数字" : "数字与菜单"
+    }
 
-    static func height(in size: CGSize) -> CGFloat {
-        // Six 44 pt hit rows, the page switcher and bottom inset. On a phone
-        // leave a portion of the desktop visible and scroll the key surface.
-        min(316, max(88, (size.height - DirectTypingPanel.height) * 0.68))
+    static func height(in size: CGSize, compact: Bool = false) -> CGFloat {
+        // Leave a portion of the desktop visible on short phones.
+        min(compact ? 272 : 316, max(88, (size.height - DirectTypingPanel.height) * 0.68))
     }
 
     var body: some View {
+        let paint = options.finish(mac: mac).colors(scheme)
+        let legends = options.legends
         VStack(spacing: 0) {
             header
             GeometryReader { area in
-                let layout = ComputerKeyboardLayout(mac: mac, extended: extended, available: area.size.width)
+                let layout = ComputerKeyboardLayout(mac: mac, extended: onExtra, available: area.size.width,
+                                                    windows: options.windows, region: options.region)
                 ScrollView([.horizontal, .vertical], showsIndicators: true) {
                     ZStack(alignment: .topLeading) {
                         ForEach(layout.keys) { slot in
-                            key(slot.id, size: slot.frame.size)
+                            key(slot.id, size: slot.frame.size, colors: paint, legends: legends)
                                 .position(x: slot.frame.midX, y: slot.frame.midY)
                         }
                     }
-                    .frame(width: layout.width, height: ComputerKeyboardLayout.height, alignment: .topLeading)
+                    .frame(width: layout.width, height: layout.contentHeight, alignment: .topLeading)
                     .padding(.bottom, 8)
                 }
-                .id([mac, extended])
-                .background(mac ? palette.color(0x101113, 0xd1d2d6) : palette.color(0x1c1e21, 0xe5e9ef))
+                .id([mac, onExtra])
+                .background(paint.surface)
             }
         }
-        .onChange(of: mac) { _ in
-            keys = ComputerKeys()
-            extended = false
-        }
+        .onChange(of: mac) { _ in resetKeys() }
+        .onChange(of: options.region) { _ in resetKeys() }
+        .onChange(of: options.windows) { _ in resetKeys() }
         .background(palette.rail)
         .foregroundStyle(palette.ink)
         .buttonStyle(.plain)
         .measuredForLayoutCheck("computerKeys")
     }
 
+    private func resetKeys() {
+        keys = ComputerKeys()
+        extended = false
+    }
+
     private var header: some View {
         HStack(spacing: 4) {
-            Button { extended.toggle() } label: {
-                Label(extended ? "主键盘" : "导航与数字", systemImage: extended ? "keyboard" : "square.grid.3x3")
-                    .font(.system(size: 14, weight: .medium))
-                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            if hasExtra {
+                Button { extended.toggle() } label: {
+                    Label(extraTitle, systemImage: onExtra ? "keyboard" : "square.grid.3x3")
+                        .font(.system(size: 14, weight: .medium))
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("computer.page")
+                .measuredForLayoutCheck("computer.page")
+            } else {
+                Text("104 键").foregroundStyle(palette.muted)
             }
-            .accessibilityIdentifier("computer.page")
             Spacer(minLength: 0)
             if !keys.modifiers.isEmpty {
                 Button("取消") { keys = ComputerKeys() }.frame(minWidth: 44, minHeight: 44)
                 Button("单独发送") { send(keys.takeModifiers()) }
                     .padding(.horizontal, 6).frame(minHeight: 44)
                     .accessibilityIdentifier("computer.modifiers")
-            } else if remote.canExchangeClipboard {
+            } else if clipboard {
                 if #available(iOS 16, macCatalyst 16, *), !HandyLayout.exerciseIOS15 {
                     PasteButton(payloadType: String.self) { values in
                         guard let text = values.first else { return }
@@ -259,21 +284,27 @@ struct DesktopComputerKeyboard: View {
         .padding(.horizontal, 12).frame(height: 44)
     }
 
-    private func key(_ position: UInt16, size: CGSize) -> some View {
+    private func key(_ position: UInt16, size: CGSize, colors: KeyColors, legends: KeyboardLegends) -> some View {
         let selected = keys.modifiers.contains(position)
-        let legacy = remote.features?.legacyMacKeyboard == true
-        let supported = !legacy || SavedShortcut(target: target, keys: [position]).available(legacyMac: true)
+        let extra = PCKeys.regionalCode(position) != nil
+        let supported = extra ? mac && regional :
+            (!legacy || SavedShortcut(target: target, keys: [position]).available(legacyMac: true))
         let modifier = PCKeyLayout.modifiers.contains(position)
         let off = !supported || (modifier && keys.modifiers.count >= 4 && !selected)
+        let legend = mac ? legends.key(position) : KeyboardLegends.windows(position)
+        let name = extra ? legend.main : PhysicalKeyEditor.name(position, windows: !mac)
         return Button {
-            if let chord = keys.tap(position) { send(chord) }
+            if extra {
+                remote.sendRegionalKey(position, modifiers: keys.takeModifiers(), generation: generation)
+            } else if let chord = keys.tap(position) { send(chord) }
         } label: {
-            ComputerKeyFace(position: position, mac: mac, extended: extended, selected: selected, palette: palette)
-                .frame(width: size.width, height: size.height)
-                .contentShape(Rectangle())
+            KeycapText(legend: legend, position: position, mac: mac)
         }
-        .buttonStyle(ComputerKeyPress())
-        .accessibilityLabel(Text(PhysicalKeyEditor.name(position, windows: !mac)))
+        .buttonStyle(KeycapPress(colors: colors, mac: mac, position: position, selected: selected,
+                                 travel: options.travel))
+        .frame(width: size.width, height: size.height)
+        .accessibilityLabel(Text(verbatim: name))
+        .accessibilityHint(!supported ? "当前被控端不支持此键" : "")
         .accessibilityIdentifier("computer.key.\(position)")
         .measuredForLayoutCheck("computerKey.\(position)")
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -286,103 +317,85 @@ struct DesktopComputerKeyboard: View {
     }
 }
 
-private struct ComputerKeyPress: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.opacity(configuration.isPressed ? 0.76 : 1)
-            .offset(y: configuration.isPressed ? 1 : 0)
-    }
-}
-
-private struct ComputerKeyFace: View {
-    let position: UInt16
+/// Only the inner key moves. The hit area, scroller and desktop never change.
+struct KeycapPress: ButtonStyle {
+    let colors: KeyColors
     let mac: Bool
-    let extended: Bool
-    let selected: Bool
-    let palette: HandyPalette
+    let position: UInt16
+    let selected, travel: Bool
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private static let accents: Set<UInt16> = Set(PCKeyLayout.modifiers + [
+        48, 51, 57, 110, 114, 115, 116, 117, 119, 121, 123, 124, 125, 126, 71, 75, 67, 78, 69, 76
+    ])
 
-    private var fill: Color {
-        if selected { return palette.accent }
-        return mac ? Color(white: 0.17) : palette.color(0x33363a, 0xfdfefe)
-    }
-    private var ink: Color {
-        if selected { return palette.onAccent }
-        return mac ? .white : palette.color(0xf5f6f7, 0x222a35)
-    }
-    private var name: String { ComputerKeys.label(position, mac: mac) }
-    private static let shifted: [UInt16: String] = [
-        50: "~", 18: "!", 19: "@", 20: "#", 21: "$", 23: "%", 22: "^", 26: "&",
-        28: "*", 25: "(", 29: ")", 27: "_", 24: "+", 33: "{", 30: "}", 42: "|",
-        41: ":", 39: "\"", 43: "<", 47: ">", 44: "?"
-    ]
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: mac ? 6 : 3, style: .continuous)
-        legend
-            .lineLimit(1).minimumScaleFactor(0.70).foregroundStyle(ink)
+    func makeBody(configuration: Configuration) -> some View {
+        let palette = HandyPalette(scheme: scheme)
+        let shape = RoundedRectangle(cornerRadius: mac ? 6 : 4, style: .continuous)
+        let depth = KeyTravel.depth(mac: mac, enabled: travel, reduceMotion: reduceMotion)
+        let pressed = configuration.isPressed
+        let base = colors.paint(position, modifiers: Self.accents.contains(position))
+        let fill = selected ? palette.accent : base.0
+        let ink = selected ? palette.onAccent : base.1
+        return configuration.label
+            .foregroundStyle(ink)
             .padding(.horizontal, 4).padding(.vertical, 2)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(fill, in: shape)
-            .overlay(shape.stroke(mac ? .white.opacity(0.12) : .black.opacity(0.10), lineWidth: 0.7))
-            .shadow(color: .black.opacity(mac ? 0.50 : 0.22), radius: 0, y: 1)
-            .padding(.horizontal, 2).padding(.top, 2).padding(.bottom, 3)
-    }
-
-    @ViewBuilder private var legend: some View {
-        if position == 49 {
-            Color.clear
-        } else if mac, let (symbol, word) = macModifier {
-            let edge: HorizontalAlignment = [54, 61, 62].contains(position) ? .leading : .trailing
-            VStack(alignment: edge, spacing: 1) {
-                Text(verbatim: symbol).font(.system(size: 15, weight: .medium))
-                Text(verbatim: word).font(.system(size: 11))
+            .overlay(shape.fill(ink.opacity(pressed ? 0.19 : 0)))
+            .overlay(shape.strokeBorder(ink.opacity(0.13), lineWidth: 0.6))
+            .offset(y: pressed ? depth : 0)
+            .background {
+                if depth > 0 {
+                    shape.fill(fill).overlay(shape.fill(.black.opacity(mac ? 0.35 : 0.28)))
+                        .offset(y: depth)
+                }
             }
-        } else if let upper = Self.shifted[position] {
+            .animation(depth > 0 ? .easeOut(duration: pressed ? 0.045 : 0.095) : nil, value: pressed)
+            .padding(.horizontal, 2).padding(.top, 2).padding(.bottom, 2 + depth)
+            .contentShape(Rectangle())
+    }
+}
+
+struct KeycapText: View {
+    let legend: KeyLegend
+    let position: UInt16
+    let mac: Bool
+
+    var body: some View {
+        HStack(spacing: 2) {
             VStack(spacing: 0) {
-                Text(verbatim: upper).font(.system(size: 12))
-                Text(verbatim: name).font(.system(size: 15, weight: .medium))
+                if let upper = legend.upper {
+                    Text(verbatim: upper)
+                        .font(.system(size: mac && PCKeyLayout.modifiers.contains(position) ? 15 : 12, weight: .medium))
+                }
+                Text(verbatim: legend.main).font(.system(size: fontSize, weight: mac ? .regular : .medium))
             }
-            .frame(maxWidth: .infinity, alignment: mac ? .center : .leading)
-            .padding(.leading, mac ? 0 : 5)
-        } else if extended && position == 51 {
-            Image(systemName: "delete.left").font(.system(size: 16))
-        } else if mac && (position == 56 || position == 60) {
-            Text("⇧").font(.system(size: 19, weight: .medium))
-        } else if [123, 124, 125, 126].contains(position) {
-            Image(systemName: arrow).font(.system(size: 15, weight: .medium))
-        } else {
-            Text(verbatim: name)
-                .font(.system(size: name.count == 1 ? 18 : 13, weight: mac ? .regular : .medium))
-                .frame(maxWidth: .infinity, alignment: alignment)
-                .padding(.horizontal, alignment == .center ? 0 : 3)
+            if let guide = legend.guide {
+                Text(verbatim: guide).font(.system(size: 11, weight: .medium))
+                    .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 2)
+            }
         }
+        .lineLimit(1).minimumScaleFactor(0.62)
+        .frame(maxWidth: .infinity, alignment: alignment)
+        .padding(.horizontal, alignment == .center ? 0 : 3)
     }
 
-    private var macModifier: (String, String)? {
-        switch position {
-        case 55, 54: return ("⌘", "command")
-        case 58, 61: return ("⌥", "option")
-        case 59: return ("⌃", extended ? "L ctrl" : "control")
-        case 62: return ("⌃", "R ctrl")
-        default: return nil
+    private var fontSize: CGFloat {
+        if legend.main.count > 1 {
+            if legend.main.count > 5 || (legend.upper != nil && mac) { return 11 }
+            return 13
         }
+        return legend.upper == nil ? 18 : 15
     }
+
     private var alignment: Alignment {
+        if !mac && legend.upper != nil { return .leading }
         switch position {
         case 48, 57, 56: return .leading
         case 51, 36, 60: return .trailing
         default: return .center
         }
-    }
-    private var arrow: String {
-        let prefix = mac ? "arrowtriangle." : "arrow."
-        let side: String
-        switch position {
-        case 123: side = "left"
-        case 124: side = "right"
-        case 125: side = "down"
-        default: side = "up"
-        }
-        return prefix + side + (mac ? ".fill" : "")
     }
 }
 #endif

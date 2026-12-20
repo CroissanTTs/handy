@@ -8,6 +8,21 @@ public enum PCKeys {
         0x31,0x18,0x19,0x10,0x13,0x1f,0x14,0x16,0x2f,0x11,0x2d,0x15,0x2c
     ]
     public static let fullCapability = "keyboard-104-v1"
+    public static let regionalCapability = "mac-regional-keys-v1"
+
+    // Extra ISO and JIS positions use existing Set 1 packets. Keep them out
+    // of the 104-key Windows table and user-defined hardware mappings.
+    private static let regional: [UInt16: Int] = [
+        10: 0x156, 93: 0x17d, 94: 0x173, 102: 0x17b, 104: 0x179
+    ]
+    private static let regionalByCode = Dictionary(uniqueKeysWithValues: regional.map { ($1, $0) })
+
+    public static func regionalCode(_ macKey: UInt16) -> Int? { regional[macKey] }
+
+    static func receivedMacKey(_ wireCode: Int) -> UInt16? {
+        macKey(wireCode) ?? regionalByCode[wireCode]
+    }
+
     /// Older Mac receivers can enter keypad characters but cannot represent
     /// these seven independent positions. Never substitute another action.
     public static func legacyMacSupports(_ code: Int) -> Bool {

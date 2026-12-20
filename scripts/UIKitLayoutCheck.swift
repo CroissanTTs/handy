@@ -626,7 +626,54 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
 
     /// Never consult the general pasteboard or a real host. A delayed
     /// receipt must not paste into a different foreground or input interval.
+    private static func checkRegionalInput() throws {
+        let suite = "HandyRegionalKeyCheck." + UUID().uuidString
+        guard let prefs = UserDefaults(suiteName: suite) else { throw Failure(detail: "No regional key domain") }
+        defer { prefs.removePersistentDomain(forName: suite) }
+        guard let image = UIGraphicsImageRenderer(size: CGSize(width: 140, height: 90)).image(actions: { _ in }).cgImage
+        else { throw Failure(detail: "No regional key frame") }
+        let basic = ["input", "input-v1", PCKeys.fullCapability]
+        for (platform, available) in [("windows", true), ("macos", false), ("macos", true)] {
+            let remote = Remote(preferences: prefs)
+            let sink = LayoutInput()
+            sink.edits = []
+            remote.attachFixture(sink)
+            remote.fixtureEvent(.features(try PCFeatures(platform: platform,
+                capabilities: basic + (available ? [PCKeys.regionalCapability] : []), splitMode: .desktop)))
+            remote.fixtureEvent(.frame(PCFrame(sequence: 1, image: image, x: 30, y: 25, visible: true)))
+            let previous = remote.inputGeneration
+            guard remote.beginDirectTyping(generation: previous),
+                  remote.setKeyboardDock(.computer, generation: remote.inputGeneration) else {
+                throw Failure(detail: "Could not open regional keyboard")
+            }
+            let token = remote.inputGeneration
+            guard !remote.sendRegionalKey(10, modifiers: [], generation: previous),
+                  !remote.sendRegionalKey(10, modifiers: [0], generation: token),
+                  !remote.sendRegionalKey(10, modifiers: [60, 60], generation: token),
+                  !remote.sendRegionalKey(0, modifiers: [], generation: token),
+                  sink.edits == [] else { throw Failure(detail: "Unsafe regional input") }
+            let supported = available && platform == "macos"
+            for position: UInt16 in [10, 93, 94, 102, 104] {
+                sink.edits = []
+                guard let code = PCKeys.regionalCode(position), let shift = PCKeys.scanCode(60),
+                      remote.sendRegionalKey(position, modifiers: [60], generation: token) == supported else {
+                    throw Failure(detail: "Wrong regional capability")
+                }
+                let wanted: [PCInput] = supported ? [.key(shift, true), .key(code, true),
+                                                       .key(code, false), .key(shift, false)] : []
+                guard sink.edits == wanted else { throw Failure(detail: "Lost modifier identity or key-up") }
+            }
+            sink.edits = []
+            _ = remote.setKeyboardDock(.bar, generation: token)
+            guard !remote.sendRegionalKey(10, modifiers: [], generation: remote.inputGeneration),
+                  sink.edits == [] else { throw Failure(detail: "Dismissed keyboard sent regional input") }
+            remote.disconnect()
+        }
+        print("Mac ISO/JIS input negotiation, modifier ordering, stale events and closed keyboard passed")
+    }
+
     private static func checkDesktopPaste() throws {
+        try checkRegionalInput()
         let suite = "HandyPasteFixture." + UUID().uuidString
         guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No paste domain") }
         defaults.set(true, forKey: MobileInputPreferences.keyboardTouch)
@@ -2361,7 +2408,49 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
     }
 
+    private static func checkKeyboardSettings() throws {
+        let suite = "HandyKeyboardSettings." + UUID().uuidString
+        guard let prefs = UserDefaults(suiteName: suite) else { throw Failure(detail: "No keyboard settings domain") }
+        defer { prefs.removePersistentDomain(forName: suite) }
+        for (w, h, mac) in [(320, 568, true), (390, 844, false), (540, 710, true), (860, 390, false)] {
+            let size = CGSize(width: w, height: h)
+            let bounds = CGRect(origin: .zero, size: size)
+            let window = UIWindow(frame: bounds)
+            if w > 320 {
+                prefs.set(KeyboardFinish.blush.rawValue, forKey: KeyboardOptions.macFinishKey)
+                prefs.set(KeyboardFinish.fogBlue.rawValue, forKey: KeyboardOptions.pcFinishKey)
+                prefs.set(true, forKey: KeyboardOptions.travelKey)
+            }
+            let view = KeyboardSettings(mac: mac).defaultAppStorage(prefs)
+                .environment(\.locale, Locale(identifier: "zh-Hans"))
+                .environment(\.colorScheme, w == 320 || w == 860 ? .dark : .light)
+                .frame(width: size.width, height: size.height)
+            let host = UIHostingController(rootView: view)
+            window.rootViewController = host
+            guard let root = host.view else { throw Failure(detail: "Keyboard preferences not mounted") }
+            if root.superview == nil { window.addSubview(root) }
+            root.frame = bounds
+            host.beginAppearanceTransition(true, animated: false)
+            host.endAppearanceTransition()
+            defer {
+                host.beginAppearanceTransition(false, animated: false)
+                host.endAppearanceTransition()
+                root.removeFromSuperview()
+                window.rootViewController = nil
+            }
+            let positions = controlFrames("virtual.", in: root)
+            guard let picker = positions["virtual.platform"], let demo = positions["virtual.demo"],
+                  let layout = positions["virtual.layout"], let travel = positions["virtual.travel"],
+                  picker.maxY <= demo.minY, demo.maxY <= layout.minY, demo.height >= 44,
+                  travel.height >= 44, positions.values.allSatisfy({ $0.minX >= -0.5 && $0.maxX < size.width + 0.5 })
+            else { throw Failure(detail: "Virtual keyboard settings clipped or missing at \(w) \(positions)") }
+            try saveSample("keyboard-settings-\(mac ? "mac" : "pc")", size: size, root: root, container: window)
+        }
+        print("Virtual keyboard settings preview, layout and press switch passed at four sizes")
+    }
+
     private static func checkComputerSurfaces() throws {
+        try checkKeyboardSettings()
         let suite = "HandyComputerKeys." + UUID().uuidString
         guard let prefs = UserDefaults(suiteName: suite) else { throw Failure(detail: "No keyboard domain") }
         defer { prefs.removePersistentDomain(forName: suite) }
@@ -2372,17 +2461,39 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         guard let cg = image.cgImage else { throw Failure(detail: "Missing keyboard canvas") }
         for mac in [true, false] {
             let os = mac ? "macos" : "windows"
-            let caps = ["input", "input-v1", "clipboard-v1", PCKeys.fullCapability]
+            let caps = ["input", "input-v1", "clipboard-v1", PCKeys.fullCapability, PCKeys.regionalCapability]
             remote.fixtureEvent(.features(try PCFeatures(platform: os, capabilities: caps, splitMode: .desktop)))
             remote.fixtureEvent(.frame(PCFrame(sequence: mac ? 1 : 2, image: cg, x: 16, y: 16, visible: true)))
             guard remote.canExchangeClipboard, remote.features?.legacyMacKeyboard == false else {
                 throw Failure(detail: "Missing full keyboard or paste grant")
             }
-            for (width, extended, dark) in [(1080, false, false), (810, false, true),
-                                            (390, false, false), (390, true, true)] {
-                let bounds = CGRect(x: 0, y: 0, width: CGFloat(width), height: 316)
+            typealias Sample = (Int, Bool, Bool, WindowsKeyboardSize, MacKeyboardRegion, KeyboardFinish)
+            var samples: [Sample] = [(1080, false, false, .tkl86, .mainland, mac ? .graphite : .classic),
+                                     (810, false, true, .tkl86, .mainland, mac ? .starlight : .cream),
+                                     (390, false, false, .tkl86, .mainland, mac ? .indigo : .fogBlue),
+                                     (390, true, true, .tkl86, .mainland, mac ? .sky : .classic)]
+            if mac {
+                samples += [(1080, false, true, .tkl86, .uk, .blush),
+                            (1080, false, false, .tkl86, .japan, .citrus),
+                            (1080, true, false, .tkl86, .japan, .citrus),
+                            (1080, false, false, .tkl86, .hongKong, .indigo),
+                            (1080, false, false, .tkl86, .us, .midnight)]
+            } else {
+                samples += [(1080, false, false, .full104, .mainland, .carbon),
+                            (390, false, true, .full104, .mainland, .pine),
+                            (810, false, false, .compact72, .mainland, .fogBlue),
+                            (390, true, false, .compact72, .mainland, .lavender)]
+            }
+            for (width, extended, dark, windows, region, finish) in samples {
+                prefs.set(windows.rawValue, forKey: KeyboardOptions.windowsKey)
+                prefs.set(region.rawValue, forKey: KeyboardOptions.regionKey)
+                prefs.set(finish.rawValue, forKey: mac ? KeyboardOptions.macFinishKey : KeyboardOptions.pcFinishKey)
+                prefs.set(finish != .graphite && finish != .classic, forKey: KeyboardOptions.travelKey)
+                let compact = !mac && windows == .compact72
+                let bounds = CGRect(x: 0, y: 0, width: CGFloat(width), height: compact ? 272 : 316)
                 let window = UIWindow(frame: bounds)
                 let board = DesktopComputerKeyboard(remote: remote, generation: remote.inputGeneration, extended: extended)
+                    .defaultAppStorage(prefs)
                     .environment(\.colorScheme, dark ? .dark : .light)
                     .environment(\.locale, Locale(identifier: "zh-Hans"))
                     .frame(width: bounds.width, height: bounds.height)
@@ -2407,7 +2518,12 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                     view.subviews.forEach(visit)
                 }
                 visit(root)
-                let layout = ComputerKeyboardLayout(mac: mac, extended: extended, available: bounds.width)
+                let layout = ComputerKeyboardLayout(mac: mac, extended: extended, available: bounds.width,
+                                                    windows: windows, region: region)
+                let pages = controlFrames("computer.page", in: root)
+                guard (pages["computer.page"] != nil) == (mac || windows != .full104) else {
+                    throw Failure(detail: "Missing extension or redundant 104-key switch")
+                }
                 guard window.isHidden, frames.count == layout.keys.count else {
                     throw Failure(detail: "Keyboard count \(os) \(width) expected \(layout.keys.count), saw \(frames.count)")
                 }
@@ -2419,52 +2535,113 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                         throw Failure(detail: "Keyboard bounds \(os) \(width), key \(slot.id), expected \(box), got \(String(describing: frames[slot.id]))")
                     }
                 }
-                try saveSample("keys-\(os)-\(extended ? "pad" : "main")", size: bounds.size, root: root, container: window)
+                let alternate = mac ? region != .mainland : windows != .tkl86
+                let suffix = alternate ? "-" + (mac ? region.rawValue : String(windows.rawValue)) : ""
+                try saveSample("keys-\(os)-\(extended ? "pad" : "main")\(suffix)",
+                               size: bounds.size, root: root, container: window)
             }
         }
         guard sink.edits == [] else { throw Failure(detail: "Displaying a keyboard sent an event") }
-        print("Mac and PC keyboards rendered in eight hidden mobile views without input")
+        print("Mac and PC keyboards rendered in 17 hidden mobile views with controller preferences and no input")
+    }
+
+    private static func checkKeyAppearance() throws {
+        let mainland = KeyboardLegends(region: .mainland)
+        let hk = KeyboardLegends(region: .hongKong, hongKong: .cangjie)
+        let american = KeyboardLegends(region: .us)
+        let british = KeyboardLegends(region: .uk)
+        let japanese = KeyboardLegends(region: .japan)
+        guard mainland.key(56).main == "⇧", mainland.key(57).main == "中/英",
+              hk.key(0).guide == "日", american.key(56).main == "shift",
+              british.key(10).main == "§", british.key(20).upper == "£",
+              japanese.key(102).main == "英数", japanese.key(104).main == "かな",
+              japanese.key(0).guide == "ち", japanese.key(93).main == "¥",
+              KeyboardLegends(region: .us, shift: .symbol).key(60).main == "⇧",
+              KeyboardLegends(region: .mainland, shift: .word).key(56).main == "shift" else {
+            throw Failure(detail: "Regional labels or Shift override were lost")
+        }
+        let custom = KeycapLabels.setting(56, "  上档  ", region: .mainland, in: Data())
+        guard let data = custom, KeycapLabels.region(.mainland, in: data)[56] == "上档",
+              KeycapLabels.region(.us, in: data).isEmpty,
+              KeyboardLegends(region: .mainland, labels: KeycapLabels.region(.mainland, in: data)).key(56).main == "上档",
+              KeycapLabels.setting(56, "one\ntwo", region: .us, in: data) == nil,
+              KeycapLabels.setting(777, "bad", region: .us, in: data) == nil,
+              KeycapLabels.setting(56, "valid", region: .us, in: Data([0, 1, 2])) == nil,
+              let without = KeycapLabels.setting(56, "", region: .mainland, in: data),
+              KeycapLabels.region(.mainland, in: without).isEmpty,
+              KeyboardFinish.neo.count == 4, KeyboardFinish.air.count == 4, KeyboardFinish.pc.count >= 4,
+              KeyboardFinish.pc.allSatisfy({ !$0.mac }), KeyboardFinish.macPresets.allSatisfy(\.mac),
+              KeyTravel.depth(mac: false, enabled: false, reduceMotion: false) == 0,
+              KeyTravel.depth(mac: true, enabled: true, reduceMotion: true) == 0,
+              KeyTravel.depth(mac: false, enabled: true, reduceMotion: false) >
+                KeyTravel.depth(mac: true, enabled: true, reduceMotion: false) else {
+            throw Failure(detail: "Unsafe labels, missing finishes or inconsistent key travel")
+        }
+        print("Regional legends, isolated custom labels, material presets, flat default and reduced motion passed")
     }
 
     private static func checkComputerLayouts() throws {
-        let expected = Set(PhysicalKeyEditor.groups.flatMap { $0.1 })
-        guard expected.count == 104 else { throw Failure(detail: "Physical key inventory changed") }
-        for mac in [true, false] {
+        try checkKeyAppearance()
+        let standard = Set(PhysicalKeyEditor.groups.flatMap { $0.1 })
+        guard standard.count == 104 else { throw Failure(detail: "Physical key inventory changed") }
+        let variants = WindowsKeyboardSize.allCases.map { (false, $0, MacKeyboardRegion.mainland) } +
+            MacKeyboardRegion.allCases.map { (true, WindowsKeyboardSize.tkl86, $0) }
+        for (mac, windows, region) in variants {
+            let extras: Set<UInt16> = !mac ? [] : region == .uk ? [10] : region == .japan ? [93, 94, 102, 104] : []
+            let expected = standard.union(extras)
             for width: CGFloat in [320, 390, 667, 768, 810, 834, 995, 996, 1024, 1180, 1366] {
-                let main = ComputerKeyboardLayout(mac: mac, extended: false, available: width)
-                let extra = ComputerKeyboardLayout(mac: mac, extended: true, available: width)
+                func layout(_ extended: Bool) -> ComputerKeyboardLayout {
+                    ComputerKeyboardLayout(mac: mac, extended: extended, available: width, windows: windows, region: region)
+                }
+                let main = layout(false), extra = layout(true)
+                let label = "\(mac ? region.rawValue : String(windows.rawValue)), width \(width)"
                 for board in [main, extra] {
-                    var codes = Set<UInt16>()
                     for (i, key) in board.keys.enumerated() {
                         let frame = key.frame
-                        guard codes.insert(key.id).inserted, frame.width >= 44, frame.height >= 44,
+                        guard expected.contains(key.id), frame.width >= 44, frame.height >= 44,
                               frame.minX >= 0, frame.maxX <= board.width + 0.01,
-                              frame.minY >= 0, frame.maxY <= ComputerKeyboardLayout.height,
+                              frame.minY >= 0, frame.maxY <= board.contentHeight,
                               !board.keys.prefix(i).contains(where: {
                                   $0.frame.intersects(frame.insetBy(dx: 0.01, dy: 0.01))
-                              }) else { throw Failure(detail: "Overlapping or clipped key \(key.id) at \(width)") }
+                              }) else { throw Failure(detail: "Overlapping or clipped key \(key.id) at \(label)") }
                     }
                 }
-                let all = Set((main.keys + extra.keys).map(\.id))
-                guard all == expected, abs(extra.width - width) < 0.01, width < 810 || main.width == width,
-                      mac || width < 996 || main.keys.count == 104 else {
-                    throw Failure(detail: "Missing or offscreen keyboard positions at \(width)")
+                let codes = (main.keys + extra.keys).map(\.id)
+                let fitting: CGFloat = mac ? 688 : windows == .full104 ? 996 : windows == .tkl86 ? 810 : 754
+                guard Set(codes) == expected, codes.count == expected.count,
+                      abs(extra.width - width) < 0.01, width < fitting || abs(main.width - width) < 0.01,
+                      mac || main.keys.count == windows.rawValue,
+                      mac || (extra.keys.isEmpty == (windows == .full104)) else {
+                    throw Failure(detail: "Missing or duplicate positions at \(label), got \(codes.count)")
+                }
+                if !mac && windows == .tkl86 && Set(extra.keys.map(\.id)) != Set(PCKeys.keypad + [110]) {
+                    throw Failure(detail: "86-key layout repeated a key on its extension")
                 }
                 let caps = Dictionary(uniqueKeysWithValues: main.keys.map { ($0.id, $0.frame) })
-                func box(_ position: UInt16) -> CGRect { caps[position] ?? .zero }
-                let left = box(mac ? 55 : 58), right = box(mac ? 54 : 61), space = box(49)
+                func box(_ id: UInt16) -> CGRect { caps[id] ?? .zero }
+                let jis = mac && region == .japan
+                let left = box(jis ? 102 : mac ? 55 : 58), right = box(jis ? 104 : mac ? 54 : 61)
+                let space = box(49)
                 guard abs(left.maxX - space.minX) < 0.01, abs(right.minX - space.maxX) < 0.01,
                       left.midY == space.midY, right.midY == space.midY,
-                      space.width > 5 * box(0).width, box(51).width >= 2 * box(0).width,
+                      space.width >= 4.75 * box(0).width, box(51).width >= 1.9 * box(0).width,
                       box(12).minX < box(0).minX, box(0).minX < box(6).minX,
                       abs(box(126).midX - box(125).midX) < 0.01, box(126).maxY == box(125).minY,
                       box(123).midX < box(125).midX, box(124).midX > box(125).midX,
                       mac ? box(59).minX < box(58).minX && box(58).minX < box(55).minX
-                          : box(59).minX < box(55).minX && box(55).minX < box(58).minX && box(123).minX > box(62).maxX
-                else { throw Failure(detail: "Wrong main keyboard arrangement at \(width), Mac \(mac)") }
+                          : box(59).minX < box(55).minX && box(55).minX < box(58).minX &&
+                              box(123).minX + 0.01 >= box(62).maxX
+                else { throw Failure(detail: "Wrong main keyboard arrangement at \(label)") }
+                if mac && (jis || region == .uk) {
+                    guard box(36).height == 88, box(42).midY == box(0).midY,
+                          jis ? box(59).midY == box(0).midY && box(94).minX > box(44).minX :
+                            box(10).midY == box(18).midY && box(50).midY == box(6).midY else {
+                        throw Failure(detail: "Lost JIS or ISO shape at \(label)")
+                    }
+                }
             }
         }
-        print("Mac laptop and PC layouts passed at 11 widths with 104 physical positions and 44 pt targets")
+        print("Windows 72/86/104 and five Mac layouts passed at 11 widths with disjoint extensions and 44 pt targets")
     }
 
     private static func checkTabletKeyboardViewport() throws {

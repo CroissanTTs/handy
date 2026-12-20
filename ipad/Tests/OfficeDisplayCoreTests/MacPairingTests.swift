@@ -239,6 +239,7 @@ final class MacPairingTests: XCTestCase {
             let capabilities = try XCTUnwrap(reply["capabilities"] as? [String])
             XCTAssertEqual(capabilities.contains("input"), input)
             XCTAssertEqual(capabilities.contains(PCKeys.fullCapability), input && mode.displays)
+            XCTAssertEqual(capabilities.contains("mac-regional-keys-v1"), input && mode.displays)
             XCTAssertEqual(capabilities.contains("clipboard-v1"), clipboard)
             XCTAssertEqual(capabilities.contains("files-v2"), files)
             link.cancel()

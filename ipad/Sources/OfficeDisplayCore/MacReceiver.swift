@@ -1492,7 +1492,7 @@ private final class MacPeer {
             result.append("input")
             if caret != nil { result.append("ime-caret-v1") }
             if split.enabled { result.append("input-v1") }
-            if stage == .stream { result.append(PCKeys.fullCapability) }
+            if stage == .stream { result.append(contentsOf: [PCKeys.fullCapability, PCKeys.regionalCapability]) }
             if stage == .stream && clipboard {
                 result.append(contentsOf: ["clipboard-v1", "clipboard-runs-v1"])
                 if clipboardCopy { result.append("clipboard-copy-v1") }

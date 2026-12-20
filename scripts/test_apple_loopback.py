@@ -1190,7 +1190,7 @@ def test_windows_mac_edit(mac_edit_host, tmp_path, monkeypatch, rate):
     with peer.connect("adaptive-v3") as channel:
         channel.send(configuration("office", rate=rate))
         assert channel.receive("ready")["capabilities"] == [
-            "input", "keyboard-104-v1", "reconfigure", "display-pause-v1"
+            "input", "keyboard-104-v1", "mac-regional-keys-v1", "reconfigure", "display-pause-v1"
         ]
         assert channel.receive("state")["width"] == 1920
         kind, body = channel.packet()

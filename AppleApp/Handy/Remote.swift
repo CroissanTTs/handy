@@ -2171,6 +2171,25 @@ final class Remote: ObservableObject {
         return true
     }
 
+    /// The extra ISO and JIS positions are a Mac-to-controller negotiation.
+    /// Never translate them to a similar printable character on older hosts.
+    @discardableResult
+    func sendRegionalKey(_ position: UInt16, modifiers: [UInt16], generation: UUID) -> Bool {
+        guard generation == inputGeneration, mode == .desktop, keyboardDock == .computer,
+              acceptsInput, !isTemporary, actionToken == nil, let session,
+              features?.regionalMacKeyboard == true, let code = PCKeys.regionalCode(position),
+              modifiers.count <= 4, Set(modifiers).count == modifiers.count,
+              modifiers.allSatisfy(PCKeyLayout.modifiers.contains) else { return false }
+        var keyboard = PCKeyboard()
+        var events = modifiers.flatMap { keyboard.change($0, down: true) }
+        guard events.count == modifiers.count else { return false }
+        events.append(.key(code, true))
+        events.append(.key(code, false))
+        events += keyboard.release()
+        events.forEach(session.input)
+        return true
+    }
+
     @discardableResult
     func sendKeyboardKey(_ button: SavedShortcut, generation: UUID) -> Bool {
         guard mode == .desktop || mode == .control, routing.directMode == mode ||

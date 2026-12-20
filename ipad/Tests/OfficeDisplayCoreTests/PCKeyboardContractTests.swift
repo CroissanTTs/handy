@@ -128,7 +128,29 @@ final class PCKeyboardContractTests: XCTestCase {
         XCTAssertTrue(mapped.release().isEmpty)
     }
 
+    func testRegionalMacPositionsAreDistinctFromThe104KeyContract() {
+        var keys = MacKeyState()
+        for (native, wire): (UInt16, Int) in [(10, 0x156), (93, 0x17d), (94, 0x173), (102, 0x17b), (104, 0x179)] {
+            XCTAssertFalse(PCKeyLayout.supports(native))
+            XCTAssertEqual(PCKeys.regionalCode(native), wire)
+            XCTAssertNil(PCKeys.macKey(wire))
+            XCTAssertEqual(PCKeys.receivedMacKey(wire), native)
+            XCTAssertFalse(PCKeys.legacyMacSupports(wire))
+            XCTAssertEqual(keys.apply(code: wire, down: true)?.key, native)
+            XCTAssertNil(keys.apply(code: wire, down: true))
+            XCTAssertEqual(keys.release().map(\.key), [native])
+        }
+    }
+
     func testNegotiatedKeyboardCannotGrantInputOrReplaceAWindowsLayout() throws {
+        let extras = ["input", "input-v1", PCKeys.fullCapability, PCKeys.regionalCapability]
+        XCTAssertTrue(try PCFeatures(platform: "macos", capabilities: extras, splitMode: .desktop).regionalMacKeyboard)
+        XCTAssertFalse(try PCFeatures(platform: "macos", capabilities: extras, splitMode: .view).regionalMacKeyboard)
+        XCTAssertFalse(try PCFeatures(platform: "windows", capabilities: extras, splitMode: .desktop).regionalMacKeyboard)
+        for missing in extras {
+            let subset = extras.filter { $0 != missing }
+            XCTAssertFalse(try PCFeatures(platform: "macos", capabilities: subset, splitMode: .desktop).regionalMacKeyboard)
+        }
         let cap = PCKeys.fullCapability
         let invalid = try PCFeatures(platform: "macos", capabilities: [cap], splitMode: .desktop)
         XCTAssertFalse(invalid.input)

@@ -151,6 +151,9 @@ struct ComputerPanelContent: View {
                 .accessibilityIdentifier("settings.shortcutList")
                 NavigationLink { shortcutEditor } label: { Label("快捷操作", systemImage: "command") }
                     .accessibilityIdentifier("settings.shortcuts")
+                NavigationLink { KeyboardSettings() } label: {
+                    Label("虚拟键盘", systemImage: "keyboard")
+                }.accessibilityIdentifier("settings.virtualKeyboard")
                 NavigationLink { keyboardSettings } label: {
                     Label("外接键盘", systemImage: "keyboard")
                 }.accessibilityIdentifier("settings.keyboard")

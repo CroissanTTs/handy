@@ -1450,6 +1450,7 @@ struct PausedDesktop: View {
 struct Desktop: View {
     @Environment(\.handySessions) private var workspace
     #if os(iOS)
+    @AppStorage(KeyboardOptions.windowsKey) private var windowsSize = WindowsKeyboardSize.tkl86
     @State private var controlsMounted = false
     private var showTools: Bool { controlsMounted || !remote.mode.displays }
     #else
@@ -1538,7 +1539,8 @@ struct Desktop: View {
         let generation = remote.inputGeneration
         let dock = remote.keyboardDock
         return GeometryReader { area in
-            let computerHeight = dock == .computer ? DesktopComputerKeyboard.height(in: area.size) : 0
+            let compact = remote.features?.macOS == false && windowsSize == .compact72
+            let computerHeight = dock == .computer ? DesktopComputerKeyboard.height(in: area.size, compact: compact) : 0
             let parked = dock == .bar || dock == .collapsed
             let bar = parked || dock == .computer ? DirectTypingPanel.height : 0
             let height = max(0, area.size.height - computerHeight - bar)

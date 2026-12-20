@@ -53,6 +53,7 @@ public struct PCDisplayResult: Equatable, Sendable {
 public struct PCFeatures {
     public let macOS, input, files: Bool
     public let legacyMacKeyboard: Bool
+    public let regionalMacKeyboard: Bool
     /// A v4 display may be view-only and therefore have no input TLS stream.
     public let splitDesktop: Bool
     /// True only on a display that negotiated dictionary tiles and sent dict-v1.
@@ -92,6 +93,8 @@ public struct PCFeatures {
             input = capabilities?.contains("input") ?? true
         }
         legacyMacKeyboard = input && macOS && capabilities?.contains(PCKeys.fullCapability) != true
+        regionalMacKeyboard = input && macOS && !legacyMacKeyboard &&
+            capabilities?.contains(PCKeys.regionalCapability) == true
         clipboard = input && capabilities?.contains("clipboard-v1") == true
         styledClipboard = clipboard && capabilities?.contains("clipboard-runs-v1") == true
         fileBrowser = capabilities?.contains("files-v2") == true

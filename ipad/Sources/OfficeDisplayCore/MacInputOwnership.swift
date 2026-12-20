@@ -22,7 +22,7 @@ struct MacInputOwnership {
         let control: Control, down: Bool, up: PCInput
         switch input {
         case .key(let code, let pressed):
-            guard let key = PCKeys.macKey(code) else { return nil }
+            guard let key = PCKeys.receivedMacKey(code) else { return nil }
             control = .key(key)
             down = pressed
             up = .key(code, false)
