@@ -11,6 +11,8 @@
 - [ ] 请 Windows 核对滚动开始和结束时的采集、编码、流量预算与发送队列，Android 核对手势到输入、解码、实显与 ACK。首轮沿用现有滚轮事件，不增加协议必填字段。不能用重发输入、积压旧帧、虚报 ACK 或放宽带宽换取帧数。切后台、暂停和断开均应结束加速。
 - [ ] 比较优化前后的首个可见响应、滚动停顿与静止画质。另做全屏连续视频回归，目标为总下载低于 700 KB/s（十进制，约 5.6 Mbps）、实显 60 帧/秒、输入到画面反馈低于 30 ms。三项在同一测试窗口报告，见[视频计量说明](apple-windows-video.md)。
 
+**首轮代码对照**　Apple 74 的 `PCScrollMotion` 每累计 24 pt 才发出 120 个滚轮单位，Mac 的 `MacScroll.event` 以像素为单位注入。请区分手势尚未产生输入和输入到达后未及时采集。Windows RC 21（`99c65b4`）的 `windows/office_server.py` 中 `_InteractionPacer.submitted` 排除了 `wheel` 和 `pointer_wheel`，`windows/office_input.py` 将非零滚轮值交给系统。请 Windows 端分别测静止后首次滚轮和持续滚轮是否触发采集，确认不同应用对小于 120 的增量如何处理。Android 端请给出单次移动到首次发送的阈值。先保留 Windows 的整格兼容路径。
+
 ### A-045　粘贴保留原文空白
 
 - [ ] 优先复测 iPadOS 15 在 Handy 自带键盘点「粘贴本机」到 Mac 多行纯文本编辑器。分别覆盖系统输入菜单、快捷键、剪贴板草稿、仅文字输入及较新系统的粘贴按钮。记录源文字、Handy 接收、协议解包、被控剪贴板和目标编辑器之间首次不一致的环节。区分单行输入控件限制、目标应用自动排版和 Handy 数据变化。
@@ -22,6 +24,8 @@
 - [ ] 只调整键盘带 V 的入口。根据当前已连接电脑的系统自动选择布局，系统输入法和用户自定义快捷键保持独立。74 的 `ComputerKeys` 共用主键区和扩展键区，75 应分开设计键位、行错位、键宽和外形。
 - [ ] Mac 参考 MacBook Pro，保留宽 Delete、Return、两侧 Shift，底排按 Control、Option、Command、空格、Command、Option 排列，方向键为倒 T。Windows 采用 PC 键位、长 Backspace、Enter、Ctrl／Win／Alt、导航键和数字区。Windows 与 Mac 的修饰键位置和按键图形要有明确区别。仅提供能够正确发送的功能。
 - [ ] 检查横竖屏和紧凑宽度，窄屏允许滚动或切换扩展区。逐项对照命中区域、左右修饰键、复制和粘贴、组合键、方向键、数字区及辅助功能名称。切换电脑时同步切布局，清除上台电脑的待发修饰键，不带到新会话。请 Android 按同一规则适配，Windows 核对收到的键位与顺序。
+
+**Apple 候选实现**　`c1083d6` 的布局在 `AppleApp/Handy/ComputerKeyboardLayout.swift`，主键区与扩展区合计覆盖 104 个物理位置，最小触控区域为 44 pt × 44 pt。Mac 的 ⌘ 分列空格两侧，倒 T 使用两行完整触控区域，右 Control 在扩展页。Windows 的 Alt 分列空格两侧，宽度足够时直接并排显示主键、导航与数字区。两端都保留窄屏滑动与独立扩展页。请按实际可用宽度和触控范围适配，不依赖系统输入法布局。
 
 ## A-043　Android 和 Windows 连接锁屏中的 Mac
 
