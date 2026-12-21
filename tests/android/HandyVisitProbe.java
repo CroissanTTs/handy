@@ -52,7 +52,7 @@ final class HandyVisitProbe {
     }
     void run(boolean guest) throws Exception {
         requireEmpty();
-        String field=guest?"guest":"add";
+        String field=guest?"guestHeader":"add";
         Instrumentation.ActivityMonitor monitor=lab.addMonitor(CONTROL+"OfficeActivity",null,false);
         try {
             picker=lab.startActivitySync(new Intent().setClassName(ctx,CONTROL+"PcPairActivity")
@@ -63,8 +63,32 @@ final class HandyVisitProbe {
                 target.setText("127.0.0.1");
                 Button button=(Button)get(picker,field);
                 if(!button.isShown()||!button.performClick())throw new IllegalStateException("Unusable action");
+                if(guest) {
+                    Button purpose=(Button)get(picker,"guestPicker");
+                    if(!purpose.getText().toString().contains("仅显示")||!purpose.performClick())
+                        throw new IllegalStateException("Missing invitation purpose");
+                }
                 return null;
             });
+            if(guest) {
+                await("chooseControl",()->{
+                    AlertDialog options=(AlertDialog)get(picker,"prompt");
+                    return options!=null&&options.isShowing()&&options.getListView().getChildCount()==3;
+                });
+                ui(()->{
+                    android.widget.ListView list=((AlertDialog)get(picker,"prompt")).getListView();
+                    if(!"显示与控制".equals(list.getItemAtPosition(1))
+                            ||!list.performItemClick(list.getChildAt(1),1,list.getItemIdAtPosition(1)))
+                        throw new IllegalStateException("Missing control option");
+                    return null;
+                });
+                await("invitation",()->picker.hasWindowFocus()&&((Button)get(picker,"guest")).isEnabled());
+                ui(()->{
+                    Button submit=(Button)get(picker,"guest");
+                    if(!submit.isShown()||!submit.performClick())throw new IllegalStateException("No visit action");
+                    return null;
+                });
+            }
             await("syntheticConfirmation",()->{
                 AlertDialog prompt=(AlertDialog)get(picker,"prompt");
                 return prompt!=null&&prompt.isShowing()&&prompt.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled();

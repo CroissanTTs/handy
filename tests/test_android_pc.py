@@ -329,6 +329,85 @@ def test_android_to_temporary_windows(java, service, monkeypatch, control):
         receiver.stop()
 
 
+def _visit_android(java, server, mode, *, name=None):
+    from tests.test_pc_remote import wait_for
+    assert server.host == '127.0.0.1'
+    with ThreadPoolExecutor(1) as pool:
+        task = pool.submit(subprocess.run, [JDK/'java.exe', '-cp', java,
+                           'com.limelight.control.PcIdentityTest', server.data, str(server.port),
+                           mode, b64(os.urandom(32))], stdout=subprocess.PIPE, text=True,
+                           check=True, timeout=18)
+        expected = []
+        if name is not None:
+            wait_for(lambda: task.done() or server.pc_pairs.reviews(), seconds=8)
+            if task.done():
+                task.result()
+            row, = server.pc_pairs.reviews()
+            assert row['name'] == name
+            assert server.pc_pairs.decide(row['id'], True, access=pc_pairing.Access())
+            expected.append(row['check'])
+        assert task.result().stdout.splitlines() == expected
+    assert not server.pc_pairs.reviews()
+
+
+@pytest.mark.parametrize('mode', ['guestViewWin', 'guestFilesWin', 'selectedView', 'selectedControl', 'selectedFiles'])
+def test_invitation_purpose_is_narrower_than_host_grant(java, service, monkeypatch, mode):
+    from tests.test_office_session_v2 import setup_display
+    from tests.test_pc_split_client import record_requests
+    from windows.pc_share import OneSessionReceiver
+    previous, _, _, displays, inputs, _, data = service
+    host(data, 'other')
+    saved = mode.startswith('selected')
+    files = 'Files' in mode
+    selected = None
+    if saved:
+        _visit_android(java, previous, 'saveSelection', name='Handy Android v2')
+        selected, = previous.pc_pairs.devices()
+        before = previous.pc_pairs.path.read_bytes()
+    previous.stop()
+    scope = pc_pairing.Access(view=not files, control=not files, files=True)
+    receiver = OneSessionReceiver(data, previous.host, previous.host, selected=selected,
+                                  scope=scope, file_scope='transfer', port=0,
+                                  capture_factory=previous.capture_factory, input_factory=previous.input_factory)
+    setup_display(receiver)
+    requests = record_requests(receiver, monkeypatch)
+    receiver.start()
+    try:
+        _visit_android(java, receiver, mode, name=None if saved else 'Handy Android Guest')
+        proofs = [p for _, p in requests if p.get('type') == 'pc_auth']
+        channels = ['files-v2'] * 4 if files else ['adaptive-v4']
+        if mode == 'selectedControl':
+            channels.append('input-v1')
+        assert [p['codec'] for p in proofs] == ([] if saved else ['pair']) + channels
+        assert all(p['name'] == (pc_pairing.ANDROID_SELECTED_VISIT if saved else 'Handy Android Guest')
+                   and p['key'] == (selected or proofs[0]['key']) for p in proofs)
+        assert all('device_kind' not in message for _, message in requests)
+        assert bool(displays) == (not files)
+        if files:
+            assert (data/'Transfers'/'sample.bin').stat().st_size == 73319
+            assert not inputs
+        elif mode != 'selectedControl':
+            assert not inputs
+        if saved:
+            assert before == receiver.pc_pairs.path.read_bytes()
+        else:
+            assert not receiver.pc_pairs.path.exists() and not (data/'handy-pc-v1').exists()
+    finally:
+        receiver.stop()
+
+
+def test_selected_android_visit_never_falls_back_to_full_saved_rights(java, service):
+    receiver, _, _, displays, inputs, _, data = service
+    host(data, 'other')
+    _visit_android(java, receiver, 'saveSelection', name='Handy Android v2')
+    saved, = receiver.pc_pairs.devices()
+    receiver.pc_pairs.update_access(saved, pc_pairing.Access(control=True, files=True, clipboard=True))
+    original = receiver.pc_pairs.path.read_bytes()
+    _visit_android(java, receiver, 'selectedDenied')
+    assert receiver.pc_pairs.path.read_bytes() == original
+    assert not (data/'Transfers').exists() and not displays and not inputs
+
+
 def test_android_temporary_lifecycle(java, tmp_path):
     host(tmp_path, 'host')
     host(tmp_path, 'other')

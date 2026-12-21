@@ -559,6 +559,11 @@ public class SessionChromeParityTest {
             assertTrue(cancel.getWidth()>=44&&cancel.getHeight()>=44);
             render(screen,"recovering");
             screen.showFailure("certificate",-2,"",false,false);
+            screen.setTemporary(true);
+            screen.showFailure("authorization",-4,"",false,false);
+            required(screen,"请机主确认临时共享和本次权限，并重新核对安全码。电脑身份变化时请先核实身份。");
+            assertNull(find(screen,"重新连接"));
+            screen.setTemporary(false);
             assertNull(((ImageView)screen.getChildAt(0)).getDrawable());
             assertNull(find(screen,"取消恢复并断开"));
             Settings.Global.putFloat(a.getContentResolver(),Settings.Global.ANIMATOR_DURATION_SCALE,0f);

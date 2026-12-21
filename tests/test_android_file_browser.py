@@ -82,6 +82,13 @@ def test_android_file_activity_sdk(tmp_path):
             static void onFilesResumed(android.app.Activity a){}
             static void onFilesStopped(android.app.Activity a, boolean b){}
         }''',
+        'com.limelight.control.ConnectionScreen': '''class ConnectionScreen extends android.widget.FrameLayout {
+            ConnectionScreen(android.app.Activity a, String computer, String mode, Runnable retry, Runnable back) {
+                super(a);
+            }
+            void setTemporary(boolean value){}
+            void progress(String heading,String detail){}
+        }''',
         'com.limelight.binding.PlatformBinding': '''public class PlatformBinding {
             public static com.limelight.nvstream.http.LimelightCryptoProvider getCryptoProvider(
                 android.content.Context c){throw new AssertionError();}

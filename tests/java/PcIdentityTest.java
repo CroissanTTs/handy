@@ -103,7 +103,8 @@ public final class PcIdentityTest {
         void verify(Context context,int port,PcIdentity.Temporary peer,boolean control) throws Exception {
             channel=new OfficeConnection(context,peer.host,peer.pin,this,
                     (raw,host,pin,notify)->OfficeChannel.connect(raw,host,pin,notify,port));
-            channel.setPcPeer(peer::auth);
+            channel.setTemporaryPcPeer(peer::auth);
+            channel.setDisplayOnly(peer.purpose==PcIdentity.Purpose.VIEW);
             channel.start();
             try {
                 check(frame.await(5,TimeUnit.SECONDS));
@@ -129,7 +130,9 @@ public final class PcIdentityTest {
             previous=PcIdentity.saved(context).get(0);
             before=java.nio.file.Files.readAllBytes(store.toPath());
         }
-        PcPairing attempt=new PcPairing(context,host,port,guest);
+        PcIdentity.Purpose purpose=mode.equals("guestViewWin")?PcIdentity.Purpose.VIEW:
+                mode.equals("guestFilesWin")?PcIdentity.Purpose.FILES:PcIdentity.Purpose.CONTROL;
+        PcPairing attempt=new PcPairing(context,host,port,guest,purpose);
         PcPairing.ShowCode shown=code->{
             check(!mode.equals("guestChanged"));
             System.out.println(code);
@@ -149,7 +152,7 @@ public final class PcIdentityTest {
             reject(()->handle.auth(fp,nonce,"adaptive-v4",null));
             String token=handle.offer();
             reject(()->PcIdentity.Temporary.claim("wrong token"));
-            check(PcIdentity.Temporary.claim(token)==handle);
+            check(PcIdentity.Temporary.claim(token,purpose==PcIdentity.Purpose.FILES)==handle);
             reject(()->PcIdentity.Temporary.claim(token));
             reject(handle::offer);
             PcIdentity.Temporary.discard(token); // Late launch cleanup must not invalidate the claimed session.
@@ -160,7 +163,9 @@ public final class PcIdentityTest {
             reject(()->handle.auth(OfficeAuth.fingerprint(other),nonce,"adaptive-v4",null));
             reject(()->handle.auth(fp,nonce,"input-v1","A".repeat(43)));
             reject(()->handle.auth(fp,nonce+"x","adaptive-v4",null));
-            if(mode.equals("guestControlWin")||mode.equals("hostViewWin")) {
+            if(mode.equals("guestFilesWin")) {
+                temporaryFiles(port,handle);
+            } else if(mode.equals("guestControlWin")||mode.equals("hostViewWin")||mode.equals("guestViewWin")) {
                 new Once().verify(context,port,handle,mode.equals("guestControlWin"));
             } else if(mode.equals("guestLegacy")||mode.equals("hostSplit")) {
                 new Desktop(context,port,handle).verify(mode.equals("hostSplit"),null);
@@ -186,6 +191,52 @@ public final class PcIdentityTest {
             check(PcIdentity.open(context,host,cert,previous.client)!=null);
         } else check(PcIdentity.saved(context).isEmpty()&&!store.exists());
     }
+    private static void temporaryFiles(int port,PcIdentity.Temporary handle) throws Exception {
+        byte[] bytes=new byte[73319];
+        for(int i=0;i<bytes.length;i++)bytes[i]=(byte)(i*73);
+        FileTransfer.Entry remote=null;
+        try {
+            for(int i=0;i<4;i++)try(FileTransfer files=new FileTransfer()) {
+                files.connectPc(handle.host,port,handle.pin,handle::fileAuth,FileTransfer.Protocol.DETECT);
+                check(!files.device&&files.writable&&files.protocol==FileTransfer.Protocol.V2);
+                if(i==0)check(files.roots().files.size()==1);
+                if(i==1)check("sample.bin".equals(files.upload(new java.io.ByteArrayInputStream(bytes),
+                        "sample.bin",bytes.length,(done,total)->{})));
+                if(i==2) {
+                    remote=files.list(0).files.stream().filter(e->e.name.equals("sample.bin")).findFirst().orElseThrow();
+                    check(remote.size==bytes.length);
+                }
+                if(i==3) {
+                    java.io.ByteArrayOutputStream written=new java.io.ByteArrayOutputStream();
+                    files.download(remote,written,(done,total)->{});
+                    check(java.util.Arrays.equals(bytes,written.toByteArray()));
+                }
+            }
+        } finally {handle.close();}
+    }
+    private static void selectedVisit(Context context,File dir,int port,String mode) throws Exception {
+        String host="127.0.0.1";
+        if(mode.equals("saveSelection")) {
+            PcPairing pair=new PcPairing(context,host,port);
+            check(pair.run(code->{System.out.println(code);pair.approve();})==null);
+            check(PcIdentity.saved(context).size()==1);
+            return;
+        }
+        File store=new File(dir,"handy-pc-v1");
+        byte[] before=java.nio.file.Files.readAllBytes(store.toPath());
+        PcIdentity.Entry entry=PcIdentity.saved(context).get(0);
+        PcIdentity.Purpose purpose=mode.equals("selectedView")?PcIdentity.Purpose.VIEW:
+                mode.equals("selectedControl")?PcIdentity.Purpose.CONTROL:PcIdentity.Purpose.FILES;
+        PcIdentity.Temporary visit=PcIdentity.selectedVisit(context,entry,purpose);
+        check(PcIdentity.Temporary.claim(visit.offer(),purpose==PcIdentity.Purpose.FILES)==visit);
+        if(mode.equals("selectedDenied")) {
+            try(FileTransfer files=new FileTransfer()) {
+                reject(()->files.connectPc(host,port,entry.pin,visit::fileAuth,FileTransfer.Protocol.V2));
+            } finally {visit.close();}
+        } else if(purpose==PcIdentity.Purpose.FILES)temporaryFiles(port,visit);
+        else new Once().verify(context,port,visit,purpose==PcIdentity.Purpose.CONTROL);
+        check(java.util.Arrays.equals(before,java.nio.file.Files.readAllBytes(store.toPath())));
+    }
     private static void temporaryLifecycle(Context context,String host,String nonce,X509Certificate cert,
                                            X509Certificate other) throws Exception {
         String fp=OfficeAuth.fingerprint(cert),pairNonce="A".repeat(43),fresh="B".repeat(42)+"A";
@@ -205,6 +256,29 @@ public final class PcIdentityTest {
         legacy.auth(fp,nonce,"adaptive-v3",null);
         reject(()->legacy.auth(fp,fresh,"input-v1",nonce));
         legacy.close();
+        PcIdentity.Temporary view=peer.temporary(cert,pairNonce,PcIdentity.Purpose.VIEW);
+        PcIdentity.Temporary.claim(view.offer());
+        view.auth(fp,nonce,"adaptive-v4",null);
+        reject(()->view.auth(fp,fresh,"input-v1",nonce));
+        reject(()->view.fileAuth(fp,fresh,"files-v2"));
+        view.close();
+        PcIdentity.Temporary misdirected=peer.temporary(cert,pairNonce,PcIdentity.Purpose.FILES);
+        String wrong=misdirected.offer();
+        reject(()->PcIdentity.Temporary.claim(wrong));
+        reject(()->PcIdentity.Temporary.claim(wrong,true));
+        PcIdentity.Temporary wrongDesktop=peer.temporary(cert,pairNonce,PcIdentity.Purpose.CONTROL);
+        reject(()->PcIdentity.Temporary.claim(wrongDesktop.offer(),true));
+        PcIdentity.Temporary onlyFiles=peer.temporary(cert,pairNonce,PcIdentity.Purpose.FILES);
+        reject(()->onlyFiles.fileAuth(fp,fresh,"files-v2"));
+        PcIdentity.Temporary.claim(onlyFiles.offer(),true);
+        reject(()->onlyFiles.auth(fp,nonce,"adaptive-v4",null));
+        reject(()->onlyFiles.fileAuth(fp,pairNonce,"files-v2"));
+        reject(()->onlyFiles.fileAuth(OfficeAuth.fingerprint(other),nonce,"files-v2"));
+        for(String forbidden:new String[]{"clipboard-v1","files-v1","adaptive-v4","input-v1","device-name-v1"})
+            reject(()->onlyFiles.fileAuth(fp,nonce,forbidden));
+        onlyFiles.fileAuth(fp,nonce,"files-v2");
+        onlyFiles.close();
+        reject(()->onlyFiles.fileAuth(fp,fresh,"files-v2"));
         PcIdentity.Temporary stale=peer.temporary(cert,pairNonce);
         PcIdentity.Temporary.claim(stale.offer());
         PcIdentity.beginPair(context,host).remember(context,other);
@@ -214,7 +288,13 @@ public final class PcIdentityTest {
         PcIdentity known=PcIdentity.beginPair(context,host,true);
         reject(()->known.pair(cert,pairNonce));
         reject(()->known.temporary(cert,pairNonce));
-        PcIdentity.forget(context,PcIdentity.saved(context).get(0));
+        PcIdentity.Entry entry=PcIdentity.saved(context).get(0);
+        PcIdentity.Temporary selected=PcIdentity.selectedVisit(context,entry,PcIdentity.Purpose.FILES);
+        PcIdentity.Temporary.claim(selected.offer(),true);
+        PcIdentity.forget(context,entry);
+        reject(()->selected.fileAuth(OfficeAuth.fingerprint(other),fresh,"files-v2"));
+        reject(()->PcIdentity.selectedVisit(context,entry,PcIdentity.Purpose.FILES));
+        selected.close();
         reject(()->known.temporary(other,pairNonce));
     }
     public static void main(String[] args) throws Exception {
@@ -227,6 +307,9 @@ public final class PcIdentityTest {
         String nonce=args[3];
         if(mode.equals("temporaryLifecycle")) {
             temporaryLifecycle(context,address,nonce,cert,other);return;
+        }
+        if(mode.startsWith("selected")||mode.equals("saveSelection")) {
+            selectedVisit(context,dir,port,mode);return;
         }
         if(mode.startsWith("guest")||mode.startsWith("host")||mode.startsWith("malformed")) {
             temporary(context,dir,port,mode,nonce,cert,other);return;

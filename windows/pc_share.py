@@ -271,6 +271,10 @@ class SessionFiles(file_grants.FileGrants):
 
 class SelectedPairs(PcPairs):
     """One previously paired, locally selected identity. Never change the stored grant."""
+    # Explicitly selected, already paired key. Ordinary guest proofs are
+    # still ineligible, and lease() below rechecks the exact saved key.
+    accepts_selected_visit = True
+
     def __init__(self, data, selected):
         super().__init__(data)
         if type(selected) is not str or len(selected) != 64:

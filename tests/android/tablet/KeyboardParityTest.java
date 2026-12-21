@@ -85,6 +85,9 @@ public class KeyboardParityTest {
         ViewGroup plate=(ViewGroup)((ViewGroup)v).getChildAt(0);
         assertEquals(36,plate.getWidth());assertEquals(34,plate.getHeight());
         assertNotNull(((ImageView)plate.getChildAt(0)).getDrawable());
+        int edge=name.equals("快捷键设置")?20:name.equals("语音输入")?21:23;
+        assertEquals(name,edge,plate.getChildAt(0).getWidth());
+        assertEquals(name,edge,plate.getChildAt(0).getHeight());
         assertEquals(badge?View.VISIBLE:View.GONE,plate.getChildAt(1).getVisibility());
         if(badge)assertNotNull(((ImageView)plate.getChildAt(1)).getDrawable());
     }

@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..ea7474f327f1a32fd762df4fc69db90d0b9a1b7b 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..c2f25215bd49d7a9fe51b75e67855bec375db303 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,47 @@
@@ -58,8 +58,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..ea7474f327f1a32fd762df4fc69db90d
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.15.0-rc.20"
-+        versionCode = 59
++        versionName "0.15.0-rc.21"
++        versionCode = 60
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -4732,10 +4732,10 @@ index 0000000000000000000000000000000000000000..8aaca4b580f6965e57acd90a021eb269
 +}
 diff --git a/app/src/main/java/com/limelight/control/ConnectionScreen.java b/app/src/main/java/com/limelight/control/ConnectionScreen.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..97ba4b206358ca62032a3dcdc98c830031785a2a
+index 0000000000000000000000000000000000000000..8f651477e45c5e66b922cc706abfc325fe6c92a3
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/ConnectionScreen.java
-@@ -0,0 +1,405 @@
+@@ -0,0 +1,408 @@
 +package com.limelight.control;
 +
 +import com.limelight.ui.HandyUi;
@@ -4996,7 +4996,10 @@ index 0000000000000000000000000000000000000000..97ba4b206358ca62032a3dcdc98c8300
 +        progress.setVisibility(GONE);
 +        temporaryNote.setVisibility(GONE);
 +        retryButton.setVisibility(retryable?VISIBLE:GONE);
-+        progress(connected?"连接中断":"暂时无法连接",failureHint(stage,code));
++        String hint=temporary&&(code==-2||code==-4||"certificate".equals(stage))
++                ?"请机主确认临时共享和本次权限，并重新核对安全码。电脑身份变化时请先核实身份。"
++                :failureHint(stage,code);
++        progress(connected?"连接中断":"暂时无法连接",hint);
 +        MobileIcons.above(title,"bolt.slash",26);
 +        diagnostics.setText("阶段 "+ChineseUi.stage(stage)+" · 错误码 "+code+
 +                (detail==null||detail.isEmpty()?"":"\n"+ChineseUi.failureDetail(detail)));
@@ -11488,10 +11491,10 @@ index 0000000000000000000000000000000000000000..b79bc52260c64e8b8018bb7d68ad41b2
 +}
 diff --git a/app/src/main/java/com/limelight/control/FileTransferActivity.java b/app/src/main/java/com/limelight/control/FileTransferActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..60ef84b574107d1f6874a00d07f78eaa03da8a6d
+index 0000000000000000000000000000000000000000..3554d60768359c4f9a9d28efed81c0beb5fc932f
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/FileTransferActivity.java
-@@ -0,0 +1,1455 @@
+@@ -0,0 +1,1538 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -11538,6 +11541,9 @@ index 0000000000000000000000000000000000000000..60ef84b574107d1f6874a00d07f78eaa
 +public final class FileTransferActivity extends Activity {
 +    private static final int PICK_UPLOAD=1, DOWNLOAD_TREE=2;
 +    private String host, pcClient, computer, receipts;
++    private PcIdentity.Temporary invitation;
++    private ConnectionScreen connecting;
++    private View fileContent;
 +    private X509Certificate pin;
 +    private FileTransfer.Page page=new FileTransfer.Page(), roots=new FileTransfer.Page();
 +    private FileTransfer.Location folder;
@@ -11584,6 +11590,10 @@ index 0000000000000000000000000000000000000000..60ef84b574107d1f6874a00d07f78eaa
 +
 +    @Override public void onCreate(Bundle saved) {
 +        super.onCreate(saved);
++        if (getIntent().hasExtra(PcIdentity.EXTRA_TEMPORARY)) {
++            openInvitation(saved);
++            return;
++        }
 +        host = getIntent().getStringExtra(MouseActivity.EXTRA_HOST);
 +        byte[] certificate = getIntent().getByteArrayExtra(MouseActivity.EXTRA_SERVER_CERT);
 +        try {
@@ -11633,11 +11643,64 @@ index 0000000000000000000000000000000000000000..60ef84b574107d1f6874a00d07f78eaa
 +        selecting=selected.size()>0;
 +        buildUi();
 +        // Never restore a writable destination or replay an interrupted upload.
-+        if (picking==0) openPage(null,0,notice);
++        if (picking==0) openFirstPage(notice);
++    }
++
++    private void openInvitation(Bundle saved) {
++        String token=getIntent().getStringExtra(PcIdentity.EXTRA_TEMPORARY);
++        try {
++            if (saved!=null || getIntent().hasExtra(PcIdentity.EXTRA_CLIENT)
++                    || getIntent().hasExtra(MouseActivity.EXTRA_HOST)
++                    || getIntent().hasExtra(MouseActivity.EXTRA_SERVER_CERT))
++                throw new IOException("Invalid temporary files");
++            invitation=PcIdentity.Temporary.claim(token,true);
++        } catch (IOException ended) {
++            PcIdentity.Temporary.discard(token);
++            Toast.makeText(this,"临时访问已结束，请重新核对邀请。",Toast.LENGTH_LONG).show();
++            finish();
++            return;
++        }
++        if (android.os.Build.VERSION.SDK_INT>=33) setRecentsScreenshotEnabled(false);
++        else getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
++        host=invitation.host;
++        pin=invitation.pin;
++        computer="临时邀请 · 仅文件";
++        setTitle(computer);
++        buildUi();
++        openFirstPage("");
++    }
++
++    private void openFirstPage(String notice) {
++        showConnecting();
++        openPage(null,0,notice);
++    }
++
++    private void showConnecting() {
++        if(connecting!=null)return;
++        fileContent.setVisibility(View.INVISIBLE);
++        connecting=new ConnectionScreen(this,computer,"文件",()->{},this::cancelFirstPage);
++        connecting.setTemporary(invitation!=null);
++        connecting.progress("正在连接文件","正在核对文件权限和可用位置。");
++        addContentView(connecting,new ViewGroup.LayoutParams(-1,-1));
++    }
++
++    private void cancelFirstPage() {
++        if(connecting==null||isFinishing())return;
++        if(invitation!=null)invitation.close();
++        cancelTransfer();
++        finish();
++    }
++
++    private void hideConnecting() {
++        if(connecting==null)return;
++        if(connecting.getParent() instanceof ViewGroup parent)parent.removeView(connecting);
++        connecting=null;
++        fileContent.setVisibility(View.VISIBLE);
 +    }
 +
 +    @Override protected void onSaveInstanceState(Bundle state) {
 +        super.onSaveInstanceState(state);
++        if (getIntent().hasExtra(PcIdentity.EXTRA_TEMPORARY)) return;
 +        state.putInt("picker",picking);
 +        state.putString("protocol",protocol.name());
 +        state.putString("pcClient",pcClient);
@@ -11656,6 +11719,7 @@ index 0000000000000000000000000000000000000000..60ef84b574107d1f6874a00d07f78eaa
 +    private void buildUi() {
 +        ui=new HandyUi(this);
 +        LinearLayout screen=ui.row();
++        fileContent=screen;
 +        screen.setBackgroundColor(ui.base);
 +        setContentView(screen);
 +        ui.chrome(this);
@@ -12021,6 +12085,7 @@ index 0000000000000000000000000000000000000000..60ef84b574107d1f6874a00d07f78eaa
 +        if (uploads!=null) return "已选 "+uploads.size()+" 个本机文件 · "+
 +                (folder!=null && !writable?"此位置只读，请选择其他位置":"请选择电脑上的上传目录");
 +        if (selected.size()>0) return "已选 "+selected.size()+" 个文件，可跨页或进入其他文件夹继续勾选";
++        if (invitation!=null && !FileBrowser.hasDisks(roots))return "本次邀请仅开放传输目录。";
 +        if (protocol!=FileTransfer.Protocol.V1 && !FileBrowser.hasDisks(roots))
 +            return "仅开放传输目录。在电脑上调整「文件访问」后，请点刷新。";
 +        return FileBrowser.browsingHint(protocol,roots,folder);
@@ -12473,7 +12538,9 @@ index 0000000000000000000000000000000000000000..60ef84b574107d1f6874a00d07f78eaa
 +            current=session;
 +            try {
 +                if (cancelled) throw new FileTransfer.Problem("cancelled");
-+                if (pcClient!=null) {
++                if (invitation!=null) {
++                    session.connectPc(host,FileTransfer.PORT,pin,invitation::fileAuth,protocol);
++                } else if (pcClient!=null) {
 +                    PcIdentity identity=PcIdentity.open(getApplicationContext(),host,pin,pcClient);
 +                    session.connectPc(host,FileTransfer.PORT,pin,identity::auth,protocol);
 +                } else {
@@ -12483,7 +12550,7 @@ index 0000000000000000000000000000000000000000..60ef84b574107d1f6874a00d07f78eaa
 +                }
 +                grant.handshake(session);
 +                if (cancelled) throw new FileTransfer.Problem("cancelled");
-+                if (!notified) {
++                if (invitation==null && !notified) {
 +                    notified=true;
 +                    runOnUiThread(()->{
 +                        if (active==this && !cancelled && !filesStopped && !isFinishing() && !isDestroyed() && names==null)
@@ -12553,7 +12620,7 @@ index 0000000000000000000000000000000000000000..60ef84b574107d1f6874a00d07f78eaa
 +    }
 +
 +    private void runJob(Kind kind,String message,String notice,Task task) {
-+        if (active!=null || picking!=0 || isFinishing()) return;
++        if (active!=null || picking!=0 || isFinishing() || (invitation!=null && denied)) return;
 +        FileJob job=new FileJob(kind);
 +        active=job;
 +        if (kind==Kind.BATCH) clearReceipts();
@@ -12616,6 +12683,7 @@ index 0000000000000000000000000000000000000000..60ef84b574107d1f6874a00d07f78eaa
 +        if (uploadReview!=null) uploadReview.dismiss();
 +        // A rejected identity or revoked grant must not leave file names or old paths on screen.
 +        denied=deniedAccess(error);
++        if (invitation!=null && denied) invitation.close();
 +        clearReceipts();unconfirmed=null;selecting=false;
 +        folder=null;
 +        page=roots=new FileTransfer.Page();
@@ -12633,6 +12701,7 @@ index 0000000000000000000000000000000000000000..60ef84b574107d1f6874a00d07f78eaa
 +
 +    private boolean finishJob(FileJob job) {
 +        if (active!=job || isFinishing()) return false;
++        hideConnecting();
 +        active=null;
 +        checkingPicker=false;
 +        busy(false);
@@ -12649,6 +12718,7 @@ index 0000000000000000000000000000000000000000..60ef84b574107d1f6874a00d07f78eaa
 +    }
 +
 +    @Override public void onBackPressed() {
++        if (connecting!=null) {cancelFirstPage();return;}
 +        if (active!=null) {
 +            if (active.kind==Kind.BATCH) exitPage();
 +            else cancelTransfer();
@@ -12670,17 +12740,25 @@ index 0000000000000000000000000000000000000000..60ef84b574107d1f6874a00d07f78eaa
 +    @Override protected void onResume() {
 +        super.onResume();
 +        filesStopped=false;
-+        OfficeActivity.onFilesResumed(this);
++        if (invitation==null) OfficeActivity.onFilesResumed(this);
 +    }
 +
 +    @Override protected void onStop() {
 +        filesStopped=true;
 +        endNames();
-+        if (!isFinishing() && !isChangingConfigurations()) OfficeActivity.onFilesStopped(this,picking!=0);
++        if (invitation!=null) {
++            // A system document picker is part of this visit. Other departures end it.
++            if (picking==0 || isFinishing()) {
++                invitation.close();
++                cancelTransfer();
++                if (!isFinishing()) finish();
++            }
++        } else if (!isFinishing() && !isChangingConfigurations()) OfficeActivity.onFilesStopped(this,picking!=0);
 +        super.onStop();
 +    }
 +
 +    @Override protected void onDestroy() {
++        if (invitation!=null) invitation.close();
 +        endNames();
 +        if (uploadReview!=null) uploadReview.dismiss();
 +        clearReceipts();
@@ -12689,7 +12767,13 @@ index 0000000000000000000000000000000000000000..60ef84b574107d1f6874a00d07f78eaa
 +        super.onDestroy();
 +    }
 +
-+    private String failure(Exception error) { return failure(error,computer); }
++    private String failure(Exception error) {
++        if (invitation!=null && deniedAccess(error)) {
++            String hint="请机主确认本次临时共享已开启文件权限，返回后重新核对安全码。";
++            return FileDocuments.transferError(error)==error?hint:hint+"\n请检查本机目录并移除不完整的文件。";
++        }
++        return failure(error,computer);
++    }
 +
 +    static String failure(Exception error,String computer) {
 +        if (error instanceof FileTransfer.Problem) {
@@ -12822,10 +12906,11 @@ index 0000000000000000000000000000000000000000..60ef84b574107d1f6874a00d07f78eaa
 +        refresh.setVisibility(selecting?View.GONE:View.VISIBLE);
 +        refresh.setText(reviewing?"刷新核对":folder==null?"刷新位置":"刷新目录");
 +        refresh.setContentDescription(reviewing?"刷新核对，重新读取当前目录":folder==null?"刷新位置和权限":"刷新当前文件夹及权限");
-+        refresh.setEnabled(!working);
++        boolean canRefresh=!working && !(invitation!=null && denied);
++        refresh.setEnabled(canRefresh);
 +        refreshLocations.setVisibility(!selecting && !reviewing && folder!=null && !choosing
 +                && protocol!=FileTransfer.Protocol.V1?View.VISIBLE:View.GONE);
-+        refreshLocations.setEnabled(!working);
++        refreshLocations.setEnabled(canRefresh);
 +        boolean all=selected.allChecked(folder,page);
 +        selectPage.setVisibility(selecting?View.VISIBLE:View.GONE);
 +        selectPage.setText(all?"取消本页":"本页全选");
@@ -12865,10 +12950,11 @@ index 0000000000000000000000000000000000000000..60ef84b574107d1f6874a00d07f78eaa
 +        boolean granted=!roots.files.isEmpty();
 +        emptyIcon.setImageDrawable(MobileIcons.drawable(this,granted?"folder":denied?"lock":"display",32,ui.muted));
 +        emptyTitle.setText(granted?(offset>0?"本页为空":"此文件夹为空"):
-+                denied?"未开启文件访问":"暂时无法访问电脑文件");
++                denied?(invitation==null?"未开启文件访问":"本次文件访问未获准或已结束"):"暂时无法访问电脑文件");
 +        empty.setText(granted && offset>0?"可返回上一页继续浏览":"");
 +        empty.setVisibility(!granted || offset>0?View.VISIBLE:View.GONE);
-+        retry.setVisibility(!granted?View.VISIBLE:View.GONE);
++        boolean ended=invitation!=null && denied;
++        retry.setVisibility(!granted&&!ended?View.VISIBLE:View.GONE);
 +        message.setVisibility(!working && page.files.isEmpty()?View.VISIBLE:View.GONE);
 +        list.setEnabled(!working);
 +        progress.setVisibility(working?View.VISIBLE:View.GONE);
@@ -20426,10 +20512,10 @@ index 0000000000000000000000000000000000000000..90c0e5a18f0cd6fefffee32f3cb60983
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeActivity.java b/app/src/main/java/com/limelight/control/OfficeActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..97512a04b43e654c2283dd2f4c22ca1a24eceb51
+index 0000000000000000000000000000000000000000..1b8845b5c764becf35abc3017368fdc098e5aec4
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeActivity.java
-@@ -0,0 +1,2642 @@
+@@ -0,0 +1,2644 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -20665,6 +20751,8 @@ index 0000000000000000000000000000000000000000..97512a04b43e654c2283dd2f4c22ca1a
 +                    throw new IOException("Invalid temporary desktop");
 +                }
 +                temporary=PcIdentity.Temporary.claim(token);
++                // The one-time handle, not an Intent extra, owns the input policy.
++                displayOnly=temporary.purpose==PcIdentity.Purpose.VIEW;
 +                host=temporary.host;pin=temporary.pin;pcClient=temporary.client;
 +            } else {
 +                // Only read the already-saved leaf certificate. This never creates or changes identity.
@@ -22446,7 +22534,7 @@ index 0000000000000000000000000000000000000000..97512a04b43e654c2283dd2f4c22ca1a
 +            if(!activity.temporaryRoute)connection.deviceKind(HandyDevices.automatic(context));
 +            if(activity.temporaryRoute) {
 +                if(temporary==null)throw new IllegalStateException("Temporary desktop unavailable");
-+                connection.setPcPeer(temporary::auth);
++                connection.setTemporaryPcPeer(temporary::auth);
 +            } else if(pcClient!=null) {
 +                final android.content.Context storage=context;
 +                final String client=pcClient;
@@ -23543,10 +23631,10 @@ index 0000000000000000000000000000000000000000..28751a02537c477c644adae0b1ba6aa1
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeConnection.java b/app/src/main/java/com/limelight/control/OfficeConnection.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..4b1276401b82ba2553a5ef5dc7f4bdd90463eb3b
+index 0000000000000000000000000000000000000000..411f8aaf732bf20bd776486e348a9297c665702a
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeConnection.java
-@@ -0,0 +1,1489 @@
+@@ -0,0 +1,1496 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -23575,7 +23663,7 @@ index 0000000000000000000000000000000000000000..4b1276401b82ba2553a5ef5dc7f4bdd9
 +        String auth(String fingerprint,String nonce,String codec,String session) throws IOException,GeneralSecurityException;
 +    }
 +    private PcProof pcPeer;
-+    private boolean savedPcPeer,manualDesktop;
++    private boolean savedPcPeer,temporaryPcPeer,manualDesktop;
 +    private DesktopRelease desktopRelease;
 +    DesktopRelease takeDesktopRelease() {
 +        synchronized(lifecycle) {
@@ -24330,7 +24418,7 @@ index 0000000000000000000000000000000000000000..4b1276401b82ba2553a5ef5dc7f4bdd9
 +        keyboard104=features.contains("keyboard-104-v1");
 +        pcInput=!displayOnly&&features.contains("input")&&(requestedVersion!=4||features.contains("input-v1"));
 +        regionalKeys=macPeer&&pcInput&&!controllerOnly&&keyboard104&&features.contains("mac-regional-keys-v1");
-+        pcFiles=features.contains("files-v2")&&!displayOnly&&!controllerOnly;
++        pcFiles=!temporaryPcPeer&&features.contains("files-v2")&&!displayOnly&&!controllerOnly;
 +        pcClipboard=savedPcPeer&&pcInput&&!controllerOnly&&features.contains("clipboard-v1");
 +        pcReadText=pcClipboard&&(macPeer||features.contains("clipboard-text-read-v1"));
 +        pcRuns=pcClipboard&&features.contains("clipboard-runs-v1");
@@ -24610,6 +24698,13 @@ index 0000000000000000000000000000000000000000..4b1276401b82ba2553a5ef5dc7f4bdd9
 +        synchronized(lifecycle) {
 +            if(started.get()||proof==null||pcPeer!=null)throw new IllegalStateException("PC identity is immutable");
 +            pcPeer=proof;
++        }
++    }
++    /** A desktop visit is only a desktop, even if the host also offers files. */
++    void setTemporaryPcPeer(PcProof proof) {
++        synchronized(lifecycle) {
++            setPcPeer(proof);
++            temporaryPcPeer=true;
 +        }
 +    }
 +    /** Saved and explicitly selected are distinct. Resume never inherits an earlier invitation. */
@@ -29069,10 +29164,10 @@ index 0000000000000000000000000000000000000000..b183e0682b73f51acbc52539f70dd23c
 +}
 diff --git a/app/src/main/java/com/limelight/control/PcIdentity.java b/app/src/main/java/com/limelight/control/PcIdentity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..872bc3fdc25c18f1d045a72658399ceea934f1db
+index 0000000000000000000000000000000000000000..ee1bf7c71ee8fd7df56735c4293784dda8447e3a
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/PcIdentity.java
-@@ -0,0 +1,320 @@
+@@ -0,0 +1,359 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -29108,6 +29203,9 @@ index 0000000000000000000000000000000000000000..872bc3fdc25c18f1d045a72658399cee
 +    static final String EXTRA_TEMPORARY="com.limelight.control.PcTemporary";
 +    private static final int MAGIC=0x50434931, LIMIT=32;
 +    private static final String NAME="Handy Android", PAIR_NAME="Handy Android v2", GUEST="Handy Android Guest";
++    // Deliberately invalid as an ordinary client name. A receiver must
++    // explicitly support a visit from the host-selected saved identity.
++    private static final String SELECTED_VISIT="Handy Android/Selected-v1";
 +    final String host,client;
 +    final X509Certificate pin;
 +    private final Ed25519PrivateKeyParameters key;
@@ -29222,12 +29320,26 @@ index 0000000000000000000000000000000000000000..872bc3fdc25c18f1d045a72658399cee
 +        for(PcIdentity record:read(storage))if(record.host.equals(host))
 +            throw new GeneralSecurityException("PC changed during temporary pairing");
 +    }
++    enum Purpose {
++        VIEW("仅显示"), CONTROL("显示与控制"), FILES("仅文件");
++        final String title;
++        Purpose(String title) {this.title=title;}
++    }
 +    Temporary temporary(X509Certificate verified,String pairNonce) throws IOException,GeneralSecurityException {
++        return temporary(verified,pairNonce,Purpose.CONTROL);
++    }
++    Temporary temporary(X509Certificate verified,String pairNonce,Purpose purpose) throws IOException,GeneralSecurityException {
 +        if(verified==null||pin!=null&&!matches(host,verified,client))
 +            throw new GeneralSecurityException("Temporary PC certificate mismatch");
 +        OfficeAuth.validateNonce(pairNonce);
 +        synchronized(PcIdentity.class) {checkRecord();}
-+        return new Temporary(this,verified,pairNonce);
++        return new Temporary(this,verified,pairNonce,purpose);
++    }
++    // Re-open the exact entry the user selected. A visit never signs as
++    // a regular client, even when the long-term key is explicitly selected.
++    static Temporary selectedVisit(Context context,Entry entry,Purpose purpose) throws IOException,GeneralSecurityException {
++        PcIdentity saved=open(context,entry.host,entry.pin,entry.client);
++        return new Temporary(saved,saved.pin,null,purpose);
 +    }
 +    Proof pair(X509Certificate verified,String nonce) throws GeneralSecurityException {
 +        if(pin!=null&&!matches(host,verified,client))throw new GeneralSecurityException("PC certificate mismatch");
@@ -29269,12 +29381,13 @@ index 0000000000000000000000000000000000000000..872bc3fdc25c18f1d045a72658399cee
 +                (session==null?"":",\"session\":\""+session+"\"")+"}",
 +                digest.substring(0,4)+" "+digest.substring(4,8)+" "+digest.substring(8,12));
 +    }
-+    /** A single desktop and its negotiated input channel. Never available to open(), files or discovery. */
++    /** One approved purpose, handed to a single Activity. Never interchangeable with a saved route. */
 +    static final class Temporary {
 +        static final long LAUNCH_MS=15000;
 +        private static Temporary pending;
 +        private volatile PcIdentity signer;
 +        private final String pairNonce;
++        final Purpose purpose;
 +        final String host,client;
 +        final X509Certificate pin;
 +        private String launchToken,inputSession;
@@ -29282,7 +29395,9 @@ index 0000000000000000000000000000000000000000..872bc3fdc25c18f1d045a72658399cee
 +        private volatile boolean claimed;
 +        private boolean started;
 +
-+        private Temporary(PcIdentity signer,X509Certificate pin,String pairNonce) {
++        private Temporary(PcIdentity signer,X509Certificate pin,String pairNonce,Purpose purpose) {
++            if(purpose==null)throw new IllegalArgumentException("Missing invitation purpose");
++            this.purpose=purpose;
 +            this.signer=signer;this.host=signer.host;this.client=signer.client;
 +            this.pin=pin;this.pairNonce=pairNonce;
 +        }
@@ -29297,9 +29412,15 @@ index 0000000000000000000000000000000000000000..872bc3fdc25c18f1d045a72658399cee
 +            }
 +        }
 +        static synchronized Temporary claim(String token) throws IOException {
++            return claim(token,false);
++        }
++        static synchronized Temporary claim(String token,boolean files) throws IOException {
 +            Temporary value=pending;
 +            if(value==null||!value.launchToken.equals(token))throw new IOException("Temporary PC unavailable");
 +            pending=null;
++            if((value.purpose==Purpose.FILES)!=files) {
++                value.close();throw new IOException("Different invitation purpose");
++            }
 +            if(System.nanoTime()-value.offeredAt>=TimeUnit.MILLISECONDS.toNanos(LAUNCH_MS)) {
 +                value.close();throw new IOException("Temporary PC expired");
 +            }
@@ -29316,21 +29437,34 @@ index 0000000000000000000000000000000000000000..872bc3fdc25c18f1d045a72658399cee
 +                if(pending==this)pending=null;
 +            }
 +        }
++        // Browsing and transferring use separate connections. Neither may
++        // obtain a desktop signature or issue name or clipboard requests.
++        synchronized String fileAuth(String fingerprint,String nonce,String codec) throws IOException,GeneralSecurityException {
++            if(purpose!=Purpose.FILES||!"files-v2".equals(codec))
++                throw new GeneralSecurityException("Not a temporary file channel");
++            return signChannel(fingerprint,nonce,codec,null);
++        }
 +        synchronized String auth(String fingerprint,String nonce,String codec,String session)
 +                throws IOException,GeneralSecurityException {
-+            PcIdentity owner=signer;
-+            if(!claimed||owner==null||!OfficeAuth.fingerprint(pin).equals(fingerprint)||pairNonce.equals(nonce))
-+                throw new GeneralSecurityException("Temporary PC unavailable");
-+            boolean main=!started&&session==null&&("adaptive-v3".equals(codec)||"adaptive-v4".equals(codec));
-+            boolean side="input-v1".equals(codec)&&inputSession!=null&&inputSession.equals(session);
++            boolean main=purpose!=Purpose.FILES&&!started&&session==null&&("adaptive-v3".equals(codec)||"adaptive-v4".equals(codec));
++            boolean side=purpose==Purpose.CONTROL&&"input-v1".equals(codec)&&inputSession!=null&&inputSession.equals(session);
 +            if(!main&&!side)throw new GeneralSecurityException("Unexpected temporary PC channel");
++            String proof=signChannel(fingerprint,nonce,codec,session);
++            started=true;
++            inputSession="adaptive-v4".equals(codec)&&purpose==Purpose.CONTROL?nonce:null;
++            return proof;
++        }
++        private String signChannel(String fingerprint,String nonce,String codec,String session)
++                throws IOException,GeneralSecurityException {
++            PcIdentity owner=signer;
++            if(!claimed||owner==null||!OfficeAuth.fingerprint(pin).equals(fingerprint)||
++                    (pairNonce!=null&&pairNonce.equals(nonce)))
++                throw new GeneralSecurityException("Temporary PC unavailable");
 +            synchronized(PcIdentity.class) {
 +                owner.checkRecord();
 +                // Even a regular request downgraded to this session must be rejected by a normal host.
-+                String proof=owner.sign(fingerprint,nonce,codec,session,GUEST).json;
++                String proof=owner.sign(fingerprint,nonce,codec,session,pairNonce==null?SELECTED_VISIT:GUEST).json;
 +                if(signer!=owner)throw new GeneralSecurityException("Temporary PC closed");
-+                started=true;
-+                inputSession="adaptive-v4".equals(codec)?nonce:null;
 +                return proof;
 +            }
 +        }
@@ -29395,10 +29529,10 @@ index 0000000000000000000000000000000000000000..872bc3fdc25c18f1d045a72658399cee
 +}
 diff --git a/app/src/main/java/com/limelight/control/PcPairActivity.java b/app/src/main/java/com/limelight/control/PcPairActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..dd6220d1dc1e849b360f8cb87fa3368183222818
+index 0000000000000000000000000000000000000000..a34590cee56c3ea6b8e5b03359143b568c9607b1
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/PcPairActivity.java
-@@ -0,0 +1,500 @@
+@@ -0,0 +1,700 @@
 +package com.limelight.control;
 +
 +import com.limelight.ui.HandyUi;
@@ -29411,6 +29545,8 @@ index 0000000000000000000000000000000000000000..dd6220d1dc1e849b360f8cb87fa33681
 +import android.os.Bundle;
 +import android.text.InputFilter;
 +import android.text.InputType;
++import android.text.Editable;
++import android.text.TextWatcher;
 +import android.view.Gravity;
 +import android.view.View;
 +import android.view.inputmethod.EditorInfo;
@@ -29420,6 +29556,7 @@ index 0000000000000000000000000000000000000000..dd6220d1dc1e849b360f8cb87fa33681
 +import android.widget.FrameLayout;
 +import android.widget.LinearLayout;
 +import android.widget.ScrollView;
++import android.widget.Switch;
 +import android.widget.TextView;
 +
 +import com.limelight.utils.UiHelper;
@@ -29440,11 +29577,19 @@ index 0000000000000000000000000000000000000000..dd6220d1dc1e849b360f8cb87fa33681
 +    private HandyUi theme;
 +    private HandyDevices appearance;
 +    private LinearLayout devices;
-+    private TextView status;
++    private TextView status,pairingIntro,title,selectedNote;
 +    private ConnectionCheck.Timeline timing;
 +    private Button timingButton;
 +    private EditText address;
-+    private Button add,guest,cancel;
++    private Button add,guest;
++    private FrameLayout root;
++    private ScrollView form;
++    private ConnectionScreen connecting;
++    private Button guestHeader,guestPicker;
++    private LinearLayout guestOptions,directory;
++    private Switch useSaved;
++    private boolean expanded;
++    private PcIdentity.Purpose guestPurpose=PcIdentity.Purpose.VIEW;
 +    private boolean active,busy;
 +    private WorkspacePresence presence;
 +    private final List<PcIdentity.Entry> available=new ArrayList<>();
@@ -29462,24 +29607,29 @@ index 0000000000000000000000000000000000000000..dd6220d1dc1e849b360f8cb87fa33681
 +            if(active&&!busy) for(Runnable update:badgeUpdates) update.run();
 +        });
 +        if(getActionBar()!=null)getActionBar().hide();
-+        FrameLayout root=new FrameLayout(this);
++        root=new FrameLayout(this);
 +        root.setBackgroundColor(theme.base);setContentView(root);UiHelper.applyControlInsets(root);
-+        ScrollView scroll=new ScrollView(this);
-+        scroll.setFillViewport(true);root.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
-+        LinearLayout page=column();
-+        scroll.addView(page);
-+        page.addOnLayoutChangeListener((v,l,t,r,b,oldL,oldT,oldR,oldB)->{
-+            int edge=Math.max(dp(16),(r-l-dp(640))/2);
-+            if(v.getPaddingLeft()!=edge)v.setPadding(edge,dp(16),edge,dp(28));
-+        });
++        form=new ScrollView(this);
++        form.setFillViewport(true);root.addView(form,new FrameLayout.LayoutParams(-1,-1));
++        LinearLayout page=new LinearLayout(this) {
++            @Override protected void onMeasure(int widthSpec,int heightSpec) {
++                // Compute on this pass, even after rotating or resizing a tablet.
++                int edge=Math.max(dp(20),(MeasureSpec.getSize(widthSpec)-dp(440))/2);
++                if(getPaddingLeft()!=edge)setPadding(edge,dp(16),edge,dp(28));
++                super.onMeasure(widthSpec,heightSpec);
++            }
++        };
++        page.setOrientation(LinearLayout.VERTICAL);
++        form.addView(page);
 +        LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);
 +        Button back=button("返回",false,this::finish);
 +        MobileIcons.leading(back,"chevron.left",16);
 +        top.addView(back,new LinearLayout.LayoutParams(-2,-2));
-+        TextView title=label("Mac / Handy PC",22,theme.ink,true);
++        title=label("连接电脑",22,theme.ink,true);
 +        title.setPadding(dp(14),0,0,0);top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
 +        page.addView(top);
-+        page.addView(label("在电脑上打开 Handy，允许配对。核对两端的代码后，选择要使用的功能。",15,theme.muted,false),space(16));
++        pairingIntro=label("在 Windows 或 Mac 上打开 Handy，允许配对。核对两端的代码后，选择要使用的功能。",15,theme.muted,false);
++        page.addView(pairingIntro,space(16));
 +        TextView entry=label("输入电脑地址",17,theme.ink,true);
 +        MobileIcons.leading(entry,"desktopcomputer",20);
 +        page.addView(entry,space(16));
@@ -29492,7 +29642,11 @@ index 0000000000000000000000000000000000000000..dd6220d1dc1e849b360f8cb87fa33681
 +                EditorInfo.IME_FLAG_NO_FULLSCREEN);
 +        address.setOnEditorActionListener((v,action,event)->{
 +            if(action!=EditorInfo.IME_ACTION_GO)return false;
-+            startPair(address.getText().toString());return true;
++            // Enter in the invitation form only dismisses the keyboard. It must
++            // never trigger ordinary pairing or choose an identity implicitly.
++            if(expanded)hideKeyboard();
++            else startPair(address.getText().toString());
++            return true;
 +        });
 +        // A directory entry is only a hint. The user must explicitly start
 +        // pairing and verify the code before any identity may be persisted.
@@ -29501,12 +29655,10 @@ index 0000000000000000000000000000000000000000..dd6220d1dc1e849b360f8cb87fa33681
 +        page.addView(address,space(12));
 +        page.addView(label("检测、连接和重试都直连此地址，不改动系统代理。使用虚拟局域网时，请保持连接。",13,theme.muted,false),space(6));
 +        add=button("添加并核对",true,()->startPair(address.getText().toString()));
-+        guest=button("仅本次 · 打开临时桌面",false,()->startPair(address.getText().toString(),true));
 +        MobileIcons.leading(add,"checkmark.shield",20);
-+        MobileIcons.leading(guest,"hourglass",18);
-+        cancel=button("取消配对",false,this::cancelPair);cancel.setVisibility(View.GONE);
-+        page.addView(add,space(8));page.addView(guest,space(8));page.addView(cancel,space(8));
-+        page.addView(label("临时桌面不保存配对，不共享设备列表。退出后需重新核对。",13,theme.muted,false),space(8));
++        directory=column();
++        page.addView(add,space(8));
++        buildInvitation(page);
 +        status=label("",14,theme.accent,false);
 +        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
 +        page.addView(status,space(8));
@@ -29519,15 +29671,133 @@ index 0000000000000000000000000000000000000000..dd6220d1dc1e849b360f8cb87fa33681
 +        MobileIcons.leading(timingButton,"clock",18);
 +        timingButton.setVisibility(View.GONE);
 +        page.addView(timingButton,space(8));
-+        page.addView(label("已配对电脑",19,theme.ink,true),space(20));
-+        devices=column();page.addView(devices,space(2));
-+        page.addView(label("独立鼠标可从设备选项打开。若另一台设备正在显示 Mac 画面，请在 Mac 上先邀请控制器。文件范围由电脑决定。",14,theme.muted,false),space(16));
++        directory.addView(label("已配对电脑",19,theme.ink,true),space(20));
++        devices=column();directory.addView(devices,space(2));
++        directory.addView(label("独立鼠标可从设备选项打开。若另一台设备正在显示 Mac 画面，请在 Mac 上先邀请控制器。文件范围由电脑决定。",14,theme.muted,false),space(16));
++        page.addView(directory);
++    }
++    private void buildInvitation(LinearLayout page) {
++        guestHeader=button("临时邀请",false,()->{
++            if(!active||busy)return;
++            hideKeyboard();expanded=!expanded;
++            refreshInvitation();
++            if(expanded) {
++                presence.hide();
++                revealInvitation();
++            } else presence.show(available);
++        });
++        guestHeader.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
++        page.addView(guestHeader,space(8));
++        guestOptions=column();
++        guestOptions.addView(label("请机主先打开「临时共享」，核对电脑地址和本次权限。若对方提示长期授权，请取消。本机不新增配对、不同步设备、不自动重连。",14,theme.muted,false));
++        guestPicker=button("",false,this::choosePurpose);
++        guestPicker.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
++        guestPicker.setCompoundDrawablesRelative(null,null,MobileIcons.drawable(this,"chevron.up.chevron.down",16,theme.accent),null);
++        guestPicker.setCompoundDrawablePadding(dp(8));
++        guestOptions.addView(guestPicker,space(8));
++        useSaved=new Switch(this);
++        useSaved.setText("机主已指定这台设备，使用已保存身份");
++        useSaved.setSaveEnabled(false);
++        useSaved.setTextColor(theme.ink);useSaved.setTextSize(15);
++        useSaved.setMinHeight(dp(48));useSaved.setSwitchPadding(dp(12));
++        useSaved.setOnCheckedChangeListener((v,checked)->updateGuestAction());
++        guestOptions.addView(useSaved,space(6));
++        selectedNote=label("请机主在支持指定设备的 Windows 版「临时共享」中选择这台设备。其他接收端请用本次安全码。",13,theme.muted,false);
++        guestOptions.addView(selectedNote,space(4));
++        guest=button("本次核对安全码",true,this::startInvitation);
++        MobileIcons.leading(guest,"hourglass",18);
++        guestOptions.addView(guest,space(8));
++        page.addView(guestOptions,space(10));
++        address.addTextChangedListener(new TextWatcher(){
++            public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
++            public void onTextChanged(CharSequence s,int start,int before,int count) {}
++            public void afterTextChanged(Editable s) {
++                if(!busy&&status!=null)status.setText("");
++                resetInvitation();
++            }
++        });
++        refreshInvitation();
++    }
++    private void revealInvitation() {
++        guestOptions.post(()->{
++            if(!expanded||busy||!active||guestOptions.getVisibility()!=View.VISIBLE)return;
++            guestOptions.requestRectangleOnScreen(new android.graphics.Rect(0,-guestHeader.getHeight()-dp(10),
++                    guestOptions.getWidth(),guestOptions.getHeight()+dp(10)),true);
++        });
++    }
++    private void hideKeyboard() {
++        InputMethodManager ime=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
++        if(ime!=null)ime.hideSoftInputFromWindow(address.getWindowToken(),0);
++        address.clearFocus();
++    }
++    private String targetAddress() {
++        try {return PcIdentity.addressOf(address.getText().toString());}
++        catch(IOException|IllegalArgumentException error) {return null;}
++    }
++    private PcIdentity.Entry listed(String host) {
++        for(PcIdentity.Entry entry:available)if(entry.host.equals(host))return entry;
++        return null;
++    }
++    private void updateGuestAction() {
++        if(android.os.Build.VERSION.SDK_INT>=23) {
++            useSaved.setThumbTintList(android.content.res.ColorStateList.valueOf(useSaved.isChecked()?theme.accent:theme.second));
++            useSaved.setTrackTintList(android.content.res.ColorStateList.valueOf(useSaved.isChecked()?theme.accentLine:theme.control));
++        }
++        guest.setText(useSaved.isChecked()?"使用已保存身份连接":"本次核对安全码");
++        selectedNote.setVisibility(useSaved.isChecked()?View.VISIBLE:View.GONE);
++    }
++    private void resetInvitation() {
++        guestPurpose=PcIdentity.Purpose.VIEW;
++        useSaved.setChecked(false);
++        refreshInvitation();
++    }
++    private void refreshInvitation() {
++        pairingIntro.setVisibility(expanded?View.GONE:View.VISIBLE);
++        title.setText(expanded?"连接方式":"连接电脑");
++        directory.setVisibility(expanded?View.GONE:View.VISIBLE);
++        add.setVisibility(!expanded&&pending==null?View.VISIBLE:View.GONE);
++        guestHeader.setVisibility(pending==null?View.VISIBLE:View.GONE);
++        guestHeader.setEnabled(!busy);
++        guestHeader.setCompoundDrawablesRelative(MobileIcons.drawable(this,"hourglass",18,theme.accent),null,
++                MobileIcons.drawable(this,expanded?"chevron.up":"chevron.down",16,theme.muted),null);
++        guestHeader.setCompoundDrawablePadding(dp(8));
++        guestHeader.setContentDescription(expanded?"收起临时邀请":"展开临时邀请");
++        guestOptions.setVisibility(expanded&&pending==null?View.VISIBLE:View.GONE);
++        String host=targetAddress();
++        PcIdentity.Entry entry=listed(host);
++        boolean idle=entry==null||!OfficeSessions.held(entry.pin,entry.client);
++        guestPicker.setText("本次用途   "+guestPurpose.title);
++        guestPicker.setEnabled(!busy&&expanded&&idle);
++        if(entry==null||!idle)useSaved.setChecked(false);
++        useSaved.setVisibility(entry!=null&&idle?View.VISIBLE:View.GONE);
++        useSaved.setEnabled(!busy&&expanded&&entry!=null&&idle);
++        updateGuestAction();
++        guest.setEnabled(!busy&&expanded&&idle&&host!=null);
++        if(!idle)guest.setText("请先结束这台电脑的会话");
++    }
++    private void choosePurpose() {
++        if(!active||busy||!expanded||!guestPicker.isEnabled())return;
++        PcIdentity.Purpose[] options=PcIdentity.Purpose.values();
++        String[] titles=new String[options.length];
++        for(int i=0;i<options.length;i++)titles[i]=options[i].title;
++        int id=generation;
++        String original=address.getText().toString();
++        prompt=theme.dialog().setTitle("本次用途")
++                .setSingleChoiceItems(titles,guestPurpose.ordinal(),(dialog,i)->{
++                    dialog.dismiss();
++                    if(dialog!=prompt||!current(id)||busy||!expanded||!guestPicker.isEnabled()||
++                            !original.contentEquals(address.getText())||i<0||i>=options.length)return;
++                    guestPurpose=options[i];
++                    refreshInvitation();
++                }).setNegativeButton("取消",null).show();
++        theme.styleDialog(prompt);
 +    }
 +    @Override protected void onResume() {super.onResume();active=true;loadDevices();}
 +    @Override protected void onPause() {
 +        active=false;generation++;
 +        presence.clear();
 +        if(pending!=null)cancelPair();
++        resetInvitation();
 +        dismissPrompt();super.onPause();
 +    }
 +    private void dismissPrompt() {
@@ -29537,16 +29807,31 @@ index 0000000000000000000000000000000000000000..dd6220d1dc1e849b360f8cb87fa33681
 +    private void setBusy(boolean value) {
 +        busy=value;address.setEnabled(!value);add.setEnabled(!value);
 +        timingButton.setVisibility(timing==null || value?View.GONE:View.VISIBLE);
-+        add.setVisibility(pending==null?View.VISIBLE:View.GONE);
-+        guest.setEnabled(!value);guest.setVisibility(pending==null?View.VISIBLE:View.GONE);
-+        cancel.setVisibility(pending!=null?View.VISIBLE:View.GONE);
++        refreshInvitation();
++        if(pending==null)hideConnecting();
 +        devices.setAlpha(value?0.55f:1f);
-+        if(value||!active)presence.hide();
++        if(value||!active||expanded)presence.hide();
 +        else presence.show(available);
 +    }
 +    private void work(Runnable operation) {
 +        Thread task=new Thread(operation,"Handy PC pairing");
 +        task.setDaemon(true);task.start();
++    }
++    private void showConnecting(PcPairing attempt) {
++        if(pending!=attempt||connecting!=null)return;
++        String mode=!attempt.guest?"电脑":attempt.purpose==PcIdentity.Purpose.FILES?"文件":"远程桌面";
++        form.setVisibility(View.INVISIBLE);
++        connecting=new ConnectionScreen(this,"",mode,()->{},()->{
++            if(pending==attempt)cancelPair();
++        });
++        connecting.setTemporary(attempt.guest);
++        root.addView(connecting,new FrameLayout.LayoutParams(-1,-1));
++    }
++    private void hideConnecting() {
++        if(connecting==null)return;
++        root.removeView(connecting);
++        connecting=null;
++        form.setVisibility(View.VISIBLE);
 +    }
 +    private void loadDevices() {
 +        int id=++generation;setBusy(true);
@@ -29571,9 +29856,12 @@ index 0000000000000000000000000000000000000000..dd6220d1dc1e849b360f8cb87fa33681
 +                        getIntent().removeExtra(REVIEW_GUEST);
 +                        status.setText("配对记录已变化，请返回我的电脑重新选择。");
 +                        for (int i=0;i<peers.size();i++) if (peers.get(i).client.equals(guestId)) {
-+                            address.setText(peers.get(i).host);
-+                            status.setText("临时邀请 · "+labels.get(i)+"。请核对地址，选择「仅本次 · 打开临时桌面」。如对方提示长期授权，请取消。");
-+                            guest.requestFocus();
++                        expanded=true;
++                        presence.hide();
++                        address.setText(peers.get(i).host);
++                        status.setText("临时邀请 · "+labels.get(i)+"。核对地址后选择本次用途。");
++                        guestPicker.requestFocus();
++                        revealInvitation();
 +                            break;
 +                        }
 +                    }
@@ -29606,22 +29894,57 @@ index 0000000000000000000000000000000000000000..dd6220d1dc1e849b360f8cb87fa33681
 +            }
 +        });
 +    }
-+    private void startPair(String entry) {startPair(entry,false);}
-+    private void startPair(String entry,boolean once) {
++    private void startInvitation() {
++        if(!active||busy||!expanded||!guest.isEnabled())return;
++        String host=targetAddress();
++        if(host==null)return;
++        PcIdentity.Entry target=listed(host);
++        if(target!=null&&OfficeSessions.held(target.pin,target.client)) {refreshInvitation();return;}
++        PcIdentity.Purpose purpose=guestPurpose;
++        boolean saved=useSaved.isChecked();
++        resetInvitation();
++        if(!saved) {startPair(host,true,purpose);return;}
++        if(target==null)return;
++        hideKeyboard();
++        int id=++generation;
++        timing=new ConnectionCheck.Timeline();timing.mark("读取已保存身份");
++        setBusy(true);status.setText("正在核对本机记录…");
++        work(()->{
++            try {
++                PcIdentity.Temporary visit=PcIdentity.selectedVisit(getApplicationContext(),target,purpose);
++                runOnUiThread(()->{
++                    if(!current(id)) {visit.close();return;}
++                    if(OfficeSessions.held(target.pin,target.client)) {
++                        visit.close();setBusy(false);status.setText("请先结束这台电脑的会话。");return;
++                    }
++                    timing.mark("使用本次邀请");
++                    openTemporary(visit);
++                });
++            } catch(IOException|GeneralSecurityException|RuntimeException|LinkageError failure) {
++                runOnUiThread(()->{
++                    if(!current(id))return;
++                    timing.mark("连接结束");
++                    setBusy(false);status.setText("无法核对已保存身份，请返回我的电脑重新选择。");
++                });
++            }
++        });
++    }
++    private void startPair(String entry) {startPair(entry,false,PcIdentity.Purpose.CONTROL);}
++    private void startPair(String entry,boolean once,PcIdentity.Purpose purpose) {
 +        if(!active||busy)return;
 +        final String host;
 +        try {host=PcIdentity.addressOf(entry);}
 +        catch(IOException|IllegalArgumentException error) {
 +            address.setError("请输入 IP 或主机名，连接端口为 47993");return;
 +        }
-+        InputMethodManager ime=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
-+        if(ime!=null)ime.hideSoftInputFromWindow(address.getWindowToken(),0);
-+        address.setText(host);address.clearFocus();
++        hideKeyboard();
++        address.setText(host);
 +        int id=++generation;
 +        timing=new ConnectionCheck.Timeline();
 +        timing.mark("开始连接");
-+        PcPairing attempt=new PcPairing(getApplicationContext(),host,OfficeChannel.PORT,once);
++        PcPairing attempt=new PcPairing(getApplicationContext(),host,OfficeChannel.PORT,once,purpose);
 +        pending=attempt;setBusy(true);status.setText("正在连接电脑…");
++        showConnecting(attempt);
 +        work(()->{
 +            try {
 +                PcIdentity.Temporary temporary=attempt.run(code->runOnUiThread(()->showCode(id,host,code,attempt)));
@@ -29645,16 +29968,23 @@ index 0000000000000000000000000000000000000000..dd6220d1dc1e849b360f8cb87fa33681
 +        });
 +    }
 +    private void openTemporary(PcIdentity.Temporary temporary) {
-+        setBusy(false);
 +        try {
 +            String token=temporary.offer();
 +            // startActivity can be suppressed by the OS. Drop any unclaimed handoff independently.
-+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
-+                    ()->PcIdentity.Temporary.discard(token),PcIdentity.Temporary.LAUNCH_MS);
-+            status.setText("本次临时访问未保存。再次连接需重新核对。");
-+            startActivity(new Intent(this,OfficeActivity.class).putExtra(PcIdentity.EXTRA_TEMPORARY,token));
++            int launch=generation;
++            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(()->{
++                PcIdentity.Temporary.discard(token);
++                if(current(launch)&&busy&&pending==null) {
++                    setBusy(false);status.setText("临时邀请已过期，请重新核对。");
++                }
++            },PcIdentity.Temporary.LAUNCH_MS);
++            // Leave the transition in place until the destination takes over.
++            // onResume will rebuild the form after the visit ends.
++            status.setText("临时邀请 · "+temporary.purpose.title+"。未新增配对，不自动重连。");
++            Class<?> destination=temporary.purpose==PcIdentity.Purpose.FILES?FileTransferActivity.class:OfficeActivity.class;
++            startActivity(new Intent(this,destination).putExtra(PcIdentity.EXTRA_TEMPORARY,token));
 +        } catch(RuntimeException error) {
-+            temporary.close();status.setText("无法打开临时桌面，请重新核对。");
++            temporary.close();setBusy(false);status.setText("无法打开本次邀请，请重新核对。");
 +        }
 +    }
 +    private static String pairError(Throwable error) {
@@ -29670,10 +30000,12 @@ index 0000000000000000000000000000000000000000..dd6220d1dc1e849b360f8cb87fa33681
 +    private void showCode(int id,String host,String code,PcPairing attempt) {
 +        if(!current(id)||attempt!=pending)return;
 +        timing.mark("等待核对安全码");
++        if(connecting!=null)connecting.progress("正在核对","请与电脑上的安全码逐组比较。");
 +        status.setText("请在 90 秒内核对两端的代码");
 +        LinearLayout content=theme.column();
 +        content.setGravity(Gravity.CENTER_HORIZONTAL);
-+        theme.pad(content,20,14);
++        theme.pad(content,20,20);
++        content.setBackground(theme.shape(theme.panel,18,0));
 +        TextView heading=label("核对安全码",20,theme.ink,true);
 +        MobileIcons.leading(heading,"checkmark.shield",22);
 +        content.addView(heading);
@@ -29687,17 +30019,19 @@ index 0000000000000000000000000000000000000000..dd6220d1dc1e849b360f8cb87fa33681
 +        challenge.setSaveEnabled(false);
 +        content.addView(challenge,space(12));
 +        content.addView(label("请与电脑上的安全码逐组比较。完全一致时在两端确认，其他情况请取消。",15,theme.ink,false),space(12));
-+        TextView scope=label(attempt.guest?"仅本次打开桌面，不保存配对。请机主开启临时共享。":
-+                "若机主仅允许本次，将打开临时桌面，不保存配对。",14,theme.muted,false);
++        TextView scope=label(attempt.guest?"临时邀请 · "+attempt.purpose.title+"。请确认机主开启了临时共享，本机不保存配对。":
++                "请在电脑上确认键鼠与文字权限。若机主仅允许本次，将打开临时桌面，不保存配对。",14,theme.muted,false);
 +        if (attempt.guest) MobileIcons.leading(scope,"hourglass",16);
 +        content.addView(scope,space(10));
 +        prompt=theme.dialog().setView(theme.scroll(content))
 +                .setPositiveButton("一致，确认",(d,n)->{
 +                    if(!current(id)||attempt!=pending)return;
 +                    timing.mark("等待电脑确认");
++                    if(connecting!=null)connecting.progress("正在等待电脑确认","请在电脑上确认本次权限。");
 +                    status.setText("正在等待电脑确认…");attempt.approve();
-+                }).setNegativeButton("取消",(d,n)->cancelPair())
-+                .setOnCancelListener(d->cancelPair()).show();
++                }).setNegativeButton("取消",(d,n)->{if(pending==attempt)cancelPair();})
++                .setOnCancelListener(d->{if(pending==attempt)cancelPair();}).show();
++        prompt.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
 +        theme.styleDialog(prompt);
 +    }
 +    private void cancelPair() {
@@ -29901,10 +30235,10 @@ index 0000000000000000000000000000000000000000..dd6220d1dc1e849b360f8cb87fa33681
 +}
 diff --git a/app/src/main/java/com/limelight/control/PcPairing.java b/app/src/main/java/com/limelight/control/PcPairing.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..06bd1f65689c766b69fe13a79e629b62dcf1fd50
+index 0000000000000000000000000000000000000000..7749feff548e8e0dd03b323053dba433866265ee
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/PcPairing.java
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,120 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -29932,13 +30266,18 @@ index 0000000000000000000000000000000000000000..06bd1f65689c766b69fe13a79e629b62
 +    private final String host;
 +    private final int port;
 +    final boolean guest;
++    final PcIdentity.Purpose purpose;
 +    private final CountDownLatch decision=new CountDownLatch(1);
 +    private volatile Socket connecting;
 +    private volatile boolean cancelled,displayed,approved;
 +
 +    PcPairing(Context context,String host,int port) {this(context,host,port,false);}
 +    PcPairing(Context context,String host,int port,boolean guest) {
++        this(context,host,port,guest,PcIdentity.Purpose.CONTROL);
++    }
++    PcPairing(Context context,String host,int port,boolean guest,PcIdentity.Purpose purpose) {
 +        this.context=context;this.host=host;this.port=port;this.guest=guest;
++        this.purpose=purpose;
 +    }
 +    void approve() {if(displayed&&!cancelled) {approved=true;decision.countDown();}}
 +    void cancel() {
@@ -29956,7 +30295,7 @@ index 0000000000000000000000000000000000000000..06bd1f65689c766b69fe13a79e629b62
 +        byte[] packet=packets.readAuthPacket(timeout);
 +        return OfficeAuth.parseMessage(Arrays.copyOfRange(packet,1,packet.length));
 +    }
-+    /** Null indicates an ordinary saved pairing. A temporary desktop must be consumed only by this attempt. */
++    /** Null indicates an ordinary saved pairing. A visit belongs only to this attempt. */
 +    PcIdentity.Temporary run(ShowCode ui) throws IOException,GeneralSecurityException {
 +        checkActive();
 +        PcIdentity peer=PcIdentity.beginPair(context,host,guest);
@@ -29997,9 +30336,9 @@ index 0000000000000000000000000000000000000000..06bd1f65689c766b69fe13a79e629b62
 +                checkActive();
 +                if(!approved)throw new IOException("denied");
 +                if(temporary) {
-+                    PcIdentity.Temporary desktop=peer.temporary(leaf,(String)hello.get("nonce"));
-+                    if(cancelled) {desktop.close();throw new InterruptedIOException("cancelled");}
-+                    return desktop;
++                PcIdentity.Temporary visit=peer.temporary(leaf,(String)hello.get("nonce"),purpose);
++                if(cancelled) {visit.close();throw new InterruptedIOException("cancelled");}
++                return visit;
 +                }
 +                peer.remember(context,leaf);
 +                return null;
@@ -31187,10 +31526,10 @@ index 0000000000000000000000000000000000000000..86bd7014aa6467f91dc47f9602ca8b15
 +}
 diff --git a/app/src/main/java/com/limelight/control/SessionArt77.java b/app/src/main/java/com/limelight/control/SessionArt77.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..34a03a32cc93168ca6b7c0cfc379eeb2d8f56814
+index 0000000000000000000000000000000000000000..318b175a8ba53cb476bd05d9d272d776478d7bac
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/SessionArt77.java
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,142 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -31258,7 +31597,9 @@ index 0000000000000000000000000000000000000000..34a03a32cc93168ca6b7c0cfc379eeb2
 +            int width = ui.dp(handle ? 32 : 36), height = ui.dp(handle ? 32 : 34);
 +            addView(plate, new LayoutParams(width, height, Gravity.CENTER));
 +            face = picture(context, icon, ui.ink);
-+            int edge = ui.dp(handle ? 16 : 18);
++            // Apple uses an 18 pt font. The shared 24-unit vector canvases
++            // include different insets. Size the visible artwork, not the tap area.
++            int edge = ui.dp(handle ? 16 : opticalEdge(icon));
 +            plate.addView(face, new LayoutParams(edge, edge, Gravity.CENTER));
 +            corner = picture(context, 0, ui.onAccent);
 +            plate.addView(corner, new LayoutParams(ui.dp(15), ui.dp(15), Gravity.BOTTOM | Gravity.RIGHT));
@@ -31266,6 +31607,13 @@ index 0000000000000000000000000000000000000000..34a03a32cc93168ca6b7c0cfc379eeb2
 +            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
 +            ui.click(this, label, action);
 +            update(icon, mark, label, false);
++        }
++
++        private static int opticalEdge(int icon) {
++            if (icon == R.drawable.handy77_sliders) return 20;
++            if (icon == R.drawable.handy77_mic) return 21;
++            if (icon == R.drawable.handy77_keyboard || icon == R.drawable.handy77_keyboard_hide) return 23;
++            return 18;
 +        }
 +
 +        void update(int icon, int mark, String label, boolean selected) {

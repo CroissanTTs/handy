@@ -104,6 +104,26 @@ def test_followup_guest_proof_cannot_use_a_persistent_identity(service, selected
             server.stop()
 
 
+def test_signed_selected_visit_cannot_accept_wrong_device_or_expand_to_other_channels(service):
+    server = session(service, pairs.Access(control=True, files=True, clipboard=True), selected=True, files='write')
+    server.start()
+    try:
+        name = pairs.ANDROID_SELECTED_VISIT
+        selected = pairs.identity(service[-1] / 'client', create=False)
+        other = Ed25519PrivateKey.generate()
+        for key, label, codec in [(other, name, 'files-v2'), (selected, name, 'clipboard-v1'),
+                                  (selected, name, 'files-v1'), (selected, name+' ', 'files-v2')]:
+            with signed_request(server, key, label, codec=codec) as channel:
+                kind, result = receive(channel)
+                assert kind == b'J' and result['type'] == 'error'
+        with signed_request(server, selected, name, signed_as='Handy Android Guest', codec='files-v2') as channel:
+            kind, result = receive(channel)
+            assert kind == b'J' and result['type'] == 'error'
+        assert not server.pc_pairs.pending and not service[3] and not service[4]
+    finally:
+        server.stop()
+
+
 def test_signed_guest_file_channel_is_accepted_only_for_the_invited_key(service):
     server = session(service, pairs.Access(files=True), selected=False)
     invited = Ed25519PrivateKey.generate()

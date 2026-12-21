@@ -7,7 +7,7 @@
     "path": "docs/collaboration/handy-design-v2-controls.md",
     "sha256": "09f3bdc7834b77b86265697c00d4d3406ce68d47fccd524fb55edb5a0658d0ba"
   },
-  "android": "0.15.0-rc.20",
+  "android": "0.15.0-rc.21",
   "scope": "移动控制端，手机与平板横竖屏。逐项比对设计、源码和所覆盖的自动化场景。没有将模拟截图视作实机验证。",
   "states": {
     "aligned": "控件和交互对齐",
@@ -15,8 +15,8 @@
     "pending": "尚待处理"
   },
   "summary": {
-    "aligned": 105,
-    "platform": 45,
+    "aligned": 107,
+    "platform": 43,
     "pending": 0
   },
   "pages": [
@@ -77,8 +77,8 @@
     {"page":"M05","row":3,"control":"共享发现","state":"platform","evidence":"DeviceNameEditor 从共享入口优先显示开关，保存才写 DeviceNameBook，关闭清除对应发现。跨设备共享需 Android 10 及以上。"},
     {"page":"M05","row":4,"control":"共享发现 · 未配对、已核对地址","state":"aligned","evidence":"HandyWorkspace.sharedEditor 可保存代号，核对地址后才可填入且重查有效记录。仅控制端不提供填入操作。"},
     {"page":"M06","row":1,"control":"连接方式、优先直连","state":"platform","evidence":"HandyWorkspace.modes 显示当前地址及虚拟局域网提示。Android 已采用直接连接，未添加无实际作用的代理开关。"},
-    {"page":"M06","row":2,"control":"临时邀请、本次用途","state":"platform","evidence":"HandyWorkspace.diagnostics 与 PcPairActivity 只提供现有临时桌面。OfficeActivity 临时路由不支持单独仅显示、仅文件用途。"},
-    {"page":"M06","row":3,"control":"本次核对安全码、使用已保存身份连接","state":"platform","evidence":"PcPairActivity 只用已保存电脑标识预填地址，仍核对本次安全码。未支持按机主指定的长期身份免核对。"},
+    {"page":"M06","row":2,"control":"临时邀请、本次用途","state":"aligned","evidence":"PcPairActivity 折叠临时邀请，默认仅显示，另可选显示与控制、仅文件。更换地址或离开时重置。文件与桌面分开领取临时身份，不保存配对、不参与共享发现、不自动重连。"},
+    {"page":"M06","row":3,"control":"本次核对安全码、使用已保存身份连接","state":"platform","evidence":"已登记且空闲的目标可选「机主已指定这台设备，使用已保存身份」。本次安全码走独立身份。指定身份需 Windows RC 27 的临时共享，其他端请核对本次安全码。不得回退到长期访问。"},
     {"page":"M06","row":4,"control":"联调与诊断","state":"platform","evidence":"HandyWorkspace 与 ConnectionCheck 仅对已配对 Handy PC 的受支持状态通道做一次用户确认的 TCP、TLS 和 hello 核对，随后断开。不发送身份，不提供未支持的临时 Windows 测试。"},
     {"page":"M06","row":5,"control":"本次连接诊断","state":"platform","evidence":"ConnectionCheck 在本机内存记录本次 TCP、TLS、hello 及结束时间，PcPairActivity 计入人工核对。普通桌面连接仍仅提供原错误阶段。"},
     {"page":"M07","row":1,"control":"取消、画面、保存","state":"aligned","evidence":"PictureSettings 草稿在保存时复查配对与旧策略，冲突时明确未保存，确认后返回目录重选。"},
@@ -94,8 +94,8 @@
     {"page":"M08","row":6,"control":"双指滚动、键盘打开时允许操作桌面","state":"aligned","evidence":"WorkspaceTools 共享双指滚动偏好，自动、精细、整格可选。键盘并用开关缺省关闭，按本机保存。"},
     {"page":"M08","row":7,"control":"快捷键设置、快捷操作、虚拟键盘、外接键盘","state":"aligned","evidence":"WorkspaceTools 依序显示快捷键设置、快捷操作、虚拟键盘、外接键盘，分别接 ShortcutList、KeyboardSettings、PhysicalKeyEditor。"},
     {"page":"M08","row":8,"control":"关于、Handy","state":"aligned","evidence":"WorkspaceTools 关于显示 Handy 版本与构建号，只读且不切换远端。"},
-    {"page":"M09","row":1,"control":"正在连接桌面、正在连接电脑、正在连接文件","state":"platform","evidence":"ConnectionScreen 用途标题、440 宽限、24 留白、52 标记及临时沙漏已对齐。文件传输仍由 FileTransferActivity 单独进入。"},
-    {"page":"M09","row":2,"control":"核对安全码","state":"platform","evidence":"PcPairActivity.showCode 仅在收到请求时核对分组安全码，身份变化停止信任。Android 保留两端确认，配对页独立于 ConnectionScreen。"},
+    {"page":"M09","row":1,"control":"正在连接桌面、正在连接电脑、正在连接文件","state":"aligned","evidence":"ConnectionScreen 在 PcPairActivity、FileTransferActivity 与桌面中按用途显示标题，限宽 440、内边距 24、52 标记、临时沙漏和取消。等待时隐藏地址表单与文件操作，初次目录和权限返回后展示文件页。"},
+    {"page":"M09","row":2,"control":"核对安全码","state":"platform","evidence":"PcPairActivity.showCode 仅在收到核对请求后显示私密弹窗。分组安全码、20 内边距、18 圆角，普通会话提示键鼠与文字权限。Android 保留两端确认，身份变化时停止。"},
     {"page":"M09","row":3,"control":"取消","state":"aligned","evidence":"ConnectionScreen 取消为 124 × 48 胶囊，OfficeActivity.cancelConnection 清除恢复并结束当前连接，不生成中断提示。"},
     {"page":"M09","row":4,"control":"首帧、正在等待新画面","state":"aligned","evidence":"OfficeActivity.revealSession 允许首个有效画面先显示，controlsReady 另行开放输入。ConnectionScreen 整页拦截触点。"},
     {"page":"M10","row":1,"control":"设备使用中","state":"aligned","evidence":"DesktopAlerts.Card 采用 40% 遮罩、最大宽 396、最小高 208、内边距 22，短屏滚动、大字纵排，并保留系统模态焦点。"},
@@ -134,7 +134,7 @@
     {"page":"M16","row":3,"control":"快捷键设置","state":"aligned","evidence":"InputDock.openPanel 和 ControlPanel.showShortcutEditor 由右侧第一个滑杆进入当前目标的 ShortcutList，关闭后按原会话恢复停靠栏。"},
     {"page":"M16","row":4,"control":"打开电脑键盘、收起电脑键盘","state":"aligned","evidence":"SessionArt77.Tool 第二项为键盘与 15×15 的 V 徽标，打开电脑键盘时强调填充。InputDock.toggleComputer 只切换停靠与电脑键盘。"},
     {"page":"M16","row":5,"control":"语音输入","state":"aligned","evidence":"InputDock.openPanel 第三项麦克风先停靠，并重新检查可输入状态及会话，再调用语音入口。"},
-    {"page":"M16","row":6,"control":"收起键盘、弹出键盘","state":"platform","evidence":"InputDock 和 SessionArt77.Tool 用键盘下折图标收起、上角标弹出。LiveImeView 在 Android 11 起按系统键盘可见性延迟 150 毫秒核验，旧版使用返回和失焦。"},
+    {"page":"M16","row":6,"control":"收起键盘、弹出键盘","state":"platform","evidence":"InputDock 和 SessionArt77.Tool 用键盘下折图标收起、上角标弹出，按 Apple 样张核对四个图标的可见范围，保留 44 触点。LiveImeView 在 Android 11 起延迟 150 毫秒核验系统收起，旧版使用返回和失焦。"},
     {"page":"M16","row":7,"control":"收起功能栏、展开功能栏","state":"aligned","evidence":"InputDock 将收起与恢复柄固定在左下 44×44，折叠后仅恢复柄可点。KeyboardParityTest 覆盖手机和平板横竖屏、旧按钮及视口高度。"},
     {"page":"M16","row":8,"control":"系统粘贴、回车、退格","state":"platform","evidence":"LiveImeView 拦截独立粘贴和输入法文档插入，组字期间不触发。InputDock.Host.document 经 ControlPanel 校验焦点与授权，原样转交空格、制表符和换行。"},
     {"page":"M17","row":1,"control":"电脑键盘","state":"aligned","evidence":"DesktopKeyboard.heightIn 扣除 44 dp 功能栏后取 68%，最小 88，72 键上限 272，其余 316。双向滚动，换目标或配列清空待发键。"},

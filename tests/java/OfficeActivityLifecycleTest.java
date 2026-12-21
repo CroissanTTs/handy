@@ -175,7 +175,9 @@ public final class OfficeActivityLifecycleTest {
             class PcIdentity {
                 static final String EXTRA_CLIENT="com.limelight.control.PcClient";
                 static final String EXTRA_TEMPORARY="com.limelight.control.PcTemporary";
+                enum Purpose { VIEW, CONTROL, FILES }
                 static final class Temporary {
+                    Purpose purpose=Purpose.CONTROL;
                     static Temporary pending;
                     final String host="temporary.invalid",client="d".repeat(64);
                     final java.security.cert.X509Certificate pin;
@@ -291,6 +293,7 @@ public final class OfficeActivityLifecycleTest {
                 boolean pc,pcInput=true,pcFiles=true;
                 public PcProof boundProof;
                 public void setPcPeer(PcProof proof){pc=true;split=false;boundProof=proof;}
+                void setTemporaryPcPeer(PcProof proof){setPcPeer(proof);pcFiles=false;}
                 boolean manualDesktop,ended;
                 DesktopRelease release;
                 void setSavedPcPeer(PcProof proof,boolean manual){setPcPeer(proof);manualDesktop=manual;}
@@ -1474,6 +1477,7 @@ public final class OfficeActivityLifecycleTest {
                     for(String exit:new String[]{"pause","failure","destroy"}) {
                         int before=DeviceNames.started,records=ClientDiagnostics.records.size();
                         PcIdentity.Temporary handle=new PcIdentity.Temporary(pin);
+                        if(exit.equals("pause"))handle.purpose=PcIdentity.Purpose.VIEW;
                         OfficeActivity once=new OfficeActivity();
                         once.intent.putExtra(PcIdentity.EXTRA_TEMPORARY,"ticket");once.onCreate(null);once.onResume();
                         Object attached=get(once,"session");
@@ -1481,6 +1485,7 @@ public final class OfficeActivityLifecycleTest {
                         OfficeConnection.Listener eventsOnce=(OfficeConnection.Listener)attached;
                         check(peer.pc&&peer.deviceType==null&&peer.boundProof.auth(null,null,null,null).equals("one-time"),
                                 "temporary desktop must only bind its single-use proof");
+                        check(peer.displayOnly==exit.equals("pause"),"temporary purpose must set the viewing policy");
                         HandyDevices.remembered=null;
                         eventsOnce.onDeviceKind("pc");
                         eventsOnce.onCapabilities(true);eventsOnce.onReady(800,400);eventsOnce.onState(800,400,true,false,"disabled");Handler.drain();

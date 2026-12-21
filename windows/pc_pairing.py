@@ -33,6 +33,10 @@ PC_SPLIT_ALPN = 'handy-pc-v4'
 PC_TILES_ALPN = 'handy-pc-tiles-v1'
 WINDOWS_NAME_PREFIX = 'Handy Windows - '
 WINDOWS_GUEST = 'Handy Windows Guest'
+# The slash is outside the ordinary LRPC1 name alphabet, including on older
+# receivers. This signed marker can never resume a regular grant on reconnect.
+ANDROID_SELECTED_VISIT = 'Handy Android/Selected-v1'
+_SELECTED_CHANNELS = frozenset(('adaptive-v3', 'adaptive-v4', 'input-v1', 'files-v2'))
 _GUEST_NAMES = frozenset((WINDOWS_GUEST, 'Handy Apple Guest', 'Handy Android Guest'))
 _SCOPED = 'restricted-v1:'
 _LEASES = weakref.WeakSet()
@@ -176,9 +180,10 @@ def identity(data, *, create=True):
         return Ed25519PrivateKey.from_private_bytes(path.read_bytes())
 
 
-def challenge(host, nonce, codec, name, *, session=None):
+def challenge(host, nonce, codec, name, *, session=None, allow_selected=False):
+    selected = allow_selected and name == ANDROID_SELECTED_VISIT and codec in _SELECTED_CHANNELS
     if (not re.fullmatch('[0-9a-f]{64}', host) or not re.fullmatch('[A-Za-z0-9_-]{43}', nonce)
-            or codec not in CHANNELS or not re.fullmatch(r'[\w. -]{1,63}', name) or not name.strip()):
+            or codec not in CHANNELS or (not selected and not re.fullmatch(r'[\w. -]{1,63}', name)) or not name.strip()):
         raise ValueError('无效的电脑身份')
     fields = ['LRPC1', host, nonce, codec, name]
     if codec in _SESSION_CHANNELS:
@@ -209,7 +214,7 @@ def proof(key, host, nonce, codec, *, session=None, name=None):
     return result
 
 
-def verify(auth, host, nonce):
+def verify(auth, host, nonce, *, allow_selected=False):
     fields = {'type', 'key', 'name', 'signature', 'codec'}
     if auth.get('codec') in _SESSION_CHANNELS:
         fields.add('session')
@@ -218,7 +223,8 @@ def verify(auth, host, nonce):
         raise ValueError('无效的电脑签名')
     public = bytes.fromhex(auth['key'])
     Ed25519PublicKey.from_public_bytes(public).verify(
-        bytes.fromhex(auth['signature']), challenge(host, nonce, auth['codec'], auth['name'], session=auth.get('session')))
+        bytes.fromhex(auth['signature']), challenge(host, nonce, auth['codec'], auth['name'],
+                                                  session=auth.get('session'), allow_selected=allow_selected))
     return public
 
 

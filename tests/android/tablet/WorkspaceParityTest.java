@@ -459,6 +459,131 @@ public class WorkspaceParityTest {
         } finally {controller.pause().stop().destroy();}
     }
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void invitationIsViewOnlyUntilChosenAndForgetsPurposeAndIdentityOnTargetChanges()throws Exception {
+        // Never resume. Only the isolated form runs, with no discovery, pairing or saved key.
+        var controller=Robolectric.buildActivity(PcPairActivity.class).create();
+        PcPairActivity page=controller.get();
+        Field active=PcPairActivity.class.getDeclaredField("active");
+        active.setAccessible(true);active.setBoolean(page,true);
+        try {
+            var pin=new TabletUiTest.Token(31);
+            var ctor=PcIdentity.class.getDeclaredConstructor(Context.class,String.class,
+                    java.security.cert.X509Certificate.class,org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters.class);
+            ctor.setAccessible(true);
+            String host="192.0.2.233";
+            var peer=ctor.newInstance(page,host,pin,new org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters(new byte[32],0));
+            Field peers=PcPairActivity.class.getDeclaredField("available");
+            peers.setAccessible(true);
+            ((List<PcIdentity.Entry>)peers.get(page)).add(new PcIdentity.Entry(peer));
+            ViewGroup root=page.findViewById(android.R.id.content);
+            layout(root,390,844);
+            assertNull(find(root,"本次核对安全码"));
+            click(root,"展开临时邀请");
+            assertFalse(button(root,"本次核对安全码").isEnabled());
+            assertNull(find(root,"添加并核对"));
+            EditText address=findInput(root,"电脑名称或 IP 地址");
+            assertNotNull(address);
+            address.setText(host);
+            layout(root,390,844);
+            assertNull(find(root,"已配对电脑"));
+            String saved="机主已指定这台设备，使用已保存身份";
+            android.widget.Switch toggle=(android.widget.Switch)required(root,saved);
+            assertFalse(toggle.isChecked());
+            TextView menu=(TextView)required(root,"本次用途   仅显示");
+            assertNotNull(menu.getCompoundDrawablesRelative()[2]);
+            assertTrue(menu.getHeight()>=44&&toggle.getHeight()>=44);
+            assertTrue(button(root,"本次核对安全码").isEnabled());
+            render(root,"invitation-phone");
+            click(root,"本次用途   仅显示");
+            ShadowLooper.idleMainLooper();
+            AlertDialog picker=ShadowAlertDialog.getLatestAlertDialog();
+            assertTrue(picker.isShowing());
+            android.widget.ListView choices=picker.getListView();
+            assertEquals(3,choices.getCount());
+            assertTrue(choices.isItemChecked(0));
+            assertEquals("仅显示",choices.getItemAtPosition(0));
+            assertEquals("显示与控制",choices.getItemAtPosition(1));
+            assertEquals("仅文件",choices.getItemAtPosition(2));
+            assertTrue(choices.performItemClick(choices.getChildAt(2),2,choices.getItemIdAtPosition(2)));
+            ShadowLooper.idleMainLooper();
+            required(root,"本次用途   仅文件");
+            assertTrue(toggle.isEnabled());
+            toggle.performClick();
+            assertTrue(toggle.isChecked());
+            required(root,"使用已保存身份连接");
+            layout(root,1180,820);
+            assertEquals(440,menu.getWidth());
+            render(root,"invitation-tablet");
+            layout(root,844,344);
+            assertEquals(440,menu.getWidth());
+            View header=required(root,"收起临时邀请");
+            android.widget.ScrollView viewport=(android.widget.ScrollView)menu.getParent().getParent().getParent();
+            viewport.scrollTo(0,header.getTop()-10);
+            assertTrue(header.getTop()>=viewport.getScrollY());
+            assertTrue(((View)menu.getParent()).getBottom()-viewport.getScrollY()<=viewport.getHeight());
+            render(root,"invitation-landscape");
+            address.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_GO);
+            org.robolectric.shadows.ShadowActivity shadow=org.robolectric.shadow.api.Shadow.extract(page);
+            assertNull(shadow.getNextStartedActivity());
+            assertNull(find(root,"取消配对"));
+            address.setText("192.0.2.15");
+            assertFalse(toggle.isChecked());
+            assertNull(find(root,saved));
+            required(root,"本次用途   仅显示");
+            click(root,"本次用途   仅显示");
+            ShadowLooper.idleMainLooper();
+            android.widget.ListView stale=ShadowAlertDialog.getLatestAlertDialog().getListView();
+            address.setText(host);
+            stale.performItemClick(stale.getChildAt(1),1,stale.getItemIdAtPosition(1));
+            assertFalse(toggle.isChecked());
+            required(root,"本次用途   仅显示");
+            address.setText("bad address:");
+            assertFalse(button(root,"本次核对安全码").isEnabled());
+            ((List<?>)peers.get(page)).clear();
+            click(root,"收起临时邀请");
+            required(root,"已配对电脑");
+            assertNull(find(root,"本次核对安全码"));
+            assertTrue(button(root,"添加并核对").isEnabled());
+        } finally {active.setBoolean(page,false);controller.destroy();}
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void invitationProgressKeepsOldAddressAndUnrelatedActionsCoveredUntilCancellation()throws Exception {
+        var controller=Robolectric.buildActivity(PcPairActivity.class).create();
+        PcPairActivity page=controller.get();
+        Field active=PcPairActivity.class.getDeclaredField("active");
+        Field pending=PcPairActivity.class.getDeclaredField("pending");
+        Field timing=PcPairActivity.class.getDeclaredField("timing");
+        Method overlay=PcPairActivity.class.getDeclaredMethod("showConnecting",PcPairing.class);
+        active.setAccessible(true);pending.setAccessible(true);timing.setAccessible(true);overlay.setAccessible(true);
+        active.setBoolean(page,true);
+        try {
+            ViewGroup content=page.findViewById(android.R.id.content);
+            layout(content,390,844);
+            View previous=null;
+            for(PcIdentity.Purpose purpose:PcIdentity.Purpose.values()) {
+                // Build the UI without starting any transport or generating a code.
+                var attempt=new PcPairing(page,"192.0.2.81",47993,true,purpose);
+                pending.set(page,attempt);
+                timing.set(page,new ConnectionCheck.Timeline());
+                overlay.invoke(page,attempt);
+                layout(content,390,844);
+                required(content,purpose==PcIdentity.Purpose.FILES?"正在连接文件":"正在连接桌面");
+                required(content,"临时连接 · 不保存配对");
+                assertNull(find(content,"添加并核对"));
+                assertNull(find(content,"输入电脑地址"));
+                if(previous!=null)previous.performClick();
+                assertSame(attempt,pending.get(page));
+                previous=button(content,"取消");
+                if(purpose==PcIdentity.Purpose.VIEW)render(content,"invitation-connecting");
+                previous.performClick();
+                assertNull(pending.get(page));
+                required(content,"输入电脑地址");
+            }
+        } finally {active.setBoolean(page,false);controller.destroy();}
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
     public void savedPeerSheetsCanBeDismissedWithoutStartingOrChangingAConnection()throws Exception {
         var controller=Robolectric.buildActivity(Activity.class).setup();
         try {
@@ -633,7 +758,7 @@ public class WorkspaceParityTest {
         assertEquals(0,fileField("picking").getInt(files));
     }
 
-    private static void fileLayout(ViewGroup root,int width,int height) throws Exception {
+    private static void fileSurface(ViewGroup root,int width,int height) {
         View screen=root.getChildAt(0);
         // Detached views don't drain the View.post queue. Run the same
         // follow-up layout as FileTransferActivity's size change listener.
@@ -641,8 +766,84 @@ public class WorkspaceParityTest {
         screen.requestLayout();
         ShadowLooper.idleMainLooper();
         layout(root,width,height);
+    }
+
+    private static void fileLayout(ViewGroup root,int width,int height) throws Exception {
+        fileSurface(root,width,height);
         View select=required(root,"多选");
         assertTrue("missing header in "+width+"x"+height,select.getWidth()>0&&select.getHeight()>=44);
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void invitationFileRevocationClearsActionsAndDoesNotSuggestPermanentRights()throws Exception {
+        FileTransferActivity files=Robolectric.buildActivity(FileTransferActivity.class).get();
+        var pin=new TabletUiTest.Token(90);
+        var identity=PcIdentity.beginPair(files,"192.0.2.88",true);
+        var one=identity.temporary(pin,"A".repeat(43),PcIdentity.Purpose.FILES);
+        PcIdentity.Temporary.claim(one.offer(),true);
+        try {
+            fileField("computer").set(files,"临时邀请 · 仅文件");
+            fileField("host").set(files,"192.0.2.88");
+            fileField("invitation").set(files,one);
+            fileCall(files,"buildUi",new Class<?>[]{});
+            ViewGroup root=files.findViewById(android.R.id.content);
+            FileTransfer.Location folder=new FileTransfer.Location("fixture","本次目录",true,List.of());
+            FileTransfer.Page roots=new FileTransfer.Page();
+            roots.files.add(new FileTransfer.Entry("本次目录",0,true,folder));
+            FileTransfer.Page page=new FileTransfer.Page();
+            page.files.add(new FileTransfer.Entry("样本.txt",12));
+            fileField("folder").set(files,folder);
+            fileField("roots").set(files,roots);
+            fileField("page").set(files,page);
+            fileCall(files,"busy",new Class<?>[]{boolean.class},false);
+            fileLayout(root,390,844);
+            assertNotNull(find(root,"样本.txt"));
+            Exception denied=new FileTransfer.Problem("authorization");
+            fileCall(files,"resetLocations",new Class<?>[]{Exception.class},denied);
+            String reason=(String)fileCall(files,"failure",new Class<?>[]{Exception.class},denied);
+            assertTrue(reason.contains("临时共享"));
+            assertFalse(reason.contains("设备与权限"));
+            fileCall(files,"showStatus",new Class<?>[]{String.class,boolean.class},reason,true);
+            for(int[] size:new int[][]{{844,344},{390,844}}) {
+                fileSurface(root,size[0],size[1]);
+                assertNull(find(root,"多选"));
+                assertNull(find(root,"样本.txt"));
+                assertNull(fileField("folder").get(files));
+                assertTrue(((FileTransfer.Page)fileField("roots").get(files)).files.isEmpty());
+                required(root,"本次文件访问未获准或已结束");
+                assertNull(find(root,"刷新状态"));
+                assertFalse(((View)fileField("refresh").get(files)).isEnabled());
+            }
+            render(root,"invitation-files-ended");
+        } finally {one.close();}
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void invitationFileConnectionCoversActionsUntilReadyAndDisarmsAnOldCancel()throws Exception {
+        // Do not call onCreate, openFirstPage or a transport. This covers the UI lifetime only.
+        FileTransferActivity files=Robolectric.buildActivity(FileTransferActivity.class).get();
+        fileField("computer").set(files,"测试电脑");
+        fileField("host").set(files,"192.0.2.86");
+        fileCall(files,"buildUi",new Class<?>[]{});
+        ViewGroup root=files.findViewById(android.R.id.content);
+        View content=root.getChildAt(0);
+        fileCall(files,"showConnecting",new Class<?>[]{});
+        layout(root,390,844);
+        assertEquals(View.INVISIBLE,content.getVisibility());
+        required(root,"正在连接文件");
+        View old=button(root,"取消");
+        assertTrue(old.getHeight()>=48 && old.getWidth()>=124);
+        render(root,"file-connecting");
+        fileCall(files,"hideConnecting",new Class<?>[]{});
+        assertEquals(View.VISIBLE,content.getVisibility());
+        assertNull(find(root,"正在连接文件"));
+        old.performClick();
+        assertFalse(files.isFinishing());
+        fileCall(files,"showConnecting",new Class<?>[]{});
+        layout(root,844,344);
+        required(root,"正在连接文件");
+        click(root,"取消");
+        assertTrue(files.isFinishing());
     }
 
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
