@@ -166,7 +166,7 @@ struct ComputerPanelContent: View {
                 NavigationLink { shortcutEditor } label: { Label("快捷操作", systemImage: "command") }
                     .accessibilityIdentifier("settings.shortcuts")
                 NavigationLink { KeyboardSettings() } label: {
-                    Label("虚拟键盘", systemImage: "keyboard")
+                    KeyboardAppearanceRow()
                 }.accessibilityIdentifier("settings.virtualKeyboard")
                 NavigationLink { keyboardSettings } label: {
                     Label("外接键盘", systemImage: "keyboard")
@@ -633,6 +633,7 @@ struct ComputerHome<Status: View>: View {
                 #else
                 ScrollViewReader { reader in
                     standardPage(width: geo.size.width, compact: geo.size.height < 535, reader: reader)
+                        .modifier(HandyReveal())
                 }
                 #endif
             }
@@ -642,23 +643,26 @@ struct ComputerHome<Status: View>: View {
         .disabled(remote.occupancy != nil || workspace?.interruption != nil)
         .accessibilityHidden(remote.occupancy != nil || workspace?.interruption != nil)
         .overlay {
-            if let result = remote.occupancy {
-                DesktopOccupancyPopup(computer: remote.deviceLabel(result.host), reason: result.notice.reason,
-                                      mayRelease: result.notice.mayRelease, owner: result.owner,
-                                      checkingOwner: result.checkingOwner,
-                                      cancel: { remote.dismissOccupancy(result.id) },
-                                      release: { remote.releaseDesktop(result.id, reconnect: true) })
-                    .id(result.id).transition(HandyMotion.appear(reducedMotion))
-            } else if let workspace, let item = workspace.interruption {
-                DesktopNoticePanel(title: "连接中断", icon: "bolt.slash", explanation: item.explanation,
-                                   primary: item.canRetry ? "重新连接" : nil, identifier: "connection.interruption",
-                                   waiting: false,
-                                   cancel: { workspace.respondToInterruption(item.id, retry: false) },
-                                   confirm: { workspace.respondToInterruption(item.id, retry: true) })
-                    .id(item.id).transition(HandyMotion.appear(reducedMotion))
+            // Keep the transaction off the device grid and its active hit regions.
+            ZStack {
+                if let result = remote.occupancy {
+                    DesktopOccupancyPopup(computer: remote.deviceLabel(result.host), reason: result.notice.reason,
+                                          mayRelease: result.notice.mayRelease, owner: result.owner,
+                                          checkingOwner: result.checkingOwner,
+                                          cancel: { remote.dismissOccupancy(result.id) },
+                                          release: { remote.releaseDesktop(result.id, reconnect: true) })
+                        .id(result.id).transition(HandyMotion.appear(reducedMotion))
+                } else if let workspace, let item = workspace.interruption {
+                    DesktopNoticePanel(title: "连接中断", icon: "bolt.slash", explanation: item.explanation,
+                                       primary: item.canRetry ? "重新连接" : nil, identifier: "connection.interruption",
+                                       waiting: false,
+                                       cancel: { workspace.respondToInterruption(item.id, retry: false) },
+                                       confirm: { workspace.respondToInterruption(item.id, retry: true) })
+                        .id(item.id).transition(HandyMotion.appear(reducedMotion))
+                }
             }
+            .animation(HandyMotion.modal(reducedMotion), value: remote.occupancy?.id ?? workspace?.interruption?.id)
         }
-        .animation(HandyMotion.modal(reducedMotion), value: remote.occupancy?.id ?? workspace?.interruption?.id)
         .task(id: presencePlan, priority: .utility) { [presencePlan] in
             await directory.refresh(presencePlan, remote: remote)
         }
@@ -1090,7 +1094,10 @@ struct ComputerHome<Status: View>: View {
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 4)
-        .background(selected ? palette.tint : palette.canvas, in: RoundedRectangle(cornerRadius: 10))
+        .background {
+            RoundedRectangle(cornerRadius: 10).fill(selected ? palette.tint : palette.canvas)
+                .animation(HandyMotion.selection(reducedMotion), value: selected)
+        }
     }
     #endif
 

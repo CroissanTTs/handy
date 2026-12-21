@@ -497,7 +497,10 @@ struct MobileControls<Stats: View, Sender: View>: View {
 
     private func toggleRail() {
         remote.releaseTouchesKeepingBar()
-        expanded.toggle()
+        withAnimation(HandyMotion.panel(reduceMotion)) {
+            toolPanel = nil
+            expanded.toggle()
+        }
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -535,9 +538,19 @@ struct MobileControls<Stats: View, Sender: View>: View {
     var signalPanel: Binding<Bool> = .constant(false)
     private func showSignal() {
         remote.releaseTouchesKeepingBar()
-        toolPanel = nil
-        signalPanel.wrappedValue = true
+        withAnimation(HandyMotion.modal(reduceMotion)) {
+            toolPanel = nil
+            signalPanel.wrappedValue = true
+        }
     }
+    private func hideSignal() {
+        withAnimation(HandyMotion.modal(reduceMotion)) { signalPanel.wrappedValue = false }
+    }
+
+    private func showTool(_ page: TabletRailPage?) {
+        withAnimation(HandyMotion.panel(reduceMotion)) { toolPanel = page }
+    }
+
     private var toolPanel: TabletRailPage? {
         get { railSelection.wrappedValue }
         nonmutating set { railSelection.wrappedValue = newValue }
@@ -602,7 +615,10 @@ struct MobileControls<Stats: View, Sender: View>: View {
 
     private func railButton(_ label: String, _ icon: String, height: CGFloat, active: Bool = false,
                             perform: @escaping () -> Void) -> some View {
-        Button(action: perform) {
+        Button {
+            guard expanded else { return }
+            perform()
+        } label: {
             railLabel(label, icon, height: height)
                 .foregroundStyle(active ? TabletRailPage.amber : Color.white)
                 .background(active ? TabletRailPage.amber.opacity(0.14) : Color.clear,
@@ -613,7 +629,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
     private func selectTool(_ page: TabletRailPage) {
         let active = page == toolPanel || (page == .picture && toolPanel == .resolution)
         remote.releaseTouchesKeepingBar()
-        toolPanel = active ? nil : page
+        showTool(active ? nil : page)
     }
 
     @ViewBuilder private func railItems(generation: UUID, height: CGFloat) -> some View {
@@ -652,18 +668,20 @@ struct MobileControls<Stats: View, Sender: View>: View {
             if expanded, let page = toolPanel {
                 // Consume the dismissal tap, including in transparent space.
                 Color.clear.contentShape(Rectangle())
-                    .onTapGesture { toolPanel = nil }.accessibilityHidden(true)
+                    .onTapGesture { showTool(nil) }.accessibilityHidden(true)
                 let panel = placement.flyout(in: size, rail: rail, height: page.height(for: remote))
                 TabletRailOptions(remote: remote, page: page, generation: generation,
                                   resolutionStatus: remote.resolutionStatus, resolutionLabel: { $0.title },
-                                  select: { toolPanel = $0 })
+                                  select: showTool)
                     .frame(width: panel.width, height: panel.height)
                     .measuredForLayoutCheck("railOptions")
                     .position(x: panel.midX, y: panel.midY)
+                    .id(page).transition(HandyMotion.slide(reduceMotion, x: 8))
             }
             if expanded {
                 Button(role: .destructive) {
-                    guard generation == remote.inputGeneration else { return }
+                    // A disappearing button may still receive the end of a tap.
+                    guard expanded, generation == remote.inputGeneration else { return }
                     toolPanel = nil
                     remote.disconnect()
                 } label: {
@@ -678,6 +696,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
                 .accessibilityLabel("断开连接").accessibilityIdentifier("desktop.disconnect")
                 .measuredForLayoutCheck("disconnect")
                 .position(x: exit.midX, y: exit.midY)
+                .transition(HandyMotion.slide(reduceMotion, y: -8))
             }
             VStack(spacing: 0) {
                 if expanded {
@@ -694,12 +713,12 @@ struct MobileControls<Stats: View, Sender: View>: View {
                 }
                 Group {
                     if expanded {
-                        Button { toolPanel = nil; toggleRail() } label: { railLabel("收起", "chevron.right", height: height) }
+                        Button { if expanded { toggleRail() } } label: { railLabel("收起", "chevron.right", height: height) }
                     } else {
                         Image(systemName: "chevron.left").font(.body.weight(.semibold))
                             .frame(width: rail.width, height: rail.height).contentShape(Rectangle())
                             .gesture(reposition(in: size, group: false)
-                                .exclusively(before: TapGesture().onEnded { toggleRail() }))
+                                .exclusively(before: TapGesture().onEnded { if !expanded { toggleRail() } }))
                             .accessibilityElement(children: .ignore)
                             .accessibilityAddTraits(.isButton)
                             .accessibilityAction { toggleRail() }
@@ -720,12 +739,17 @@ struct MobileControls<Stats: View, Sender: View>: View {
             .shadow(color: .black.opacity(0.23), radius: 9, y: 4)
             .measuredForLayoutCheck("floatingRail")
             .position(x: rail.midX, y: rail.midY)
+            // Separate the handle from the open rail. The latter always
+            // appears at its own anchor, never flying in from the drag point.
+            .id(expanded).transition(HandyMotion.slide(reduceMotion, x: 8))
             if signalPanel.wrappedValue {
                 Color.black.opacity(0.12).contentShape(Rectangle())
-                    .onTapGesture { signalPanel.wrappedValue = false }.accessibilityHidden(true)
+                    .onTapGesture(perform: hideSignal).accessibilityHidden(true)
+                    .transition(reduceMotion ? .identity : .opacity)
                 TabletSignalDetails(remote: remote, size: size,
                                     anchor: placement.groupRect(in: size),
-                                    close: { signalPanel.wrappedValue = false }, diagnostics: statistics)
+                                    close: hideSignal, diagnostics: statistics)
+                    .transition(HandyMotion.slide(reduceMotion, y: -8))
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)

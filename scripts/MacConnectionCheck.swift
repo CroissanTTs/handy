@@ -352,6 +352,7 @@ struct MacConnectionCheck {
         var saved: Data?
         var port: UInt16?, pending: (UUID, String)?
         var reviews = 0, captures = 0, commands = 0
+        var dropNextSample = false
         func listen() async throws -> MacReceiver {
             port = nil
             let book = try MacPairings(host: identity.fingerprint, data: saved) { prior, bytes in
@@ -361,6 +362,10 @@ struct MacConnectionCheck {
             let server = try MacReceiver(identity: identity, loopback: true, allowInput: true,
                 controllerSize: { (128, 64) }, pairings: book, capture: {
                     captures += 1
+                    if dropNextSample {
+                        dropNextSample = false
+                        throw Failure(reason: "Deliberate one-time fixture interruption")
+                    }
                     return try desktop.capture()
                 }, input: { if $0 != nil { commands += 1 } }, event: { event in
                     switch event {
@@ -515,7 +520,19 @@ struct MacConnectionCheck {
         try require(workspace.interruption == nil, "A local disconnect or rejected admission became an interruption")
         first.autoReconnect = false
         first.connect()
-        try await waitFor(seconds: 4) { first.ready }
+        try await waitFor(seconds: 4) { first.ready && first.frame != nil }
+        let priorWrites = MemoryStore.writes
+        dropNextSample = true
+        server.refreshDesktop()
+        try await waitFor(seconds: 4) { workspace.interruption != nil && !first.busy }
+        guard let foreground = workspace.interruption, foreground.canRetry, foreground.host == host,
+              !dropNextSample else { throw Failure(reason: "Missing recoverable foreground alert") }
+        workspace.respondToInterruption(foreground.id, retry: true)
+        workspace.respondToInterruption(foreground.id, retry: true)
+        try await waitFor(seconds: 4) { first.ready && first.frame != nil }
+        try require(workspace.interruption == nil && workspace.current.remote === first &&
+                    first.canInput && first.code == nil && pending == nil &&
+                    MemoryStore.writes == priorWrites && reviews == count, "Retry changed the original pairing")
         workspace.showDevices()
         try require(workspace.current.remote !== first && first.busy, "Could not park the synthetic desktop")
         server.stop()
@@ -536,7 +553,7 @@ struct MacConnectionCheck {
         try require(workspace.interruption?.id == stale.id, "Old alert dismissed a new alert")
         workspace.respondToInterruption(stale.id, retry: false)
         try require(workspace.interruption == nil, "Dismiss did not consume the alert")
-        print("Verified signed release, interrupted background tab and stale retry protection")
+        print("Verified signed release, one-tap retry, interrupted background tab and stale retry protection")
     }
 
     private static func check() async throws {

@@ -1496,7 +1496,7 @@ struct Desktop: View {
 
     #if os(iOS)
     private func mobileStage(_ size: CGSize) -> PCMobileStage? {
-        guard remote.keyboardDock != .computer, remote.keyboardDock != .editing,
+        guard remote.keyboardDock != .computer, !remote.keyboardDock.localEditor,
               !stats, !pad, !showDraft, !draftFocused, textSize <= .extraLarge, !remote.isTemporary,
               remote.fileTarget == nil, remote.actionToken == nil, !remote.adjustingZoom,
               let image = remote.frame?.image else { return nil }
@@ -1526,9 +1526,9 @@ struct Desktop: View {
         let dock = remote.keyboardDock
         return GeometryReader { area in
             let compact = remote.features?.macOS == false && windowsSize == .compact72
-            let computerHeight = dock == .computer ? DesktopComputerKeyboard.height(in: area.size, compact: compact) : 0
+            let computerHeight = dock.showsComputer ? DesktopComputerKeyboard.height(in: area.size, compact: compact) : 0
             let parked = dock == .bar || dock == .collapsed
-            let bar = parked || dock == .computer ? DirectTypingPanel.height : 0
+            let bar = parked || dock.showsComputer ? DirectTypingPanel.height : 0
             let height = max(0, area.size.height - computerHeight - bar)
             let stage = mobileStage(CGSize(width: area.size.width, height: height))
             // Both states use a single viewport. Where the width-fitted
@@ -1542,15 +1542,18 @@ struct Desktop: View {
                     .frame(height: height + (parked ? bar : 0), alignment: .top)
                     .background(Color.black)
                     .overlay(alignment: .bottomLeading) {
+                        // Swap hit targets immediately. Animating removal of a
+                        // full-width bar leaves an invisible control over the desktop.
                         if dock == .collapsed {
                             KeyboardBarHandle(remote: remote, generation: generation, folded: true)
+                                .modifier(HandyReveal())
                         } else if dock == .bar {
                             DesktopKeyboardBar(remote: remote, generation: generation)
-                                .id(generation)
+                                .modifier(HandyReveal()).id(generation)
                                 .measuredForLayoutCheck("restingBar")
                         }
                     }
-                if dock == .computer {
+                if dock.showsComputer {
                     DesktopKeyboardBar(remote: remote, generation: generation)
                         .id(generation)
                         .measuredForLayoutCheck("restingBar")
@@ -1558,6 +1561,19 @@ struct Desktop: View {
                         .frame(height: computerHeight).id(generation)
                 }
             }
+        }
+        .sheet(isPresented: Binding(get: { remote.keyboardDock == .appearance }, set: { open in
+            if !open { remote.setKeyboardDock(.computer, generation: generation) }
+        })) {
+            NavigationView {
+                KeyboardSettings(mac: remote.features?.macOS == true)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { remote.setKeyboardDock(.computer, generation: generation) }
+                        }
+                    }
+            }
+            .navigationViewStyle(.stack)
         }
         .shortcutButtonEditor(isPresented: Binding(get: { remote.keyboardDock == .editing }, set: { open in
             if !open { remote.setKeyboardDock(.bar, generation: generation) }
@@ -1656,7 +1672,7 @@ struct Desktop: View {
             if remote.pausedPicture != nil {
                 // The restored scene owns no input until a fresh frame arrives.
                 EmptyView()
-            } else if showTools && remote.keyboardDock != .computer && remote.keyboardDock != .editing {
+            } else if showTools && remote.keyboardDock != .computer && !remote.keyboardDock.localEditor {
                 MobileControls(remote: remote, stretch: $stretch, statistics: { statistics }, textSender: { textSender },
                                focusDraft: { draftRequest = $0 }, editingDraft: draftFocused,
                                expanded: stage?.floating == true ? $floatingExpanded : $expanded,
@@ -1892,7 +1908,7 @@ struct Desktop: View {
             #if os(iOS)
             // A compact-height settings sheet can cover the entire desktop.
             // Its input route is already suspended until dismissal.
-            if remote.keyboardDock == .editing { return }
+            if remote.keyboardDock.localEditor { return }
             #endif
             remote.releaseInputs()
         }

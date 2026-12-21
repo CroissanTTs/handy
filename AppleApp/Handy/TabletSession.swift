@@ -333,6 +333,7 @@ struct TabletSignalDetails<Diagnostics: View>: View {
     let close: () -> Void
     @ViewBuilder let diagnostics: () -> Diagnostics
     @State var revealing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var contentHeight: CGFloat = 0
     @Environment(\.colorScheme) private var scheme
     private var palette: HandyPalette { HandyPalette(scheme: scheme) }
@@ -362,7 +363,9 @@ struct TabletSignalDetails<Diagnostics: View>: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Text("连接状态").font(.headline)
-                Button { contentHeight = 0; revealing.toggle() } label: {
+                Button {
+                    withAnimation(HandyMotion.panel(reduceMotion)) { contentHeight = 0; revealing.toggle() }
+                } label: {
                     HStack(spacing: 4) {
                         Text(revealing ? "收起诊断" : "详细诊断")
                         Image(systemName: revealing ? "chevron.up" : "chevron.down").font(.caption.bold())
@@ -390,6 +393,7 @@ struct TabletSignalDetails<Diagnostics: View>: View {
                         diagnostics().frame(maxWidth: .infinity, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true)
                             .measuredForLayoutCheck("signalDiagnostics")
+                            .transition(HandyMotion.slide(reduceMotion, y: -8))
                     }
                 }
                 .padding(.horizontal, 18).padding(.vertical, 12)

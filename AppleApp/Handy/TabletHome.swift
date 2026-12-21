@@ -499,7 +499,7 @@ struct TabletDestination<More: View, Status: View>: View {
                 .padding(.bottom, 28)
                 .frame(maxWidth: .infinity)
             }
-            .id(page)
+            .modifier(HandyReveal()).id(page)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(palette.canvas)

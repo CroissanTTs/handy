@@ -212,7 +212,7 @@ struct DesktopComputerKeyboard: View {
         let paint = options.finish(mac: mac).colors(scheme)
         let legends = options.legends
         VStack(spacing: 0) {
-            header
+            GeometryReader { area in header(compact: area.size.width < 370) }.frame(height: 44)
             GeometryReader { area in
                 let layout = ComputerKeyboardLayout(mac: mac, extended: onExtra, available: area.size.width,
                                                     windows: options.windows, region: options.region)
@@ -226,7 +226,7 @@ struct DesktopComputerKeyboard: View {
                     .frame(width: layout.width, height: layout.contentHeight, alignment: .topLeading)
                     .padding(.bottom, 8)
                 }
-                .id([mac, onExtra])
+                .modifier(HandyReveal()).id([mac, onExtra])
                 .background(paint.surface)
             }
         }
@@ -244,7 +244,7 @@ struct DesktopComputerKeyboard: View {
         extended = false
     }
 
-    private var header: some View {
+    private func header(compact: Bool) -> some View {
         HStack(spacing: 4) {
             if hasExtra {
                 Button { extended.toggle() } label: {
@@ -258,6 +258,21 @@ struct DesktopComputerKeyboard: View {
                 Text("104 键").foregroundStyle(palette.muted)
             }
             Spacer(minLength: 0)
+            Button {
+                guard remote.setKeyboardDock(.appearance, generation: generation) else { return }
+                keys = ComputerKeys()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "paintpalette").font(.system(size: 17, weight: .medium))
+                    Text(compact ? "配色" : "配列与配色")
+                }
+                .padding(.horizontal, 5)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("配列与配色")
+            .accessibilityIdentifier("computer.appearance")
+            .measuredForLayoutCheck("computer.appearance")
             if !keys.modifiers.isEmpty {
                 Button("取消") { keys = ComputerKeys() }.frame(minWidth: 44, minHeight: 44)
                 Button("单独发送") { send(keys.takeModifiers()) }
@@ -271,12 +286,15 @@ struct DesktopComputerKeyboard: View {
                     }
                     .labelStyle(.iconOnly).accessibilityLabel("粘贴本机文字")
                     .accessibilityIdentifier("computer.paste").frame(width: 44, height: 44)
+                    .measuredForLayoutCheck("computer.paste")
                 } else {
                     Button("粘贴本机") { remote.pasteLocal(generation: generation) }
                         .frame(minWidth: 44, minHeight: 44).accessibilityIdentifier("computer.paste")
+                        .measuredForLayoutCheck("computer.paste")
                 }
                 Button("剪贴板") { remote.beginActions(at: .clipboard, generation: generation) }
                     .frame(minWidth: 58, minHeight: 44).accessibilityIdentifier("computer.clipboard")
+                    .measuredForLayoutCheck("computer.clipboard")
             }
         }
         .font(.system(size: 14, weight: .medium)).lineLimit(1).minimumScaleFactor(0.75)

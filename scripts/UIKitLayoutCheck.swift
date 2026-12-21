@@ -1423,6 +1423,16 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
               remote.setKeyboardDock(.computer, generation: remote.inputGeneration) else {
             throw Failure(detail: "Collapsed and editing states must not send keys")
         }
+        let prior = remote.inputGeneration
+        guard remote.setKeyboardDock(.appearance, generation: prior),
+              !remote.canInput, !remote.desktopPointerEnabled,
+              !remote.sendKeyboardKey(favorite, generation: prior),
+              !remote.sendKeyboardKey(favorite, generation: remote.inputGeneration),
+              !remote.setKeyboardDock(.computer, generation: prior),
+              remote.setKeyboardDock(.computer, generation: remote.inputGeneration),
+              remote.keyboardDock == .computer, sink.edits == [] else {
+            throw Failure(detail: "Keyboard appearance allowed input or lost its previous dock")
+        }
         let computer = remote.inputGeneration
         guard !remote.sendKeyboardKey(SavedShortcut(target: .mac, keys: [55, 8]), generation: computer),
               remote.sendKeyboardKey(favorite, generation: computer),
@@ -2584,6 +2594,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             typealias Sample = (Int, Bool, Bool, WindowsKeyboardSize, MacKeyboardRegion, KeyboardFinish)
             var samples: [Sample] = [(1080, false, false, .tkl86, .mainland, mac ? .graphite : .classic),
                                      (810, false, true, .tkl86, .mainland, mac ? .starlight : .cream),
+                                     (320, false, false, .tkl86, .mainland, mac ? .indigo : .fogBlue),
                                      (390, false, false, .tkl86, .mainland, mac ? .indigo : .fogBlue),
                                      (390, true, true, .tkl86, .mainland, mac ? .sky : .classic)]
             if mac {
@@ -2634,7 +2645,14 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 visit(root)
                 let layout = ComputerKeyboardLayout(mac: mac, extended: extended, available: bounds.width,
                                                     windows: windows, region: region)
-                let pages = controlFrames("computer.page", in: root)
+                let pages = controlFrames("computer.", in: root)
+                guard let styles = pages["computer.appearance"], styles.width >= 44, styles.height >= 44,
+                      bounds.contains(styles), pages.values.allSatisfy({ bounds.insetBy(dx: -0.5, dy: 0).contains($0) }),
+                      pages["computer.page"]?.intersects(styles) != true,
+                      pages["computer.clipboard"]?.intersects(styles) != true,
+                      pages["computer.paste"]?.intersects(styles) != true else {
+                    throw Failure(detail: "Keyboard appearance clipped or overlapped at width \(width)")
+                }
                 guard (pages["computer.page"] != nil) == (mac || windows != .full104) else {
                     throw Failure(detail: "Missing extension or redundant 104-key switch")
                 }
@@ -2656,7 +2674,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             }
         }
         guard sink.edits == [] else { throw Failure(detail: "Displaying a keyboard sent an event") }
-        print("Mac and PC keyboards rendered in 17 hidden mobile views with controller preferences and no input")
+        print("Mac and PC keyboards rendered in 19 hidden mobile views with controller preferences and no input")
     }
 
     private static func checkKeyAppearance() throws {

@@ -1750,10 +1750,11 @@ struct MacHome<Client: View>: View {
             client()
         } else if sharing.receiver != nil {
             ActiveSharing(sharing: sharing, requestedSynthetic: page == .synthetic)
+                .modifier(HandyReveal())
         } else if page == .synthetic {
-            SyntheticEntry { sharing.start(synthetic: true) }
+            SyntheticEntry { sharing.start(synthetic: true) }.modifier(HandyReveal())
         } else {
-            HostPermissions(sharing: sharing)
+            HostPermissions(sharing: sharing).modifier(HandyReveal())
         }
     }
 

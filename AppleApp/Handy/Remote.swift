@@ -46,7 +46,11 @@ enum RemoteActionPage { case recipes, voice, clipboard }
 #if os(iOS)
 /// The system IME owns a direct input interval. This is the local desktop
 /// surface that remains when the IME is absent.
-enum KeyboardDock { case hidden, bar, collapsed, computer, editing }
+enum KeyboardDock {
+    case hidden, bar, collapsed, computer, editing, appearance
+    var localEditor: Bool { self == .editing || self == .appearance }
+    var showsComputer: Bool { self == .computer || self == .appearance }
+}
 
 enum MobileInputPreferences {
     static let keyboardTouch = "handy.mobile.keyboardTouch"
@@ -497,6 +501,7 @@ final class Remote: ObservableObject {
         switch keyboardDock {
         case .computer, .bar, .collapsed: pendingDock = keyboardDock
         case .editing: pendingDock = .bar
+        case .appearance: pendingDock = .computer
         case .hidden: if typingDirectly { pendingDock = .bar }
         }
     }
@@ -553,7 +558,7 @@ final class Remote: ObservableObject {
     var showingShortcuts: Bool { routing.shortcutMode != nil }
     private var normalControls: Bool {
         #if os(iOS)
-        guard keyboardDock != .editing else { return false }
+        guard !keyboardDock.localEditor else { return false }
         #endif
         return !typingDirectly && !usingFullPad && !showingShortcuts
     }
@@ -2309,11 +2314,13 @@ final class Remote: ObservableObject {
     func setKeyboardDock(_ dock: KeyboardDock, generation: UUID) -> Bool {
         guard inputGeneration == generation, mode == .desktop || mode == .control, interactive, currentTarget,
               !isTemporary, actionToken == nil, !showingShortcuts, !usingFullPad,
-              dock != .hidden, dock != keyboardDock else { return false }
+              dock != .hidden, dock != keyboardDock,
+              dock != .appearance || keyboardDock == .computer else { return false }
         switch keyboardDock {
         case .hidden: guard typingDirectly && dock != .collapsed else { return false }
         case .collapsed, .editing: guard dock == .bar else { return false }
-        case .computer: guard dock == .bar || dock == .editing else { return false }
+        case .computer: guard dock == .bar || dock.localEditor else { return false }
+        case .appearance: guard dock == .computer else { return false }
         case .bar: break
         }
         releaseInputs()

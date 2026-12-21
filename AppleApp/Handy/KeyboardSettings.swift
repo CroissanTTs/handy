@@ -2,6 +2,33 @@
 import OfficeDisplayCore
 import SwiftUI
 
+/// The settings row gives the two saved target profiles a visible preview.
+struct KeyboardAppearanceRow: View {
+    private var options = KeyboardOptions()
+    @Environment(\.dynamicTypeSize) private var type
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Label {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("虚拟键盘")
+                    Text("配列与配色 · 按键特效").font(.caption).foregroundStyle(.secondary)
+                }
+            } icon: { Image(systemName: "paintpalette") }
+            Spacer(minLength: 0)
+            if !type.isAccessibilitySize {
+                HStack(spacing: -6) {
+                    KeyboardSwatch(finish: options.finish(mac: true), selected: false)
+                    KeyboardSwatch(finish: options.finish(mac: false), selected: false)
+                }
+                .frame(width: 66, height: 36).accessibilityHidden(true)
+            }
+        }
+        .frame(minHeight: 44)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// Uses the same legends, paint and button style as the live keyboard. There
 /// is deliberately no Remote or transport reference in this settings page.
 struct KeyboardSettings: View {
@@ -39,7 +66,7 @@ struct KeyboardSettings: View {
         .background(palette.canvas.ignoresSafeArea())
         .foregroundStyle(palette.ink).tint(palette.accent)
         .onChange(of: mac) { _ in previewShift = false }
-        .navigationTitle("虚拟键盘").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("配列与配色").navigationBarTitleDisplayMode(.inline)
     }
 
     private var preview: some View {
@@ -140,7 +167,7 @@ struct KeyboardSettings: View {
             LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(choices) { item in
                     let selected = item == finish
-                    Button { options.choose(item) } label: {
+                    Button { withAnimation(HandyMotion.selection(reduceMotion)) { options.choose(item) } } label: {
                         VStack(spacing: 6) {
                             KeyboardSwatch(finish: item, selected: selected).frame(width: 42, height: 42)
                             Text(item.title).font(.footnote.weight(selected ? .semibold : .regular))
