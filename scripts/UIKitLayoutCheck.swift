@@ -264,6 +264,12 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             try pairedNames(args[2], id: id)
             return
         }
+        if args.contains("--pointer-only") {
+            try checkSlowPointer()
+            try checkPointerDelivery()
+            try checkPointingAndZoom()
+            return
+        }
         if args.contains("--keyboard-headers-only") {
             try checkKeyboardHeaders()
             return
@@ -317,6 +323,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
         if !CommandLine.arguments.contains("--home-only") {
             try checkSlowPointer()
+            try checkPointerDelivery()
             try checkScrollModes()
             try checkKeyboardTouchPreference()
             try checkDesktopPaste()
@@ -574,6 +581,177 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             }
         }
         print("UIKit scroll preference and host switches reached the active touch surface")
+    }
+
+    private static func checkPointerDelivery() throws {
+        let suite = "HandyPointerDelivery." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No pointer test domain") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let size = CGSize(width: 320, height: 180)
+        let drawing = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        guard let image = drawing.cgImage, let second = image.copy(),
+              let portrait = image.cropping(to: CGRect(x: 0, y: 0, width: 90, height: 180)) else {
+            throw Failure(detail: "No test images")
+        }
+
+        let remote = Remote(preferences: defaults)
+        let frames = remote.displayFrames
+        var changes = 0, pictures = 0
+        let layout = frames.objectWillChange.sink { changes += 1 }
+        let media = frames.updates.sink { if $0 != nil { pictures += 1 } }
+        defer { layout.cancel(); media.cancel() }
+        for n: UInt32 in 1...240 {
+            remote.frame = PCFrame(sequence: n, image: n.isMultiple(of: 2) ? image : second,
+                                   x: Int(n), y: 52, visible: true)
+        }
+        for _ in 0..<40 { _ = frames.routeMouse(.relative(-1, 1), hover: false) }
+        guard frames.pointer?.x == 200, frames.pointer?.y == 92 else { throw Failure(detail: "Lost local pointer") }
+        frames.releaseMouse(reset: true)
+        remote.frame = PCFrame(sequence: 241, image: portrait, x: 5, y: 6, visible: true)
+        remote.frame = nil
+        print("UIKit desktop updates for \(pictures) images and 40 local movements: \(changes)")
+        guard changes == 3, pictures == 241 else { throw Failure(detail: "Pointer movement relaid the desktop") }
+
+        func checkPointerCanvas(rect: CGRect, stretch: Bool, zoom: DesktopZoom) throws {
+            let peer = Remote(preferences: defaults)
+            func feed(_ x: Int, _ y: Int, visible: Bool = true) {
+                remote.frame = PCFrame(sequence: 1, image: image, x: x, y: y, visible: visible)
+            }
+            feed(156, 87)
+            func screen(_ target: Remote, _ size: PCMobilePointerSize, shows: Bool = true) -> LiveDesktop {
+                LiveDesktop(frames: target.displayFrames, stretch: stretch, zoom: zoom,
+                            pointerSize: size, showPointer: shows)
+            }
+            let window = UIWindow(frame: rect)
+            let host = UIHostingController(rootView: screen(remote, .standard))
+            window.rootViewController = host
+            if host.view.superview == nil { window.addSubview(host.view) }
+            host.view.frame = rect
+            host.beginAppearanceTransition(true, animated: false)
+            host.endAppearanceTransition()
+            defer {
+                host.beginAppearanceTransition(false, animated: false)
+                host.endAppearanceTransition()
+                host.view.removeFromSuperview()
+                window.rootViewController = nil
+            }
+            func settle() {
+                host.view.layoutIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.04))
+                host.view.layoutIfNeeded()
+            }
+            func find(_ view: UIView) -> MobileDesktopPointer.Canvas? {
+                if let canvas = view as? MobileDesktopPointer.Canvas { return canvas }
+                for child in view.subviews {
+                    if let result = find(child) { return result }
+                }
+                return nil
+            }
+            func bitmap(_ view: UIView) -> UIView? {
+                if (view.layer.contents as AnyObject?) === image ||
+                    (view.layer.contents as AnyObject?) === second { return view }
+                for child in view.subviews {
+                    if let found = bitmap(child) { return found }
+                }
+                return nil
+            }
+            func verify(_ x: Int, _ y: Int, _ size: PCMobilePointerSize = .standard) throws {
+                guard window.isHidden, let canvas = find(host.view), let cursor = canvas.pointer,
+                      canvas.window === window, canvas.clipsToBounds, canvas.accessibilityElementsHidden,
+                      !canvas.isUserInteractionEnabled, canvas.hitTest(.zero, with: nil) == nil,
+                      !cursor.isHidden, cursor.animationKeys()?.isEmpty != false,
+                      let picture = bitmap(host.view),
+                      let viewport = DesktopViewport(desktopWidth: image.width, desktopHeight: image.height,
+                                                     in: canvas.bounds, stretch: stretch, zoom: zoom),
+                      let tip = viewport.position(x: x, y: y) else {
+                    throw Failure(detail: "Missing or interactive cursor at \(rect)")
+                }
+                // The hosting controller can reserve space for a title bar.
+                // Compare against the actual bitmap and the overlay in the same coordinates.
+                let actual = picture.convert(picture.bounds, to: canvas)
+                let expected = viewport.rect
+                guard abs(cursor.position.x - tip.x) < 0.01, abs(cursor.position.y - tip.y) < 0.01,
+                      abs(actual.minX - expected.minX) <= 1, abs(actual.minY - expected.minY) <= 1,
+                      abs(actual.width - expected.width) <= 1, abs(actual.height - expected.height) <= 1 else {
+                    throw Failure(detail: "Mobile hot spot \(cursor.position) vs \(tip), \(actual) vs \(expected)")
+                }
+                // Rasterize only the synthetic pointer. Check its actual local
+                // footprint, including the two independent fills and the tip.
+                let side = 96
+                guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8,
+                                              bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                                CGBitmapInfo.byteOrder32Big.rawValue),
+                      let data = context.data?.assumingMemoryBound(to: UInt8.self) else {
+                    throw Failure(detail: "No cursor context")
+                }
+                context.translateBy(x: 0, y: CGFloat(side))
+                context.scaleBy(x: 3, y: -3)
+                context.translateBy(x: 4 - tip.x, y: 4 - tip.y)
+                canvas.layer.render(in: context)
+                var white = 0, dark = 0, left = side, top = side, right = 0, bottom = 0
+                for i in 0..<(side * side) where data[i * 4 + 3] > 100 {
+                    let offset = i * 4, px = i % side, py = i / side
+                    if data[offset] > 225 && data[offset + 1] > 225 && data[offset + 2] > 225 { white += 1 }
+                    if data[offset] < 60 && data[offset + 1] < 60 && data[offset + 2] < 60 { dark += 1 }
+                    left = min(px, left); top = min(py, top)
+                    right = max(px, right); bottom = max(py, bottom)
+                }
+                let path = DesktopPointer.mobile(at: .zero, size: size).boundingRect
+                guard white > 40, dark > 12, (11...14).contains(top), (11...14).contains(left),
+                      abs(CGFloat(right - left + 1) / 3 - path.width) < 1,
+                      abs(CGFloat(bottom - top + 1) / 3 - path.height) < 1 else {
+                    throw Failure(detail: "Cursor raster \(left),\(top)–\(right),\(bottom) white \(white) dark \(dark) vs \(path)")
+                }
+            }
+
+            for size in PCMobilePointerSize.allCases {
+                host.rootView = screen(remote, size)
+                settle()
+                try verify(156, 87, size)
+            }
+            host.rootView = screen(remote, .standard)
+            settle()
+            feed(157, 89)
+            try verify(157, 89)
+            guard frames.routeMouse(.relative(4, 7), hover: false) == nil else {
+                throw Failure(detail: "Local movement escaped hover-off mode")
+            }
+            try verify(161, 96)
+            feed(156, 87)
+            try verify(161, 96)
+            frames.releaseMouse(reset: true)
+            try verify(156, 87)
+            feed(0, 0, visible: false)
+            guard find(host.view)?.pointer?.isHidden == true else { throw Failure(detail: "Remote cursor stayed visible") }
+            feed(154, 80)
+            host.rootView = screen(remote, .standard, shows: false)
+            settle()
+            guard find(host.view) == nil else { throw Failure(detail: "Disabled cursor stayed attached") }
+            peer.frame = PCFrame(sequence: 1, image: second, x: 170, y: 99, visible: true)
+            host.rootView = screen(remote, .standard)
+            settle()
+            try verify(154, 80)
+            host.rootView = screen(peer, .standard)
+            settle()
+            feed(152, 69)
+            try verify(170, 99)
+            peer.frame = PCFrame(sequence: 2, image: portrait, x: 30, y: 70, visible: true)
+            guard find(host.view)?.pointer?.isHidden == true else { throw Failure(detail: "Stale pointer after resize") }
+            peer.frame = nil
+            settle()
+            guard find(host.view) == nil else { throw Failure(detail: "Disconnected pointer") }
+        }
+        try checkPointerCanvas(rect: CGRect(x: 0, y: 0, width: 390, height: 844), stretch: false, zoom: DesktopZoom())
+        try checkPointerCanvas(rect: CGRect(x: 0, y: 0, width: 1180, height: 820), stretch: true, zoom: DesktopZoom())
+        try checkPointerCanvas(rect: CGRect(x: 0, y: 0, width: 820, height: 1180), stretch: false,
+                               zoom: DesktopZoom(scale: 2, center: CGPoint(x: 0.53, y: 0.48)))
+        print("UIKit pointer: three sizes, phone, tablet, fit, stretch, zoom, delayed position, switch and removal passed")
     }
 
     private static func checkSlowPointer() throws {
@@ -1372,18 +1550,23 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             throw Failure(detail: "Missing first usable connection time")
         }
         guard remote.canInput, remote.mobilePointing == .mouse else { throw Failure(detail: "Mouse default") }
-        var layoutChanges = 0
+        var layoutChanges = 0, positions: [PCMobileCursor.Pixel?] = []
         let observing = remote.displayFrames.objectWillChange.sink { layoutChanges += 1 }
-        defer { observing.cancel() }
+        let pointer = remote.displayFrames.pointerUpdates.sink {
+            positions.append(remote.displayFrames.pointer.map { .init($0.x, $0.y) })
+        }
+        defer { observing.cancel(); pointer.cancel() }
         for number in 2...61 {
             remote.frame = PCFrame(sequence: UInt32(number), image: cg, x: number, y: 2, visible: false)
         }
-        guard layoutChanges == 0 else { throw Failure(detail: "Video invalidated the pointer layout") }
+        guard layoutChanges == 0, positions.isEmpty else { throw Failure(detail: "Video invalidated the pointer layout") }
         remote.frame = PCFrame(sequence: 62, image: cg, x: 2, y: 2, visible: true)
         remote.frame = PCFrame(sequence: 63, image: cg, x: 3, y: 2, visible: true)
         remote.frame = PCFrame(sequence: 64, image: cg, x: 3, y: 2, visible: true)
         remote.frame = PCFrame(sequence: 65, image: cg, x: 3, y: 2, visible: false)
-        guard layoutChanges == 3 else { throw Failure(detail: "Pointer show, motion and hide must update once each") }
+        guard layoutChanges == 0, positions == [.init(2, 2), .init(3, 2), nil] else {
+            throw Failure(detail: "Expected one display, move and hide without changing the viewport")
+        }
         let reopened = Remote(preferences: defaults)
         guard reopened.lastSessions == history, !reopened.busy else {
             throw Failure(detail: "Redraw changed last use or reopening made a connection")

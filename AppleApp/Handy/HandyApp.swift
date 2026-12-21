@@ -1323,7 +1323,7 @@ struct VideoRefresh<Value> {
     }
 }
 
-/// The layer subscribes on the main actor. SwiftUI owns fit, zoom, clipping and pointer geometry.
+/// The layer subscribes on the main actor. SwiftUI owns fit, zoom and clipping.
 private struct DesktopBitmap: UIViewRepresentable {
     let frames: RemoteDisplayFrames
     let width, height: Int
@@ -1452,6 +1452,103 @@ private struct DesktopBitmap: UIViewRepresentable {
 
     func updateUIView(_ view: Canvas, context: Context) {
         view.bind(frames, width: width, height: height)
+    }
+
+    static func dismantleUIView(_ view: Canvas, coordinator: ()) { view.detach() }
+}
+
+/// The cursor can move locally between pictures. Keep it above the complete
+/// viewport so its outline is not cut off at a letterboxed desktop edge.
+struct MobileDesktopPointer: UIViewRepresentable {
+    let frames: RemoteDisplayFrames
+    let width, height: Int
+    let stretch: Bool
+    let zoom: DesktopZoom
+    let size: PCMobilePointerSize
+
+    final class Canvas: UIView {
+        private weak var source: RemoteDisplayFrames?
+        private var watch: AnyCancellable?
+        private var width = 0, height = 0
+        private var stretch = false
+        private var zoom = DesktopZoom()
+        private var viewport: DesktopViewport?
+        private var size: PCMobilePointerSize?
+        private(set) var pointer: CALayer?
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            layoutPointer()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            layoutPointer()
+        }
+
+        private func layoutPointer() {
+            viewport = DesktopViewport(desktopWidth: width, desktopHeight: height,
+                                       in: bounds, stretch: stretch, zoom: zoom)
+            updatePosition()
+        }
+
+        private func updatePosition() {
+            guard let pointer else { return }
+            var tip: CGPoint?
+            if window != nil, let source, let frame = source.frame,
+               frame.image.width == width, frame.image.height == height, let pixel = source.pointer {
+                tip = viewport?.position(x: pixel.x, y: pixel.y)
+            }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if let tip { pointer.position = tip }
+            pointer.isHidden = tip == nil
+            CATransaction.commit()
+        }
+
+        func bind(_ input: MobileDesktopPointer, scale: CGFloat) {
+            if source !== input.frames {
+                watch?.cancel()
+                source = input.frames
+                watch = input.frames.pointerUpdates.sink { [weak self] in self?.updatePosition() }
+            }
+            if size != input.size {
+                pointer?.removeFromSuperlayer()
+                let next = DesktopPointer.makeMobileLayer(size: input.size)
+                layer.addSublayer(next)
+                pointer = next
+                size = input.size
+            }
+            if pointer?.contentsScale != scale {
+                pointer?.contentsScale = scale
+                pointer?.sublayers?.forEach { $0.contentsScale = scale }
+            }
+            width = input.width
+            height = input.height
+            stretch = input.stretch
+            zoom = input.zoom
+            layoutPointer()
+        }
+
+        func detach() {
+            watch?.cancel()
+            watch = nil
+            source = nil
+            updatePosition()
+        }
+    }
+
+    func makeUIView(context: Context) -> Canvas {
+        let view = Canvas(frame: .zero)
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        view.backgroundColor = .clear
+        view.clipsToBounds = true
+        return view
+    }
+
+    func updateUIView(_ view: Canvas, context: Context) {
+        view.bind(self, scale: context.environment.displayScale)
     }
 
     static func dismantleUIView(_ view: Canvas, coordinator: ()) { view.detach() }
@@ -1601,9 +1698,16 @@ struct LiveDesktop: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             #else
             OfficeDisplaySurface(width: frame.image.width, height: frame.image.height,
-                                 cursor: showPointer ? frames.pointer : nil, stretch: stretch,
-                                 zoom: zoom, pointerSize: pointerSize) {
+                                 stretch: stretch, zoom: zoom) {
                 DesktopBitmap(frames: frames, width: frame.image.width, height: frame.image.height)
+            }
+            .overlay {
+                if showPointer {
+                    MobileDesktopPointer(frames: frames, width: frame.image.width, height: frame.image.height,
+                                         stretch: stretch, zoom: zoom, size: pointerSize)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
             }
             #endif
         }

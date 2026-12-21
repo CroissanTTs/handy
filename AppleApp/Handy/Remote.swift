@@ -143,18 +143,20 @@ final class RemoteDisplayFrames: ObservableObject {
     var refresh: (sequence: UInt32, microseconds: Int)?
     var layerReading: VideoLayerRate.Reading?
     private var mouse = PCMobileCursor()
+    private let pointerChanged = PassthroughSubject<Void, Never>()
+    var pointerUpdates: AnyPublisher<Void, Never> { pointerChanged.eraseToAnyPublisher() }
 
     func routeMouse(_ event: PCInput, hover: Bool) -> PCInput? {
         let before = mouse.position
         let packet = mouse.route(event, hover: hover, at: ProcessInfo.processInfo.systemUptime)
-        if before != mouse.position { canvasRevision &+= 1 }
+        if before != mouse.position { pointerChanged.send() }
         return packet
     }
 
     func releaseMouse(reset: Bool = false) {
         let before = mouse.position
         if reset { mouse.reset() } else { mouse.release() }
-        if before != mouse.position { canvasRevision &+= 1 }
+        if before != mouse.position { pointerChanged.send() }
     }
     #endif
 
@@ -170,30 +172,25 @@ final class RemoteDisplayFrames: ObservableObject {
     fileprivate(set) var frame: PCFrame? {
         get { latest.value }
         set {
+            let old = latest.value
+            let resized = old?.image.width != newValue?.image.width || old?.image.height != newValue?.image.height
             #if os(iOS)
             refresh = nil
             if newValue?.isVideoPicture != true { layerReading = nil }
-            // Pixels are delivered directly to the visible layer. SwiftUI
-            // only needs to lay out a new canvas or a changed pointer.
-            let old = latest.value
             let before = mouse.position
             if let frame = newValue {
                 mouse.observe(width: frame.image.width, height: frame.image.height,
                               cursor: frame.visible ? .init(frame.x, frame.y) : nil,
                               at: ProcessInfo.processInfo.systemUptime)
             } else { mouse = PCMobileCursor() }
-            if old?.image.width != newValue?.image.width || old?.image.height != newValue?.image.height ||
-                before != mouse.position {
-                canvasRevision &+= 1
-            }
-            #else
-            let old = latest.value
-            // The bitmap and pointer share a single layer transaction.
-            if old?.image.width != newValue?.image.width || old?.image.height != newValue?.image.height {
-                canvasRevision &+= 1
-            }
             #endif
+            // SwiftUI owns the geometry. Deliver pixels and pointer movement
+            // to their layers without invalidating the whole desktop.
+            if resized { canvasRevision &+= 1 }
             latest.send(newValue)
+            #if os(iOS)
+            if resized || before != mouse.position { pointerChanged.send() }
+            #endif
         }
     }
 }

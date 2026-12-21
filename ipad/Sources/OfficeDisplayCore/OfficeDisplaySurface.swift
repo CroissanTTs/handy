@@ -44,36 +44,50 @@ public enum DesktopPointer {
         return path
     }
 
+    static let mobileOutline = Color(red: 8 / 255, green: 21 / 255, blue: 30 / 255)
     static let outline = Color(red: 12 / 255, green: 25 / 255, blue: 36 / 255, opacity: 0.95)
     static let outlineWidth: CGFloat = 3.2
 
-    #if os(macOS)
-    /// The anchor is the click position. The layer's parent uses AppKit's
-    /// lower-left origin. Keep the vector in local points at every zoom.
-    @MainActor public static func makeMacLayer() -> CALayer {
-        let shape = path(at: .zero).cgPath
-        let box = shape.boundingBoxOfPath.insetBy(dx: -outlineWidth, dy: -outlineWidth).integral
-        let edge = CAShapeLayer()
-        edge.bounds = box
-        edge.anchorPoint = CGPoint(x: -box.minX / box.width, y: -box.minY / box.height)
-        edge.setAffineTransform(CGAffineTransform(scaleX: 1, y: -1))
-        edge.path = shape
-        edge.lineCap = .round
-        edge.lineJoin = .round
-        edge.lineWidth = outlineWidth
-        edge.fillColor = nil
-        edge.strokeColor = NSColor(outline).cgColor
-
-        // Fill above the stroke, just like the SwiftUI preview.
+    #if os(macOS) || os(iOS)
+    // Both paths use the click position as their local origin. Align that
+    // origin with the layer anchor so moving the pointer never scales it.
+    @MainActor private static func anchoredLayer(edge: CGPath, inside: CGPath) -> CAShapeLayer {
+        let box = edge.boundingBoxOfPath.insetBy(dx: -outlineWidth, dy: -outlineWidth).integral
+        let layer = CAShapeLayer()
+        layer.bounds = box
+        layer.anchorPoint = CGPoint(x: -box.minX / box.width, y: -box.minY / box.height)
+        layer.path = edge
         let fill = CAShapeLayer()
         fill.bounds = box
         fill.position = CGPoint(x: box.midX, y: box.midY)
-        fill.path = shape
-        fill.fillColor = NSColor.white.cgColor
-        edge.addSublayer(fill)
-        edge.isHidden = true
-        return edge
+        fill.path = inside
+        fill.fillColor = CGColor(gray: 1, alpha: 1)
+        layer.addSublayer(fill)
+        layer.isHidden = true
+        return layer
     }
+
+    #if os(iOS)
+    @MainActor public static func makeMobileLayer(size: PCMobilePointerSize) -> CALayer {
+        let layer = anchoredLayer(edge: mobile(at: .zero, size: size).cgPath,
+                                  inside: mobile(at: .zero, size: size, inset: true).cgPath)
+        layer.fillColor = UIColor(mobileOutline).cgColor
+        return layer
+    }
+    #else
+    /// The layer's parent uses AppKit's lower-left origin.
+    @MainActor public static func makeMacLayer() -> CALayer {
+        let shape = path(at: .zero).cgPath
+        let layer = anchoredLayer(edge: shape, inside: shape)
+        layer.setAffineTransform(CGAffineTransform(scaleX: 1, y: -1))
+        layer.lineCap = .round
+        layer.lineJoin = .round
+        layer.lineWidth = outlineWidth
+        layer.fillColor = nil
+        layer.strokeColor = NSColor(outline).cgColor
+        return layer
+    }
+    #endif
     #endif
 
     static func path(at tip: CGPoint) -> Path {
@@ -131,7 +145,7 @@ public struct OfficeDisplaySurface<Desktop: View>: View {
                         ZStack(alignment: .topLeading) {
                             #if os(iOS)
                             DesktopPointer.mobile(at: point, size: pointerSize)
-                                .fill(Color(red: 8 / 255, green: 21 / 255, blue: 30 / 255))
+                                .fill(DesktopPointer.mobileOutline)
                             DesktopPointer.mobile(at: point, size: pointerSize, inset: true).fill(.white)
                             #else
                             let pointer = DesktopPointer.path(at: point)
