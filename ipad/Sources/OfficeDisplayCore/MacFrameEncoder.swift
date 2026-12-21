@@ -17,7 +17,7 @@ public struct HostPicture: Sendable {
     // Local only. Identifies the scoped source, never the user or login process.
     let loginSession: UUID?
     #if HANDY_VIDEO_TIMING
-    // Only the synthetic 16-second fixture enables this. No hook in an app build.
+    // Only synthetic video and motion fixtures enable this. No hook in an app build.
     var submitted: (@MainActor @Sendable (UInt32, Int) -> Void)?
     #endif
 

@@ -1,7 +1,7 @@
 """Synthetic clocks only. No builds, networking or recorded input."""
 import pytest
 
-from scripts.apple_video_trace import Receipt, feedback_rows, scheduling_bounds, summarize
+from scripts.apple_video_trace import Receipt, feedback_rows, motion_trace, scheduling_bounds, summarize
 
 MS = 1_000_000
 
@@ -79,3 +79,72 @@ def test_tail_is_a_single_actual_observation_not_a_sum_of_percentiles():
     assert "feedback=19.00" in report
     assert "tail marker=19" in report
     assert "sample=6.00 viewer=13.00" in report
+
+
+def sequence():
+    # Five phases. The display sampled 1 twice and missed 2 entirely.
+    # 3 was sampled but not encoded. 4 was submitted but never taken.
+    samples = [[p, 1002 * MS, t * MS, (t + 2) * MS]
+               for p, t in [(1, 1010), (1, 1026), (3, 1045), (4, 1060), (5, 1077)]]
+    packets = [[p, n, *samples[k][1:], (t + 6) * MS, 200]
+               for p, n, k, t in [(1, 8, 0, 1010), (4, 9, 3, 1060), (5, 10, 4, 1077)]]
+    frames = [(1, viewer()), (5, viewer(10)._replace(arrived=1099 * MS, ready=1105 * MS))]
+    return samples, packets, frames
+
+
+def test_motion_attributes_each_missing_phase_once_and_accounts_for_both_frames():
+    result = motion_trace(*sequence(), count=5)
+    assert result["not_sampled"] == [2]
+    assert result["not_submitted"] == [3]
+    assert result["not_taken"] == [4]
+    assert result["repeats"] == 1
+    assert result["first_ms"] == 28
+    assert (result["first_draw_ms"], result["first_encode_ms"], result["first_bytes"]) == (2, 4, 200)
+    assert result["first_sample_ms"] == 8 and result["first_viewer_ms"] == 6
+    assert result["max_read_gap_ms"] == 19
+    assert result["max_read_at"] == [1, 3]
+    assert result["before_bytes"] == 200 and result["between_ms"] == 61
+    assert result["from_phase"] == 1 and result["to_phase"] == 5
+    assert result["sample_gap_ms"] == 67 and result["gap_ms"] == 77
+    assert result["before_ms"] == 18 and result["after_ms"] == 28
+    assert result["gap_ms"] == result["sample_gap_ms"] + result["after_ms"] - result["before_ms"]
+    assert result["draw_ms"] + result["encode_ms"] + result["link_ms"] + result["viewer_ms"] == 28
+
+
+def test_motion_joins_by_frame_number_even_when_a_phase_is_repeated():
+    samples, packets, frames = sequence()
+    packets.insert(1, [1, 9, *samples[1][1:], 1032 * MS, 250])
+    packets.pop(2)
+    frames[0] = (1, viewer(9)._replace(arrived=1035 * MS, ready=1045 * MS))
+    result = motion_trace(samples, packets, frames, count=5)
+    assert result["first_ms"] == 45
+    assert result["sample_gap_ms"] == 51 and result["gap_ms"] == 60
+    assert result["not_submitted"] == [3, 4]
+
+
+@pytest.mark.parametrize("error", ["early", "unsampled", "false_marker", "stale", "order",
+                                    "unfinished", "negative_decode", "clock", "invalid", "duplicate"])
+def test_motion_cannot_hide_invalid_or_unfinished_measurements(error):
+    samples, packets, frames = sequence()
+    if error == "early":
+        packets[0][5] = samples[0][2]
+    elif error == "unsampled":
+        samples.pop(3)
+    elif error == "false_marker":
+        frames[0] = (4, frames[0][1])
+    elif error == "stale":
+        frames[-1] = (5, frames[-1][1]._replace(sequence=12))
+    elif error == "order":
+        samples.reverse()
+    elif error == "unfinished":
+        frames.pop()
+    elif error == "negative_decode":
+        frames[0] = (1, viewer()._replace(decode=-1))
+    elif error == "clock":
+        frames[-1] = (5, frames[-1][1]._replace(sent=1006 * MS))
+    elif error == "invalid":
+        samples[0][1] = False
+    elif error == "duplicate":
+        packets.insert(0, packets[0])
+    with pytest.raises(ValueError):
+        motion_trace(samples, packets, frames, count=5)

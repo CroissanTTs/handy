@@ -90,6 +90,18 @@ final class MacPairingTests: XCTestCase {
         #if HANDY_VIDEO_TIMING
         var injected = [UInt64]()
         var submissions = [[UInt64]]()
+        var motionSamples = [[UInt64]]()
+
+        func traced(_ source: HostPicture, marker: Int, injected: UInt64,
+                    start: UInt64, drawn: UInt64) -> HostPicture {
+            var picture = source
+            picture.submitted = { [weak self] sequence, bytes in
+                let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+                self?.submissions.append([UInt64(marker), UInt64(sequence), injected,
+                                          start, drawn, now, UInt64(bytes)])
+            }
+            return picture
+        }
         #endif
         var firstDisplayAcknowledged = false
         var loginInputs = [(UUID, PCInput)]()
@@ -1957,15 +1969,10 @@ final class MacPairingTests: XCTestCase {
                 // may arrive while the actor is awaiting hardware compression.
                 let marker = host.incoming.count
                 let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-                var picture = try MacTestPicture.videoPlane(ticks, inputs: marker)
+                let picture = try MacTestPicture.videoPlane(ticks, inputs: marker)
                 let drawn = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
                 let arrival = marker > 0 ? host.injected[marker - 1] : 0
-                picture.submitted = { [weak host] sequence, bytes in
-                    let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-                    host?.submissions.append([UInt64(marker), UInt64(sequence), arrival,
-                                              start, drawn, now, UInt64(bytes)])
-                }
-                return picture
+                return host.traced(picture, marker: marker, injected: arrival, start: start, drawn: drawn)
                 #else
                 return try MacTestPicture.videoPlane(ticks, inputs: host.incoming.count)
                 #endif
@@ -1977,6 +1984,9 @@ final class MacPairingTests: XCTestCase {
             var start: TimeInterval?
             host.nextPicture = { [unowned host] in
                 guard let triggered, host.incoming.count >= 2 else { return current }
+                #if HANDY_VIDEO_TIMING
+                let sampled = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+                #endif
                 let now = ProcessInfo.processInfo.systemUptime
                 let origin = start ?? now
                 start = origin
@@ -1991,7 +2001,16 @@ final class MacPairingTests: XCTestCase {
                     }
                     ticks = due
                 }
+                #if HANDY_VIDEO_TIMING
+                // The second event starts either gesture. Keep sampling and
+                // submission separate, even when this phase has not advanced.
+                let drawn = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+                let arrival = host.injected[1]
+                host.motionSamples.append([UInt64(due), arrival, sampled, drawn])
+                return host.traced(current, marker: due, injected: arrival, start: sampled, drawn: drawn)
+                #else
                 return current
+                #endif
             }
         } else {
             let base = try MacTestPicture.motion(0), moved = try MacTestPicture.motion(1)
@@ -2020,7 +2039,11 @@ final class MacPairingTests: XCTestCase {
         try await host.waitUntil(seconds: 8) { FileManager.default.fileExists(atPath: root.appendingPathComponent("end").path) }
         XCTAssertEqual(host.incoming, expected)
         #if HANDY_VIDEO_TIMING
-        if video {
+        if kind.hasSuffix("24") {
+            try JSONEncoder().encode(host.motionSamples).write(
+                to: root.appendingPathComponent("sampled.json"), options: .atomic)
+        }
+        if video || kind.hasSuffix("24") {
             // Transfer numeric fixture timings only, after the measurement window.
             try JSONEncoder().encode(host.submissions).write(
                 to: root.appendingPathComponent("submitted.json"), options: .atomic)

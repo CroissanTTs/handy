@@ -8,7 +8,7 @@ import time
 import pytest
 
 from scripts.apple_pause_trace import PauseTrace
-from scripts.apple_video_trace import Receipt, feedback_rows, scheduling_bounds, summarize
+from scripts.apple_video_trace import Receipt, feedback_rows, motion_trace, scheduling_bounds, summarize
 from scripts.test_apple_loopback import ROOT, mac_test_command
 from tests.test_office_server import service
 from tests.test_office_session_v3 import setup
@@ -262,28 +262,32 @@ def motion_phase(image, gesture):
 def sustained_response(viewer, gesture, start, before):
     # ACK every consumed image, including unchanged lossless repairs. Do not
     # equate sequential transport IDs with distinct source frames or panel Hz.
-    changes = []
+    changes, receipts = [], []
+    trace = os.environ.get("HANDY_RELEASE_MOTION") == "1"
     first_decode = first_receiver = None
     phase = 0
     while phase != 24:
-        remaining = start + 5 - time.monotonic()
+        remaining = start + 5 - time.perf_counter()
         assert remaining > 0, (gesture, changes)
         frame = viewer.frames.get(timeout=remaining)
-        received = time.monotonic()
         ready = time.perf_counter()
         value = motion_phase(frame[1], gesture)
-        if value and first_decode is None:
+        if value and (trace or first_decode is None):
             # RC 23 keeps arrival time and decode duration until the ACK.
             # Read only the synthetic frame's timing on the viewer's own clock.
             with viewer._lock:
                 arrived, decode = viewer._pending[frame[0]]
-            first_decode = round(decode * 1000, 2)
-            first_receiver = round((ready - arrived) * 1000, 2)
+            if first_decode is None:
+                first_decode = round(decode * 1000, 2)
+                first_receiver = round((ready - arrived) * 1000, 2)
+            if trace:
+                receipts.append((value, Receipt(frame[0], round(start * 1e9), round(arrived * 1e9),
+                                                 round(ready * 1e9), round(decode * 1e9), None)))
         assert viewer.presented(frame[0])
         assert phase <= value <= 24, (gesture, changes, value)
         if value != phase:
             phase = value
-            changes.append((value, round((received - start) * 1000, 2)))
+            changes.append((value, round((ready - start) * 1000, 2)))
     assert len(changes) > 1, "got only the final image"
     after = viewer.traffic.snapshot()
     down = after["received_bytes"] - before["received_bytes"]
@@ -294,6 +298,7 @@ def sustained_response(viewer, gesture, start, before):
           f"max_gap_ms={max(round(b - a, 2) for a, b in zip(times, times[1:]))} "
           f"last_ms={times[-1]} receiver_ms={first_receiver} decode_ms={first_decode} "
           f"down_bytes={down} media_bytes={media} phases={changes}", flush=True)
+    return receipts
 
 
 def video_link(stack, monkeypatch, port):
@@ -465,17 +470,20 @@ def test_windows_motion_mac(tmp_path, monkeypatch, gesture):
                     break
                 assert motion_phase(repair[1], gesture) == 0 and viewer.presented(repair[0])
             before = viewer.traffic.snapshot()
+            if os.environ.get("HANDY_RELEASE_MOTION") == "1":
+                earlier = time.perf_counter_ns()
+                assert earlier <= time.clock_gettime_ns(time.CLOCK_UPTIME_RAW) <= time.perf_counter_ns()
         if gesture.startswith("space"):
-            start = time.monotonic()
+            start = time.perf_counter()
             for code, down in [(0x19d, True), (0x1cd, True), (0x1cd, False), (0x19d, False)]:
                 viewer.send(dict(type="key", code=code, down=down))
         else:
             viewer.send(dict(type="pointer_wheel", x=22, y=13, vertical=120, horizontal=0))
             time.sleep(.04)
-            start = time.monotonic()
+            start = time.perf_counter()
             viewer.send(dict(type="pointer_wheel", x=22, y=13, vertical=-120, horizontal=0))
         if sustained:
-            sustained_response(viewer, gesture, start, before)
+            receipts = sustained_response(viewer, gesture, start, before)
         else:
             moved = viewer.frames.get(timeout=5)
             assert viewer.presented(moved[0]) and moved[0] == first[0] + 1
@@ -484,6 +492,13 @@ def test_windows_motion_mac(tmp_path, monkeypatch, gesture):
         (tmp_path / "end").touch()
         viewer.cancel()
         task.result(timeout=5)
+        if sustained and os.environ.get("HANDY_RELEASE_MOTION") == "1":
+            import json
+            path = tmp_path / "submitted.json"
+            wait("motion timings", path.is_file)
+            samples = json.loads((tmp_path / "sampled.json").read_text())
+            result = motion_trace(samples, json.loads(path.read_text()), receipts)
+            print(f"trace24 {gesture} " + " ".join(f"{key}={value}" for key, value in result.items()), flush=True)
 
 
 def test_swift_switches_windows(tmp_path):

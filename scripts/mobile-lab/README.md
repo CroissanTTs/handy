@@ -442,13 +442,21 @@ nice -n 15 "$folder/quality" "$folder" full 4096
 
 ```sh
 nice -n 19 .venv/apple/bin/python -B -m pytest -q -p no:cacheprovider scripts/test_apple_video_trace.py
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-28 --sessions-only motion --release-motion
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-28 --sessions-only video --release-motion
 nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-25 --sessions-only video --release-motion
 nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-24 --sessions-only video --release-motion
 ```
 
-只有视频回环的 Swift 构建打开 `HANDY_VIDEO_TIMING`。采集合成图时绑定当前输入标记。提交网络写入之前，按实际发送帧号记录该图的生成时刻、提交时刻和应用层媒体字节。测量窗结束后才在私有临时目录写入这些数字。普通 App 不编译这段回调。
+只有这两种 `--release-motion` 回环会给 Swift 测试打开 `HANDY_VIDEO_TIMING`。采集合成图时绑定当前输入标记。提交网络写入之前，按实际发送帧号记录该图的生成时刻、提交时刻和应用层媒体字节。测量窗结束后才在私有临时目录写入这些数字。普通 App 不编译这段回调。
 
-本机两个进程共享单调时钟。Python 先验证 `perf_counter_ns` 能包围同一时刻的 `CLOCK_UPTIME_RAW`，再以标记和取到的实际序号联结两端。禁止跨机器按绝对时钟相减。漏掉任一标记、序号不符或时刻倒置都会失败。主指标保持从发送操作到取出相同标记画面的 P95。每个输入只选第一次取到的匹配帧。
+`motion` 沿用本机回环，不施加视频场景的链路限制。桌面切换从按下 Control 开始计时，第二个按键触发画面。滚动从第二个滚轮事件开始计时。合成源按经过的时间推进 24 步，允许跳过过时内容，仍须到达最后一步。`trace24` 用画内步号与媒体序号核对三段记录。
+
+- `not_sampled` 为源没有采到的步号，`not_submitted` 为采到却没有提交的步号，`not_taken` 为已提交但查看端没取到的步号。一个步号只归类一次。重复取样另记为 `repeats`。
+- `first_ms` 计算输入到取到第一张变化画面的时间，`first_*` 列出该次输入的分段和包大小。`max_read_gap_ms` 与 `max_read_at` 给出相邻源采样的最长间隔和对应步号。
+- `gap_ms` 是连续两张不同画面在接收队列中被取出的最长间隔。它等于这两张图的采样间隔 `sample_gap_ms` 加后一张交付时间 `after_ms` 再减前一张交付时间 `before_ms`。`between_ms` 从前一张提交算到后一张采样，可能包含未交付的中间采样、限速、排队和线程唤醒。这里不测显示器。
+
+`video` 仍要求全部 71 次输入分别取到反馈。本机两个进程共享单调时钟。Python 先验证 `perf_counter_ns` 能包围同一时刻的 `CLOCK_UPTIME_RAW`，再以标记和取到的实际序号联结两端。禁止跨机器按绝对时钟相减。漏掉任一标记、序号不符或时刻倒置都会失败。主指标保持从发送操作到取出相同标记画面的 P95。每个输入只选第一次取到的匹配帧。
 
 - `median` 和 `p95` 分别统计每列。每列 P95 可能来自不同操作。要看排在反馈 P95 的**同一次**操作，读 `tail`。共 71 个，按反馈升序取第 68 个。时间均为毫秒。
 - `input` 从控制端发出到主机内存输入回调。`sample` 从该回调到目标帧开始生成。`draw` 是合成画面生成。`encode` 从生成后到提交前，包括差分、编码、封包和任务调度。`link` 从提交前到接收端收齐并准备入队，包括本机 I/O、模拟限速和传播。`viewer` 从收齐到取帧。以上六段可在同一行内相加，存在舍入误差。

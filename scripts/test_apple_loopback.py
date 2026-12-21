@@ -28,8 +28,7 @@ def mac_test_bundle():
     if os.environ.get("HANDY_RELEASE_MOTION") == "1":
         assert os.environ.get("HANDY_PC_MOTION_FIXTURE") == "1"
         build.extend(["-c", "release", "-Xswiftc", "-enable-testing", "-Xswiftc", "-num-threads", "-Xswiftc", "1"])
-        if os.environ.get("HANDY_PC_VIDEO16_FIXTURE") == "1":
-            build.extend(["-Xswiftc", "-DHANDY_VIDEO_TIMING"])
+        build.extend(["-Xswiftc", "-DHANDY_VIDEO_TIMING"])
     subprocess.run(build + ["--build-tests"], cwd=ROOT, check=True, timeout=180)
     products = Path(subprocess.check_output(build + ["--show-bin-path"], cwd=ROOT, text=True).strip())
     bundle = products / "OfficeDisplayCorePackageTests.xctest"
