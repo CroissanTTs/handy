@@ -1,6 +1,6 @@
 # Windows 与 Mac 双向控制
 
-## Apple 88 与 Windows RC 29、Android RC 30
+## Apple 88 与 Windows RC 29、Android RC 30 和 31
 
 Apple 代码 [198bfcd](https://github.com/CroissanTTs/handy/tree/198bfcd0eb8786b224b1ee90ef231dca4499b8df)。Windows 控制端仍按 [316efba](https://github.com/CroissanTTs/handy/tree/316efbab7b292edae51b9c39990ef721b96fc05f) 复测。本机的合成视频、按键与剪贴板样本不接触真实桌面。双向 93 项功能回环通过。独立运动回环两轮各 6 项通过，每次都重新建立隔离会话。
 
@@ -18,7 +18,9 @@ Apple 代码 [198bfcd](https://github.com/CroissanTTs/handy/tree/198bfcd0eb8786b
 
 [Android RC 30](https://github.com/CroissanTTs/handy/tree/5ea5277e1c7d3981dcb88f75b6c04cdbbd6d62d0) 已对照 [85d99df 的复核说明](https://github.com/CroissanTTs/handy/blob/85d99df50c1822fa0a0b7c2944e18b4887053e7a/docs/collaboration/windows-apple-check-87-android30.md)。本机确认与 RC 29 的 20 个传输类相同。Android JVM 到 Mac 合成主机，查看和控制各确认 9 帧，每种模式含 7 次保护画面、2 次恢复。没有进行真实锁屏测试，也未采集登录界面。[V2 的 M16 与 M17](handy-design-v2.md#87-键盘标题与粘贴入口)区分控件行、页面索引、图像内容和跳转说明变化。当前未在 Apple 侧运行 Android 的原生界面测试。
 
-复核命令与下文相同，Android 两项分别选择 `--rc30` 和 `--android-rc30`。单独运行 `nice -n 19 python3 -IB scripts/test_handy_mobile_controls.py` 检查稿件变化分类。现场按实际参与端选择[验收页](handy-device-check.html#apple88-padpc-rc29a30)。88 的默认组合是 Windows RC 29 与 Android RC 30，87 无后缀链接仍恢复 RC 29 和 Android RC 29。
+[Android RC 31](https://github.com/CroissanTTs/handy/blob/0c58822ff230f7abf88cf43321f309b584fca410/docs/collaboration/windows-apple-android-rc31.md) 已回复 A-063，Apple 侧复核同一份 V2 的控件和原稿均无新增差异。与 RC 30 的 20 个传输类逐项相同。隔离回环再次通过，查看与控制各确认 9 帧，含 7 次保护画面与 2 次恢复。两版在验收页分开记分，RC 31 单独检查切换目标和撤权后不再响应旧按钮。
+
+复核命令与下文相同，Android 两项分别选择 `--rc31` 和 `--android-rc31`，旧版保留 `--rc30` 和 `--android-rc30`。单独运行 `nice -n 19 python3 -IB scripts/test_handy_mobile_controls.py` 检查稿件变化分类。现场按实际参与端选择[验收页](handy-device-check.html#apple88-padpc-rc29a31)。88 的默认组合是 Windows RC 29 与 Android RC 31，87 无后缀链接仍恢复 RC 29 和 Android RC 29。
 
 ## Apple 87 与 Windows RC 29、Android RC 26
 

@@ -170,6 +170,8 @@ ANDROID_REFERENCES = {
          'c572050697550024c4f0b12f1b159817ac6eba6c59f9f0a414688f9c9eac0d61'),
     30: ('5ea5277e1c7d3981dcb88f75b6c04cdbbd6d62d0', '579e2a42ed20c9e385811aec2092431b134737ec', 87,
          '9a3c2ae91a1537c72cc3163ee3141e2fbcdd89d5e8d313bed8e249fb11a63746'),
+    31: ('0c58822ff230f7abf88cf43321f309b584fca410', 'fc868cbeb76e58c1590709485a71428c83f2935c', 87,
+         '79ad8df2b20a212bd5abed608b1fb8bc417ddef02be3b666e81b4273f87dae29'),
 }
 
 
@@ -235,7 +237,7 @@ def android_comparison(pages, rc, html):
     states = Counter(r['state'] for r in rows)
     check(all(r['evidence'].strip() for r in rows) and states == Counter(audit['summary']),
           'Missing Android evidence or inconsistent totals')
-    if 25 <= rc <= 30:
+    if 25 <= rc <= 31:
         # RC 29 adds zoom controls. RC 30 adds the switcher, compact toolbar and session tabs.
         # Compare exact row sets. RC 27 resolved the four A-062 differences.
         design = (DOCS / 'handy-design-v2.md').read_text(encoding='utf-8')
@@ -243,7 +245,7 @@ def android_comparison(pages, rc, html):
         decisions = re.findall(r'\bM\d{2}\.\d+\b', section)
         expected = [f"{r['page']}.{r['row']}" for r in rows if r['state'] == 'platform']
         resolved = ['M09.2', 'M11.3', 'M12.4', 'M14.1'] if rc >= 27 else []
-        if rc == 30:
+        if rc >= 30:
             # Android keeps calibrated motion, decoder metrics and the older host's pause policy.
             decisions.extend(('M26.17', 'M26.19', 'M27.4'))
         check(Counter(decisions) == Counter(expected + resolved),
@@ -251,7 +253,7 @@ def android_comparison(pages, rc, html):
         if resolved:
             aligned = {f"{r['page']}.{r['row']}" for r in rows if r['state'] == 'aligned'}
             check(set(resolved) <= aligned, 'Android A-062 alignment incomplete')
-            totals = {29: (122, 35), 30: (137, 38)}
+            totals = {29: (122, 35), 30: (137, 38), 31: (137, 38)}
             matched, platform = totals.get(rc, (115, 35))
             check(states == Counter(aligned=matched, platform=platform),
                   'Unexpected Android alignment totals')
