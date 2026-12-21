@@ -15,22 +15,55 @@ async function run(){
   page.setDefaultTimeout(6000)
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
   await page.goto(sheet)
-  assert.equal(await page.inputValue("#build"),"83")
-  assert.equal(await page.inputValue("#suite"),"rc25a17")
+  assert.equal(await page.inputValue("#build"),"84")
+  assert.equal(await page.inputValue("#suite"),"rc26a20")
   const routes75=['androidmac','pcmac','phone','pad','androidpc','macpc','phonepc','padpc']
   // RC 23 and Android 14 have their own history. Old hashes must still
   // decode using the original schema, even after another build is selected.
   const openRelease = async(build,route,suite='rc23a14')=>{
     await page.goto(sheet+'#apple'+build+'-'+route+(suite?'-'+suite:''))
     const newest=Math.max(...build.split('mac').map(Number))
-    const expected=suite||(newest>=83?'rc25a17':newest>=81?'rc24a16':newest>=79?'rc23a14':'rc22a13')
+    const expected=suite||(newest>=84?'rc26a20':newest>=83?'rc25a17':newest>=81?'rc24a16':newest>=79?'rc23a14':'rc22a13')
     await page.waitForFunction(([b,r,s])=>$('build').value===b&&$('route').value===r&&$('suite').value===s,[build,route,expected])
     return page.evaluate(id=>({ids:[...document.querySelectorAll('#list [data-id]')].map(el=>el.dataset.id),
       key:storeKey(id),version:version(id),input:!$('inputModeField').hidden}),route)
   }
   const appleBuilds=['77','78','78mac79','75mac79','80','80mac79','78mac80','75mac80','80mac81','78mac81','75mac81',
     '82','82mac79','82mac80','82mac81','80mac82','78mac82','75mac82',
-    '83','83mac79','83mac80','83mac81','83mac82','82mac83','80mac83','78mac83','75mac83']
+    '83','83mac79','83mac80','83mac81','83mac82','82mac83','80mac83','78mac83','75mac83',
+    '84','84mac79','84mac80','84mac81','84mac82','84mac83','82mac84','80mac84','78mac84','75mac84']
+  // RC 26 adds explicit text-only reads. Use the controller build, never the
+  // host version, to select editor checks. Preserve saved RC 25 evidence.
+  for(const build of appleBuilds){
+    for(const route of routes75){
+      const {ids,key,version}=await openRelease(build,route,'rc26a20')
+      const android=route.startsWith('android'),win=route==='pcmac'
+      const controller=Number(route==='macpc'?build.slice(-2):build.slice(0,2))
+      const editor=android||(!win&&controller>=84)
+      assert.equal(new Set(ids).size,ids.length,key)
+      assert.equal(ids.includes('textEditor84'),editor,key)
+      assert.equal(ids.includes('textRead26'),editor&&route.endsWith('pc'),key)
+      assert.equal(ids.includes('textLegacy84'),false,key)
+      assert.equal(ids.includes('stages25'),win,key)
+      assert.equal(ids.includes('stages17'),android,key)
+      if(route.includes('pc'))assert(version.includes('Windows 0.15 RC 26'),version)
+      if(android)assert(version.includes('Android 0.15 RC 20'),version)
+      assert.equal(key.startsWith('handy-check-w26a20-'),!['phone','pad'].includes(route),key)
+    }
+  }
+  const newRead=await openRelease('84mac79','padpc','')
+  assert.equal(await page.inputValue('#suite'),'rc26a20')
+  await page.click('[data-id=textRead26] [data-status=issue]')
+  await page.reload()
+  assert.match(await page.inputValue('#note'),/Windows 纯文字读取　有问题/)
+  const olderEditor=await openRelease('84mac79','padpc','rc25a17')
+  assert.notEqual(olderEditor.key,newRead.key)
+  assert(olderEditor.ids.includes('textLegacy84')&&!olderEditor.ids.includes('textRead26'))
+  assert(!/Windows 纯文字读取/.test(await page.inputValue('#note')))
+  await openRelease('84mac79','padpc','rc26a20')
+  assert.match(await page.inputValue('#note'),/Windows 纯文字读取　有问题/)
+  await page.click('[data-id=textRead26] [data-status=pending]')
+  console.log(appleBuilds.length*routes75.length+' RC 26 / Android 20 editor and mixed-version routes passed')
   // The RC 25 viewer and RC 17 Android surface have different clocks.
   // Choose by the actual controller, including in saved mixed-build rows.
   for(const build of appleBuilds){
@@ -41,6 +74,10 @@ async function run(){
       const mac=Number(build.slice(-2)),mobile=Number(build.slice(0,2))
       const apple=!win&&!android&&(route==='macpc'?mac:mobile)>=82
       assert.equal(new Set(ids).size,ids.length,key)
+      const legacyRead=!android&&!win&&(route==='macpc'?mac:mobile)>=84
+      assert.equal(ids.includes('textEditor84'),legacyRead,key)
+      assert.equal(ids.includes('textRead26'),false,key)
+      assert.equal(ids.includes('textLegacy84'),legacyRead&&route.endsWith('pc'),key)
       assert.equal(ids.includes('stages82'),apple,key)
       const cap=apple&&(route==='macpc'?mac:mobile)>=83
       assert.equal(ids.includes('coalesce83'),cap,key)
@@ -1121,8 +1158,8 @@ async function run(){
   await page.goto(pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href)
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
-  assert.equal(await page.inputValue("#build"),"83")
-  assert.equal(await page.inputValue("#suite"),"rc25a17")
+  assert.equal(await page.inputValue("#build"),"84")
+  assert.equal(await page.inputValue("#suite"),"rc26a20")
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{
     await page.goto(sheet+'#apple'+build+'-'+route)

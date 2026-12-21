@@ -2,6 +2,15 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
+## Apple 84 的剪贴板兼容
+
+[移动控件 M22](collaboration/handy-design-v2-controls.md#m22) · [iPad 控制 Windows](collaboration/handy-device-check.html#apple84-padpc-rc26a20) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple84-phone-rc26a20) · [Mac 控制旧 Windows](collaboration/handy-device-check.html#apple84-macpc-rc25a17) · [Android 控制 Mac](collaboration/handy-device-check.html#apple84-androidmac-rc26a20)
+
+- 手机、平板和 Mac 的「读远端文字」只更新草稿。已有草稿时先确认。进入桌面不会自动取回 Windows 剪贴板。系统粘贴、快捷键、本机复制和 iPad 到 Mac 的前台同步仍是各自原有入口。
+- 普通配对需要已允许的控制和剪贴板。Windows RC 26 可读纯文字，文件与文字混在一起时不取任何一项。旧 Windows 可继续发送及粘贴，缺少纯文字读取能力时按钮置灰。Mac 的纯文字读取保持兼容。撤权或切出桌面时，已经在途的回复不应进入别的草稿。
+- [RC 26 临时邀请](collaboration/apple-windows-controls.md)的已知限制是完整授权后也可能拒绝读取。失败时保留草稿，不自动重试。若原来允许，仍可控制和写入。验收页把临时邀请和普通配对分开。
+- 84 包含 83 的画面处理。Mac 83 有独立构建，移动端从 82 直接升级至 84。混装可选[移动 84 与 Mac 79](collaboration/handy-device-check.html#apple84mac79-pad-rc26a20)或[移动 75 与 Mac 84](collaboration/handy-device-check.html#apple75mac84-pad-rc26a20)。手机和平板最低系统仍为 15.0。
+
 ## Apple 83 的画面处理
 
 [控制端实测与复验](collaboration/handy-frame-efficiency.md#控制端按需转色) · [iPad 控制 Mac](collaboration/handy-device-check.html#apple83-pad-rc25a17) · [iPhone 控制 Windows](collaboration/handy-device-check.html#apple83-phonepc-rc25a17) · [Windows 控制 Mac](collaboration/handy-device-check.html#apple83-pcmac-rc25a17)
