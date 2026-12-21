@@ -37,6 +37,7 @@ patches/apple-81-interop.patch
 patches/apple-82-interop.patch
 patches/apple-82-visit-interop.patch
 patches/apple-84-interop.patch
+patches/apple-85-interop.patch
 docs/collaboration/mobile-appearance-73.md
 docs/collaboration/windows-apple-rc20.md
 docs/collaboration/windows-apple-rc21.md
@@ -46,6 +47,7 @@ docs/collaboration/windows-apple-rc24.md
 docs/collaboration/windows-apple-rc25.md
 docs/collaboration/windows-apple-rc26.md
 docs/collaboration/windows-apple-rc27.md
+docs/collaboration/windows-apple-rc28.md
 docs/collaboration/windows-apple-android-rc22.md
 docs/collaboration/android-v2-controls.json
 docs/collaboration/handy-click-check.html
@@ -335,6 +337,7 @@ tests/pc_performance_smoke.py
 tests/pc_scroll_smoke.py
 tests/pc_switch_smoke.py
 tests/pc_feedback.py
+tests/pc_marker_feedback.py
 tests/pc_wheel_controls.py
 tests/pc_region_probe.py
 tests/pc_sessions_window_smoke.py
@@ -462,6 +465,7 @@ tests/test_pc_input_status.py
 tests/test_pc_interaction.py
 tests/test_pc_mac_surfaces.py
 tests/test_pc_scroll_smoke.py
+tests/test_pc_marker_feedback.py
 tests/test_pc_interop_fixture.py
 tests/test_pc_keyboard_104.py
 tests/test_pc_keyboard_contract.py
