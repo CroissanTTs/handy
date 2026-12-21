@@ -693,6 +693,7 @@ class Hub:
                                font=t.font(19, True, 'Consolas'), width=12)
         self.entry.bind('<Return>', lambda e: self.start('desktop'))
         self.connect_button = button(address, '远程桌面', lambda: self.start('desktop'), True, side='right')
+        notices.press_feedback(self.connect_button, t)
         button(address, '文件传输', lambda: self.start('files'), side='right')
         button(address, '临时访问', lambda: self.start('desktop', temporary=True), side='right')
         self.entry.pack(side='left', fill='x', expand=True, padx=(0, u(10)))

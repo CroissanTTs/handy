@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..33e7e9c9275dd86a208b428654ab952ca511d7a7 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..ebd6fc79f28c91c440fa7f7b8acd245171f082bf 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,47 @@
@@ -58,8 +58,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..33e7e9c9275dd86a208b428654ab952c
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.15.0-rc.15"
-+        versionCode = 54
++        versionName "0.15.0-rc.16"
++        versionCode = 55
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -5702,10 +5702,10 @@ index 0000000000000000000000000000000000000000..e027e1d443657bb2c7ade0f06aee300a
 +}
 diff --git a/app/src/main/java/com/limelight/control/DesktopAlerts.java b/app/src/main/java/com/limelight/control/DesktopAlerts.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..80aefd69c24448a581a1de7032b1bbb8439fc854
+index 0000000000000000000000000000000000000000..001de8d8fc2a996448b6f904846beb24fa63bbd6
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/DesktopAlerts.java
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,35 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -5734,6 +5734,8 @@ index 0000000000000000000000000000000000000000..80aefd69c24448a581a1de7032b1bbb8
 +        dialog.show();
 +        ui.styleDialog(dialog);
 +        Button safe=dialog.getButton(DialogInterface.BUTTON_NEGATIVE);
++        HandyMotion.press(safe);
++        if(accept!=null)HandyMotion.press(dialog.getButton(DialogInterface.BUTTON_POSITIVE));
 +        safe.setFocusableInTouchMode(true);
 +        safe.requestFocus();
 +        return dialog;
@@ -5741,10 +5743,10 @@ index 0000000000000000000000000000000000000000..80aefd69c24448a581a1de7032b1bbb8
 +}
 diff --git a/app/src/main/java/com/limelight/control/DesktopKeyCap.java b/app/src/main/java/com/limelight/control/DesktopKeyCap.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..b819279d83937a5c545da43eb12966a652831afb
+index 0000000000000000000000000000000000000000..d7db017b2810c33a7d3cd8bcec41cb453ff06fb9
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/DesktopKeyCap.java
-@@ -0,0 +1,260 @@
+@@ -0,0 +1,261 @@
 +package com.limelight.control;
 +
 +import android.animation.ValueAnimator;
@@ -5860,12 +5862,13 @@ index 0000000000000000000000000000000000000000..b819279d83937a5c545da43eb12966a6
 +        if(travel==null) {
 +            travel=new ValueAnimator();
 +            travel.setInterpolator(new DecelerateInterpolator());
-+            travel.setDuration(80);
 +            travel.addUpdateListener(step->{
 +                offset=(float)step.getAnimatedValue();
 +                invalidate();
 +            });
 +        }
++        // Only the painted face follows this curve. Input still uses the actual down/up edges.
++        travel.setDuration(pressed?45:95);
 +        travel.setFloatValues(offset,target);
 +        travel.start();
 +    }
@@ -11375,10 +11378,10 @@ index 0000000000000000000000000000000000000000..946336cfc800b44451becb6f310e16b3
 +}
 diff --git a/app/src/main/java/com/limelight/control/HandyMotion.java b/app/src/main/java/com/limelight/control/HandyMotion.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..9a01a4d44f454153e1e643e6076556e1acf07927
+index 0000000000000000000000000000000000000000..3d8853a03981d12a926640eed0b431c050fa3ba7
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/HandyMotion.java
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,143 @@
 +package com.limelight.control;
 +
 +import android.animation.ValueAnimator;
@@ -11386,9 +11389,13 @@ index 0000000000000000000000000000000000000000..9a01a4d44f454153e1e643e6076556e1
 +import android.content.Context;
 +import android.os.Build;
 +import android.provider.Settings;
++import android.view.KeyEvent;
++import android.view.MotionEvent;
 +import android.view.View;
 +import android.view.Window;
++import android.view.animation.Animation;
 +import android.view.animation.DecelerateInterpolator;
++import android.view.animation.Transformation;
 +
 +/** Apple 80 timing table. Only for local chrome, never video or an input coordinate space. */
 +final class HandyMotion {
@@ -11402,6 +11409,66 @@ index 0000000000000000000000000000000000000000..9a01a4d44f454153e1e643e6076556e1
 +            return Settings.Global.getFloat(c.getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0
 +                    && Settings.Global.getFloat(c.getContentResolver(), Settings.Global.TRANSITION_ANIMATION_SCALE, 1f) > 0;
 +        } catch (RuntimeException unavailable) { return false; }
++    }
++
++    /** Bind once on new device/dialog actions only. Do not install on the desktop canvas or key caps. */
++    static void press(View button) { press(button,button); }
++
++    static void press(View button,View face) {
++        Feedback feedback=new Feedback(face);
++        button.setOnTouchListener((v,event)->{
++            switch(event.getActionMasked()) {
++                case MotionEvent.ACTION_DOWN: feedback.show(true);break;
++                case MotionEvent.ACTION_MOVE:
++                    if(event.getX()<0||event.getY()<0||event.getX()>=v.getWidth()||event.getY()>=v.getHeight())
++                        feedback.show(false);
++                    break;
++                case MotionEvent.ACTION_CANCEL:
++                case MotionEvent.ACTION_UP: feedback.show(false);break;
++            }
++            return false; // Preserve the original click, long press, focus and ripple.
++        });
++        button.setOnKeyListener((v,key,event)->{
++            if(key==KeyEvent.KEYCODE_DPAD_CENTER||key==KeyEvent.KEYCODE_ENTER||
++                    key==KeyEvent.KEYCODE_NUMPAD_ENTER||key==KeyEvent.KEYCODE_SPACE)
++                feedback.show(event.getAction()==KeyEvent.ACTION_DOWN);
++            return false;
++        });
++        button.addOnAttachStateChangeListener(feedback);
++    }
++
++    private static final class Feedback implements View.OnAttachStateChangeListener {
++        final View face;
++        boolean down;
++        float current=1f;
++        Feedback(View face) { this.face=face; }
++        void show(boolean pressed) {
++            if(down==pressed)return;
++            down=pressed;
++            face.clearAnimation();
++            if(!face.isAttachedToWindow()||!enabled(face.getContext())) {
++                current=1f;face.setAlpha(pressed?.84f:1f);return;
++            }
++            face.setAlpha(1f);
++            float start=current,end=pressed?.975f:1f;
++            if(start==end)return;
++            // View animation changes the drawing matrix only. The stable
++            // hit rectangle includes the edges during a rapid second tap.
++            Animation scale=new Animation() {
++                @Override protected void applyTransformation(float t,Transformation value) {
++                    current=start+(end-start)*t;
++                    value.getMatrix().setScale(current,current,face.getWidth()/2f,face.getHeight()/2f);
++                }
++            };
++            scale.setDuration(100);
++            scale.setInterpolator(EASE);
++            scale.setFillAfter(pressed);
++            face.startAnimation(scale);
++        }
++        @Override public void onViewAttachedToWindow(View v) {}
++        @Override public void onViewDetachedFromWindow(View v) {
++            face.clearAnimation();face.setAlpha(1f);current=1f;down=false;
++        }
 +    }
 +
 +    static void dialog(Dialog dialog) {
@@ -11460,10 +11527,10 @@ index 0000000000000000000000000000000000000000..9a01a4d44f454153e1e643e6076556e1
 +}
 diff --git a/app/src/main/java/com/limelight/control/HandyWorkspace.java b/app/src/main/java/com/limelight/control/HandyWorkspace.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..999b4a271cbef73b8e4593b033331fa1bd945d13
+index 0000000000000000000000000000000000000000..c4502f71808c88abadad9f6aabf820a4bbe1e9e6
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/HandyWorkspace.java
-@@ -0,0 +1,1128 @@
+@@ -0,0 +1,1131 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -12142,6 +12209,7 @@ index 0000000000000000000000000000000000000000..999b4a271cbef73b8e4593b033331fa1
 +        hero.addView(message,ui.box(FILL,44));
 +        ui.gap(hero,6);
 +        LinearLayout add=ui.action("plus","添加电脑",PRIMARY,this::addDialog);
++        HandyMotion.press(add);
 +        hero.addView(add,ui.box(192,48));
 +        ui.gap(hero,split?8:22);
 +    }
@@ -12264,6 +12332,7 @@ index 0000000000000000000000000000000000000000..999b4a271cbef73b8e4593b033331fa1
 +            String action=target.held?"desktop":target.offline?"wake":target.online?"pair":"refresh";
 +            controls.addView(ui.action(target.held?"monitor":target.offline?"power":target.online?"link":"refresh-cw",
 +                    text,PRIMARY,()->launch(target,action)),ui.weight(1,FILL));
++            HandyMotion.press(controls.getChildAt(0));
 +            ui.gap(controls,8);
 +            controls.addView(ui.action("ellipsis","更多",NORMAL,()->more(target,controls)),ui.box(94,FILL));
 +            return controls;
@@ -12280,6 +12349,7 @@ index 0000000000000000000000000000000000000000..999b4a271cbef73b8e4593b033331fa1
 +        if (!narrow) ((ImageView)connect.getChildAt(0)).setColorFilter(ui.onAccent);
 +        if (tiny) label.setText("桌面");
 +        desktop.addView(connect,ui.weight(1,FILL));
++        HandyMotion.press(connect,desktop);
 +        View divider=new View(getContext());
 +        divider.setBackgroundColor((ui.onAccent & 0xffffff)|0x42000000);
 +        desktop.addView(divider,new LinearLayout.LayoutParams(1,ui.dp(25)));
@@ -13401,7 +13471,7 @@ index 0000000000000000000000000000000000000000..6cc3164afc6365195b18f604a417d8bd
 +}
 diff --git a/app/src/main/java/com/limelight/control/KeyboardOptions.java b/app/src/main/java/com/limelight/control/KeyboardOptions.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..f422f209efdf249a954962f539eccc044d56b0eb
+index 0000000000000000000000000000000000000000..3223a68ef982928f40c62ee63ba8cc695f76b301
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/KeyboardOptions.java
 @@ -0,0 +1,239 @@
@@ -13462,7 +13532,7 @@ index 0000000000000000000000000000000000000000..f422f209efdf249a954962f539eccc04
 +
 +    static float depth(boolean mac,boolean enabled,boolean reduceMotion) {
 +        // Apple 80, handy-design-v2.html#v80-keys, in logical display units.
-+        return !enabled||reduceMotion?0:mac?1.5f:4f;
++        return !enabled||reduceMotion?0:mac?1.5f:3.5f;
 +    }
 +
 +    private static String labelKey(DesktopKeys.Region region,int position) {
@@ -26006,10 +26076,10 @@ index 0000000000000000000000000000000000000000..872bc3fdc25c18f1d045a72658399cee
 +}
 diff --git a/app/src/main/java/com/limelight/control/PcPairActivity.java b/app/src/main/java/com/limelight/control/PcPairActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..6f6f616bfee68c3dad9373aeee4e9e9d40b09993
+index 0000000000000000000000000000000000000000..855c4781955a5c1895b085e5e61b2d4865ed83d9
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/PcPairActivity.java
-@@ -0,0 +1,350 @@
+@@ -0,0 +1,351 @@
 +package com.limelight.control;
 +
 +import com.limelight.ui.HandyUi;
@@ -26347,6 +26417,7 @@ index 0000000000000000000000000000000000000000..6f6f616bfee68c3dad9373aeee4e9e9d
 +    }
 +    private Button button(String text,boolean primary,Runnable action) {
 +        Button button=new Button(this);button.setText(text);ConnectionScreen.styleAction(button,primary);
++        if(primary)HandyMotion.press(button);
 +        button.setPadding(dp(10),dp(8),dp(10),dp(8));button.setMinHeight(dp(48));button.setMinimumHeight(dp(48));
 +        button.setOnClickListener(v->action.run());return button;
 +    }

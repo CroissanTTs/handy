@@ -430,6 +430,12 @@ def test_local_animation_respects_preference_and_interrupts_its_previous_timer(m
     assert calls[-1] == 1. and widget._motion_timer is None
 
 
+def test_press_face_uses_subpixel_borders_for_97_5_percent():
+    assert notices._insets(160, 40, 0) == (0, 0)
+    assert notices._insets(160, 40, 1) == (6, 2)
+    assert notices._insets(240, 80, 1) == (9, 3)
+
+
 def test_failed_manual_reconnect_does_not_enable_automatic_retries(tmp_path):
     hub = picker(tmp_path)
     plan = pc_ui.Reconnect(WIN, PIN, configuration(), True, False, public_id='c' * 64, auto_retry=False)
@@ -466,6 +472,14 @@ def test_hidden_notice_is_persistent_only_for_its_device(tmp_path, monkeypatch, 
         assert box.title() == '连接中断  ·  Handy'
         assert box.explanation.cget('text') == item.explanation
         assert box.back.cget('text') == '返回' and box.primary.cget('text') == '重新连接'
+        base = box.primary.cget('style')
+        initial = box.primary.winfo_reqwidth(), box.primary.winfo_reqheight()
+        skin = notices._pressed_skin(root.handy_theme, str(base), 6, 2)
+        assert skin == notices._pressed_skin(root.handy_theme, str(base), 6, 2)
+        box.primary.configure(style=skin)
+        root.update_idletasks()
+        assert (box.primary.winfo_reqwidth(), box.primary.winfo_reqheight()) == initial
+        box.primary.configure(style=base)
         hub._poll_notice()
         assert hub._notice_dialog is box
         box.back.invoke()

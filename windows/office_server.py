@@ -26,6 +26,7 @@ from windows import (desktop_release, device_names, device_profiles, diagnostics
 from windows.office_delta import HEADER as TILE_HEADER, TileEncoder
 from windows.office_adaptive import AdaptiveEncoder, AdaptivePolicy
 from windows.office_collaboration import SharedInputArbiter, validate_collaboration_input
+from windows.office_input import key_identity
 from windows.office_input_queue import LatestInputQueue
 from windows.pc_input_status import DesktopInputStatus
 
@@ -476,6 +477,7 @@ class _EncoderWorker:
                  regions=False, mobile_60=False):
         self.adaptive = adaptive
         self.interaction = None
+        self.budget = None
         self.pc_tiles = pc_tiles
         self.mobile_tiles = mobile_tiles
         self.dict_tiles = dict_tiles
@@ -550,8 +552,10 @@ class _EncoderWorker:
                                 timer = PointerWait()
                             timer.wait(argument)
                         elif operation == 'encode':
-                            image, cursor, scroll = argument
-                            if scroll is None:
+                            image, cursor, scroll, motion = argument
+                            if motion is not None:
+                                result = encoder.encode(image, cursor, last_scroll=scroll, last_motion=motion)
+                            elif scroll is None:
                                 result = encoder.encode(image, cursor)
                             else:
                                 result = encoder.encode(image, cursor, last_scroll=scroll)
@@ -591,7 +595,10 @@ class _EncoderWorker:
         # Snapshot an input timestamp on the loop. No event, callback or
         # worker-owned input object crosses into the encoder thread.
         scroll = self.interaction.recent_scroll() if self.adaptive and self.interaction else None
-        return await self._submit('encode',(image,cursor,scroll))
+        motion = self.interaction.recent_motion() if self.pc_cadence and self.interaction else None
+        if motion is not None and (self.budget is None or not self.budget.full()):
+            motion = None
+        return await self._submit('encode',(image,cursor,scroll,motion))
 
     async def wait_until(self, deadline):
         if self._precise_wait and deadline > time.perf_counter():
@@ -659,6 +666,54 @@ async def _wait_preview_ack(event, policy, started, fps):
     await asyncio.sleep(max(0, started + 1 / fps - time.perf_counter()))
 
 
+class _PcMotion:
+    """One input owner. Only an action time is read by the display loop."""
+    def __init__(self):
+        self.controls = set()
+        self.left = False
+        self.wheel = self.began = float('-inf')
+        self.at = None
+
+    def note(self, event, now):
+        kind = event['type']
+        if kind == 'stop':
+            self.controls.clear()
+            self.left = False
+            self.wheel = float('-inf')
+            self.at = None
+            return
+        if kind in ('pointer_wheel', 'wheel'):
+            if event['vertical'] or event['horizontal']:
+                if not 0 <= now - self.wheel < .120:
+                    self.began = now
+                    self.at = None
+                elif now - self.began >= 1/60:
+                    self.at = now
+                self.wheel = now
+            return
+        if kind in ('move_abs', 'move'):
+            if self.left and (kind == 'move_abs' or event['dx'] or event['dy']):
+                self.at = now
+            return
+        if kind == 'key':
+            # Virtual and physical PC Control and horizontal arrow identities.
+            # Do not store typed keys, text, or pointer coordinates.
+            code = key_identity(event['code'])
+            if code in (17, 162, 163, 0x11d, 0x19d):
+                if event['down']:
+                    self.controls.add(code)
+                else:
+                    self.controls.discard(code)
+            elif event['down'] and self.controls and code in (37, 39, 0x1cb, 0x1cd):
+                self.at = now
+                return
+        elif kind in ('button', 'pointer_button') and event['button'] == 1:
+            self.left = event['down']
+        if kind == 'text' or event.get('down'):
+            self.wheel = float('-inf')
+            self.at = None
+
+
 class _InteractionPacer:
     """Let the PC see a change soon after a discrete action, even at low adaptive FPS.
 
@@ -666,14 +721,17 @@ class _InteractionPacer:
     the configured maximum FPS and cancellation all still apply. A real scroll
     may undo the idle cap briefly, never a network or encoder limit.
     """
-    def __init__(self):
+    def __init__(self, *, pc_motion=False):
         self._loop = asyncio.get_running_loop()
         self._wake = asyncio.Event()
+        self._motion = _PcMotion() if pc_motion else None
         self._last = self._posted = float('-inf')
         self._wheel = self._wheel_posted = self._reset_at = float('-inf')
 
     def reset(self):
         self._reset_at = time.perf_counter()
+        if self._motion is not None:
+            self._motion = _PcMotion()
         self._last = self._wheel = float('-inf')
         self._wake.clear()
 
@@ -681,6 +739,9 @@ class _InteractionPacer:
         # Single input worker. The worker has completed the input call, so
         # the foreground application can now process the event.
         kind = event['type']
+        motion = self._motion
+        if motion is not None:
+            motion.note(event, time.perf_counter())
         if kind in ('wheel', 'pointer_wheel'):
             if not (event['vertical'] or event['horizontal']):
                 return  # A positioning marker, not a scroll.
@@ -719,6 +780,10 @@ class _InteractionPacer:
 
     def recent_scroll(self):
         return self._wheel if time.perf_counter() - self._wheel <= 1.25 else None
+
+    def recent_motion(self):
+        at = self._motion.at if self._motion is not None else None
+        return at if at is not None and 0 <= time.perf_counter() - at <= 1.25 else None
 
     def due(self, started, fps, maximum, *, wheel_fps=0):
         normal = started + 1 / fps
@@ -2043,7 +2108,7 @@ class OfficeReceiver:
                     factory = partial(self._input_owner, claim, smooth=controller, pc=pc,
                                       status=view.pc_input_status)
                 if (pc or version4) and version3 and not controller:
-                    view.interaction = _InteractionPacer()
+                    view.interaction = _InteractionPacer(pc_motion=pc and version4 and dict_tiles)
                 worker = _InputWorker(factory, lease=lease, interaction=view.interaction if view else None,
                                       reviewing=self.file_grants.reviewing)
                 worker.display_pause = view.pause if view else None
@@ -2468,6 +2533,7 @@ class OfficeReceiver:
         applied_stream = None
         cadence = _FrameCadence() if view.mobile_60 or encoder.pc_cadence else None
         encoder.interaction = view.interaction
+        encoder.budget = view.budget
         view.feedback = encoder.policy
         pause = view.pause
         last_sent = time.monotonic()
@@ -2618,6 +2684,8 @@ class OfficeReceiver:
                 continue
             capture_ms=max(0,int((time.perf_counter()-capture_clock)*1000))
             if (image.width,image.height) != (view.mode['width'],view.mode['height']):
+                if view.interaction is not None:
+                    view.interaction.reset()
                 if (not 1 <= image.width <= 4096 or not 1 <= image.height <= 4096 or
                         image.width*image.height > 8847360):
                     raise ProtocolError('Unsupported desktop size')

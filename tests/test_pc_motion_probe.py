@@ -19,6 +19,66 @@ def pc(strategy='auto', rate=4096):
     return encoder
 
 
+def _exact_desktop(encoder, base, rtt=.01):
+    for t in (0, .8):
+        frames = encoder.encode(base, now=t)
+        encoder.policy.sent(encoder.sequence, sum(len(b) for _, b in frames), now=t, preview=t == 0)
+        encoder.policy.ack(encoder.sequence, now=t+rtt)
+    assert not encoder.lossy
+
+
+@pytest.mark.parametrize('reason', ['presented', 'no_hint', 'old', 'future', 'slow', 'debt',
+                                    'legacy', 'region', '30hz', 'typing', 'scroll'])
+def test_pc_prediction_requires_clear_path_and_costly_nonreusable_pixels(monkeypatch, reason):
+    enc = pc()
+    monkeypatch.setattr(H264Encoder, 'encode', lambda *_: b'encoded')
+    try:
+        base = noise(31, (192, 128)) if reason == 'scroll' else Image.new('RGB', (192, 128), 'white')
+        _exact_desktop(enc, base, .038 if reason == 'slow' else .01)
+        if reason == 'debt':
+            enc.policy.sent(42, 100, now=.93)
+        if reason == 'legacy':
+            enc.pc_cadence = False
+        if reason == 'region':
+            enc.regions = True
+        if reason == '30hz':
+            enc.policy.max_fps = 30
+        image = noise(17, base.size)
+        if reason == 'typing':
+            image = base.copy()
+            image.putpixel((0, 0), (0,0,0))
+            image.putpixel((191, 127), (0,0,0))
+        if reason == 'scroll':
+            image.paste(base.crop((0, 64, 192, 128)), (0, 0))
+            assert FrameChange(base, image).scroll is not None
+        stamp = {'no_hint': None, 'old': .849, 'future': 1.01}.get(reason, .91)
+        frames = enc.encode(image, now=1, last_motion=stamp)
+        assert frames and {kind for kind, _ in frames} == ({b'H'} if reason == 'presented' else {b'F'})
+    finally:
+        enc.close()
+
+
+@pytest.mark.parametrize('interruption', ['none', 'pause', 'more_motion', 'debt', 'expired'])
+def test_pc_desktop_transition_repair_needs_sustained_actual_stillness(monkeypatch, interruption):
+    enc = pc()
+    monkeypatch.setattr(H264Encoder, 'encode', lambda *_: b'encoded')
+    try:
+        _exact_desktop(enc, Image.new('RGB', (192, 128), 'white'))
+        image = noise(1, (192, 128))
+        assert enc.encode(image, now=1, last_motion=.92)[0][0] == b'H'
+        if interruption == 'debt':
+            enc.policy.sent(42, 100, now=1)
+        if interruption == 'more_motion':
+            image = noise(2, image.size)
+            enc.encode(image, now=1.5, last_motion=.92)
+        start = 2.14 if interruption == 'expired' else 1.55
+        for t in [start, start+.11, start+(.31 if interruption == 'pause' else .22)]:
+            enc.encode(image, now=t, last_motion=.92)
+        assert enc.lossy == (interruption != 'none')
+    finally:
+        enc.close()
+
+
 @pytest.mark.parametrize('size', [(640, 360), (759, 429), (1920, 1080)])
 def test_exact_whole_tiles_include_a_single_pixel_and_partial_edges(size):
     w, h = size

@@ -1,6 +1,6 @@
-# Handy Windows RC 24 与 Android RC 15
+# Handy Windows RC 24 与 Android RC 16
 
-Windows 解压 `Handy-Windows-0.15.0-rc.24.zip` 后，在解压目录中运行 `Handy.exe`，请保留同目录的依赖。Android 单独安装 `Handy-Android-0.15.0-rc.15.apk`（版本号 54）。状态查询复用已有配对和桌面端口。更新前先结束正在使用的远程会话。
+Windows 解压 `Handy-Windows-0.15.0-rc.24.zip` 后，在解压目录中运行 `Handy.exe`，请保留同目录的依赖。Android 单独安装 `Handy-Android-0.15.0-rc.16.apk`（版本号 55）。状态查询复用已有配对和桌面端口。更新前先结束正在使用的远程会话。
 
 ## 打开列表就能了解桌面状态
 

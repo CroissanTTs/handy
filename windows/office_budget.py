@@ -48,6 +48,11 @@ class MediaBudget:
         self._refill(self.clock())
         self.rate_kbps = rate_kbps
 
+    def full(self):
+        """The previous burst has been earned back. This does not spend or reserve bytes."""
+        self._refill(self.clock())
+        return self._tokens >= self.burst_bytes
+
     def delay_for(self, size, now=None):
         if type(size) is not int or not 0 <= size <= self.burst_bytes:
             raise ValueError('Media fragment exceeds burst')

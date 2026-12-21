@@ -254,7 +254,7 @@ def test_names_and_transport_compatibility():
     assert release.product_name(release.BUILD, True)+'.zip' in intro
     assert release.android_filename(release.BUILD) in intro
     assert release.BUILD == '0.15.0-rc.24'
-    assert release.ANDROID_BUILD == '0.15.0-rc.15'
+    assert release.ANDROID_BUILD == '0.15.0-rc.16'
     assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.24'
     assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.24'
     with pytest.raises(TypeError):
@@ -419,7 +419,7 @@ def test_unified_android_apk_is_independent_of_windows_voice(tmp_path, include_v
                 release.copy_apk(tmp_path, stage, release.BUILD, include_voice)
             assert not stage.exists()
     standalone = release.copy_apk(tmp_path, stage, release.BUILD, include_voice)
-    assert standalone.name == 'Handy-Android-0.15.0-rc.15.apk'
+    assert standalone.name == 'Handy-Android-0.15.0-rc.16.apk'
     assert 'docs/handy-design/assets/brand/android/res/mipmap-anydpi-v26/ic_handy.xml' in set(
         release.source_paths(release.ROOT, release.BUILD))
     assert (stage/'Android'/standalone.name).read_bytes() == standalone.read_bytes() == apk.read_bytes()

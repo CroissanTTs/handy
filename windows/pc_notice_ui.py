@@ -51,6 +51,73 @@ def animate(widget, duration, paint):
     tick()
 
 
+def _insets(width, height, progress):
+    # The generated border is drawn at 3x. Round there rather than to
+    # whole screen pixels: a 40px-high button moves just half a pixel.
+    return tuple(round(3 * side * .0125 * progress) for side in (width, height))
+
+
+def _pressed_skin(theme, base, x, y):
+    """Shrink only the nine-slice face. Native focus, label and hit rectangle stay put."""
+    from PIL import Image, ImageDraw, ImageTk
+
+    root, style = theme.root, theme.style
+    if not hasattr(root, '_handy_press_faces'):
+        root._handy_press_faces = {}
+    tag = f'Press{v.MODE}{x}x{y}r{theme.u(9)}.{base}'
+    if tag in root._handy_press_faces:
+        return tag
+    radius = theme.u(9)
+    side = radius * 2 + 40
+    tile = Image.new('RGBA', (side * 3, side * 3))
+    color = v.ACTIVE if base == 'Outline.TButton' else v.ACCENT_HOVER
+    ImageDraw.Draw(tile).rounded_rectangle(
+        (x, y, side * 3 - 1 - x, side * 3 - 1 - y), radius * 3, str(color))
+    image = ImageTk.PhotoImage(tile.resize((side, side), Image.Resampling.LANCZOS), master=root)
+    element = 'Face.' + tag
+    style.element_create(element, 'image', image, width=1, height=1, padding=0,
+                         border=radius + (max(x, y) + 2)//3 + 1, sticky='nsew')
+    # Only substitute the outer surface, keeping the original native layout.
+    style.layout(tag, [(element, style.layout(base)[0][1])])
+    root._handy_press_faces[tag] = image
+    return tag
+
+
+def press_feedback(button, theme):
+    """Apple 80 primary actions. Leave ttk's command and mouse capture untouched."""
+    base = str(button.cget('style'))
+    progress = 0.
+
+    def move(down):
+        nonlocal progress
+        if down and button.instate(['disabled']):
+            return
+        start, end = progress, float(down)
+        width, height = button.winfo_width(), button.winfo_height()
+        if (not button.winfo_viewable() or reduced_motion()
+                or width > theme.u(512) or height > theme.u(112)):
+            end = 0.  # ttk still changes brightness in the pressed state.
+
+        def draw(t):
+            nonlocal progress
+            progress = start + (end-start)*t
+            x, y = _insets(width, height, progress)
+            face = _pressed_skin(theme, base, x, y) if x or y else base
+            if str(button.cget('style')) != face:
+                button.configure(style=face)
+
+        animate(button, 100 if end != start and button.winfo_viewable() else 0, draw)
+
+    def release(_):
+        if progress or getattr(button, '_motion_timer', None):
+            move(False)
+
+    for event in ('<ButtonPress-1>', '<KeyPress-space>'):
+        button.bind(event, lambda _: move(True), add='+')
+    for event in ('<ButtonRelease-1>', '<KeyRelease-space>', '<Leave>', '<FocusOut>', '<Unmap>'):
+        button.bind(event, release, add='+')
+
+
 def mix(start, end, amount):
     start, end = str(start), str(end)
     if amount >= 1:
@@ -189,6 +256,7 @@ class Notice(tk.Toplevel):
         actions = tk.Frame(self, bg=v.PANEL)
         actions.pack(fill='x')
         self.back = theme.button(actions, '返回', cancel, 'Outline.TButton')
+        press_feedback(self.back, theme)
         self.back.pack(side='left', fill='x', expand=True)
         self.back.bind('<Return>', lambda _: self.back.invoke() or 'break')
         self.primary = None
@@ -198,6 +266,7 @@ class Notice(tk.Toplevel):
                     self.primary.state(['disabled'])
                     confirm()
             self.primary = theme.button(actions, action, choose, 'Primary.TButton')
+            press_feedback(self.primary, theme)
             self.primary.pack(side='right', fill='x', expand=True, padx=(u(10), 0))
         self.update_idletasks()
         if not self.winfo_exists() or not parent.winfo_viewable():

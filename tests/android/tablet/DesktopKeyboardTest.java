@@ -486,7 +486,7 @@ public class DesktopKeyboardTest {
         assertFalse(new KeyboardOptions(ui,false).travel);
         assertEquals(0,KeyboardOptions.depth(false,false,false),0);
         assertEquals(0,KeyboardOptions.depth(true,true,true),0);
-        assertEquals(4f,KeyboardOptions.depth(false,true,false),0);
+        assertEquals(3.5f,KeyboardOptions.depth(false,true,false),0);
         assertEquals(1.5f,KeyboardOptions.depth(true,true,false),0);
         render(page,"settings-win");
         click(page,"查看完整配列");
@@ -630,6 +630,41 @@ public class DesktopKeyboardTest {
         cap.draw(new Canvas(frame));
         return frame;
     }
+    @Test public void keyTravelReversesFromItsPaintedPositionWithoutMovingTheHitTarget() throws Exception {
+        var host=Robolectric.buildActivity(android.app.Activity.class).setup();
+        var page=host.get();
+        try {
+            HandyUi ui=new HandyUi(page,false);
+            HandyUi.preferences(page).edit().putBoolean(KeyboardOptions.PRESS,true).apply();
+            var field=DesktopKeyCap.class.getDeclaredField("travel");
+            field.setAccessible(true);
+            for(boolean mac:new boolean[]{true,false}) {
+                DesktopKeyCap cap=new DesktopKeyCap(ui,"SPACE",new KeyboardOptions(ui,mac),true);
+                page.setContentView(cap);
+                layout(cap,100,44);
+                cap.setPressed(true);
+                var animator=(android.animation.ValueAnimator)field.get(cap);
+                assertNotNull(animator);
+                assertEquals(45,animator.getDuration());
+                animator.setCurrentPlayTime(45);
+                float depth=mac?1.5f:3.5f;
+                assertEquals(depth,(float)animator.getAnimatedValue(),.001f);
+                cap.setPressed(false);
+                assertEquals(95,animator.getDuration());
+                animator.setCurrentPlayTime(34);
+                float mid=(float)animator.getAnimatedValue();
+                assertTrue(mid>0&&mid<depth);
+                cap.setPressed(true);
+                animator.setCurrentPlayTime(0);
+                assertEquals(mid,(float)animator.getAnimatedValue(),.001f);
+                assertEquals(0,cap.getTranslationY(),0);
+                assertEquals(44,cap.getHeight());
+                page.setContentView(new View(page));
+                assertFalse(animator.isStarted());
+            }
+        } finally {host.pause().stop().destroy();}
+    }
+
     @Test public void flatPressKeepsFeedbackAndTravelOnlyMovesTheInnerCap() {
         OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
         HandyUi ui=HandyUi.of(activity);

@@ -428,6 +428,14 @@ class AdaptivePolicy:
         with self.lock:
             return self.outstanding_bytes, self._last_ack_ms, self._constrained
 
+    def pc_motion_ready(self):
+        """Require a presented picture, a clear queue and less than two frames of delay."""
+        with self.lock:
+            return (self._pc_flight is not None and self.max_fps == 60 and self._warm_samples > 0
+                    and self._preview_sequence is None and not self.outstanding_bytes
+                    and not self._constrained and self._last_ack_ms < 33
+                    and self.drain_ewma < .012 and self.queue_ewma < .04)
+
     def png_delivered(self, elapsed):
         # Includes deliberate budget waits, unlike the congestion estimator.
         # A slow completed batch matters even on an otherwise fast network.
@@ -1262,9 +1270,9 @@ class AdaptiveEncoder:
                 break
         return best
 
-    def encode(self, image, cursor=(0, 0, False), now=None, *, last_scroll=None):
+    def encode(self, image, cursor=(0, 0, False), now=None, *, last_scroll=None, last_motion=None):
         if self.strategy is not None:
-            return self._encode_strategy(image, cursor, now, last_scroll)
+            return self._encode_strategy(image, cursor, now, last_scroll, last_motion)
         cursor = TileEncoder.validate(image, cursor)
         image = image.convert('RGB')
         now = time.perf_counter() if now is None else now
@@ -1572,7 +1580,7 @@ class AdaptiveEncoder:
         self._scroll_still = wheel, first, now, count + 1
         return count >= 2 and now - first >= .20 and now - wheel >= .25
 
-    def _encode_strategy(self, image, cursor, now, last_scroll=None):
+    def _encode_strategy(self, image, cursor, now, last_scroll=None, last_motion=None):
         """Office is exact; auto/video classify PNG cost before choosing output.
 
         The private PNG canvas models actual incremental compression/cache cost
@@ -1674,6 +1682,10 @@ class AdaptiveEncoder:
                     return preview
 
         active_video = self.video_encoder is not None
+        pc_motion = (last_motion is not None and 0 <= now-last_motion <= 1.25
+                     and self.pc_cadence and self.dict_tiles and self.pc_tiles and not self.mobile_tiles
+                     and not self.regions and self.strategy == 'auto' and self.limit_kbps == 4096
+                     and self.policy.max_fps == 60 and not self._force_png and not resized)
         can_video = (self.strategy in ('auto', 'video') and self.enable_video and not self.video_failed)
         constrained = can_video and self.policy.constrained()
         refine_pc = self.pc_tiles and can_video and (self.limit_kbps <= 1024 or self._repair is not None)
@@ -1757,7 +1769,11 @@ class AdaptiveEncoder:
             large = size >= threshold
             if large and local_edit:
                 large = size + self.policy.delivery()[0] > DEFAULT_BURST_BYTES
-            severe = large or repeated or (dense and self._expensive_since is not None)
+            # A-059. A motion hint alone cannot promote a frame. Exact scroll
+            # copies and cheap edits still win, including sparse full-bounds text.
+            anticipated = (pc_motion and now-last_motion <= .150 and broad and dense
+                           and not self.lossy and self._repair is None and self.policy.pc_motion_ready())
+            severe = large or repeated or (dense and self._expensive_since is not None) or anticipated
             if dense and expensive:
                 self._video_region = True
                 self._motion_probe = now
@@ -1798,7 +1814,14 @@ class AdaptiveEncoder:
         # On the negotiated PC path, a burst of identical samples is a
         # stronger signal than two widely separated samples. A later movie
         # frame, another detent, or ACK debt discards all early evidence.
-        if (scroll_idle and self.pc_cadence and self.dict_tiles and self.pc_tiles
+        if (pc_motion and (last_scroll is None or last_motion - last_scroll >= .12)
+                and active_video and not changed and not constrained
+                and last_motion <= self.last_change <= last_motion + .5 and not self.policy.delivery()[0]):
+            # A desktop slide may outlast the key chord by several hundred
+            # milliseconds. Require consecutive identical captures after it.
+            if self._pc_scroll_settled(now, last_motion):
+                dwell = .20
+        elif (scroll_idle and self.pc_cadence and self.dict_tiles and self.pc_tiles
                 and not self.mobile_tiles and self.last_change <= last_scroll + .20):
             if self._pc_scroll_settled(now, last_scroll):
                 dwell = .20

@@ -170,6 +170,7 @@ class Devices(session_tabs.SessionNavigation, Hub):
         self.entry.bind('<Return>', lambda _: self.start('desktop'))
         self.entry.bind('<Escape>', lambda _: self.collapse())
         self.direct = t.button(self.location, '连接桌面', lambda: self.start('desktop'), 'Primary.TButton')
+        notices.press_feedback(self.direct, t)
         self.direct.pack(side='left', padx=u(8))
         self.guest_button = t.button(self.location, '临时访问', self.guest_menu, 'Outline.TButton')
         self.guest_button.pack(side='left', padx=(0, u(5)))
@@ -243,6 +244,7 @@ class Devices(session_tabs.SessionNavigation, Hub):
         self.connect_button = t.button(
             bar, '连接桌面', lambda: self.start('desktop'), 'Primary.TButton', 'monitor', v.ON_ACCENT
         )
+        notices.press_feedback(self.connect_button, t)
         self.connect_button.pack(side='left')
         self.more_button = t.button(
             bar, '', self.more, 'Outline.TButton', image=t.icon('chevron-down', v.INK, 17)

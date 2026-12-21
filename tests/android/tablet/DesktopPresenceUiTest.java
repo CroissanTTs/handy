@@ -105,6 +105,46 @@ public class DesktopPresenceUiTest {
         assertEquals("访问受限",State.LOCKED.label);
     }
 
+    @Test public void devicePressAnimatesOnlyThePaintingAndReversesAtCurrentScale() {
+        var owner=Robolectric.buildActivity(Activity.class).setup();
+        Activity page=owner.get();
+        View face=new View(page);
+        page.setContentView(face);
+        Settings.Global.putFloat(page.getContentResolver(),Settings.Global.ANIMATOR_DURATION_SCALE,1f);
+        Settings.Global.putFloat(page.getContentResolver(),Settings.Global.TRANSITION_ANIMATION_SCALE,1f);
+        try {
+            assertTrue(HandyMotion.enabled(page));
+            face.layout(0,0,200,48);
+            face.setOnClickListener(v->{});
+            HandyMotion.press(face);
+            pressEvent(face,android.view.MotionEvent.ACTION_DOWN);
+            assertNotNull(face.getAnimation());
+            assertEquals(100,face.getAnimation().getDuration());
+            assertEquals(.975f,transform(face,100),.0001f);
+            assertEquals(1f,face.getScaleX(),0f);
+            assertEquals(200,face.getWidth());
+            pressEvent(face,android.view.MotionEvent.ACTION_UP);
+            float halfway=transform(face,45);
+            assertTrue(halfway>.975f&&halfway<1);
+            pressEvent(face,android.view.MotionEvent.ACTION_DOWN);
+            assertEquals(halfway,transform(face,0),.0001f);
+            pressEvent(face,android.view.MotionEvent.ACTION_CANCEL);
+            assertEquals(1f,transform(face,100),.0001f);
+        } finally { owner.pause().stop().destroy(); }
+    }
+    private static void pressEvent(View face,int action) {
+        android.view.MotionEvent event=android.view.MotionEvent.obtain(1,2,action,1,1,0);
+        try {face.dispatchTouchEvent(event);} finally {event.recycle();}
+    }
+    private static float transform(View face,int elapsed) {
+        var a=face.getAnimation();
+        var t=new android.view.animation.Transformation();
+        a.setStartTime(1000);
+        a.getTransformation(1000+elapsed,t);
+        float[] m=new float[9];
+        t.getMatrix().getValues(m);
+        return m[0];
+    }
     @Test @Config(sdk={21,34}) public void safeButtonAndReducedMotion() {
         var owner=Robolectric.buildActivity(Activity.class).setup();
         Activity page=owner.get();
@@ -115,6 +155,12 @@ public class DesktopPresenceUiTest {
             for(String title:List.of("设备使用中","连接中断")) {
                 AlertDialog dialog=DesktopAlerts.show(page,title,"「书房平板」正在控制「工作电脑」。继续将断开它的桌面连接。",
                         ()->result.add("back"),"断开并连接",()->result.add("release"));
+                View back=dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+                pressEvent(back,android.view.MotionEvent.ACTION_DOWN);
+                assertNull(back.getAnimation());
+                assertTrue(back.getAlpha()<1);
+                pressEvent(back,android.view.MotionEvent.ACTION_CANCEL);
+                assertEquals(1f,back.getAlpha(),0f);
                 advance(16);
                 assertEquals(1f,dialog.getWindow().getDecorView().getScaleX(),0f);
                 assertTrue(dialog.getButton(-2).hasFocus());

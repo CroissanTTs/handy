@@ -243,3 +243,75 @@ def test_video_poll_does_not_sleep_again_after_one_full_frame(monkeypatch):
         await pace.wait(20, 30, 60)
     asyncio.run(run())
     assert delays == pytest.approx([0, 1/30-.019])
+
+
+@pytest.mark.parametrize('control,arrow', [(17, 37), (163, 39), (0x11d, 0x1cb), (0x19d, 0x1cd),
+                                           (0x8011, 0x8027)])
+def test_pc_motion_only_tracks_an_accepted_chord_and_cancels_on_edit(control, arrow):
+    from windows.office_server import _PcMotion
+    hint = _PcMotion()
+    def key(code, down=True):
+        hint.note(dict(type='key', code=code, down=down), 12)
+    key(arrow)
+    assert hint.at is None
+    key(control)
+    key(arrow)
+    key(arrow, False)
+    key(control, False)
+    assert hint.at == 12  # Releases precede the compositor's first picture.
+    hint.note(dict(type='text'), 12.03)
+    assert hint.at is None
+    key(control)
+    hint.note(dict(type='stop'), 13)
+    key(arrow)
+    assert hint.at is None and not hint.controls
+
+
+def test_pc_motion_rejects_a_single_notch_and_ordinary_pointer_motion():
+    from windows.office_server import _PcMotion
+    hint = _PcMotion()
+    hint.note(dict(type='move_abs', x=1, y=2), 0)
+    hint.note(dict(type='pointer_wheel', vertical=120, horizontal=0), 1)
+    hint.note(dict(type='wheel', vertical=1, horizontal=0), 1.008)
+    hint.note(dict(type='wheel', vertical=0, horizontal=0), 1.029)
+    assert hint.at is None
+    hint.note(dict(type='wheel', vertical=0, horizontal=-1), 1.035)
+    assert hint.at == 1.035
+    hint.note(dict(type='wheel', vertical=7, horizontal=0), 1.160)
+    assert hint.at is None
+    hint.note(dict(type='pointer_button', button=1, down=True), 2)
+    hint.note(dict(type='move', dx=0, dy=0), 2.01)
+    assert hint.at is None
+    hint.note(dict(type='move', dx=-2, dy=0), 2.02)
+    hint.note(dict(type='button', button=1, down=False), 2.03)
+    hint.note(dict(type='move_abs', x=4, y=3), 2.05)
+    assert hint.at == 2.02
+
+
+def test_pc_motion_not_carried_across_pause_or_budget_debt():
+    from windows.office_server import _InteractionPacer, _EncoderWorker
+    from windows.office_budget import MediaBudget
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    async def run():
+        owner = _InteractionPacer(pc_motion=True)
+        legacy = _InteractionPacer()
+        for pace in (legacy, owner):
+            pace.submitted(dict(type='pointer_button', button=1, down=True))
+            pace.submitted(dict(type='move_abs', x=1, y=3))
+        assert legacy.recent_motion() is None
+        stamp = owner.recent_motion()
+        assert stamp is not None
+        budget = MediaBudget(4096, clock=lambda: 0)
+        worker = SimpleNamespace(interaction=owner, adaptive=True, pc_cadence=True,
+                                 _submit=AsyncMock(), budget=budget)
+        await _EncoderWorker.encode(worker, 'image', 'cursor')
+        assert worker._submit.call_args.args[1][-1] == stamp
+        assert budget.delay_for(budget.burst_bytes) == 0
+        await _EncoderWorker.encode(worker, 'image', 'cursor')
+        assert worker._submit.call_args.args[1][-1] is None
+        assert budget.delay_for(1) > 0
+        owner.reset()
+        owner.submitted(dict(type='move_abs', x=3, y=1))
+        assert owner.recent_motion() is None
+    asyncio.run(run())
