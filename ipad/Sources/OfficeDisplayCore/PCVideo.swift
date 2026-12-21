@@ -213,7 +213,19 @@ final class PCVideoDecoder {
         unit.isIDR && width == self.width && height == self.height && unit.sps == sps && unit.pps == pps
     }
 
+    struct Surface {
+        fileprivate let pixels: CVPixelBuffer
+        let decode: TimeInterval
+    }
+
     func decode(_ unit: AVCAccessUnit, width: Int, height: Int) throws -> CGImage {
+        try image(from: decodeSurface(unit, width: width, height: height))
+    }
+
+    // Prediction must advance in wire order even when a 30 Hz client will
+    // coalesce this picture. Keep only a decoded, validated native surface.
+    func decodeSurface(_ unit: AVCAccessUnit, width: Int, height: Int) throws -> Surface {
+        timing = nil
         let invalid = PCDecoder.Failure.video
         guard width == self.width, height == self.height else { throw invalid }
         let count = unit.sample.count
@@ -242,6 +254,8 @@ final class PCVideoDecoder {
         }
         let decoded = clock.systemUptime
         guard status == noErr, let pixels,
+              CVPixelBufferGetPixelFormatType(pixels) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+              CVPixelBufferGetPlaneCount(pixels) == 2,
               CVPixelBufferGetWidth(pixels) == width + width % 2,
               CVPixelBufferGetHeight(pixels) == height + height % 2 else { throw invalid }
         if hardware == nil, #available(iOS 17, macOS 13, *) {
@@ -252,18 +266,21 @@ final class PCVideoDecoder {
             }
             if copied == noErr { hardware = property?.takeRetainedValue() as? Bool }
         }
+        return Surface(pixels: pixels, decode: decoded - start)
+    }
+
+    func image(from surface: Surface) throws -> CGImage {
+        let clock = ProcessInfo.processInfo
         let converting = clock.systemUptime
-        let result = try rgb(pixels)
-        timing = PCVideoFrameTiming(decode: decoded - start, conversion: clock.systemUptime - converting)
+        let result = try rgb(surface.pixels)
+        timing = PCVideoFrameTiming(decode: surface.decode, conversion: clock.systemUptime - converting)
         return result
     }
 
     private func rgb(_ pixels: CVPixelBuffer) throws -> CGImage {
         let invalid = PCDecoder.Failure.video
         let w = CVPixelBufferGetWidth(pixels), h = CVPixelBufferGetHeight(pixels)
-        guard CVPixelBufferGetPixelFormatType(pixels) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-              CVPixelBufferGetPlaneCount(pixels) == 2,
-              CVPixelBufferLockBaseAddress(pixels, .readOnly) == kCVReturnSuccess else { throw invalid }
+        guard CVPixelBufferLockBaseAddress(pixels, .readOnly) == kCVReturnSuccess else { throw invalid }
         defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
         func plane(_ index: Int) throws -> vImage_Buffer {
             guard let base = CVPixelBufferGetBaseAddressOfPlane(pixels, index) else { throw invalid }

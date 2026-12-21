@@ -254,7 +254,9 @@ final class PCSessionTests: XCTestCase {
         let (port, key, pin) = try pairForPython()
         let repaired = expectation(description: "Lossless reset received")
         let closed = expectation(description: "Session stopped")
-        let expected: [UInt32] = damage == "1" ? [1, 6] : [1, 2, 3, 4, 5, 6]
+        let capped = ProcessInfo.processInfo.environment["HANDY_TEST_AVC_CAPPED"] == "1"
+        let expected: [UInt32] = damage == "1" ? [1, 6] : (capped ? [1, 3, 4, 5, 6] : [1, 2, 3, 4, 5, 6])
+        var coalesced = 0
         var seen = [UInt32]()
         var fallback = false
         // Hold exactly one ordinary ACK through a rate boundary. The peer
@@ -269,9 +271,16 @@ final class PCSessionTests: XCTestCase {
                 seen.append(frame.sequence)
                 XCTAssertEqual(frame.image.width, frame.sequence < 4 ? 1280 : 321)
                 XCTAssertEqual(frame.image.height, frame.sequence < 4 ? 720 : 181)
-                if frame.sequence != measure { viewer?.presented(frame.sequence) }
+                if capped && (frame.sequence == 1 || frame.sequence == 4) {
+                    // Make the slot long enough for both TLS packets even under load.
+                    viewer?.presented(frame.sequence, refreshUS: nil,
+                                      convertAt: ProcessInfo.processInfo.systemUptime + 0.25)
+                } else if frame.sequence != measure {
+                    viewer?.presented(frame.sequence)
+                }
                 if frame.sequence == 6 { repaired.fulfill() }
             case .metrics(let metrics):
+                coalesced = metrics.presentation.coalesced
                 fallback = metrics.videoFallback
                 if fallback { XCTAssertNil(metrics.rates?.video) }
                 if !sampled, seen.last == measure, let video = metrics.rates?.video {
@@ -285,6 +294,7 @@ final class PCSessionTests: XCTestCase {
                 XCTAssertEqual(reason, "已断开")
                 XCTAssertEqual(seen, expected)
                 XCTAssertEqual(fallback, damage == "1")
+                XCTAssertEqual(coalesced, capped ? 1 : 0)
                 XCTAssertTrue(sampled)
                 closed.fulfill()
             default: break

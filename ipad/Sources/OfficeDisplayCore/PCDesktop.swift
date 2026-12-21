@@ -59,6 +59,27 @@ public final class PCDecoder {
     private var last: UInt32?
     private var changed = false
 
+    struct DeferredVideo {
+        let sequence: UInt32
+        let width, height, x, y: Int
+        let visible: Bool
+        let surface: PCVideoDecoder.Surface
+    }
+
+    private(set) var deferredVideo: DeferredVideo?
+
+    func discardDeferredVideo() { deferredVideo = nil }
+
+    func takeVideo() throws -> PCFrame? {
+        guard let picture = deferredVideo else { return nil }
+        deferredVideo = nil
+        guard let video else { throw Failure.video }
+        let image = try video.image(from: picture.surface)
+        snapshot = image
+        return PCFrame(sequence: picture.sequence, image: image, x: picture.x, y: picture.y,
+                       visible: picture.visible, isVideoPicture: true)
+    }
+
     public convenience init() { self.init(dictionary: false) }
 
     // No public or ordinary PC session opts in. The interoperability lab
@@ -100,6 +121,10 @@ public final class PCDecoder {
     }
 
     public func decode(_ kind: OfficeWire.Kind, _ payload: Data) throws -> PCFrame? {
+        try decode(kind, payload, deferVideo: false)
+    }
+
+    func decode(_ kind: OfficeWire.Kind, _ payload: Data, deferVideo: Bool) throws -> PCFrame? {
         guard kind == .tiles || kind == .visual || kind == .h264 else { throw Failure.unsupported }
         var body = Body(bytes: payload)
         let version = try body.number(1)
@@ -130,6 +155,17 @@ public final class PCDecoder {
             let length = try body.number(4)
             guard complete, length == body.bytes.count else { throw Failure.truncated }
             let unit = try AVCAccessUnit(body.bytes)
+            // A newer full picture makes the previous surface unnecessary. Reset,
+            // regional and restart paths still validate and convert immediately.
+            deferredVideo = nil
+            if deferVideo, regionBasis == nil, !reset, !unit.isIDR, let video {
+                let surface = try video.decodeSurface(unit, width: width, height: height)
+                deferredVideo = DeferredVideo(sequence: sequence, width: width, height: height,
+                                              x: x, y: y, visible: visible == 1, surface: surface)
+                last = sequence
+                snapshot = nil
+                return nil
+            }
             let image = try decodeVideo(unit, reset: reset, width: width, height: height)
             if let area {
                 guard let patch = image.cropping(to: area.rect) else { throw Failure.image }

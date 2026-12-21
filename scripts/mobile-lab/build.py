@@ -77,16 +77,21 @@ def sink(path, *, regions=False):
     source = CORE/'PCSession.swift'
     text = source.read_text()
     needle = 'metrics.decodeMS = Int((now - began) * 1000)'
-    if text.count(needle) != 1:
+    completed = 'metrics.decodeMS = Int((deferredDecode + timing.conversion) * 1000)'
+    policy = 'deferVideo: deadline > began'
+    if any(text.count(token) != 1 for token in (needle, completed, policy)):
         raise ValueError('PCSession instrumentation point changed')
     copy = path/source.name
+    text = text.replace(policy, policy + ' && !WindowSink.eager')
+    text = text.replace(completed, completed + '\n                WindowSink.converted(frame.sequence, timing: timing)')
     copy.write_text(text.replace(needle, needle +
-                    '\n        WindowSink.record(frame.sequence, milliseconds: (now-began)*1000, '
-                    'video: kind == .h264 ? mediaStream.videoTiming : nil)'))
+                    '\n        WindowSink.record(sequence, milliseconds: (now-began)*1000, '
+                    'video: kind == .h264 ? mediaStream.videoTiming : nil, pending: mediaStream.deferredVideoDecode)'))
     sources = sorted(p for p in CORE.glob('*.swift') if p != source)
     flags = ['-D', 'HANDY_REGION_LAB'] if regions else []
     binary = 'clock-sink-regions' if regions else 'clock-sink'
     subprocess.run([*compiler('macosx', 'macos14.0'), *flags, *sources, copy,
+                    '-import-objc-header', LAB/'ControllerUsage.h',
                     LAB/'LabShared.swift', LAB/'WindowSink.swift', LAB/'ClockSink.swift',
                     '-o', path/binary], check=True)
 
@@ -141,13 +146,13 @@ def mobile(path, core=True):
         source = CORE/'PCSession.swift'
         text = source.read_text()
         needle = 'metrics.decodeMS = Int((now - began) * 1000)'
-        receive = 'switch try mediaStream.consume(kind, data, geometry: geometry) {'
+        receive = 'switch try mediaStream.consume(kind, data, geometry: geometry, deferVideo: deadline > began) {'
         if text.count(needle) != 1 or text.count(receive) != 1:
             raise ValueError('PCSession instrumentation point changed')
         text = text.replace(receive, 'DecodeProbe.shared.fragment(data)\n        ' + receive)
         copy = path/source.name
         copy.write_text(text.replace(needle, needle +
-                        '\n        DecodeProbe.shared.decoded(frame.sequence, duration: now - began)'))
+                        '\n        DecodeProbe.shared.decoded(sequence, duration: now - began)'))
         sources = sorted(p for p in CORE.glob('*.swift') if p != source)
         subprocess.run([*serial, '-module-name', 'OfficeDisplayCore', '-emit-module',
                         '-emit-module-path', path/'OfficeDisplayCore.swiftmodule', '-emit-object',

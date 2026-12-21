@@ -8,7 +8,10 @@ public struct PCSessionRates: Sendable {
     public let decodedFrames, acceptedFrames: Int
     public internal(set) var cursorOnlyFrames = 0
 
-    /// Per-picture means over successfully decoded AVC pictures in this sample.
+    /// Decoded full pictures replaced by a newer picture before RGB conversion.
+    public internal(set) var avoidedVideoConversions = 0
+
+    /// Paired per-picture means over AVC pictures actually converted in this sample.
     /// These stages are part of processing, not extra network or presentation time.
     public struct Video: Sendable {
         public let samples: Int
@@ -49,6 +52,7 @@ struct PCSessionRateMeter {
 
     private var start: Snapshot?
     private var pictures = 0
+    private var avoided = 0
     private var decode: TimeInterval = 0
     private var conversion: TimeInterval = 0
 
@@ -59,7 +63,12 @@ struct PCSessionRateMeter {
         conversion += timing.conversion
     }
 
+    mutating func avoidedVideoConversion() {
+        if active { avoided += 1 }
+    }
+
     mutating func discardVideo() {
+        avoided = 0
         pictures = 0
         decode = 0
         conversion = 0
@@ -81,11 +90,12 @@ struct PCSessionRateMeter {
             receivedBytes: metrics.received - previous.received, sentBytes: metrics.sent - previous.sent,
             mediaBytes: metrics.mediaReceived - previous.media, decodedFrames: metrics.frames - previous.decoded,
             acceptedFrames: accepted - previous.accepted, cursorOnlyFrames: cursorOnly - previous.cursorOnly)
+        result.avoidedVideoConversions = avoided
         if pictures > 0 {
             let scale = 1_000 / Double(pictures)
             result.video = .init(samples: pictures, decodeMS: decode * scale, conversionMS: conversion * scale)
-            discardVideo()
         }
+        discardVideo()
         start = result.isIdle ? nil : Snapshot(metrics, accepted: accepted, cursorOnly: cursorOnly, at: time)
         return result
     }

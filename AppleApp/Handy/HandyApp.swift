@@ -1072,6 +1072,7 @@ struct DesktopTimingLabels {
     let processing: String
     let actions: String?
     private let sample: PCSessionRates.Video?
+    private let avoidedConversions: Int
 
     // Format only for expanded diagnostics. The floating signal uses the RTT alone.
     var video: String? {
@@ -1079,7 +1080,8 @@ struct DesktopTimingLabels {
         func cost(_ ms: Double) -> String {
             ms < 0.05 ? "<0.1 ms" : String(format: "%.1f ms", locale: Locale(identifier: "en_US_POSIX"), ms)
         }
-        return "H.264 \(sample.samples) 帧均值 · 解码 \(cost(sample.decodeMS)) · 转色 \(cost(sample.conversionMS))"
+        let result = "H.264 \(sample.samples) 帧均值 · 解码 \(cost(sample.decodeMS)) · 转色 \(cost(sample.conversionMS))"
+        return avoidedConversions > 0 ? result + "\n合并画面，省去 \(avoidedConversions) 次转色" : result
     }
 
     init(_ metrics: PCMetrics, splitInput: Bool) {
@@ -1094,6 +1096,7 @@ struct DesktopTimingLabels {
                              : "TCP 往返 \(primary)"
         let encoded = metrics.reportedEncodeMS.map { "\($0) ms" } ?? "—"
         sample = metrics.requestedRate == nil || metrics.videoFallback ? nil : metrics.rates?.video
+        avoidedConversions = metrics.rates?.avoidedVideoConversions ?? 0
         let local = metrics.codec == "H.264" ? "最近一帧处理" : "解码"
         processing = "编码 \(encoded) · \(local) \(metrics.decodeMS) ms"
         let value = metrics.feedback

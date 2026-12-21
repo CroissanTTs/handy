@@ -8,22 +8,37 @@ import Foundation
 /// Wait for that queue's close callback before reading the buffers.
 enum WindowSink {
     static var decoded = [[Double]]()
+    static let eager = ProcessInfo.processInfo.environment["LAB_EAGER_RGB"] == "1"
     private static let measureController = ProcessInfo.processInfo.environment["LAB_REFRESH_LIMIT"] != nil
     private static let lock = NSLock()
     private static var controllerTrace = [[Double]]()
     private static var videoTrace = [[Double]]()
 
-    static func record(_ sequence: UInt32, milliseconds: Double, video: PCVideoFrameTiming?) {
+    static func record(_ sequence: UInt32, milliseconds: Double, video: PCVideoFrameTiming?,
+                       pending: TimeInterval?) {
         if measureController {
             let time = labClock()
             lock.withLock {
                 controllerTrace.append([Double(sequence), time, milliseconds])
                 if let video {
                     videoTrace.append([Double(sequence), video.decode * 1000, video.conversion * 1000])
+                } else if let pending {
+                    videoTrace.append([Double(sequence), pending * 1000, 0, 0])
                 }
             }
         } else {
             decoded.append([Double(sequence), milliseconds])
+        }
+    }
+
+    // The session queue can convert only its newest pending native surface.
+    static func converted(_ sequence: UInt32, timing: PCVideoFrameTiming) {
+        guard measureController else { return }
+        let finished = labClock()
+        lock.withLock {
+            precondition(videoTrace.last?.first == Double(sequence) && videoTrace.last?.last == 0)
+            videoTrace[videoTrace.count - 1] = [Double(sequence), timing.decode * 1000,
+                                               timing.conversion * 1000, finished]
         }
     }
 

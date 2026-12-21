@@ -120,6 +120,8 @@ private struct ClockSink {
                                    _ port: UInt16, _ pin: String, _ limit: PCRefreshLimit) async throws {
         var times = [Double](), sequences = [UInt32]()
         var sentText = false, split = false, failed = false, finished = false
+        var usage = [[UInt64]]()
+        guard !WindowSink.eager || limit == .thirty else { throw LabError.invalid }
         weak var sink: PCConnection?
         let client = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
                                   mode: .desktop, pair: false, strategy: .auto, rate: .kbps4096,
@@ -134,6 +136,11 @@ private struct ClockSink {
                 times.append(time)
                 sequences.append(frame.sequence)
                 let elapsed = time - times[0]
+                if usage.count < 2, elapsed >= (usage.isEmpty ? 2 : 18) {
+                    let cost = controllerUsage()
+                    usage.append([UInt64(frame.sequence), cost.cpu_us, cost.energy_nj,
+                                  cost.instructions, cost.cycles, cost.pcycles])
+                }
                 if !sentText && elapsed >= 0.25 {
                     sentText = true
                     sink?.input(.text("Handy 端侧合成校验"))
@@ -154,7 +161,7 @@ private struct ClockSink {
         let samples = WindowSink.controllerSamples()
         try output(["times": times, "sequences": sequences, "split": split,
                     "refresh_limit": limit.rawValue, "controller_decode": samples.all,
-                    "video_stages": samples.video],
+                    "video_stages": samples.video, "eager_rgb": WindowSink.eager, "usage": usage],
                    to: dir.appendingPathComponent("sink.json"))
     }
 

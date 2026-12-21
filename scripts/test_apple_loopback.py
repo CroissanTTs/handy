@@ -705,8 +705,11 @@ def test_swift_busy_display(archived_pc_v3, monkeypatch, scenario):
     assert commands == [*before, *expected, dict(type="stop")]
 
 
-@pytest.mark.parametrize("damage", [False, True])
-def test_swift_video(archived_pc_v3, monkeypatch, damage):
+@pytest.mark.parametrize("damage, capped", [
+    pytest.param(False, False, id="False"), pytest.param(True, False, id="True"),
+    pytest.param(False, True, id="coalesced"),
+])
+def test_swift_video(archived_pc_v3, monkeypatch, damage, capped):
     """Replay Windows encoder output over a real PC TLS socket. Never start a capture."""
     service, codecs = archived_pc_v3
     receiver, _, _, captures, inputs, _, folder = service
@@ -742,6 +745,10 @@ def test_swift_video(archived_pc_v3, monkeypatch, damage):
                 ready.set()
 
             await receiver._write(writer, lock, wire[4:5], body, queued=register)
+            if capped and sequence == 2:
+                # Send both predictions in one display slot. Wait after 3 and 5
+                # so the receiver must deliver the last surface without a new packet.
+                continue
             if damage and sequence in (3, 4, 5):
                 continue  # Simulate frames already in flight at the time of video_error.
             expected = dict(type="video_error") if damage and sequence == 2 else dict(type="ack", sequence=sequence)
@@ -754,12 +761,14 @@ def test_swift_video(archived_pc_v3, monkeypatch, damage):
     monkeypatch.setattr(receiver, "_read", read)
     monkeypatch.setattr(receiver, "_frames_v2", replay)
     env = dict(os.environ, HANDY_TEST_PORT=str(receiver.port), HANDY_TEST_DIR=str(folder),
-               HANDY_TEST_AVC_DAMAGE=str(int(damage)))
+               HANDY_TEST_AVC_DAMAGE=str(int(damage)), HANDY_TEST_AVC_CAPPED=str(int(capped)))
     run_swift_client(service, "PCSessionTests.testPythonVideo", env)
     assert codecs == ["pair", "adaptive-v3"]
     expected = [dict(type="ack", sequence=i) for i in range(1, 7)]
     if damage:
         expected[1:5] = [dict(type="video_error")]
+    if capped:
+        del expected[1]  # The ACK for 3 covers 2, which never reached the viewer.
     assert received == [*expected, dict(type="stop")]
     assert not captures
     # v3 releases only this input owner, not the shared OS target.

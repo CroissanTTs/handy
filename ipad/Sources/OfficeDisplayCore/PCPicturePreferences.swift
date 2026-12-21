@@ -52,6 +52,10 @@ struct PCPictureClock {
 
     init(_ limit: PCRefreshLimit) { self.limit = limit }
 
+    /// Only the explicit 30 fps limit can defer conversion. Reuse the same
+    /// absolute boundary as display delivery, regardless of callback cost.
+    var videoConversionDeadline: TimeInterval? { limit == .thirty ? earliest : nil }
+
     func wait(at now: TimeInterval) -> TimeInterval {
         guard let earliest, now.isFinite else { return 0 }
         return max(0, earliest - now)

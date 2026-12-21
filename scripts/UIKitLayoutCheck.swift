@@ -1133,7 +1133,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                                      mediaBytes: 580000, decodedFrames: 36, acceptedFrames: 35)
         stats.codec = "H.264"
         stats.frames = 36
-        stats.rates?.video = .init(samples: 33, decodeMS: 4.62, conversionMS: 0.48)
+        stats.rates?.video = .init(samples: 18, decodeMS: 4.62, conversionMS: 0.48)
+        stats.rates?.avoidedVideoConversions = 15
         stats.transport.record(seconds: 0.021, input: false)
         peer.fixtureEvent(.metrics(stats))
         peer.displayFrames.layerReading = .init(framesPerSecond: 58, longestGapMS: 33.33,

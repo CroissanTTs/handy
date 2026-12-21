@@ -3,7 +3,7 @@ import Foundation
 /// Keep the AVC failure local to this connection. Never resume from a lost reference frame.
 final class PCMediaStream {
     enum Result {
-        case waiting, repair, frame(PCFrame)
+        case waiting, repair, deferred(UInt32), frame(PCFrame)
     }
 
     private var video: Bool
@@ -35,7 +35,28 @@ final class PCMediaStream {
         needsReset = false
     }
 
-    func consume(_ kind: OfficeWire.Kind, _ data: Data, geometry: (Int, Int)) throws -> Result {
+    var deferredVideoDecode: TimeInterval? { decoder.deferredVideo?.surface.decode }
+    var hasDeferredVideo: Bool { deferredVideoDecode != nil }
+    func discardDeferredVideo() { decoder.discardDeferredVideo() }
+
+    private func repairVideo() -> Result {
+        decoder = PCDecoder(dictionary: dictionary, regions: regions)
+        failedVideo = true
+        needsReset = true
+        return .repair
+    }
+
+    func takeVideo() -> Result {
+        do {
+            guard let frame = try decoder.takeVideo() else { return .waiting }
+            return .frame(frame)
+        } catch {
+            return repairVideo()
+        }
+    }
+
+    func consume(_ kind: OfficeWire.Kind, _ data: Data, geometry: (Int, Int),
+                 deferVideo: Bool = false) throws -> Result {
         if needsReset {
             // A V2 patch cannot recreate the canvas lost with the predictor.
             guard (kind == .visual && (!regions || data.first == 1)) ||
@@ -44,16 +65,19 @@ final class PCMediaStream {
             needsReset = false
         }
         if kind == .h264 && failedVideo { throw PCDecoder.Failure.video }
+        // An F cursor or patch may need the most recent decoded desktop.
+        if kind != .h264, hasDeferredVideo, case .repair = takeVideo() { return .repair }
         do {
             if kind == .h264 && !video { throw PCDecoder.Failure.unsupported }
-            guard let frame = try decoder.decode(kind, data) else { return .waiting }
+            guard let frame = try decoder.decode(kind, data, deferVideo: deferVideo) else {
+                guard let pending = decoder.deferredVideo else { return .waiting }
+                guard (pending.width, pending.height) == geometry else { throw PCDecoder.Failure.header }
+                return .deferred(pending.sequence)
+            }
             guard (frame.image.width, frame.image.height) == geometry else { throw PCDecoder.Failure.header }
             return .frame(frame)
         } catch where kind == .h264 {
-            decoder = PCDecoder(dictionary: dictionary, regions: regions)
-            failedVideo = true
-            needsReset = true
-            return .repair
+            return repairVideo()
         }
     }
 }

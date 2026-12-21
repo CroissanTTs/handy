@@ -405,6 +405,96 @@ final class PCVideoTests: XCTestCase {
         }
     }
 
+    func testThirtyFPSKeepsPredictionButOnlyConvertsTheLastPendingPicture() throws {
+        let payloads = try packets().map { try Data(wire($0).dropFirst(5)) }
+        let reference = PCDecoder()
+        let media = PCMediaStream(video: true, dictionary: true)
+        let size = (1280, 720)
+        var final: PCFrame?
+        for index in 0...2 {
+            final = try XCTUnwrap(reference.decode(.h264, payloads[index]))
+            let result = try media.consume(.h264, payloads[index], geometry: size, deferVideo: true)
+            if index == 0 {
+                guard case .frame = result else { return XCTFail("Never delay an IDR") }
+                XCTAssertNotNil(media.videoTiming)
+            } else {
+                guard case .deferred(let sequence) = result else { return XCTFail("Converted a pending picture") }
+                XCTAssertEqual(sequence, UInt32(index + 1))
+                XCTAssertNil(media.videoTiming)
+            }
+        }
+        guard case .frame(let output) = media.takeVideo() else { return XCTFail("Lost final video") }
+        let expected = try XCTUnwrap(final)
+        XCTAssertEqual(output.sequence, expected.sequence)
+        XCTAssertEqual(output.x, expected.x)
+        XCTAssertEqual(output.y, expected.y)
+        XCTAssertEqual(output.visible, expected.visible)
+        XCTAssertTrue(output.includesPixels && output.isVideoPicture)
+        XCTAssertTrue(try rgb(output.image) == rgb(expected.image))
+        XCTAssertNotNil(media.videoTiming)
+        guard case .waiting = media.takeVideo() else { return XCTFail("Duplicate output") }
+    }
+
+    func testNewerImmediateVideoSupersedesPendingWithoutLeavingAStaleTimerPicture() throws {
+        let payloads = try packets().map { try Data(wire($0).dropFirst(5)) }
+        let size = (1280, 720)
+        for regions in [false, true] {
+            let media = PCMediaStream(video: true, dictionary: true, regions: regions)
+            _ = try media.consume(.h264, payloads[0], geometry: size)
+            let result = try media.consume(.h264, payloads[1], geometry: size, deferVideo: true)
+            if regions {
+                guard case .frame = result else { return XCTFail("Region bases require immediate conversion") }
+            } else {
+                guard case .deferred(2) = result else { return XCTFail("Expected deferred picture") }
+            }
+            guard case .frame(let output) = try media.consume(.h264, payloads[2], geometry: size)
+            else { return XCTFail("Missing current picture") }
+            XCTAssertEqual(output.sequence, 3)
+            guard case .waiting = media.takeVideo() else { return XCTFail("Stale prediction") }
+        }
+    }
+
+    func testDeferredOddVideoBecomesTheBasisOfTheNextCursorUpdate() throws {
+        let payloads = try packets().map { try Data(wire($0).dropFirst(5)) }
+        let media = PCMediaStream(video: true)
+        let reference = PCDecoder()
+        let size = (321, 181)
+        _ = try reference.decode(.h264, payloads[3])
+        let expected = try XCTUnwrap(reference.decode(.h264, payloads[4]))
+        _ = try media.consume(.h264, payloads[3], geometry: size)
+        guard case .deferred(5) = try media.consume(.h264, payloads[4], geometry: size, deferVideo: true)
+        else { return XCTFail("No deferred video") }
+        var cursor = Data(payloads[4].prefix(15))
+        cursor[5] = 6
+        cursor += Data(repeating: 0, count: 4)
+        guard case .frame(let update) = try media.consume(.tiles, cursor, geometry: size)
+        else { return XCTFail("Cursor lost its canvas") }
+        XCTAssertEqual(update.sequence, 6)
+        XCTAssertFalse(update.includesPixels)
+        XCTAssertTrue(try rgb(update.image) == rgb(expected.image))
+        guard case .waiting = media.takeVideo() else { return XCTFail("Stale video after tiles") }
+    }
+
+    func testPendingVideoCannotSurviveDiscardDamageOrWrongGeometry() throws {
+        let payloads = try packets().map { try Data(wire($0).dropFirst(5)) }
+        let size = (1280, 720)
+        for index in 0...2 {
+            let media = PCMediaStream(video: true)
+            _ = try media.consume(.h264, payloads[0], geometry: size)
+            _ = try media.consume(.h264, payloads[1], geometry: size, deferVideo: true)
+            if index == 0 {
+                media.discardDisplay()
+            } else {
+                let body = index == 1 ? payloads[2].dropLast() : payloads[2]
+                let geometry = index == 1 ? size : (1279, 720)
+                guard case .repair = try media.consume(.h264, body, geometry: geometry, deferVideo: true)
+                else { return XCTFail("Damaged or resized video must request a new base") }
+            }
+            XCTAssertNil(media.videoTiming)
+            guard case .waiting = media.takeVideo() else { return XCTFail("Stale video after reset") }
+        }
+    }
+
     func testDamagedPredictionAsksOnceAndWaitsForCanvasReset() throws {
         let payloads = try packets().map { try Data(wire($0).dropFirst(5)) }
         let media = PCMediaStream(video: true)

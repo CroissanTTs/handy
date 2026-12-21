@@ -17,6 +17,30 @@ class Measurements(unittest.TestCase):
             with self.subTest(scene=scene), self.assertRaises(ValueError):
                 run(None, 'pad', scene, refresh=name, drop_one=skip)
 
+    def test_only_the_thirty_frame_controller_can_request_eager_comparison(self):
+        from measures import controller_limit
+        self.assertEqual(controller_limit('full60', '30', eager=True), 30)
+        for rate in (None, 'auto', '60'):
+            with self.assertRaises(ValueError):
+                controller_limit('full60', rate, eager=True)
+
+    def test_receiver_usage_requires_matched_controller_callbacks(self):
+        from measures import receiver_usage
+        callbacks = {1: 12, 3: 14, 5: 18, 8: 30, 9: 31}
+        samples = [[3, 1000, 400, 10, 40, 23], [8, 5000, 4000400, 3010, 1040, 223]]
+        self.assertEqual(receiver_usage(callbacks, samples),
+                         dict(callbacks=2, seconds=16, cpu_ms=4, instructions=3000, cycles=1000,
+                              p_cycles_percent=20, process_mj=4, mj_per_callback=2))
+        missing = [[3, 1000, 0, 10, 40, 23], [8, 5000, 0, 3010, 1040, 223]]
+        self.assertNotIn('process_mj', receiver_usage(callbacks, missing))
+        for bad in ([], samples[:1], samples[::-1], [*samples, samples[1]],
+                    [samples[0], [9, *samples[1][1:]]], [[1, *samples[0][1:]], samples[1]],
+                    [samples[0], [8, 999, 4000400, 3010, 1040, 223]],
+                    [samples[0], [8, 5000, 4000400, 3010, 1040, 1024]],
+                    [samples[0], [8, True, 4000400, 3010, 1040, 223]]):
+            with self.assertRaises(ValueError):
+                receiver_usage(callbacks, bad)
+
     def test_controller_callback_rates_skip_only_coalesced_frames(self):
         from measures import controller_window
         times = [10, 11.5, 12, 12.5, 13, 13.6, 14]
@@ -53,6 +77,23 @@ class Measurements(unittest.TestCase):
                     [[2, .8, .8], *stages[1:]], [[2, True, 0], *stages[1:]]):
             with self.assertRaises(ValueError):
                 check(c=dict(client, video_stages=bad))
+        # The fourth column is a deferred RGB completion time. Zero means a
+        # native surface was superseded. It cannot appear in the callback log.
+        late = [[2, .2, .3], [3, .3, .25, 12.012], [4, .4, 0, 0], [5, .5, .15],
+                [6, .6, 0, 0], [7, .7, .05]]
+        costs = check(c=dict(client, video_stages=late))['avc']
+        self.assertEqual(costs, dict(frames=4, vt_ms=[.4, .6], rgb_ms=[.15, .25],
+                                     mean_vt_ms=.45, mean_rgb_ms=.2, deferred=3, avoided=2,
+                                     converted=2, rgb_work_ms=.4))
+        for n, bad in [(3, [3, .3, 0, 0]), (3, [3, .3, .1, 12.017]),
+                       (3, [3, .3, .25, 12.0101]), (3, [3, 1.6, .1, 12.012]),
+                       (4, [4, .4, .5, 0]), (4, [4, .4, 0, False]),
+                       (4, [4, .4, 0, float('nan')]), (4, [4, .4, 0, 0, 0])]:
+            with self.assertRaises(ValueError):
+                check(c=dict(client, video_stages=[*late[:n-2], bad, *late[n-1:]]))
+        for other in (0, 60):
+            with self.assertRaises(ValueError):
+                check(c=dict(client, video_stages=late, refresh_limit=other), value=other)
         # The same delivered sequences must contribute to every stage of the budget.
         # Slow superseded frames and out-of-window samples can still affect decode_ms.
         work = [[t-.001, 1, 3] if n in (3, 5) else [t-.001, 3, 1] for n, t in frames]

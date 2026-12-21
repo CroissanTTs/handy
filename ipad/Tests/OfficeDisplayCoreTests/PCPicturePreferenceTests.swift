@@ -100,6 +100,23 @@ final class PCPicturePreferenceTests: XCTestCase {
         }
     }
 
+    func testOnlyThirtySharesTheExistingSlotWithTheColorConverter() throws {
+        for limit in PCRefreshLimit.allCases {
+            var clock = PCPictureClock(limit)
+            XCTAssertNil(clock.videoConversionDeadline)
+            clock.delivered(at: 12)
+            if limit == .thirty {
+                let due = try XCTUnwrap(clock.videoConversionDeadline)
+                XCTAssertEqual(due, 12 + clock.wait(at: 12), accuracy: 1e-8)
+                XCTAssertEqual(clock.wait(at: due), 0)
+            } else {
+                XCTAssertNil(clock.videoConversionDeadline)
+            }
+            clock.reset()
+            XCTAssertNil(clock.videoConversionDeadline)
+        }
+    }
+
     func testDelayedPictureIsLatestAndResetCanWakeIt() throws {
         let b = PCDisplayBuffer()
         let image = try XCTUnwrap(CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8,

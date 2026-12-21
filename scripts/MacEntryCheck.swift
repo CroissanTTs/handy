@@ -1525,6 +1525,11 @@ struct MacEntryCheck {
         guard video.video == "H.264 42 帧均值 · 解码 3.5 ms · 转色 0.5 ms" else {
             throw Failure("Video processing and transport timings were mixed")
         }
+        metrics.rates?.avoidedVideoConversions = 18
+        let reduced = DesktopTimingLabels(metrics, splitInput: true)
+        guard reduced.video == "H.264 42 帧均值 · 解码 3.5 ms · 转色 0.5 ms\n合并画面，省去 18 次转色" else {
+            throw Failure("Avoided RGB work must not dilute processing samples")
+        }
         metrics.requestedRate = nil
         let withoutScreen = DesktopTimingLabels(metrics, splitInput: false)
         guard withoutScreen.video == nil else { throw Failure("Video timing leaked to control-only mode") }

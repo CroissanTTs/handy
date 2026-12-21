@@ -333,7 +333,8 @@ public final class PCConnection {
             guard generation == token else { return }
             if case .frame(let frame) = value {
                 let timing = frame.isVideoPicture ? timeToRefreshUS?(frame.sequence) : nil
-                session?.presented(frame.sequence, refreshUS: timing)
+                session?.presented(frame.sequence, refreshUS: timing,
+                                   convertAt: frame.isVideoPicture ? presentation.videoConversionDeadline : nil)
             }
             if let report { event(.restored(report)) }
         default: event(value)

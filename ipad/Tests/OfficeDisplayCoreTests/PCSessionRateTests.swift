@@ -21,6 +21,26 @@ final class PCSessionRateTests: XCTestCase {
         XCTAssertFalse(meter.active)
     }
 
+    func testReplacedPicturesDoNotDiluteConversionTimeOrCarryAcrossResets() throws {
+        var meter = PCSessionRateMeter()
+        var metrics = PCMetrics()
+        meter.avoidedVideoConversion()
+        XCTAssertTrue(meter.begin(metrics, accepted: 0, at: 0))
+        metrics.frames = 3
+        meter.avoidedVideoConversion()
+        meter.avoidedVideoConversion()
+        meter.recordVideo(.init(decode: 0.002, conversion: 0.0006))
+        let first = try XCTUnwrap(meter.sample(metrics, accepted: 1, at: 1))
+        XCTAssertEqual(first.avoidedVideoConversions, 2)
+        XCTAssertEqual(first.video?.samples, 1)
+        XCTAssertEqual(try XCTUnwrap(first.video).conversionMS, 0.6, accuracy: 0.000001)
+        meter.avoidedVideoConversion()
+        meter.discardVideo()
+        let second = try XCTUnwrap(meter.sample(metrics, accepted: 1, at: 2))
+        XCTAssertEqual(second.avoidedVideoConversions, 0)
+        XCTAssertNil(second.video)
+    }
+
     func testDiscardedDisplayDoesNotCarryDecodeCostsToNewGeometry() throws {
         var meter = PCSessionRateMeter()
         var metrics = PCMetrics()

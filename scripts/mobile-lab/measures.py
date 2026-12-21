@@ -464,12 +464,41 @@ def verified_video_skip(scene, host, client):
     return {'forced_video_skip': 1}
 
 
-def controller_limit(scene, choice, drop_one=False):
+def controller_limit(scene, choice, drop_one=False, *, eager=False):
+    if eager and choice != '30':
+        raise ValueError('The eager comparison requires a 30 Hz controller')
     if choice is None:
         return None
     if scene not in MOTION or drop_one or choice not in ('auto', '30', '60'):
         raise ValueError('Controller refresh tests require uninterrupted 60 Hz motion')
     return {'auto': 0, '30': 30, '60': 60}[choice]
+
+
+def receiver_usage(callbacks, samples):
+    """Two own-process snapshots, on the first callback at least 2 s and 18 s after entry."""
+    if (not isinstance(samples, list) or len(samples) != 2
+            or any(not isinstance(s, list) or len(s) != 6 or any(type(n) is not int or n < 0 for n in s)
+                   for s in samples) or not callbacks):
+        raise ValueError('invalid receiver counters')
+    first = next(iter(callbacks.values()))
+    edges = [next((n for n, t in callbacks.items() if t - first >= delta), None) for delta in (2, 18)]
+    a, b = samples
+    if [a[0], b[0]] != edges or edges[0] == edges[1] or any(y < x for x, y in zip(a, b, strict=True)):
+        raise ValueError('unmatched receiver interval')
+    _, cpu, energy, instructions, cycles, performance = [y - x for x, y in zip(a, b, strict=True)]
+    if performance > cycles:
+        raise ValueError('invalid CPU cycle counts')
+    count = sum(a[0] < n <= b[0] for n in callbacks)
+    result = dict(callbacks=count, seconds=round(callbacks[b[0]] - callbacks[a[0]], 4))
+    if cpu and a[1]:
+        result['cpu_ms'] = round(cpu / 1000, 3)
+    if instructions and a[3]:
+        result['instructions'] = instructions
+    if cycles and a[4]:
+        result.update(cycles=cycles, p_cycles_percent=round(100 * performance / cycles, 2))
+    if energy and a[2]:
+        result.update(process_mj=round(energy / 1e6, 3), mj_per_callback=round(energy / 1e6 / count, 4))
+    return result
 
 
 def _callback_budget(work, starts, decoded, durations, callbacks, shown):
@@ -593,6 +622,8 @@ def controller_window(limit, host, client, down, up, begin=2, end=18, *, scene='
                peak_down_kB_s=peak_rate(down, lo, hi), hardware=host.get('hardware'))
     if 'times' in host:
         row['mean_callback_ms'] = _callback_budget(host['times'], starts, decoded, durations, callbacks, shown)
+    if 'usage' in client:
+        row['receiver_usage'] = receiver_usage(callbacks, client['usage'])
     # Legacy traces have no stage samples. New traces cover each decoded H packet,
     # including frames coalesced before a main-actor callback. Use decode time here.
     if 'video_stages' in client:
@@ -602,18 +633,36 @@ def controller_window(limit, host, client, down, up, begin=2, end=18, *, scene='
             raise ValueError('unmatched video stages')
         selected = set(subset)
         vt, rgb = [], []
+        deferred = avoided = 0
         for n, entry in zip(expected, stages, strict=True):
-            if (not isinstance(entry, list) or len(entry) != 3
+            if (not isinstance(entry, list) or len(entry) not in (3, 4)
                     or any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in entry)
-                    or entry[0] != n or entry[1] + entry[2] > durations[n] + 1e-6):
+                    or entry[0] != n or entry[1] > durations[n] + 1e-6):
                 raise ValueError('invalid video stages')
+            # A deferred conversion runs after the synchronous decode trace.
+            # Its work belongs to the handoff interval, never add it to decode.
+            late = len(entry) == 4
+            skipped = late and entry[3] == 0
+            if late:
+                if (limit != 30 or client.get('eager_rgb') or (skipped and (entry[2] != 0 or n in callbacks))
+                        or (not skipped and (entry[3] < decoded[n] + entry[2] / 1000 - 1e-8
+                                             or (n in callbacks and entry[3] > callbacks[n])))):
+                    raise ValueError('inconsistent deferred video stages')
+            elif entry[1] + entry[2] > durations[n] + 1e-6:
+                raise ValueError('overlapping video stages')
             if n in selected:
                 vt.append(entry[1])
-                rgb.append(entry[2])
+                deferred += late
+                avoided += skipped
+                if not skipped:
+                    rgb.append(entry[2])
         if vt:
-            row['avc'] = dict(frames=len(vt), vt_ms=ms(vt), rgb_ms=ms(rgb),
+            row['avc'] = dict(frames=len(vt), vt_ms=ms(vt), rgb_ms=ms(rgb) if rgb else None,
                               mean_vt_ms=round(sum(vt) / len(vt), 3),
-                              mean_rgb_ms=round(sum(rgb) / len(rgb), 3))
+                              mean_rgb_ms=round(sum(rgb) / len(rgb), 3) if rgb else None)
+            if deferred:
+                row['avc'].update(deferred=deferred, avoided=avoided, converted=len(rgb),
+                                  rgb_work_ms=round(sum(rgb), 3))
     return row
 
 

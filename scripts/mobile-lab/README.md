@@ -448,3 +448,24 @@ nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc
 - `sample` 分成上一帧仍未提交的 `busy` 和其余等待 `room`。这部分仍可能包括字节预算、写入屏障或等新像素，不能全部消除。模型 `no_wait` 逐次减去整个 `sample`，`serial` 逐次只减 `room`，再重新排序。两者均假设其他时段不变。`over` 是模型中仍达到或超过 30 毫秒的个数。模型用于筛查瓶颈，不构成优化后的实测。
 
 这里没有物理屏幕或操作系统重绘，合成画面在取样时现场生成。优先观察真实的显示回调和已经付清预算的时间窗。不可通过强行提前采集、放宽流量或确认约束来改善回环分数。
+
+## 按需转色与接收进程开销
+
+在 Mac 项目根目录运行。仅使用合成视频、内存中的临时身份和回环，不启动模拟器。在同一份临时二进制里控制变量，按 A、B、B、A 顺序逐条执行，持续高负载时先停止。A 只关闭延后转色，不改变刷新上限或编码器。参数 `--eager-rgb` 只在本实验的 30 帧控制端路径生效，不进入发布包。
+
+```sh
+py=.venv/apple/bin/python
+lab=scripts/mobile-lab
+folder="$(nice -n 19 "$py" -B "$lab/build.py" new)"
+nice -n 19 "$py" -B "$lab/build.py" portable "$folder"
+nice -n 19 "$py" -B "$lab/build.py" trial60 "$folder"
+nice -n 19 "$py" -B "$lab/build.py" sink "$folder"
+nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" full60 --controller-refresh 30 --eager-rgb
+nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" full60 --controller-refresh 30
+nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" full60 --controller-refresh 30
+nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" full60 --controller-refresh 30 --eager-rgb
+```
+
+- `avc.frames` 是第 2 至 18 秒在接收端完成原生解码的 H 帧。存在推迟时，`deferred` 表示当时只保留原生表面，`avoided` 是其中未执行转色的数量，`converted` 是全部实际转色数量。三列旧数据为帧号、VideoToolbox 解码调用耗时和转色耗时。推迟的帧有第四列记录转色完成时刻，零表示被替换。接收回调对应的帧必须已转换。推迟的转色包含在交接时间内，不能再计入同步解码时间。转色均值只使用实际转换的样本。
+- `receiver_usage` 只在第一帧回调后满 2 秒和 18 秒的首次回调各读取一次接收进程自身的计数，按这两次之间实际回调数归一化。与主机首包起算的窗口有边界差异，另记时长和回调数。CPU 时间为进程用户态与内核态合计。能量采用 `RUSAGE_INFO_V6` 的 `ri_energy_nj` 差值，无法读取或不增长时省略。只用同档、相同场景与接近的 CPU 调度分布比较，不外推整机或移动设备功耗。
+- 使用 `--controller-refresh auto` 或 `--controller-refresh 60` 做回归。两种模式不应出现推迟转色。可把 `full60` 换成 `drag60` 或 `scroll60`。结果保留在本轮私有目录的 `clock.jsonl`，详见[实测与限制](../../docs/collaboration/handy-frame-efficiency.md)。

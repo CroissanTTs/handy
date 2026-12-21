@@ -23,8 +23,8 @@ async def finish(process):
         raise
 
 
-async def measure(root, work, scene, regions='off', view=False, drop_one=False, refresh=None):
-    limit = controller_limit(scene, refresh, drop_one)
+async def measure(root, work, scene, regions='off', view=False, drop_one=False, refresh=None, eager=False):
+    limit = controller_limit(scene, refresh, drop_one, eager=eager)
     if drop_one and scene != 'full60':
         raise ValueError('A single encoder skip requires full60')
     nonce = str(uuid4())
@@ -47,6 +47,8 @@ async def measure(root, work, scene, regions='off', view=False, drop_one=False, 
                    'LAB_LEAF': info['leaf'], 'LAB_PORT': str(link.local)}
             if limit is not None:
                 env['LAB_REFRESH_LIMIT'] = str(limit)
+                if eager:
+                    env['LAB_EAGER_RGB'] = '1'
             if pointer:
                 env['LAB_POINTER'] = '1'
             if window:
@@ -68,7 +70,11 @@ async def measure(root, work, scene, regions='off', view=False, drop_one=False, 
     elif pointer:
         row = pointer_window(host_data, client_data, link.down.delivered, link.up.delivered)
     elif limit is not None:
+        if client_data.get('eager_rgb', False) is not eager:
+            raise ValueError('controller comparison mode did not match the requested mode')
         row = controller_window(limit, host_data, client_data, link.down.delivered, link.up.delivered, scene=scene)
+        if 'eager_rgb' in client_data:
+            row['eager_rgb'] = eager
     elif scene in MOTION:
         row = motion_window(scene, host_data, client_data, link.down.delivered, link.up.delivered,
                             drop_one=drop_one)
@@ -89,6 +95,8 @@ if __name__ == '__main__':
     parser.add_argument('--drop-one', action='store_true', help='skip the second full60 encoder tick once')
     parser.add_argument('--controller-refresh', choices=('auto', '30', '60'),
                         help='full60, scroll60 or drag60 via PCConnection callbacks, without a physical display')
+    parser.add_argument('--eager-rgb', action='store_true',
+                        help='30 fps controller only, convert every frame for comparison')
     args = parser.parse_args()
     with (ROOT/'.tmp/mobile-lab.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -97,7 +105,7 @@ if __name__ == '__main__':
             raise ValueError('Finish the simulator run first')
         with tempfile.TemporaryDirectory(dir=folder, prefix='clock-') as directory:
             result = asyncio.run(measure(folder, Path(directory), args.scene, args.regions, args.view,
-                                         args.drop_one, args.controller_refresh))
+                                         args.drop_one, args.controller_refresh, args.eager_rgb))
         line = json.dumps(result)
         with (folder/'clock.jsonl').open('a') as f:
             print(line, file=f)

@@ -308,6 +308,9 @@ public final class PCSession {
     private var reportsDisplayPhase = false
     private var held = PCHeldInputs()
     private var presentation = PCPresentation()
+    private var videoDeadline: TimeInterval?
+    private var videoDelivery: DispatchWorkItem?
+    private var deferredDecode: TimeInterval = 0
     private var meter = PCSessionRateMeter()
     private let primaryTiming = PCTransportMeter()
     private let inputTiming = PCTransportMeter()
@@ -529,12 +532,13 @@ public final class PCSession {
         presented(sequence, refreshUS: nil)
     }
 
-    func presented(_ sequence: UInt32, refreshUS: Int?) {
+    func presented(_ sequence: UInt32, refreshUS: Int?, convertAt: TimeInterval? = nil) {
         let accepted = ProcessInfo.processInfo.systemUptime
         queue.async {
             guard self.stage == .streaming else { return }
             self.startSampling()
             guard !self.displayPause.blocksMedia, self.presentation.accept(sequence, at: accepted) else { return }
+            self.videoDeadline = convertAt
             let publish = self.metrics.feedback.acknowledge(sequence, at: accepted)
             do {
                 self.write(try OfficeWire.displayAck(sequence, refreshUS: self.reportsDisplayPhase ? refreshUS : nil),
@@ -602,6 +606,7 @@ public final class PCSession {
 
     private func invalidateDisplay() throws {
         interactive = false
+        cancelVideoDelivery()
         presentation.invalidate()
         meter.discardVideo()
         metrics.hostVideo = nil
@@ -629,6 +634,7 @@ public final class PCSession {
                 guard self.stage == .streaming else { return }
             }
             self.stage = .closing
+            self.cancelVideoDelivery()
             self.interactive = false
             self.inputDeadline?.cancel()
             self.deadline?.schedule(deadline: .now() + 1)
@@ -658,6 +664,7 @@ public final class PCSession {
         let stopping = stage == .closing
         names?.close()
         stage = .ended
+        cancelVideoDelivery()
         deadline?.cancel()
         inputDeadline?.cancel()
         inputConnection?.cancel()
@@ -1057,6 +1064,51 @@ public final class PCSession {
         }
     }
 
+    private func cancelVideoDelivery() {
+        videoDelivery?.cancel()
+        videoDelivery = nil
+        videoDeadline = nil
+        mediaStream.discardDeferredVideo()
+    }
+
+    private func repairVideo() throws {
+        try invalidateDisplay()
+        metrics.videoFallback = true
+        metrics.hardwareVideo = nil
+        repairDeadline = .now() + .seconds(15)
+        write(try OfficeWire.jsonPacket(["type": "video_error"]))
+        report()
+    }
+
+    // Wake once at the existing presentation slot, even if the source stops.
+    // No queued work item retains a surface or owns an ACK.
+    private func scheduleVideoDelivery(at deadline: TimeInterval) {
+        guard videoDelivery == nil else { return }
+        let task = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.videoDelivery = nil
+            guard self.stage == .streaming, !self.displayPause.blocksMedia else { return }
+            do { try self.deliverVideo() }
+            catch { self.finish("远端数据无效，已断开") }
+        }
+        videoDelivery = task
+        queue.asyncAfter(deadline: .now() + max(0, deadline - ProcessInfo.processInfo.systemUptime),
+                         execute: task)
+    }
+
+    private func deliverVideo() throws {
+        switch mediaStream.takeVideo() {
+        case .frame(let frame):
+            if let timing = mediaStream.videoTiming {
+                meter.recordVideo(timing)
+                metrics.decodeMS = Int((deferredDecode + timing.conversion) * 1000)
+            }
+            event(.frame(frame))
+        case .repair: try repairVideo()
+        case .waiting, .deferred: break
+        }
+    }
+
     private func media(_ kind: OfficeWire.Kind, _ data: Data) throws {
         guard stage == .streaming, mode.displays, let geometry else {
             throw OfficeWire.Failure.invalidConfiguration
@@ -1075,20 +1127,31 @@ public final class PCSession {
             }
             requireBase = false
         }
-        let began = ProcessInfo.processInfo.systemUptime
-        let frame: PCFrame
-        switch try mediaStream.consume(kind, data, geometry: geometry) {
-        case .repair:
-            try invalidateDisplay()
-            metrics.videoFallback = true
-            metrics.hardwareVideo = nil
-            repairDeadline = .now() + .seconds(15)
-            write(try OfficeWire.jsonPacket(["type": "video_error"]))
-            report()
-            return
-        case .waiting: return
-        case .frame(let complete): frame = complete
+        // Flush before a fragmented tile update. Even a cursor-only packet
+        // must see the newest video, and a partial update may stall.
+        if kind != .h264, mediaStream.hasDeferredVideo {
+            videoDelivery?.cancel()
+            videoDelivery = nil
+            try deliverVideo()
         }
+        let began = ProcessInfo.processInfo.systemUptime
+        let deadline = videoDeadline ?? 0
+        let replacing = mediaStream.hasDeferredVideo
+        let frame: PCFrame?
+        let sequence: UInt32
+        switch try mediaStream.consume(kind, data, geometry: geometry, deferVideo: deadline > began) {
+        case .repair: return try repairVideo()
+        case .waiting: return
+        case .deferred(let pending):
+            sequence = pending
+            frame = nil
+        case .frame(let complete):
+            sequence = complete.sequence
+            frame = complete
+            videoDelivery?.cancel()
+            videoDelivery = nil
+        }
+        if replacing { meter.avoidedVideoConversion() }
         repairDeadline = nil
         let previousCodec = metrics.codec
         metrics.hardwareVideo = mediaStream.hardwareVideo
@@ -1098,14 +1161,20 @@ public final class PCSession {
         if kind == .h264, let timing = mediaStream.videoTiming { meter.recordVideo(timing) }
         metrics.frames += 1
         if metrics.frames == 1 { metrics.firstFrameMS = Int((now - started) * 1000) }
-        try presentation.decoded(frame.sequence, at: now, includesPixels: frame.includesPixels)
+        let includesPixels = frame?.includesPixels ?? true
+        try presentation.decoded(sequence, at: now, includesPixels: includesPixels)
         if let firstMediaHeader {
-            metrics.feedback.frame(frame.sequence, began: firstMediaHeader, cursorOnly: !frame.includesPixels)
+            metrics.feedback.frame(sequence, began: firstMediaHeader, cursorOnly: !includesPixels)
             self.firstMediaHeader = nil
         }
         firstFrameDeadline = nil
         reached(.ready)
-        event(.frame(frame))
+        if let frame {
+            event(.frame(frame))
+        } else {
+            deferredDecode = now - began
+            scheduleVideoDelivery(at: deadline)
+        }
         if metrics.frames == 1 || metrics.codec != previousCodec { report() }
     }
 }
