@@ -17,6 +17,38 @@ enum LabVideo {
 private enum SurfaceStudy {
     private static func tick() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e6 }
 
+    /// Retain published images across the next write, as the desktop view does.
+    /// Include snapshot creation in the measurement, but exclude the independent
+    /// draw and hash pass below. Use the exact same packets on both paths.
+    private static func receiver(_ packets: [Data], warmup: Int) throws -> [String: Any] {
+        let decoder = PCDecoder(dictionary: true)
+        var visible: CGImage?
+        var start = controllerUsage(), times = [Double]()
+        for (index, packet) in packets.enumerated() {
+            if index == warmup { start = controllerUsage() }
+            try autoreleasepool {
+                let began = tick()
+                guard let kind = OfficeWire.Kind(rawValue: packet[4]),
+                      let frame = try decoder.decode(kind, packet.dropFirst(5)),
+                      frame.sequence == UInt32(index + 1) else { throw LabError.mismatch }
+                withExtendedLifetime(visible) {}
+                visible = frame.image
+                if index >= warmup { times.append(tick() - began) }
+            }
+        }
+        let end = controllerUsage()
+        guard !times.isEmpty, end.cycles > start.cycles, end.cpu_us > start.cpu_us
+        else { throw LabError.invalid }
+        times.sort()
+        let count = Double(times.count)
+        return ["samples": times.count, "p50_ms": times[(times.count - 1) / 2],
+                "p95_ms": times[(times.count * 95 - 1) / 100],
+                "cpu_ms": Double(end.cpu_us - start.cpu_us) / (count * 1e3),
+                "mJ": Double(end.energy_nj - start.energy_nj) / (count * 1e6),
+                "million_instructions": Double(end.instructions - start.instructions) / (count * 1e6),
+                "performance_core_share": Double(end.pcycles - start.pcycles) / Double(end.cycles - start.cycles)]
+    }
+
     private static func trial(_ frames: [MacDisplayRaster], useStride: Bool, scene: String) async throws {
         let encoder = MacFrameEncoder(strategy: scene == "full60" ? .video : .auto,
                                       dictionary: true, cadence: .smooth)
@@ -75,7 +107,7 @@ private enum SurfaceStudy {
         }
         let denominator = Double(count)
         timings.sort()
-        let row: [String: Any] = [
+        var row: [String: Any] = [
             "ordinary_tiles": LabVideo.ordinaryTiles,
             "source": scene, "stride": useStride, "width": frames[0].image.width, "height": frames[0].image.height,
             "pitch": frames[0].image.bytesPerRow, "samples": count, "warmup": warmup,
@@ -89,6 +121,9 @@ private enum SurfaceStudy {
             "million_instructions": Double(end.instructions - start.instructions) / (denominator * 1e6),
             "performance_core_share": Double(end.pcycles - start.pcycles) / Double(end.cycles - start.cycles)
         ]
+        if scene == "scroll60" {
+            row["receiver"] = try receiver(packets, warmup: warmup)
+        }
         let json = try JSONSerialization.data(withJSONObject: row, options: .sortedKeys)
         print(String(decoding: json, as: UTF8.self))
     }
