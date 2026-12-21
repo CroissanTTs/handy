@@ -33,6 +33,54 @@ async function run() {
     assert.equal(ids.length, 64);
     await page.goto(pathToFileURL(source).href);
     await ready('home');
+    async function nextEdition(width, height) {
+      await page.setViewportSize({width,height});
+      await page.click('#review80');
+      await page.waitForSelector('#v80 [data-state="idle"]');
+      await layout();
+      const states = page.locator('#v80 [data-state]');
+      assert.deepEqual(await states.allTextContents(),['空闲','控制中','离线','状态未知']);
+      assert.equal(new Set(await states.evaluateAll(es=>es.map(e=>getComputedStyle(e).color))).size,4);
+      await page.click('#v80-busy-device');
+      assert.ok(await page.locator('#takeover80').isHidden());
+      await page.click('#connect80');
+      await page.waitForSelector('#takeover80');
+      const reduced=await page.evaluate(()=>matchMedia('(prefers-reduced-motion: reduce)').matches);
+      const animation=await page.locator('#takeover80').evaluate(e=>getComputedStyle(e).animationName);
+      assert.equal(animation,reduced?'none':'present80');
+      assert.ok(await page.locator('#rows80 img').evaluateAll(imgs=>imgs.every(i=>i.complete&&i.naturalWidth>0)));
+      const takeover=page.locator('#takeover80');
+      assert.match(await takeover.innerText(),/书房平板.*工作电脑/);
+      assert.deepEqual(await takeover.locator('button').allTextContents(),['返回','断开并连接']);
+      await layout();
+      if(width===820 || width===320)await shot('busy80-'+width);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('#takeover80',{state:'hidden'});
+      await page.click('#connect80');
+      await page.click('#take80');
+      await page.waitForSelector('#live80');
+      await page.click('#v80 a[href="#v80-end"]');
+      await page.waitForSelector('#ended80');
+      assert.match(await page.innerText('#ended80'),/连接中断[\s\S]*网络/);
+      await layout();
+      await page.click('#reconnect80');
+      await page.waitForSelector('#live80');
+      await page.click('#edit80');
+      await page.waitForSelector('#finishes80 button');
+      for (const [target,count] of [['mac',9],['win',6]]) {
+        await page.click('#'+target+'80');
+        assert.equal(await page.locator('#finishes80 button').count(),count);
+        await page.locator('#finishes80 button').last().click();
+        await page.click('#depth80');
+        assert.equal(await page.locator('#finishes80 [aria-pressed="true"]').count(),1);
+        await layout();
+        if(width===390 || width===820)await shot('keys80-'+target+width);
+      }
+      await page.click('#v80 a[href="#home"]');
+      await page.waitForSelector('#app');
+      await ready('home');
+    }
+    await nextEdition(1320,910);
     const routes=await page.evaluate(()=>[
        ...groups.map(group=>group[1]),...sets.flatMap(group=>Object.keys(group))]);
     for(const route of routes)assert.ok(ids.includes(route));
@@ -57,7 +105,7 @@ async function run() {
     }
     async function shot(label) {
       if (!process.env.HANDY_DESIGN_SHOTS) return;
-      await page.screenshot({path:path.join(process.env.HANDY_DESIGN_SHOTS,'v2-' + label + '.png'),fullPage:true});
+      await page.screenshot({animations:'disabled',path:path.join(process.env.HANDY_DESIGN_SHOTS,'v2-' + label + '.png'),fullPage:true});
     }
     async function geometry() {
       const issues=await page.evaluate(()=>{
@@ -146,7 +194,7 @@ async function run() {
     assert.ok(await page.locator('#zoomLayer').isHidden());
     let total=0;
     for(const [width,height] of [[1320,910],[820,1060],[667,320],[390,844],[320,568]]){
-      await page.setViewportSize({width,height});
+      await nextEdition(width,height);
       for(const prefix of ['pad','tall','phone','side']){
         await visit(prefix+'bar');
         const box=await page.locator('#picture').boundingBox();
@@ -166,6 +214,7 @@ async function run() {
       }
     }
     await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
+    await nextEdition(980,680);
     await page.setViewportSize({width:1050,height:765});
     await visit('pc86');
     await shot('night');
@@ -178,6 +227,7 @@ async function run() {
     if(process.argv[2]){
       await page.goto(pathToFileURL(path.resolve(process.argv[2])).href);
       await ready('home');
+      await nextEdition(810,1080);
       for(const id of ids){
         await visit(id);
         assert.ok(await page.locator('#picture').evaluate(i=>i.src.startsWith('data:image/png;base64,')));

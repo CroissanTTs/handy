@@ -56,13 +56,15 @@ def bundle():
         if not sheet["links"] or not set(sheet["links"]).issubset(sheets):
             raise ValueError(f"Broken route in {name}")
         images[name] = checked_image(IMAGES / (name + ".png"))
+    for item in ("pro", "tower", "imac", "laptop"):
+        images["art-" + item] = checked_image(ROOT / "AppleApp" / "DeviceArt" / (item + ".png"))
     packed = SLOT.replace("{}", json.dumps(images, separators=(",", ":")))
     return text.replace(SLOT, packed), len(sheets)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=ROOT / "build" / "Apple-076" / "Handy-Design-V2.html")
+    parser.add_argument("--output", type=Path, default=ROOT / "build" / "Handy-Design-V2.html")
     parser.add_argument("--check", action="store_true", help="Validate sources without creating an output")
     args = parser.parse_args()
     html, count = bundle()
