@@ -23,8 +23,10 @@ async def finish(process):
         raise
 
 
-async def measure(root, work, scene, regions='off', view=False, drop_one=False, refresh=None, eager=False):
+async def measure(root, work, scene, regions='off', view=False, drop_one=False, refresh=None, eager=False, copy_video=False):
     limit = controller_limit(scene, refresh, drop_one, eager=eager)
+    if copy_video and (scene not in MOTION or refresh not in ('auto', '60') or drop_one or eager):
+        raise ValueError('Copy comparison requires a continuous smooth sender and uncapped controller')
     if drop_one and scene != 'full60':
         raise ValueError('A single encoder skip requires full60')
     nonce = str(uuid4())
@@ -36,7 +38,7 @@ async def measure(root, work, scene, regions='off', view=False, drop_one=False, 
     if regions in ('host', 'both'):
         binary = 'host-regions'
     sink = 'clock-sink-regions' if regions in ('sink', 'both') else 'clock-sink'
-    flags = ['--drop-one'] if drop_one else []
+    flags = ['--drop-one'] if drop_one else (['--copy-video'] if copy_video else [])
     host = await asyncio.create_subprocess_exec(root/binary, work, scene, nonce, *flags)
     client = None
     try:
@@ -65,6 +67,8 @@ async def measure(root, work, scene, regions='off', view=False, drop_one=False, 
     if host.returncode:
         raise RuntimeError('synthetic clock host failed')
     host_data, client_data = load(work/'host.json'), load(work/'sink.json')
+    if host_data.get('copy_video', False) is not copy_video:
+        raise ValueError('Wrong sender binary or surface policy')
     if window:
         row = region_window(scene, regions, view, host_data, client_data, link.down.delivered, link.up.delivered)
     elif pointer:
@@ -97,6 +101,8 @@ if __name__ == '__main__':
                         help='full60, scroll60 or drag60 via PCConnection callbacks, without a physical display')
     parser.add_argument('--eager-rgb', action='store_true',
                         help='30 fps controller only, convert every frame for comparison')
+    parser.add_argument('--copy-video', action='store_true',
+                        help='compare full-frame copying with the smooth sender video pool')
     args = parser.parse_args()
     with (ROOT/'.tmp/mobile-lab.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -105,7 +111,7 @@ if __name__ == '__main__':
             raise ValueError('Finish the simulator run first')
         with tempfile.TemporaryDirectory(dir=folder, prefix='clock-') as directory:
             result = asyncio.run(measure(folder, Path(directory), args.scene, args.regions, args.view,
-                                         args.drop_one, args.controller_refresh, args.eager_rgb))
+                                         args.drop_one, args.controller_refresh, args.eager_rgb, args.copy_video))
         line = json.dumps(result)
         with (folder/'clock.jsonl').open('a') as f:
             print(line, file=f)

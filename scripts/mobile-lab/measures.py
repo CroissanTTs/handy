@@ -501,6 +501,23 @@ def receiver_usage(callbacks, samples):
     return result
 
 
+def sender_usage(packets, samples, surfaces, copy_video):
+    """Match process snapshots to successful writes and account only for submitted H frames."""
+    times = {n: p[0] for n, p in enumerate(packets, 1)}
+    row = receiver_usage(times, samples)
+    if (type(copy_video) is not bool or not isinstance(surfaces, list)
+            or any(type(n) is not int or n not in times or packets[n - 1][2] != 'H' for n in surfaces)
+            or sorted(set(surfaces)) != surfaces or (copy_video and surfaces)):
+        raise ValueError('invalid sender video surfaces')
+    first, last = samples[0][0], samples[1][0]
+    row['writes'] = row.pop('callbacks')
+    if 'mj_per_callback' in row:
+        row['mj_per_write'] = row.pop('mj_per_callback')
+    row.update(video_frames=sum(p[2] == 'H' for p in packets[first:last]),
+               pooled_frames=sum(first < n <= last for n in surfaces), copy_video=copy_video)
+    return row
+
+
 def _callback_budget(work, starts, decoded, durations, callbacks, shown):
     """Match source, encoding and reception for the same main-actor callbacks."""
     if not isinstance(work, list) or len(work) != len(starts):
@@ -559,6 +576,18 @@ def controller_window(limit, host, client, down, up, begin=2, end=18, *, scene='
 
     ids = client['sequences']
     starts = trace(host['starts'], True)
+    # A sequence number is assigned only on send. Look for unchanged samples
+    # between consecutive pictures without excusing any observed callback gap.
+    unchanged = {}
+    last_sample = 0
+    for n, t in host.get('unchanged', []):
+        if (type(n) not in (int, float) or not math.isfinite(n) or int(n) != n
+                or not (2 <= n <= len(starts) + 1) or type(t) not in (int, float)
+                or not math.isfinite(t) or t <= last_sample
+                or not starts[n - 1] < t < starts.get(n, math.inf)):
+            raise ValueError('unmatched unchanged capture')
+        unchanged.setdefault(n, []).append(t)
+        last_sample = t
     decoded = trace(((n, t) for n, t, _ in client['controller_decode']), True)
     receipts = trace(host['receipts'], False)
     callbacks = trace(zip(ids, accepted, strict=True), False)
@@ -604,6 +633,10 @@ def controller_window(limit, host, client, down, up, begin=2, end=18, *, scene='
         if worst is None or interval > worst['callback']:
             worst = dict(gap, packet_bytes=[left[1], right[1]], kinds=left[2] + right[2],
                          source_offsets=[round(1000 * (starts[n] - starts[1]), 2) for n in (a, b)])
+            if 'unchanged' in host:
+                samples = [starts[a], *unchanged.get(b, ()), starts[b]]
+                worst.update(unchanged_samples=len(samples) - 2,
+                             max_sample_gap_ms=round(1000 * max(y - x for x, y in zip(samples, samples[1:])), 2))
     if worst:
         for stage in ('capture', 'write', 'decode', 'callback'):
             worst[stage] = round(worst[stage], 2)
@@ -630,6 +663,8 @@ def controller_window(limit, host, client, down, up, begin=2, end=18, *, scene='
                                        maximum=round(max(leads, default=0), 3))
     if 'usage' in client:
         row['receiver_usage'] = receiver_usage(callbacks, client['usage'])
+    if 'usage' in host:
+        row['sender_usage'] = sender_usage(packets, host['usage'], host.get('surfaces'), host.get('copy_video'))
     # Legacy traces have no stage samples. New traces cover each decoded H packet,
     # including frames coalesced before a main-actor callback. Use decode time here.
     if 'video_stages' in client:

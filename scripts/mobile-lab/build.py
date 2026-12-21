@@ -40,9 +40,10 @@ def mac(path, *, trial60=False, regions=False):
     text = source.read_text()
     for needle, measurement in [
         ('let report = metrics.record(encoded, began: started, captured: captured, now: now)',
-         'if encoded != nil { PacketProbe.sample(number, started, captured, now) }'),
+         'if encoded != nil { PacketProbe.sample(number, started, captured, now) } '
+         'else { PacketProbe.unchanged.append([Double(number), labClock()-(now-started)]) }'),
         ('if self.frames.written(number) { self.nextFrame() }',
-         'PacketProbe.wrote(encoded.wire, sequence: number)'),
+         'PacketProbe.wrote(encoded.wire, sequence: number, pooled: encoded.usedVideoSurface)'),
         ('if case .awaiting(let sequence) = resize, r.sequence == sequence {',
          'PacketProbe.acknowledged(r.sequence, after: now-sent, refreshUS: hint)')
     ]:
@@ -66,10 +67,22 @@ def mac(path, *, trial60=False, regions=False):
     copy = path/source.name
     copy.write_text(text)
     sources = sorted(p for p in CORE.glob('*.swift') if p != source)
+    if trial60:
+        # Switch only the full-frame pool path in this test executable. The
+        # baseline uses the same settings, networking, capture and compressor.
+        encoder = CORE/'MacFrameEncoder.swift'
+        body = encoder.read_text()
+        point = 'let surface = videoEncoder?.makeFullSurface(),'
+        if body.count(point) != 1:
+            raise ValueError('MacFrameEncoder surface allocation changed')
+        alternate = path/encoder.name
+        alternate.write_text(body.replace(point, '!LabVideo.copyVideo, ' + point))
+        sources[sources.index(encoder)] = alternate
     # Build the shipping smooth preset separately. Keep the 30 Hz reference intact.
     binary = 'host60' if trial60 else ('host-regions' if regions else 'host')
     flags = ['-D', 'HANDY_REGION_LAB'] if regions else (['-D', 'HANDY_SMOOTH_LAB'] if trial60 else [])
     subprocess.run([*compiler('macosx', 'macos14.0'), *flags, *sources, copy, LAB/'Pictures.swift',
+                    '-import-objc-header', LAB/'ControllerUsage.h',
                     LAB/'LabShared.swift', LAB/'HostProbe.swift', '-o', path/binary], check=True)
 
 

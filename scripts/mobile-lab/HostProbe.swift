@@ -4,6 +4,7 @@ import VideoToolbox
 
 #if HANDY_SMOOTH_LAB
 enum LabVideo {
+    static let copyVideo = CommandLine.arguments.last == "--copy-video"
     // Submit all real pictures to the usual encoder except for the second
     // tick of the first full-screen video. The normal receiver handles its
     // completion, presentation ACKs, retries and bandwidth unchanged.
@@ -27,12 +28,16 @@ enum LabVideo {
 @MainActor
 enum PacketProbe {
     static var records: [[Any]] = []
+    static var usage = [[UInt64]]()
+    static var surfaces = [Int]()
     static var times: [[Double]] = []
     static var acks: [[Double]] = []
     static var refresh: [[Double]] = []
     static var sleeps: [[Double]] = []
     static var headers: [[Int]] = []
     static var starts: [[Double]] = []
+    // Reuse the next sequence for a capture that produced no wire packet.
+    static var unchanged: [[Double]] = []
     static var receipts: [[Double]] = []
     static var keyframes: [Int] = []
     static var copies: [Int] = []
@@ -47,8 +52,16 @@ enum PacketProbe {
         acks.append([timestamp, elapsed * 1000])
         if let number { receipts.append([Double(number), timestamp]) }
     }
-    static func wrote(_ wire: Data, sequence: UInt32) {
-        records.append([labClock(), wire.count, String(UnicodeScalar(wire[4]))])
+    static func wrote(_ wire: Data, sequence: UInt32, pooled: Bool) {
+        let stamp = labClock()
+        records.append([stamp, wire.count, String(UnicodeScalar(wire[4]))])
+        if pooled { surfaces.append(Int(sequence)) }
+        if usage.count < 2, let first = records.first?[0] as? Double,
+           stamp - first >= (usage.isEmpty ? 2 : 18) {
+            let cost = controllerUsage()
+            usage.append([UInt64(sequence), cost.cpu_us, cost.energy_nj,
+                          cost.instructions, cost.cycles, cost.pcycles])
+        }
         if wire[4] == OfficeWire.Kind.h264.rawValue && wire[6] & 1 != 0 { keyframes.append(Int(sequence)) }
         if wire[4] == OfficeWire.Kind.tiles.rawValue && wire[21] != 0 { copies.append(Int(sequence)) }
         var fields = [Int(sequence), Int(wire[5])]
@@ -227,6 +240,12 @@ private final class HostProbe {
             "pairs": pairs, "reviews": reviews, "streams": streams, "texts": texts, "clicks": clicks,
             "video_skips": videoSkips, "first_skip_after": firstSkipAfter,
             "incorrect": incorrect, "peak": peak, "skipped": skipped, "repairs": repairs, "fallback": fallback]
+        #if HANDY_SMOOTH_LAB
+        data["unchanged"] = PacketProbe.unchanged
+        data["usage"] = PacketProbe.usage
+        data["surfaces"] = PacketProbe.surfaces
+        data["copy_video"] = LabVideo.copyVideo
+        #endif
         if testingPaste {
             data["writes"] = writes
             data["mirrored"] = mirrored
@@ -245,11 +264,16 @@ enum MobileLabHost {
         let args = CommandLine.arguments
         let dropOne = args.count == 5 && args[2] == "full60" && args[4] == "--drop-one"
         let paste = args.count == 5 && args[2] == "link" && args[4] == "--paste"
-        guard args.count == 4 || dropOne || paste || ((5...6).contains(args.count) && args[4] == "--prepared-motion"),
+        #if HANDY_SMOOTH_LAB
+        let copying = args.count == 5 && ["full60", "drag60", "scroll60"].contains(args[2]) && LabVideo.copyVideo
+        #else
+        let copying = false
+        #endif
+        guard args.count == 4 || dropOne || paste || copying || ((5...6).contains(args.count) && args[4] == "--prepared-motion"),
               UUID(uuidString: args[3]) != nil else { throw LabError.invalid }
         let dir = URL(fileURLWithPath: args[1], isDirectory: true)
         let host = try HostProbe(dir, args[2], args[3])
-        if args.count >= 5 && !dropOne && !paste {
+        if args.count >= 5 && !dropOne && !paste && !copying {
             try host.pictures.prepareMotion(height: args.count == 6 ? Int(args[5]) ?? 0 : 1080)
         }
         try host.start(paste: paste)

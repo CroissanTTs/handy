@@ -1,5 +1,6 @@
 #if os(macOS)
 import Accelerate
+import CoreVideo
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -84,6 +85,7 @@ actor MacFrameEncoder {
         let jpegCharge: TimeInterval?
         let softened: Bool
         let early: MacFrameWindow.EarlyUpdate?
+        let usedVideoSurface: Bool
         var earlyCursor: Bool { early == .cursor }
         var isVideo: Bool { wire[4] == OfficeWire.Kind.h264.rawValue }
         var cursorOnly: Bool { wire.count == 24 }
@@ -144,27 +146,132 @@ actor MacFrameEncoder {
         return true
     }
 
+    /// A CGContext borrowing a pool buffer is local to this encoder. Release
+    /// CPU write access before handing the surface to VideoToolbox. Only a
+    /// read-only mapping may become the next video's comparison reference.
+    private final class SurfaceMapping {
+        let buffer: CVPixelBuffer
+        let base: UnsafeMutableRawPointer
+        let flags: CVPixelBufferLockFlags
+        private var locked = true
+
+        init(_ buffer: CVPixelBuffer, flags: CVPixelBufferLockFlags) throws {
+            guard CVPixelBufferLockBaseAddress(buffer, flags) == kCVReturnSuccess else {
+                throw PCDecoder.Failure.image
+            }
+            guard let base = CVPixelBufferGetBaseAddress(buffer) else {
+                CVPixelBufferUnlockBaseAddress(buffer, flags)
+                throw PCDecoder.Failure.image
+            }
+            self.buffer = buffer
+            self.base = base
+            self.flags = flags
+        }
+
+        func finishDrawing() throws {
+            guard locked, flags.isEmpty else { throw PCDecoder.Failure.image }
+            locked = false
+            guard CVPixelBufferUnlockBaseAddress(buffer, flags) == kCVReturnSuccess else {
+                throw PCDecoder.Failure.image
+            }
+        }
+
+        deinit {
+            if locked { CVPixelBufferUnlockBaseAddress(buffer, flags) }
+        }
+    }
+
     /// Normalize stride, pixel format and color space before comparing captures. The bitmap's
     /// first row is the top of the desktop, matching the wire coordinates.
     private struct Bitmap {
-        let context: CGContext
+        private enum Storage {
+            case canvas(CGContext)
+            case surface(SurfaceMapping)
+        }
+
+        private let storage: Storage
+        let width, height: Int
         // Owned by these pixels only. Never read a scratch bitmap's previous
         // signatures after redraw, or those of a rejected speculative frame.
         private var fingerprints: (columns: Range<Int>, keys: [UInt64])?
-        var width: Int { context.width }
-        var height: Int { context.height }
 
-        init(width: Int, height: Int) throws {
+        var mapping: SurfaceMapping? {
+            if case let .surface(value) = storage { return value }
+            return nil
+        }
+
+        private var pixels: UnsafeRawPointer {
+            switch storage {
+            case .canvas(let context): return UnsafeRawPointer(context.data!)
+            case .surface(let mapping): return UnsafeRawPointer(mapping.base)
+            }
+        }
+
+        private static func canvas(_ width: Int, _ height: Int, data: UnsafeMutableRawPointer? = nil) throws -> CGContext {
             guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-                  let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                  let context = CGContext(data: data, width: width, height: height, bitsPerComponent: 8,
                     bytesPerRow: width * 4, space: space,
                     bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue),
-                  context.data != nil else { throw PCDecoder.Failure.image }
+                  context.data != nil, data == nil || context.data == data else { throw PCDecoder.Failure.image }
             context.interpolationQuality = .none
-            self.context = context
+            return context
+        }
+
+        init(width: Int, height: Int, mapping: SurfaceMapping? = nil) throws {
+            self.width = width
+            self.height = height
+            if let mapping {
+                guard CVPixelBufferGetWidth(mapping.buffer) == width,
+                      CVPixelBufferGetHeight(mapping.buffer) == height,
+                      CVPixelBufferGetBytesPerRow(mapping.buffer) == width * 4 else { throw PCDecoder.Failure.image }
+                storage = .surface(mapping)
+            } else {
+                storage = .canvas(try Self.canvas(width, height))
+            }
+        }
+
+        init(drawing image: CGImage, into surface: CVPixelBuffer) throws {
+            try self.init(width: image.width, height: image.height, mapping: SurfaceMapping(surface, flags: []))
+            try draw(image)
+        }
+
+        /// Reuse a normal canvas. When leaving video, an image snapshot
+        /// must not outlive a CPU lock or expose a writable reference to VT.
+        func independentCanvas() throws -> CGContext {
+            if case .canvas(let context) = storage { return context }
+            let copy = try Self.canvas(width, height)
+            memcpy(copy.data!, pixels, width * height * 4)
+            return copy
+        }
+
+        /// Submitted buffers may remain owned by the compressor. They must
+        /// never become mutable scratch, including after drops or duplicates.
+        var reusable: Self? { mapping == nil ? self : nil }
+
+        mutating func compress(_ encoder: MacVideoEncoder, area: PCRegion?, reused: Bool) throws -> MacVideoEncoder.Picture {
+            guard !reused, area == nil, let mapping, mapping.flags.isEmpty else {
+                return try encoder.encode(independentCanvas(), area: area)
+            }
+            try mapping.finishDrawing()
+            // On failure discard the unmapped surface. JPEG fallback redraws
+            // from the original capture, never from a stale base address.
+            let picture = try encoder.encodeFull(mapping.buffer)
+            let reference = try SurfaceMapping(mapping.buffer, flags: .readOnly)
+            self = try Bitmap(width: width, height: height, mapping: reference)
+            return picture
         }
 
         mutating func draw(_ image: CGImage) throws {
+            // Only draw() owns a context borrowing a CVPixelBuffer. It is
+            // gone before unlock, and never created for a read-only mapping.
+            let context: CGContext
+            switch storage {
+            case .canvas(let owned): context = owned
+            case .surface(let mapping):
+                guard mapping.flags.isEmpty else { throw PCDecoder.Failure.image }
+                context = try Self.canvas(width, height, data: mapping.base)
+            }
+            defer { if mapping != nil { context.flush() } }
             fingerprints = nil
             if try MacFrameEncoder.copyNativeBGRA(image, into: context) { return }
             let rect = CGRect(x: 0, y: 0, width: width, height: height)
@@ -192,10 +299,10 @@ actor MacFrameEncoder {
         // initial budget. Count local luminance differences only, without OCR.
         func hasFineStrokes() -> Bool {
             guard width > 4 else { return false }
-            let data = context.data!.assumingMemoryBound(to: UInt8.self)
+            let data = pixels.assumingMemoryBound(to: UInt8.self)
             var samples = 0, flat = 0, strokes = 0
             for line in 0..<min(height, 67) {
-                let row = data + (line * height / min(height, 67)) * context.bytesPerRow
+                let row = data + (line * height / min(height, 67)) * width * 4
                 func light(_ x: Int) -> Int {
                     let p = row + x * 4
                     return (Int(p[0]) + 2 * Int(p[1]) + Int(p[2])) / 4
@@ -215,7 +322,7 @@ actor MacFrameEncoder {
         func changes(from base: Bitmap) -> [Region]? {
             // A context may detach its storage on a draw after makeImage(). Borrow only
             // during comparison, never retain the pointer across draws.
-            let bytes = context.data!, old = base.context.data!
+            let bytes = pixels, old = base.pixels
             var changes: [Region] = []
             var area = 0
             let row = width * 4
@@ -240,7 +347,7 @@ actor MacFrameEncoder {
         // Exclude fixed sidebars, including those with a different pattern on each row.
         // All columns outside the result match at their original positions on these rows.
         private func changedColumns(from base: Bitmap, rows: Range<Int>? = nil) -> Range<Int> {
-            let bytes = context.data!, old = base.context.data!
+            let bytes = pixels, old = base.pixels
             var left = width, right = 0
             for y in rows ?? (0..<height) {
                 let a = bytes + y * width * 4, b = old + y * width * 4
@@ -268,7 +375,7 @@ actor MacFrameEncoder {
         func damage(from base: Bitmap, basis: PCRegionBasis) -> PCRegion? {
             let columns = changedColumns(from: base)
             guard !columns.isEmpty else { return nil }
-            let bytes = context.data!, old = base.context.data!, stride = width * 4
+            let bytes = pixels, old = base.pixels, stride = width * 4
             func equal(_ row: Int) -> Bool {
                 memcmp(bytes + row * stride, old + row * stride, stride) == 0
             }
@@ -285,7 +392,7 @@ actor MacFrameEncoder {
             let columns = changedColumns(from: base)
             guard columns.count >= 64 else { return nil }
             let step = (columns.count + 95) / 96
-            let old = base.context.data!, bytes = context.data!
+            let old = base.pixels, bytes = pixels
             let pitch = width * 4
             let minimumVotes = 8
             if height >= 384 {
@@ -415,7 +522,7 @@ actor MacFrameEncoder {
         // This also catches edits between the sample columns. Pack short exposed strips
         // from their first changed row, without rounding up to a full row of tiles.
         func residuals(from base: Bitmap, after scroll: Scroll) -> [Region]? {
-            let old = base.context.data!, bytes = context.data!, p = scroll.destination
+            let old = base.pixels, bytes = pixels, p = scroll.destination
             let moved = p.y..<(p.y + p.height)
             let width = self.width, height = self.height
             var regions = [Region](), area = 0
@@ -448,7 +555,7 @@ actor MacFrameEncoder {
         }
 
         func tile(_ p: Region) -> Tile {
-            let bytes = context.data!
+            let bytes = pixels
             let row = p.width * 4
             var data = Data(count: row * p.height)
             data.withUnsafeMutableBytes { target in
@@ -725,7 +832,7 @@ actor MacFrameEncoder {
         self.standby = nil
         // A dropped or non-IDR restart must fall back to a fresh encoder.
         guard (0..<Self.standbySeconds).contains(now - standby.since),
-              let key = try? standby.encoder.encode(bitmap.context, restart: true) else { return nil }
+              let key = try? standby.encoder.encode(bitmap.independentCanvas(), restart: true) else { return nil }
         videoEncoder = standby.encoder
         return key
     }
@@ -852,7 +959,7 @@ actor MacFrameEncoder {
     }
 
     private func preview(_ bitmap: Bitmap) throws -> (jpeg: Data, softened: Bool) {
-        guard let image = bitmap.context.makeImage() else { throw PCDecoder.Failure.image }
+        guard let image = try bitmap.independentCanvas().makeImage() else { throw PCDecoder.Failure.image }
         // One second of media, including the wire header. Allow 64,000 bytes for
         // the lowest rate and a size-dependent floor for large native canvases.
         // Even a flat 4K progressive JPEG costs about 90 KB on this encoder.
@@ -915,21 +1022,23 @@ actor MacFrameEncoder {
                 let sw = scale.map { max(1, Int(Double(w) * $0)) } ?? ((w + divisor - 1) / divisor)
                 let sh = scale.map { max(1, Int(Double(h) * $0)) } ?? ((h + divisor - 1) / divisor)
                 var small = try Bitmap(width: sw, height: sh)
-                small.context.interpolationQuality = .high
+                let smallContext = try small.independentCanvas()
+                let fullContext = try full.independentCanvas()
+                smallContext.interpolationQuality = .high
                 try small.draw(image)
-                guard let reduced = small.context.makeImage() else { throw PCDecoder.Failure.image }
+                guard let reduced = smallContext.makeImage() else { throw PCDecoder.Failure.image }
                 if aligned {
                     // Flat, JPEG-aligned cells for the tightest budgets. Clip
                     // the last row and column instead of changing wire geometry.
                     let height = small.height * divisor
-                    full.context.interpolationQuality = .none
-                    full.context.draw(reduced, in: CGRect(x: 0, y: h - height,
+                    fullContext.interpolationQuality = .none
+                    fullContext.draw(reduced, in: CGRect(x: 0, y: h - height,
                         width: small.width * divisor, height: height))
                 } else {
-                    full.context.interpolationQuality = scale == nil ? .low : .high
+                    fullContext.interpolationQuality = scale == nil ? .low : .high
                     try full.draw(reduced)
                 }
-                guard let smooth = full.context.makeImage() else { throw PCDecoder.Failure.image }
+                guard let smooth = fullContext.makeImage() else { throw PCDecoder.Failure.image }
                 return try Self.compress(smooth, as: .jpeg, quality: scale == nil ? 0.12 : 0.04,
                                          progressive: scale != nil || aligned || density >= 40)
             }
@@ -987,7 +1096,7 @@ actor MacFrameEncoder {
             motionWindow = window.lowerBound...(window.upperBound + charge)
         }
         return Encoded(wire: wire, patches: 0, references: 0, isRepair: false, isScroll: false,
-                       hardwareVideo: nil, videoFailed: false, jpegCharge: nil, softened: false, early: .cursor)
+                       hardwareVideo: nil, videoFailed: false, jpegCharge: nil, softened: false, early: .cursor, usedVideoSurface: false)
     }
 
     func encode(_ picture: HostPicture, sequence: UInt32, at now: TimeInterval = ProcessInfo.processInfo.systemUptime,
@@ -1019,17 +1128,27 @@ actor MacFrameEncoder {
         // when the sampler supplies that very same surface for pointer or repair work.
         let reused = previousImage === picture.image
         var bitmap: Bitmap
+        // Only an established, full-screen hardware session can borrow its
+        // pool. Never stage rectangles, padded edges or an unapproved size.
+        let smoothVideo = cadence == .smooth && dictionary && rateKbps >= 4096
         if reused, let previous {
             bitmap = previous
         } else {
-            bitmap = try scratch ?? Bitmap(width: w, height: h)
-            try bitmap.draw(picture.image)
+            if smoothVideo, regionBasis == nil, w * h >= 1280 * 720,
+               let surface = videoEncoder?.makeFullSurface(),
+               let direct = try? Bitmap(drawing: picture.image, into: surface) {
+                bitmap = direct
+            } else {
+                bitmap = try scratch ?? Bitmap(width: w, height: h)
+                try bitmap.draw(picture.image)
+            }
         }
+        // Pointer comparisons borrow the mapped storage until this sample is complete.
+        defer { withExtendedLifetime(bitmap.mapping) {} }
         let point = Cursor(picture.cursor, width: w, height: h)
         // A dragged window can briefly look like COPY or a strip of tiles.
         // Hold briefly before switching back to sustained COPY. Small
         // edits still use lossless tiles immediately. Commit only on send.
-        let smoothVideo = cadence == .smooth && dictionary && rateKbps >= 4096
         let recentVideo = smoothVideo && lastSmoothVideo.map { (0..<0.25).contains(now - $0) } == true
         var tileCandidate: TimeInterval?
         let scrollCheck = recentVideo && strategy == .auto && regionBasis == nil ? videoScrollCheck : nil
@@ -1099,14 +1218,16 @@ actor MacFrameEncoder {
             motionWindow = kind != .tiles && (previous != nil || costlyStart || kind == .h264)
                 ? now...(now + charge + 0.5) : nil
             if !reused {
-                scratch = previous
+                scratch = previous?.reusable
                 previous = bitmap
                 previousImage = picture.image
             }
             cursor = point
             return Encoded(wire: wire, patches: patches, references: references, isRepair: isRepair,
                            isScroll: scroll != nil, hardwareVideo: videoEncoder?.hardware, videoFailed: videoFailed,
-                           jpegCharge: kind == .visual ? charge : nil, softened: softened, early: earlyEdit ? .edit : nil)
+                           jpegCharge: kind == .visual ? charge : nil, softened: softened, early: earlyEdit ? .edit : nil,
+                           usedVideoSurface: kind == .h264 && area == nil && !reused
+                               && bitmap.mapping?.flags.contains(.readOnly) == true)
         }
 
         if let videoLimit {
@@ -1118,7 +1239,7 @@ actor MacFrameEncoder {
                 // Two captures can straddle a delayed source refresh. Suppress
                 // the duplicate without advancing the predictor or its repair plan.
                 if changes.isEmpty, point == cursor {
-                    if !reused { scratch = bitmap }
+                    if !reused { scratch = bitmap.reusable }
                     return nil
                 }
                 guard changes.count > 4 && keepPredictor() else { throw NeedsDrain() }
@@ -1140,11 +1261,11 @@ actor MacFrameEncoder {
             }
             do {
                 let area = localArea()
-                let picture = try encoder.encode(bitmap.context, area: area)
+                let picture = try bitmap.compress(encoder, area: area, reused: reused)
                 guard picture.body.count + (area == nil ? 24 : 32) <= videoLimit else { throw NeedsDrain() }
                 return packet(.h264, body: picture.body, idr: picture.idr, area: area)
             } catch let drop as MacVideoEncoder.Dropped {
-                if !reused { scratch = bitmap }
+                if !reused { scratch = bitmap.reusable }
                 throw drop
             } catch {
                 // VideoToolbox may have advanced even if the outgoing picture did not fit.
@@ -1166,7 +1287,7 @@ actor MacFrameEncoder {
             // only the remainder of this tick with the pending lossless scan.
             let pointerRepair = cadence.permitsPointerRepair(rateKbps: rateKbps)
             if regions.isEmpty {
-                if !reused { scratch = bitmap }
+                if !reused { scratch = bitmap.reusable }
                 // A speculative capture cannot start repairs or replace a cursor packet.
                 if earlyEdit { return nil }
                 if point != cursor {
@@ -1265,7 +1386,7 @@ actor MacFrameEncoder {
                                                                   extendedGroup: dictionary, cadence: cadence,
                                                                   submitFrame: submitVideo)
                 let area = localArea()
-                let picture = try encoder.encode(bitmap.context, area: area)
+                let picture = try bitmap.compress(encoder, area: area, reused: reused)
                 videoEncoder = encoder
                 if startAVC {
                     // Delta packing normally inherits its limit from the JPEG.
@@ -1273,11 +1394,15 @@ actor MacFrameEncoder {
                 }
                 return packet(.h264, body: picture.body, idr: picture.idr, area: area)
             } catch let drop as MacVideoEncoder.Dropped {
-                if !reused { scratch = bitmap }
+                if !reused { scratch = bitmap.reusable }
                 throw drop
             } catch {
                 // Never send a later P-picture after dropping a reference, even for an oversized IDR.
                 videoEncoder = nil
+                if bitmap.mapping != nil {
+                    bitmap = try Bitmap(width: w, height: h)
+                    try bitmap.draw(picture.image)
+                }
                 // No reference has been sent on a failed first attempt.
                 // Allow a normal transition after the independent JPEG.
                 if !startAVC {
@@ -1287,7 +1412,7 @@ actor MacFrameEncoder {
             }
         }
         if !videoFailed, let area = localArea(),
-           let crop = bitmap.context.makeImage()?.cropping(to: area.rect) {
+           let crop = try bitmap.independentCanvas().makeImage()?.cropping(to: area.rect) {
             try Task.checkCancellation()
             let jpeg = try Self.compress(crop, as: .jpeg, quality: 0.7)
             if jpeg.count <= min(OfficeWire.mediaLimit - 27, rateKbps * 125 - 32) {

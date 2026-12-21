@@ -1,4 +1,4 @@
-// Synthetic macOS sink only. Read two snapshots from this process, never the host.
+// Synthetic macOS sender and sink each take two snapshots of their own process.
 #include <libproc.h>
 #include <stdint.h>
 #include <sys/resource.h>

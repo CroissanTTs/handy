@@ -41,6 +41,32 @@ class Measurements(unittest.TestCase):
             with self.assertRaises(ValueError):
                 receiver_usage(callbacks, bad)
 
+    def test_sender_usage_matches_real_video_writes(self):
+        from measures import sender_usage
+        packets = [[t, 10, kind] for t, kind in zip([12, 14, 16, 18, 30, 31], "VHHFHH")]
+        samples = [[2, 1000, 400, 10, 40, 23], [5, 5000, 4000400, 3010, 1040, 223]]
+        self.assertEqual(sender_usage(packets, samples, [2, 3, 5, 6], False),
+                         dict(writes=3, video_frames=2, pooled_frames=2, copy_video=False,
+                              seconds=16, cpu_ms=4, instructions=3000, cycles=1000,
+                              p_cycles_percent=20, process_mj=4, mj_per_write=1.3333))
+        self.assertEqual(sender_usage(packets, samples, [], True)['pooled_frames'], 0)
+        for invalid in (None, [1], [4], [5, 3], [3, 3], [0], [7], [True], [3.0]):
+            with self.assertRaises(ValueError):
+                sender_usage(packets, samples, invalid, False)
+        for flag in (True, 0, None):
+            with self.assertRaises(ValueError):
+                sender_usage(packets, samples, [3], flag)
+        with self.assertRaises(ValueError):
+            sender_usage(packets, [[1, *samples[0][1:]], samples[1]], [], False)
+
+    def test_copy_control_is_limited_to_smooth_sender_trials(self):
+        from clock_loop import measure
+        import asyncio
+        for scene, refresh, skip in [('coding', '60', False), ('full60', '30', False),
+                                     ('full60', None, True), ('scroll60', None, False)]:
+            with self.assertRaises(ValueError):
+                asyncio.run(measure(None, None, scene, refresh=refresh, drop_one=skip, copy_video=True))
+
     def test_controller_callback_rates_skip_only_coalesced_frames(self):
         from measures import controller_window
         times = [10, 11.5, 12, 12.5, 13, 13.6, 14]
@@ -128,6 +154,18 @@ class Measurements(unittest.TestCase):
         self.assertEqual(all_frames['worst_adjacent_gap_ms']['capture'], 600)
         self.assertEqual(all_frames['worst_adjacent_gap_ms']['callback'], 600)
         self.assertEqual(all_frames['worst_adjacent_gap_ms']['source_offsets'], [3000, 3600])
+        # A stationary synthetic window can yield consecutive captures with no
+        # new content. Keep the observed gap but expose work between the writes.
+        with_idle = check(h=dict(dense, unchanged=[[5, 12.8], [6, 13.1], [6, 13.2]]), c=whole)
+        longest = with_idle['worst_adjacent_gap_ms']
+        self.assertEqual(longest['callback'], 600)
+        self.assertEqual(longest['unchanged_samples'], 2)
+        self.assertEqual(longest['max_sample_gap_ms'], 395)
+        self.assertEqual(all_frames['stalls_40ms'], with_idle['stalls_40ms'])
+        for bad in ([[5, 13.1]], [[6, 13.7]], [[6, 13.2], [6, 13.1]], [[6, float('nan')]],
+                    [[True, 12.8]], [[9, 15]], [[6, 13.1], [6, 13.1]]):
+            with self.assertRaises(ValueError):
+                check(h=dict(dense, unchanged=bad), c=whole)
         self.assertNotIn('rendered_s', row)
         deltas = dict(host, packets=[[t, 110, 'F'] for t in times])
         for scene in ('scroll60', 'drag60'):

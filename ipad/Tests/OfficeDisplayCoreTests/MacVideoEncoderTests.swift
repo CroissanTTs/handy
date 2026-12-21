@@ -4,7 +4,127 @@ import XCTest
 @testable import OfficeDisplayCore
 
 final class MacVideoEncoderTests: XCTestCase {
+    func testFullSizeVideoPoolOnlyOffersEvenDenseHardwareSurfaces() throws {
+        for (w, h) in [(1280, 720), (1279, 720), (1280, 719), (321, 181)] {
+            let encoder = try MacVideoEncoder(width: w, height: h, rateKbps: 4096, cadence: .smooth)
+            let surface = encoder.makeFullSurface()
+            if w % 2 != 0 || h % 2 != 0 || encoder.hardware != true {
+                XCTAssertNil(surface)
+            } else if let surface {
+                XCTAssertEqual(CVPixelBufferGetWidth(surface), w)
+                XCTAssertEqual(CVPixelBufferGetHeight(surface), h)
+                XCTAssertEqual(CVPixelBufferGetBytesPerRow(surface), w * 4)
+                XCTAssertEqual(CVPixelBufferGetPixelFormatType(surface), kCVPixelFormatType_32BGRA)
+            } else {
+                throw XCTSkip("This driver has no tightly packed BGRA hardware surface")
+            }
+        }
+    }
+
+    func testSubmittedFramesStayImmutableAcrossMotionAndDuplicates() async throws {
+        var retained: CVPixelBuffer?
+        var ready = 0
+        let encoder = MacFrameEncoder(strategy: .video, dictionary: true, cadence: .smooth) {
+            session, pixels, time, duration, properties, info, callback in
+            ready += 1
+            if ready == 2 { retained = pixels }
+            if ready > 2 { XCTAssertFalse(retained === pixels) }
+            return MacVideoEncoder.submit(session, pixels, time, duration, properties, info, callback)
+        }
+        func snapshot() throws -> Data {
+            let buffer = try XCTUnwrap(retained)
+            guard CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else {
+                throw PCDecoder.Failure.image
+            }
+            defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+            return Data(bytes: try XCTUnwrap(CVPixelBufferGetBaseAddress(buffer)),
+                        count: CVPixelBufferGetBytesPerRow(buffer) * CVPixelBufferGetHeight(buffer))
+        }
+        var original: Data?
+        let decoder = PCDecoder(dictionary: true)
+        for step in 0..<9 {
+            let frame = try MacTestPicture.motion(step, width: 1280, height: 720)
+            let value = try await encoder.encode(frame, sequence: UInt32(step + 1), at: Double(step) / 60)
+            let packet = try XCTUnwrap(value)
+            let kind: OfficeWire.Kind = packet.isVideo ? .h264 : .visual
+            XCTAssertEqual(try decoder.decode(kind, packet.wire.dropFirst(5))?.sequence, UInt32(step + 1))
+            if ready == 2 {
+                original = try snapshot()
+                if packet.hardwareVideo == true, let retained,
+                   CVPixelBufferGetBytesPerRow(retained) == 1280 * 4 {
+                    XCTAssertTrue(packet.usedVideoSurface, "The committed picture should retain the submitted pool surface")
+                }
+            }
+            if let original { XCTAssertEqual(try snapshot(), original) }
+            if ready >= 2 {
+                let duplicate = try MacTestPicture.motion(step, width: 1280, height: 720)
+                let repeatFrame = try await encoder.encode(duplicate, sequence: UInt32(step + 2),
+                                                           at: (Double(step) + 0.25) / 60,
+                                                           deltaLimit: 24_576, videoLimit: 60_000)
+                XCTAssertNil(repeatFrame)
+            }
+        }
+        XCTAssertGreaterThanOrEqual(ready, 7)
+        XCTAssertNotNil(original)
+    }
+
     // Exercise the real session and codec while controlling one completion.
+    func testPoolReferenceRestoresExactPixelsWithoutKeepingAnImageContext() async throws {
+        let encoder = MacFrameEncoder(strategy: .video, dictionary: true, cadence: .smooth)
+        let decoder = PCDecoder(dictionary: true)
+        let still = try MacTestPicture.motion(2, width: 1280, height: 720)
+        for step in 0...2 {
+            let source = try step == 2 ? still : MacTestPicture.motion(step, width: 1280, height: 720)
+            let value = try await encoder.encode(source, sequence: UInt32(step + 1), at: Double(step) / 60)
+            let packet = try XCTUnwrap(value)
+            XCTAssertTrue(packet.isVideo)
+            XCTAssertNotNil(try decoder.decode(.h264, packet.wire.dropFirst(5)))
+        }
+        let idle = try await encoder.encode(still, sequence: 4, at: 1)
+        XCTAssertNil(idle)
+        var sequence: UInt32 = 4
+        var repaired: PCFrame?
+        for pass in 0..<32 {
+            guard let packet = try await encoder.encode(still, sequence: sequence, at: 1.5 + Double(pass) / 10)
+                else { break }
+            XCTAssertTrue(packet.isRepair)
+            XCTAssertFalse(packet.usedVideoSurface)
+            repaired = try decoder.decode(.tiles, packet.wire.dropFirst(5))
+            sequence += 1
+        }
+        let restored = try XCTUnwrap(repaired)
+        XCTAssertEqual(try pixels(restored.image), try pixels(still.image))
+        let resumed = try await encoder.encode(MacTestPicture.motion(3, width: 1280, height: 720),
+                                               sequence: sequence, at: 6)
+        let fresh = try XCTUnwrap(resumed)
+        XCTAssertEqual(fresh.wire[6], 3)
+        XCTAssertEqual(try decoder.decode(.h264, fresh.wire.dropFirst(5))?.sequence, sequence)
+    }
+
+    func testRejectedVideoBudgetDoesNotReplaceSubmittedSurface() async throws {
+        let encoder = MacFrameEncoder(strategy: .video, dictionary: true, cadence: .smooth)
+        func frame(_ step: Int) throws -> HostPicture {
+            try MacTestPicture.motion(step, width: 1280, height: 720)
+        }
+        for step in 0...2 {
+            let value = try await encoder.encode(frame(step), sequence: UInt32(step + 1), at: Double(step) / 60)
+            XCTAssertNotNil(value)
+        }
+        do {
+            _ = try await encoder.encode(frame(3), sequence: 4, at: 0.05,
+                                         deltaLimit: 24_576, videoLimit: 24)
+            XCTFail("Never commit a P frame larger than the unacknowledged budget")
+        } catch is MacFrameEncoder.NeedsDrain {}
+        let duplicate = try await encoder.encode(frame(2), sequence: 4, at: 0.06)
+        XCTAssertNil(duplicate, "An unsent image became the comparison reference")
+        let retried = try await encoder.encode(frame(3), sequence: 4, at: 0.07)
+        let packet = try XCTUnwrap(retried)
+        XCTAssertTrue(packet.isVideo)
+        XCTAssertFalse(packet.usedVideoSurface)
+        XCTAssertEqual(packet.wire[6], 3)
+        XCTAssertEqual(try PCDecoder(dictionary: true).decode(.h264, packet.wire.dropFirst(5))?.sequence, 4)
+    }
+
     private func skipping(_ times: Set<Int64>) -> MacVideoEncoder.Submit {
         { session, buffer, time, duration, properties, info, callback in
             guard times.contains(time.value) else {
@@ -48,6 +168,54 @@ final class MacVideoEncoderTests: XCTestCase {
             XCTAssertFalse(frame.videoFailed)
             XCTAssertEqual(frame.wire[6], 2, "Keep the last transmitted IDR")
             XCTAssertEqual(try decoder.decode(.h264, frame.wire.dropFirst(5))?.sequence, 4)
+        }
+    }
+
+    func testLargeVideoRebuildsAfterDroppedOrRejectedSubmission() async throws {
+        for drop in [true, false] {
+            let encoder = MacFrameEncoder(strategy: .video, dictionary: true, cadence: .smooth) {
+                session, pixels, time, duration, props, info, complete in
+                if time.value == 2 {
+                    if drop {
+                        complete(noErr, .frameDropped, nil)
+                        return noErr
+                    }
+                    return kVTVideoEncoderMalfunctionErr
+                }
+                return MacVideoEncoder.submit(session, pixels, time, duration, props, info, complete)
+            }
+            let decoder = PCDecoder(dictionary: true)
+            func capture(_ i: Int) throws -> HostPicture {
+                try MacTestPicture.motion(i, width: 1280, height: 720)
+            }
+            var sequence: UInt32 = 1
+            var retried = false, fellBack = false
+            for i in 0..<7 {
+                let picture = try capture(i)
+                let now = Double(i) / 60
+                let update: MacFrameEncoder.Encoded?
+                do {
+                    update = try await encoder.encode(picture, sequence: sequence, at: now)
+                } catch is MacVideoEncoder.Dropped {
+                    XCTAssertTrue(drop)
+                    retried = true
+                    update = try await encoder.encode(picture, sequence: sequence, at: now + 0.01)
+                    XCTAssertTrue(update?.isVideo == true)
+                }
+                let packet = try XCTUnwrap(update)
+                if packet.videoFailed {
+                    fellBack = true
+                    XCTAssertFalse(drop)
+                    XCTAssertNotNil(packet.jpegCharge)
+                    let same = try await encoder.encode(capture(i), sequence: sequence + 1, at: now + 0.001)
+                    XCTAssertNil(same, "A rejected write corrupted the rebuilt reference")
+                }
+                let kind: OfficeWire.Kind = packet.isVideo ? .h264 : .visual
+                XCTAssertEqual(try decoder.decode(kind, packet.wire.dropFirst(5))?.sequence, sequence)
+                sequence += 1
+            }
+            XCTAssertEqual(retried, drop)
+            XCTAssertEqual(fellBack, !drop)
         }
     }
 

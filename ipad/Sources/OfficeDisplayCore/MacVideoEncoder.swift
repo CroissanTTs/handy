@@ -107,17 +107,30 @@ final class MacVideoEncoder {
 
     deinit { VTCompressionSessionInvalidate(session) }
 
-    // Borrow the already normalized opaque BGRA capture, including its original top row.
-    // Both viewers crop even-sized 4:2:0 to the unpadded coordinates in the H header.
-    private func buffer(_ bitmap: CGContext, area: PCRegion?) throws -> CVPixelBuffer {
+    private func newBuffer() throws -> CVPixelBuffer {
         var value: CVPixelBuffer?
-        guard bitmap.width == width, bitmap.height == height, bitmap.bitsPerPixel == 32,
-              let source = bitmap.data, let pool = VTCompressionSessionGetPixelBufferPool(session),
+        guard let pool = VTCompressionSessionGetPixelBufferPool(session),
               CVPixelBufferPoolCreatePixelBuffer(nil, pool, &value) == kCVReturnSuccess, let value,
               CVPixelBufferGetWidth(value) == width + width % 2,
               CVPixelBufferGetHeight(value) == height + height % 2,
-              CVPixelBufferGetPixelFormatType(value) == kCVPixelFormatType_32BGRA,
-              CVPixelBufferLockBaseAddress(value, []) == kCVReturnSuccess else { throw Self.invalid }
+              CVPixelBufferGetPixelFormatType(value) == kCVPixelFormatType_32BGRA else { throw Self.invalid }
+        return value
+    }
+
+    /// Only tight, full-size surfaces support the encoder's existing byte comparisons.
+    /// Odd edges and cropped regions still need padding in the copying path.
+    func makeFullSurface() -> CVPixelBuffer? {
+        guard hardware == true, width.isMultiple(of: 2), height.isMultiple(of: 2),
+              let pixels = try? newBuffer(), CVPixelBufferGetBytesPerRow(pixels) == width * 4,
+              CVPixelBufferGetDataSize(pixels) >= width * height * 4 else { return nil }
+        return pixels
+    }
+
+    private func buffer(_ bitmap: CGContext, area: PCRegion?) throws -> CVPixelBuffer {
+        let value = try newBuffer()
+        guard bitmap.width == width, bitmap.height == height, bitmap.bitsPerPixel == 32,
+              let source = bitmap.data, CVPixelBufferLockBaseAddress(value, []) == kCVReturnSuccess
+        else { throw Self.invalid }
         defer { CVPixelBufferUnlockBaseAddress(value, []) }
         guard let destination = CVPixelBufferGetBaseAddress(value) else { throw Self.invalid }
         let stride = CVPixelBufferGetBytesPerRow(value)
@@ -149,8 +162,6 @@ final class MacVideoEncoder {
         if height % 2 != 0 {
             memcpy(destination + height * stride, destination + (height - 1) * stride, (width + width % 2) * 4)
         }
-        CVBufferSetAttachment(value, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_601_4,
-                              .shouldPropagate)
         return value
     }
 
@@ -158,14 +169,27 @@ final class MacVideoEncoder {
     struct Dropped: Error {}
 
     func encode(_ bitmap: CGContext, area: PCRegion? = nil, restart: Bool = false) throws -> Picture {
+        try compress(buffer(bitmap, area: area), region: area != nil, restart: restart)
+    }
+
+    func encodeFull(_ pixels: CVPixelBuffer) throws -> Picture {
+        guard CVPixelBufferGetWidth(pixels) == width, CVPixelBufferGetHeight(pixels) == height,
+              CVPixelBufferGetPixelFormatType(pixels) == kCVPixelFormatType_32BGRA,
+              width.isMultiple(of: 2), height.isMultiple(of: 2) else { throw Self.invalid }
+        return try compress(pixels, region: false, restart: false)
+    }
+
+    private func compress(_ pixels: CVPixelBuffer, region: Bool, restart: Bool) throws -> Picture {
+        CVBufferSetAttachment(pixels, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_601_4,
+                              .shouldPropagate)
         // The region header needs eight additional bytes. A padded picture
         // that cannot fit must be discarded, never relabelled as full H1.
-        let limit = self.limit - (area == nil ? 0 : 8)
+        let limit = self.limit - (region ? 8 : 0)
         let output = Output()
         let time = CMTime(value: index, timescale: Int32(fps))
         let independent = restart || index == 0
         let force = [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary
-        let status = submitFrame(session, try buffer(bitmap, area: area), time,
+        let status = submitFrame(session, pixels, time,
             CMTime(value: 1, timescale: time.timescale), independent ? force : nil, nil) { status, flags, sample in
                 output.store(status, flags, sample)
             }
