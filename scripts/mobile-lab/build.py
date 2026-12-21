@@ -179,6 +179,32 @@ def catalyst(*, link):
         yield binary
 
 
+def viewer(path):
+    # Extract the two real Mac view types. Keep the frame setter fileprivate by
+    # compiling the benchmark in the same source file as the copy.
+    remote = (UI/'Remote.swift').read_text()
+    app = (UI/'HandyApp.swift').read_text()
+
+    def section(text, first, last):
+        if text.count(first) != 1 or text.count(last) != 1:
+            raise ValueError('Viewer study boundary changed: ' + first)
+        start = text.index(first)
+        return text[start:text.index(last, start)]
+
+    frames = section(remote, '@MainActor\nfinal class RemoteDisplayFrames:',
+                     '@MainActor\nfinal class Remote:')
+    canvas = section(app, 'struct DesktopBitmap: NSViewRepresentable', '#endif\n\nstruct LiveDesktop:')
+    desktop = section(app, 'struct LiveDesktop: View', '/// Keep the previous viewport')
+    read = 'if let frame = frames.frame {'
+    if desktop.count(read) != 1:
+        raise ValueError('LiveDesktop measurement point changed')
+    desktop = desktop.replace(read, 'let _ = (bodyCount += 1)\n        ' + read)
+    source = path/'ViewerMeasurement.swift'
+    source.write_text((LAB/'ViewerProbe.swift').read_text() + '\n' + frames + canvas + desktop)
+    subprocess.run([*compiler('macosx', 'macos14.0'), *sorted(CORE.glob('*.swift')),
+                    '-import-objc-header', LAB/'ControllerUsage.h', source, '-o', path/'viewer'], check=True)
+
+
 def mobile(path, core=True):
     command = compiler('iphonesimulator', 'ios16.0-simulator')
     obj = path/'OfficeDisplayCore.o'
@@ -223,7 +249,7 @@ def mobile(path, core=True):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('part', choices=['new', 'mac', 'trial60', 'mobile', 'ui', 'assets', 'portable',
-                                         'sink', 'region-host', 'region-sink', 'quality', 'surface'])
+                                         'sink', 'region-host', 'region-sink', 'quality', 'surface', 'viewer'])
     parser.add_argument('path', type=Path, nargs='?')
     args = parser.parse_args()
     if args.part == 'new':
@@ -235,6 +261,8 @@ if __name__ == '__main__':
             mac(folder, trial60=args.part == 'trial60', regions=args.part == 'region-host')
         elif args.part in ('sink', 'region-sink'):
             sink(folder, regions=args.part == 'region-sink')
+        elif args.part == 'viewer':
+            viewer(folder)
         elif args.part == 'surface':
             encoder = CORE/'MacFrameEncoder.swift'
             alternate = folder/'SurfaceEncoder.swift'

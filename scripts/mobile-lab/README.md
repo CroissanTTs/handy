@@ -489,6 +489,24 @@ nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc
 
 复测时逐条运行，两两交替。两种方式均让最初三次发布使用旧节奏，`warm_age_ms` 是这三张画面实际取用时间减去各自发布时间的中位数。少于两张则检查失败。比较时核对实际起始差距，不能仅按参数认定条件相同。测量期不再移动画面源的时钟。
 
+## Mac 控制端的画面和光标
+
+只在空闲 Mac 上顺序执行。需要 macOS 14 或更高版本及 Xcode。第一项单独检查几何、可见性、切机、断开、缩放后的光标和画面像素。第二组用发布优化参数编译一次，在隐藏窗口中对照 33e5be6 的 SwiftUI 绘制和当前 Mac 绘制。没有真实采集、解码、远程输入、剪贴板、网络或模拟器。
+
+```sh
+nice -n 19 bash scripts/check-mac-entry.sh --frames
+lab="$(python3 -IB scripts/mobile-lab/build.py new)"
+nice -n 19 python3 -IB scripts/mobile-lab/build.py viewer "$lab"
+nice -n 19 "$lab/viewer" move ABBA
+nice -n 19 "$lab/viewer" still BAAB
+nice -n 19 "$lab/viewer" move BAAB
+nice -n 19 "$lab/viewer" still ABBA
+```
+
+A 用 SwiftUI 重新建立图像与指针。B 从当前工作区复制帧发布器和桌面视图，只在临时副本里加 `body` 计数。每轮预热 15 帧后，四张 1920 × 1080 合成图按 60 Hz 轮流投给 960 × 640 点的隐藏窗口，共 240 帧。两种场景始终显示光标，`move` 每帧水平移动一个源像素，`still` 固定在同一位置。B 结束时还检查最后一张图和光标位置。热状态达到 serious 时退出并返回 75。
+
+`bodies` 是此次窗口内 SwiftUI 桌面视图主体的执行次数。B 收到的图层更新独立于该计数。`missed` 表示提交和布局返回时已超过当前发布周期末端的次数，非零时单列该轮。`cpu_ms`、`instructions_k`、`energy_mJ` 是本进程每次投递的 CPU 毫秒、千条指令与能量计数毫焦。`p_cycles` 是性能核周期占比。能量计数不可用时应略去该列。隐藏窗口不能测出实际面板刷新率、系统合成开销或整机能耗。
+
 ## 按需转色与接收进程开销
 
 在 Mac 项目根目录运行。仅使用合成视频、内存中的临时身份和回环，不启动模拟器。在同一份临时二进制里控制变量，按 A、B、B、A 顺序逐条执行，持续高负载时先停止。A 只关闭延后转色，不改变刷新上限或编码器。参数 `--eager-rgb` 只在本实验的 30 帧控制端路径生效，不进入发布包。
