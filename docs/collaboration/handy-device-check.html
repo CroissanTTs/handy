@@ -109,6 +109,11 @@ footer{padding:20px 2px}
 <div class="title"><h1>真机功能验收</h1>
 <div class="selectors">
  <select id="build" aria-label="Apple 构建">
+ <option value="83">Apple 83</option>
+ <option value="83mac82">移动 83 · Mac 82</option><option value="83mac81">移动 83 · Mac 81</option>
+ <option value="83mac80">移动 83 · Mac 80</option><option value="83mac79">移动 83 · Mac 79</option>
+ <option value="82mac83">移动 82 · Mac 83</option><option value="80mac83">移动 80 · Mac 83</option>
+ <option value="78mac83">移动 78 · Mac 83</option><option value="75mac83">移动 75 · Mac 83</option>
  <option value="82">Apple 82</option>
  <option value="82mac81">移动 82 · Mac 81</option><option value="82mac80">移动 82 · Mac 80</option>
  <option value="82mac79">移动 82 · Mac 79</option><option value="80mac82">移动 80 · Mac 82</option>
@@ -264,6 +269,13 @@ footer{padding:20px 2px}
 <label>解码均值（ms）<input type="number" min="0" max="600000" step="0.1" id="videoCodecMS"></label>
 <label>转色均值（ms）<input type="number" min="0" max="600000" step="0.1" id="videoColorMS"></label>
 </div>
+<div id="capped83" hidden>
+<p>另测 30 帧档时，先记下原刷新上限，切到每秒 30 帧，播放同一段视频。只在下方填这次诊断的两个计数。结束后恢复原档。这组数据不计入 60 帧验收，也不能用来推算续航。</p>
+<div class="metrics">
+<label>30 帧档 · 已转色（帧）<input type="number" min="1" max="10000" step="1" id="cappedSamples"></label>
+<label>30 帧档 · 省去转色（次）<input type="number" min="0" max="10000" step="1" id="cappedAvoided"></label>
+</div>
+</div>
 <div id="ticks82" hidden>
 <p>移动端只记图层统计同一轮的读数。等待刷新期间被替换的画面不计入完成等待的帧数。图层和解码的统计窗口分别计时。</p>
 <div class="metrics">
@@ -298,6 +310,7 @@ const baseMetrics={first:'首帧（ms）',recover:'恢复（ms）',width:'发送
 const commonVideo={videoSeconds:'视频时长（秒）',videoRTT:'TCP 往返（ms）',videoMean:'视频平均下载（KB/s）',
  videoPeak:'一秒下载峰值（KB/s）',videoUI:'界面接收（帧/秒）',videoLayer:'视频图层（次/秒）',videoGap:'图层最长间隔（ms）',videoPaint:'屏幕实显（帧/秒）',videoResponse:'操作回显 P95（ms）'}
 const stageMetrics={videoSampleCount:'H.264 样本（帧）',videoCodecMS:'解码均值（ms）',videoColorMS:'转色均值（ms）'}
+const cappedMetrics={cappedSamples:'30 帧档 · 已转色（帧）',cappedAvoided:'30 帧档 · 省去转色（次）'}
 const waitMetrics={videoHeld:'等刷新完成（帧）',videoWaitMS:'等刷新最长（ms）',videoReplaced:'等刷新时替换（帧）'}
 // Keep the units and time windows of each receiver separate in the comparison.
 function stageInputs(group,fields){
@@ -330,7 +343,7 @@ const androidMetrics=stageInputs('android17',[
  ['androidTextureMS','纹理接收均值（ms）',0,600000,0.01],
  ...waits('android',128)
 ])
-const diagnosticMetrics={...stageMetrics,...waitMetrics,...pcMetrics,...androidMetrics}
+const diagnosticMetrics={...stageMetrics,...cappedMetrics,...waitMetrics,...pcMetrics,...androidMetrics}
 const videoMetrics={...commonVideo,...diagnosticMetrics}
 const scrollMetrics={scrollStart:'起滚首条指令（ms）',scrollVisible:'起滚首个变化（ms）',scrollReverse:'反向首条指令（ms）',
  scrollBack:'反向首个变化（ms）',scrollClear:'停手至文字清晰（ms）',scrollGap:'持续滚动最长停帧（ms）'}
@@ -372,11 +385,14 @@ function buildKey(id,selection=$('build').value){
 function receiveStages(id,selection=$('build').value){
  return !id.startsWith('android')&&id!=='pcmac'&&Number(buildKey(id,selection).slice(0,2))>=82
 }
+function cappedController(id,selection=$('build').value){
+ return receiveStages(id,selection)&&Number(buildKey(id,selection).slice(0,2))>=83
+}
 function videoFields(id,selection,rc25=suite25()){
  if(rc25&&id==='pcmac')return {...commonVideo,...pcMetrics}
  if(rc25&&id.startsWith('android'))return {...commonVideo,...androidMetrics}
  if(!receiveStages(id,selection))return commonVideo
- return {...commonVideo,...stageMetrics,...(id==='macpc'?{}:waitMetrics)}
+ return {...commonVideo,...stageMetrics,...(cappedController(id,selection)?cappedMetrics:{}),...(id==='macpc'?{}:waitMetrics)}
 }
 function hasScrollInput(id,selection=$('build').value,rc23=suite23()){
  if(id.startsWith('android'))return rc23
@@ -749,6 +765,9 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
  ...(receiveStages(id,selection)?[
    ['stages82','区分解码与显示','播放测试视频，进入详细诊断。核对 H.264 成功帧数与每帧的解码、转色均值。'+(mobile?'观察等刷新时的最长等待和替换数，快速操作后核对画面仍跟手。':'')+'暂停、恢复或切换电脑后，确认不再沿用上次统计。实际显示和操作回显仍需单独测量。']
  ]:[]),
+ ...(cappedController(id,selection)?[
+   ['coalesce83','30 帧档与最后一帧','用高于 30 帧的 H.264 来源，核对详细诊断中合并画面省去的转色次数。暂停播放后，确认最后一帧清楚，移动鼠标不会跳回旧画面。恢复原刷新上限，切换电脑后确认旧读数清空。']
+ ]:[]),
  ...(rc21&&id.includes('pc')?[
   ['winLogin21','Windows 登录启动与自动接收','核对两个独立开关。只有机主主动选择启用时才验证下次登录和新版路径确认，并保留原设置。手动停止后不应自行恢复，不应代替机主授权或延续临时邀请。未实际登录时保留未测。']
  ]:[]),
@@ -1116,6 +1135,7 @@ function render(previousPeer=null){
  $('android17').hidden=!(suite25()&&android)
  $('receive25').hidden=$('pc25').hidden&&$('android17').hidden
  $('receive82').hidden=!receiveStages(id)
+ $('capped83').hidden=!cappedController(id)
  $('ticks82').hidden=$('receive82').hidden||id==='macpc'
  const fields=recording(id)
  for(const m of Object.keys(allMetrics))$(m).value=fields[m]??''
@@ -1191,6 +1211,7 @@ function openBuild(){
   supportsRC8()&&requested?.[3]==='-rc23a14'?'rc23a14':
   supportsRC8()&&requested?.[3]==='-rc22a13'?'rc22a13':
   supportsRC8()&&requested?.[3]==='-rc22'?'rc22':
+  requested&&!requested[3]&&Math.max(...requested[1].split('mac').map(Number))>=83?'rc25a17':
   requested&&!requested[3]&&Math.max(...requested[1].split('mac').map(Number))>=81?'rc24a16':
   requested&&!requested[3]&&Math.max(...requested[1].split('mac').map(Number))>=79?'rc23a14':
   requested&&!requested[3]&&Math.max(...requested[1].split('mac').map(Number))>=76?'rc22a13':

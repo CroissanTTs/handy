@@ -1,6 +1,6 @@
 # Handy 交互设计 V2
 
-[**移动端逐控件表与原稿索引**](handy-design-v2-controls.md) · Apple 80–82 修订、入口、图形语义、热区、横竖屏与深浅主题。Android 共用本表，旧图中的状态和操作以新版控件表为准。
+[**移动端逐控件表与原稿索引**](handy-design-v2-controls.md) · Apple 80–83 修订、入口、图形语义、热区、横竖屏与深浅主题。Android 共用本表，旧图中的状态和操作以新版控件表为准。
 
 [**80 交互稿**](handy-design-v2.html#v80) · [接管](handy-design-v2.html#v80-busy) · [中断](handy-design-v2.html#v80-end) · [桌面动效](handy-design-v2.html#v80-live) · [键盘](handy-design-v2.html#v80-keys) · [协议与实施顺序](apple-windows-controls.md)
 

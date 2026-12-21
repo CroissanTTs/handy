@@ -2,6 +2,15 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
+## Apple 83 的画面处理
+
+[控制端实测与复验](collaboration/handy-frame-efficiency.md#控制端按需转色) · [iPad 控制 Mac](collaboration/handy-device-check.html#apple83-pad-rc25a17) · [iPhone 控制 Windows](collaboration/handy-device-check.html#apple83-phonepc-rc25a17) · [Windows 控制 Mac](collaboration/handy-device-check.html#apple83-pcmac-rc25a17)
+
+- Mac 被控端减少小范围更新时的重复比较，控制端在每台电脑「画面 → 更多设置」中选每秒 30 帧后，可以合并尚未转色的视频画面。自动与每秒 60 帧不等待合并。均沿用已有连接和权限。使用新版接收功能只需更新控制端。
+- 移动端开「信号 → 详细诊断」，Mac 打开会话统计。有合并时会在 H.264 均值下方显示省去的转色次数。两项均值使用同一组已转色画面。切换电脑或暂停后清除旧样本。与图层替换及仅光标统计分开。
+- 先在 30 帧档确认暂停视频后最后画面和光标不回退，再恢复原刷新上限。请分开记录两档，30 帧的样本不能代替 60 Hz 实屏验收。混用版本可选[移动 83 和 Mac 79](collaboration/handy-device-check.html#apple83mac79-pad-rc25a17)或[移动 75 和 Mac 83](collaboration/handy-device-check.html#apple75mac83-pad-rc25a17)。
+- 同一台设备沿用原安装标识和语音版本。安装前可以按[移动端签名检查](#为已登记的-iphone-和-ipad-打包)核对现有导出包。
+
 ## Apple 82 的视频诊断
 
 [使用步骤、版本组合和验证记录](collaboration/handy-82.md)

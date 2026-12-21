@@ -15,7 +15,7 @@ async function run(){
   page.setDefaultTimeout(6000)
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
   await page.goto(sheet)
-  assert.equal(await page.inputValue("#build"),"82")
+  assert.equal(await page.inputValue("#build"),"83")
   assert.equal(await page.inputValue("#suite"),"rc25a17")
   const routes75=['androidmac','pcmac','phone','pad','androidpc','macpc','phonepc','padpc']
   // RC 23 and Android 14 have their own history. Old hashes must still
@@ -23,13 +23,14 @@ async function run(){
   const openRelease = async(build,route,suite='rc23a14')=>{
     await page.goto(sheet+'#apple'+build+'-'+route+(suite?'-'+suite:''))
     const newest=Math.max(...build.split('mac').map(Number))
-    const expected=suite||(newest>=81?'rc24a16':newest>=79?'rc23a14':'rc22a13')
+    const expected=suite||(newest>=83?'rc25a17':newest>=81?'rc24a16':newest>=79?'rc23a14':'rc22a13')
     await page.waitForFunction(([b,r,s])=>$('build').value===b&&$('route').value===r&&$('suite').value===s,[build,route,expected])
     return page.evaluate(id=>({ids:[...document.querySelectorAll('#list [data-id]')].map(el=>el.dataset.id),
       key:storeKey(id),version:version(id),input:!$('inputModeField').hidden}),route)
   }
   const appleBuilds=['77','78','78mac79','75mac79','80','80mac79','78mac80','75mac80','80mac81','78mac81','75mac81',
-    '82','82mac79','82mac80','82mac81','80mac82','78mac82','75mac82']
+    '82','82mac79','82mac80','82mac81','80mac82','78mac82','75mac82',
+    '83','83mac79','83mac80','83mac81','83mac82','82mac83','80mac83','78mac83','75mac83']
   // The RC 25 viewer and RC 17 Android surface have different clocks.
   // Choose by the actual controller, including in saved mixed-build rows.
   for(const build of appleBuilds){
@@ -41,6 +42,9 @@ async function run(){
       const apple=!win&&!android&&(route==='macpc'?mac:mobile)>=82
       assert.equal(new Set(ids).size,ids.length,key)
       assert.equal(ids.includes('stages82'),apple,key)
+      const cap=apple&&(route==='macpc'?mac:mobile)>=83
+      assert.equal(ids.includes('coalesce83'),cap,key)
+      assert.equal(await page.evaluate(()=>!$('capped83').hidden),cap,key)
       assert.equal(ids.includes('stages25'),win,key)
       assert.equal(ids.includes('stages17'),android,key)
       assert.equal(ids.includes('scroll81'),host&&mac>=81,key)
@@ -60,6 +64,37 @@ async function run(){
       await page.locator('#'+name).blur()
     }
   }
+  // The 30 fps sample belongs to the controller and the selected strategy.
+  // It never supplies 60 Hz video evidence, even on the same desktop.
+  const capped=await openRelease('83mac79','pad','')
+  assert.equal(await page.inputValue('#suite'),'rc25a17')
+  if(!await page.isVisible('#videoMode'))await page.click('#motionDetails > summary')
+  await page.selectOption('#videoMode','video')
+  if(!await page.isVisible('#cappedSamples'))await page.click('#receive82 > summary')
+  await page.setViewportSize({width:320,height:568})
+  await enterMetrics({cappedSamples:30,cappedAvoided:28})
+  await page.click('[data-id=coalesce83] [data-status=pass]')
+  assert.match(await page.inputValue('#note'),/30 帧档 · 省去转色（次）　28/)
+  assert.equal(await page.inputValue('#videoSampleCount'),'')
+  assert.match(await page.innerText('#motionHint'),/实显未测/)
+  assert.match(await page.innerText('#motionHint'),/回显未测/)
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
+  await page.selectOption('#videoMode','office')
+  assert.equal(await page.inputValue('#cappedSamples'),'')
+  await page.selectOption('#videoMode','video')
+  await page.reload()
+  if(!await page.isVisible('#videoMode'))await page.click('#motionDetails > summary')
+  await page.selectOption('#videoMode','video')
+  assert.equal(await page.inputValue('#cappedSamples'),'30')
+  assert.equal(await page.inputValue('#cappedAvoided'),'28')
+  const priorCapped=await openRelease('82mac79','pad','rc25a17')
+  assert.notEqual(capped.key,priorCapped.key)
+  assert.equal(await page.inputValue('#cappedAvoided'),'')
+  assert(!/省去转色/.test(await page.inputValue('#note')))
+  await page.setViewportSize({width:1310,height:954})
+  await page.evaluate(()=>localStorage.clear())
+  await page.goto(sheet)
+  await page.reload()
   await openRelease('82','pcmac','rc25a17')
   if(!await page.isVisible('#videoMode'))await page.click('#motionDetails > summary')
   await page.selectOption('#videoMode','video')
@@ -1086,7 +1121,7 @@ async function run(){
   await page.goto(pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href)
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
-  assert.equal(await page.inputValue("#build"),"82")
+  assert.equal(await page.inputValue("#build"),"83")
   assert.equal(await page.inputValue("#suite"),"rc25a17")
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{
