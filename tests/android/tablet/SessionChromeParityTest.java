@@ -7,6 +7,10 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.Menu;
+import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -25,10 +29,13 @@ import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.shadows.ShadowAlertDialog;
 import org.robolectric.shadows.ShadowLooper;
+import org.robolectric.shadows.ShadowPopupMenu;
 
 import java.lang.reflect.Field;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.*;
@@ -94,10 +101,13 @@ public class SessionChromeParityTest {
         assertTrue(sheet.getY()>=12&&sheet.getY()+sheet.getHeight()<=layer.getHeight()-12);
         return sheet;
     }
-    private static TabletSessionTools tools(Activity a,FrameLayout root,Runnable rotation) {
+    private static TabletSessionTools tools(Activity a,FrameLayout root,Runnable settings) {
         TabletSessionTools tools=new TabletSessionTools(a,root,new OfficeActivity.Session.ToolState(),
-                NONE,NONE,NONE,NONE,NONE,NONE,rotation,null);
+                NONE,NONE,NONE,NONE,NONE,settings,NONE,null);
         tools.render(true,"鼠标",true);
+        assertNull(find(root,"断开"));
+        assertNull(find(root,"输入"));
+        click(root,"展开工具栏");
         return tools;
     }
 
@@ -139,6 +149,8 @@ public class SessionChromeParityTest {
                 assertNull(find(rail,"输入"));
                 assertEquals(44,rail.getWidth());
                 assertEquals(60,rail.getHeight());
+                assertEquals(size[0],rail.getX()+rail.getWidth(),.5f);
+                assertEquals((size[1]-size[2])/2f,rail.getY()+30,.5f);
                 if(size[0]==390)render(root,"folded-"+theme);
                 click(rail,"展开工具栏");
             }
@@ -147,7 +159,7 @@ public class SessionChromeParityTest {
         }
     }
 
-    @Test public void viewerKeepsLocalRotationAndDismissedPanelsCannotAct() throws Exception {
+    @Test public void viewerUsesSettingsForLocalRotationAndDismissedPanelsCannotAct() throws Exception {
         Activity a=Robolectric.buildActivity(Activity.class).create().get();
         FrameLayout root=new FrameLayout(a);
         int[] clicks={0};
@@ -157,22 +169,42 @@ public class SessionChromeParityTest {
         assertNull(find(root,"输入"));
         assertNull(find(root,"操作方式，鼠标"));
         View rail=root.getChildAt(1);
-        assertTrue(tools.show("画面 · 接收 1920 × 1080",new String[0],new Runnable[0],null));
+        assertTrue(tools.show("画面 · 接收 1920 × 1080",new String[]{"设置"},new Runnable[]{NONE},null));
         layout(root,320,568);
-        View old=required(root,"旋转");
+        assertNull(find(root,"旋转"));
+        assertNull(find(root,"调整分辨率"));
+        assertNull(find(root,"还原画面"));
+        View settings=required(root,"设置");
+        assertEquals(44,settings.getWidth());
+        assertEquals(44,settings.getHeight());
         assertTrue(required(rail,"画面").isSelected());
         View panel=((ViewGroup)root.getChildAt(root.getChildCount()-1)).getChildAt(0);
         assertEquals(8,rail.getX()-panel.getX()-panel.getWidth(),1f);
         render(root,"viewer-320");
+        assertTrue(settings.performClick());
+        assertTrue(tools.show("设置",new String[]{"旋转本机画面"},new Runnable[]{()->clicks[0]++},null));
+        layout(root,320,568);
+        View old=required(root,"旋转本机画面");
         assertTrue(old.performClick());
         assertEquals(1,clicks[0]);
         assertFalse(required(rail,"画面").isSelected());
-        assertTrue(tools.show("分辨率\n本次临时调整",new String[]{"原始","1920 × 1080"},
-                new Runnable[]{NONE,NONE},null,1));
-        assertTrue(required(root,"1920 × 1080").isSelected());
-        assertFalse(required(root,"原始").isSelected());
+        tools.render(true,"鼠标",true);
+        String[] sizes=new String[OfficePicture.SIZES.length];
+        Runnable[] actions=new Runnable[sizes.length];
+        assertEquals(5,sizes.length);
+        for(int i=0;i<sizes.length;i++) {
+            sizes[i]=OfficePicture.size(i);
+            actions[i]=NONE;
+        }
+        String status="接收 1920 × 1080\n实际 1920 × 1080 · 已按请求切换电脑分辨率";
+        assertTrue(tools.show("分辨率\n本次临时调整\n"+status,sizes,actions,null,4));
+        for(int i=0;i<sizes.length;i++)assertEquals(i==4,required(root,sizes[i]).isSelected());
+        required(root,"本次临时调整");
+        required(root,status);
         required(root,"返回画面");
         layout(root,320,568);
+        assertEquals(434,flyout(root).getHeight());
+        assertEquals(44,required(root,"1440 × 1080 · 4∶3").getHeight());
         render(root,"resolution-320");
         old.performClick();
         assertEquals(1,clicks[0]);
@@ -193,19 +225,36 @@ public class SessionChromeParityTest {
         TabletSessionTools tools=tools(a,root,NONE);
         int[] calls={0};
         assertTrue(tools.show("画面 · 接收 1920 × 1080",
-                new String[]{"调整分辨率\n实际 1920 × 1080","浏览画面 · 单指平移，双指缩放","重置本机画面缩放","设置"},
-                new Runnable[]{NONE,NONE,NONE,NONE},null));
+                new String[]{"调整分辨率\n实际 1920 × 1080","重置本机画面缩放","设置"},
+                new Runnable[]{NONE,NONE,NONE},null));
         layout(root,768,1024);
         assertTrue(required(root,"自动均衡").isSelected());
-        flyout(root);
+        assertEquals(346,flyout(root).getHeight());
+        View adjust=required(root,"调整分辨率");
+        assertSame(adjust.getParent(),required(root,"接收画面").getParent().getParent());
+        assertTrue(adjust.getHeight()>=44);
+        required(root,"还原画面");
+        assertNull(find(root,"旋转"));
         render(root,"picture-768");
+        field(a,"rateKbps",512);
+        assertTrue(tools.show("画面 · 接收 1280 × 720\n电脑已在本地调整，以本地设置为准",
+                new String[]{"设置"},new Runnable[]{NONE},null));
+        layout(root,390,844);
+        assertEquals(216,flyout(root).getHeight());
+        required(root,"当前使用办公优先");
+        required(root,"电脑已在本地调整分辨率");
+        assertNull(find(root,"调整分辨率"));
+        assertNull(find(root,"还原画面"));
+        assertNull(find(root,"自动均衡"));
+        render(root,"picture-local");
+        field(a,"rateKbps",1024);
         assertTrue(tools.show("操作方式 · 滑动移动指针",
                 new String[]{"使用鼠标","使用触控","悬停（Hover）· 开","光标大小 · 标准"},
                 new Runnable[]{NONE,()->calls[0]++,NONE,NONE},null,0));
         layout(root,390,844);
         required(root,"鼠标与触控");
         assertTrue(required(root,"标准").isSelected());
-        flyout(root);
+        assertEquals(298,flyout(root).getHeight());
         render(root,"pointer-390");
         View touch=required(root,"使用触控");
         assertFalse(touch.isSelected());
@@ -226,6 +275,10 @@ public class SessionChromeParityTest {
         assertNull(find(root,"悬停"));
         required(root,"在触控位置显示光标");
         render(root,"touch-844");
+        layout(root,320,240);
+        View constrained=flyout(root);
+        assertTrue(constrained.getY()>=root.getChildAt(0).getY()+root.getChildAt(0).getHeight()+8);
+        assertEquals(162,constrained.getHeight());
         assertTrue(tools.show("双指滚动",new String[]{"自动","精细","整格"},
                 new Runnable[]{NONE,()->calls[0]++,NONE},null,0));
         layout(root,844,390);
@@ -288,6 +341,8 @@ public class SessionChromeParityTest {
         field.setAccessible(true);
         ((DesktopTiming)field.get(tools)).report(999,SystemClock.elapsedRealtime());
         assertTrue(tools.status("累计 8 MB","分阶段诊断"));
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,
+                root.getChildAt(1).getImportantForAccessibility());
         layout(root,1024,768);
         View panel=((ViewGroup)root.getChildAt(root.getChildCount()-1)).getChildAt(0);
         assertEquals(340,panel.getWidth());
@@ -304,6 +359,7 @@ public class SessionChromeParityTest {
         render(root,"diagnostics-1024");
         required(root,"累计 8 MB");
         required(root,"分阶段诊断");
+        assertNull(find(root,"设置"));
         tools.rate("44 KB/s","0 帧/秒","累计 9 MB");
         required(root,"累计 9 MB");
         required(root,"0 帧/秒");
@@ -316,6 +372,9 @@ public class SessionChromeParityTest {
         assertNull(find(root,"44 KB/s"));
         assertNull(find(root,"0 帧/秒"));
         required(root,"连接状态，暂无往返数据");
+        click(root,"关闭连接状态");
+        assertNotEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,
+                root.getChildAt(1).getImportantForAccessibility());
         tools.close();
         HandyUi.preferences(a).edit().putString("theme","light").apply();
         tools=tools(a,root,NONE);
@@ -350,11 +409,336 @@ public class SessionChromeParityTest {
         } finally {overlay.close();}
     }
 
-    @Test public void shortcutTrayUsesRealDirectionsAndReleasesTheSelectedModifier() throws Exception {
-        OfficeActivity a=Robolectric.buildActivity(OfficeActivity.class).get();
-        FrameLayout root=new FrameLayout(a);
-        int[] keys={0};
-        RemoteInput sink=new RemoteInput() {
+    @Test public void occupancyUsesOnlySignedStateAndNeverOffersAnExpiredTakeover() {
+        long[] now={0};
+        String nonce=java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(new byte[32]);
+        byte[] next=new byte[32];next[0]=1;
+        String token=java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(next);
+        for(boolean paused:new boolean[]{false,true}) {
+            String stage=paused?"desktop_paused":"desktop_active";
+            DesktopRelease offer=DesktopRelease.offer("fixture.invalid",null,null,null,nonce,stage,token,()->now[0]);
+            assertNotNull(offer);
+            assertEquals(paused,offer.paused);
+            assertEquals(55000,offer.remainingMs());
+            String action=paused?"在后台保留了「书房电脑」的桌面连接。":"正在控制「书房电脑」。";
+            assertEquals("「客厅平板」"+action+"继续将断开它的桌面连接。",
+                    DesktopReleaseDialog.occupancy("书房电脑","客厅平板",offer.paused,offer.available()));
+            assertEquals("另一台设备"+action+"请稍后重试。",DesktopReleaseDialog.explanation(stage,"书房电脑"));
+            now[0]+=TimeUnit.SECONDS.toNanos(55);
+            assertFalse(offer.available());
+            assertEquals(DesktopRelease.Result.STALE,offer.request(()->fail("expired")));
+            assertFalse(DesktopReleaseDialog.occupancy("书房电脑",DesktopPresence.name("invalid@example.test"),
+                    offer.paused,offer.available()).contains("断开"));
+        }
+        for(String reason:new String[]{"controller_active","approval_pending","temporary_access",
+                "transfer_active","desktop_transition","host_locked","private detail"}) {
+            assertNull(DesktopRelease.offer("fixture.invalid",null,null,null,nonce,reason,token,()->now[0]));
+            String hint=DesktopReleaseDialog.explanation(reason,"invalid@example.test");
+            assertFalse(hint.contains("断开")||hint.contains("private")||hint.contains("@"));
+        }
+        assertNull(DesktopRelease.offer("fixture.invalid",null,null,null,nonce,"desktop_active",nonce,()->now[0]));
+        assertNull(DesktopRelease.offer("fixture.invalid",null,null,null,nonce,"desktop_paused",null,()->now[0]));
+        assertEquals(DesktopNotice.BUSY,DesktopNotice.cause("desktop_transition",-3,false,false,true));
+        assertEquals(DesktopNotice.BUSY,DesktopNotice.cause("legacy",-3,false,false,true));
+        assertEquals(DesktopNotice.REPLACED,DesktopNotice.cause("desktop_replaced",-3,true,false,false));
+        assertEquals(DesktopNotice.IDENTITY,DesktopNotice.cause("identity",-3,false,false,false));
+        assertEquals(DesktopNotice.RECOVERY_FAILED,DesktopNotice.cause("retry",-5,false,true,true));
+        assertEquals(DesktopNotice.UNKNOWN,DesktopNotice.restored(7));
+        assertEquals(DesktopNotice.BUSY,DesktopNotice.restored(DesktopNotice.BUSY.ordinal()+1));
+        assertFalse(DesktopNotice.BUSY.reconnect);
+        assertEquals("「书房电脑」当前无法恢复这个桌面。请稍后查看设备状态。",DesktopNotice.BUSY.message("书房电脑"));
+    }
+
+    @Test public void checkingDialogKeepsBackFocusedAndNeverAcceptsLateOrRepeatedActions() throws Exception {
+        var owner=Robolectric.buildActivity(Activity.class).setup();
+        Activity page=owner.get();
+        List<String> actions=new ArrayList<>();
+        String checking="正在核对控制「书房电脑」的设备…";
+        String verified=DesktopReleaseDialog.occupancy("书房电脑","客厅平板",true,true);
+        try {
+            for(int mode=0;mode<3;mode++) {
+                AlertDialog dialog=DesktopAlerts.checking(page,checking,()->actions.add("back"));
+                ShadowLooper.idleMainLooper(300,TimeUnit.MILLISECONDS);
+                View root=dialog.getWindow().getDecorView();
+                View back=dialog.getButton(-2),primary=dialog.getButton(-1);
+                required(root,checking);
+                assertTrue(back.hasFocus());
+                assertTrue(back.isEnabled());
+                assertFalse(primary.isEnabled());
+                if(mode==1)renderOccupancy(dialog,"checking");
+                primary.performClick();
+                assertTrue(dialog.isShowing());
+                if(mode==0) {
+                    dialog.cancel();
+                    ShadowLooper.idleMainLooper(16,TimeUnit.MILLISECONDS);
+                    DesktopAlerts.confirmed(dialog,verified,()->actions.add("stale"));
+                    assertFalse(primary.isEnabled());
+                } else {
+                    DesktopAlerts.confirmed(dialog,verified,()->actions.add("release"));
+                    DesktopAlerts.confirmed(dialog,"replaced",()->actions.add("duplicate"));
+                    assertTrue(back.hasFocus());
+                    assertTrue(primary.isEnabled());
+                    assertNull(find(root,checking));
+                    required(root,verified);
+                    if(mode==1)renderOccupancy(dialog,"paused");
+                    if(mode==1)back.performClick();
+                    else primary.performClick();
+                }
+                primary.performClick();
+                assertFalse(dialog.isShowing());
+            }
+            assertEquals(List.of("back","back","release"),actions);
+        } finally {owner.pause().stop().destroy();}
+    }
+
+    private static void renderOccupancy(AlertDialog dialog,String name) throws Exception {
+        ScrollView card=(ScrollView)((ViewGroup)dialog.getWindow().findViewById(android.R.id.content)).getChildAt(0);
+        card.measure(View.MeasureSpec.makeMeasureSpec(362,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(440,View.MeasureSpec.AT_MOST));
+        layout(card,362,card.getMeasuredHeight());
+        assertTrue(card.getHeight()>=208);
+        assertEquals(dialog.getButton(-1).getWidth(),dialog.getButton(-2).getWidth());
+        render(card,name);
+    }
+
+    @Test public void transitionUsesOneTitleAndRecoveryNeverFlashesOrSurvivesCancellation() throws Exception {
+        var owner=Robolectric.buildActivity(Activity.class).setup();
+        Activity a=owner.get();
+        int[] cancelled={0};
+        ConnectionScreen screen=new ConnectionScreen(a,"fixture","远程桌面",NONE,()->cancelled[0]++);
+        a.setContentView(screen);
+        Bitmap still=Bitmap.createBitmap(390,844,Bitmap.Config.ARGB_8888);
+        // An opaque synthetic frame makes the darkening and capsule visible in the preview.
+        still.eraseColor(0xff415064);
+        try {
+            Settings.Global.putFloat(a.getContentResolver(),Settings.Global.ANIMATOR_DURATION_SCALE,1f);
+            Settings.Global.putFloat(a.getContentResolver(),Settings.Global.TRANSITION_ANIMATION_SCALE,1f);
+            screen.setTemporary(true);
+            screen.progress("正在等待首帧","画面准备好后会自动进入桌面。");
+            layout(screen,768,1024);
+            View heading=required(screen,"正在连接桌面");
+            assertEquals(440,((View)heading.getParent()).getWidth());
+            assertNull(find(screen,"fixture"));
+            assertTrue(required(screen,"取消").getWidth()>=124);
+            assertTrue(required(screen,"取消").getHeight()>=48);
+            TextView temp=(TextView)required(screen,"临时连接 · 不保存配对");
+            assertNotNull(temp.getCompoundDrawablesRelative()[0]);
+            render(screen,"waiting-tablet");
+            screen.setTemporary(false);
+            layout(screen,568,320);
+            assertNull(find(screen,"临时连接 · 不保存配对"));
+            assertEquals(View.GONE,((ViewGroup)heading.getParent()).getChildAt(0).getVisibility());
+            render(screen,"waiting-short");
+            screen.recovering(still,"正在恢复桌面");
+            ShadowLooper.idleMainLooper(139,TimeUnit.MILLISECONDS);
+            assertNull(find(screen,"取消恢复并断开"));
+            screen.hide();
+            ShadowLooper.idleMainLooper(500,TimeUnit.MILLISECONDS);
+            assertNull(((ImageView)screen.getChildAt(0)).getDrawable());
+            screen.recovering(still,"正在恢复桌面");
+            ShadowLooper.idleMainLooper(139,TimeUnit.MILLISECONDS);
+            assertNull(find(screen,"取消恢复并断开"));
+            ShadowLooper.idleMainLooper(1,TimeUnit.MILLISECONDS);
+            View cancel=required(screen,"取消恢复并断开");
+            View bar=(View)cancel.getParent();
+            // The looper may have committed the first animation frame already.
+            // Assert the configured fade and its end state, not an intermediate alpha.
+            assertTrue(bar.isAttachedToWindow());
+            assertEquals(140L,bar.animate().getDuration());
+            ShadowLooper.idleMainLooper(320,TimeUnit.MILLISECONDS);
+            layout(screen,390,844);
+            assertEquals(1f,bar.getAlpha(),.01f);
+            assertEquals(.86f,screen.getChildAt(0).getAlpha(),.01f);
+            assertEquals(12,bar.getTop());
+            assertTrue(cancel.getWidth()>=44&&cancel.getHeight()>=44);
+            render(screen,"recovering");
+            screen.showFailure("certificate",-2,"",false,false);
+            assertNull(((ImageView)screen.getChildAt(0)).getDrawable());
+            assertNull(find(screen,"取消恢复并断开"));
+            Settings.Global.putFloat(a.getContentResolver(),Settings.Global.ANIMATOR_DURATION_SCALE,0f);
+            screen.recovering(null,"正在恢复桌面");
+            assertEquals(1f,bar.getAlpha(),.01f);
+            click(screen,"取消恢复并断开");
+            cancel.performClick();
+            assertEquals(1,cancelled[0]);
+            screen.hide();
+        } finally {
+            Settings.Global.putFloat(a.getContentResolver(),Settings.Global.ANIMATOR_DURATION_SCALE,1f);
+            Settings.Global.putFloat(a.getContentResolver(),Settings.Global.TRANSITION_ANIMATION_SCALE,1f);
+            screen.hide();
+            still.recycle();
+            owner.pause().stop().destroy();
+        }
+    }
+
+    @Test public void compactDragBadgeLeavesTheDropTargetClear() {
+        assertEquals(44,DragBadge.badgeTop(220,0,0,1));
+        assertEquals(148,DragBadge.badgeTop(820,0,0,1));
+        assertEquals(52,DragBadge.badgeTop(844,20,160,1));
+        assertEquals(21,DragBadge.badgeTop(844,0,130,1));
+        assertEquals(104,DragBadge.badgeTop(1688,40,320,2));
+    }
+
+    private static KeyEvent physical(int action,int key,int scan,int modifiers) {
+        return new KeyEvent(1,2,action,key,0,modifiers,54,scan,0,InputDevice.SOURCE_KEYBOARD);
+    }
+    private static void stroke(ExternalKeys.Forwarder route,int key,int scan,int modifiers,Runnable paste) {
+        assertTrue(route.route(physical(KeyEvent.ACTION_DOWN,key,scan,modifiers),paste));
+        assertTrue(route.route(physical(KeyEvent.ACTION_UP,key,scan,modifiers),paste));
+    }
+
+    @Test public void physicalLayoutsCoverAll104PositionsAndRejectInvalidPreferences() {
+        int count=0;
+        for(int i=0;i<=0x1ff;i++) {
+            if(PhysicalKeyEditor.name(i,true)==null)continue;
+            assertNotNull(PhysicalKeyEditor.name(i,false));
+            count++;
+        }
+        assertEquals(104,count);
+        assertEquals("右 Option",PhysicalKeyEditor.name(0x1b8,true));
+        assertEquals("右 Alt",PhysicalKeyEditor.name(0x1b8,false));
+        assertEquals("数字键盘 Enter",PhysicalKeyEditor.name(0x19c,true));
+        assertEquals("Enter",PhysicalKeyEditor.name(0x11c,true));
+        assertEquals("左 Win",PhysicalKeyEditor.name(91,false));
+        assertEquals("F15",PhysicalKeyEditor.name(19,true));
+        PhysicalKeyEditor.Layout mapping=new PhysicalKeyEditor.Layout();
+        mapping.preset(true);
+        mapping.assign(0x13b,0x19c);
+        PhysicalKeyEditor.Layout saved=PhysicalKeyEditor.Layout.decode(mapping.encode());
+        assertEquals(0x11d,saved.target(91));
+        assertEquals(0x19d,saved.target(92));
+        assertEquals(0x19c,saved.target(0x13b));
+        for(Object raw:new Object[]{null,true,"91=285,91=413","91=285,","91=91","91=999","-1=285","91=285,92="})
+            assertFalse(PhysicalKeyEditor.Layout.decode(raw).changed());
+    }
+
+    @Test public void physicalKeysPreserveSidesAndSharedDestinationsWithoutRemappingLocalPaste() {
+        List<Integer> sent=new ArrayList<>();
+        ExternalKeys.Forwarder route=new ExternalKeys.Forwarder((key,down)->sent.add(down?key:-key));
+        PhysicalKeyEditor.Layout layout=new PhysicalKeyEditor.Layout();
+        layout.preset(true);
+        layout.assign(0x11e,0x130);
+        layout.assign(0x12f,0x11e);
+        route.begin(layout);
+        layout.preset(false);
+        int[] pasted={0};
+        Runnable paste=()->pasted[0]++;
+        stroke(route,KeyEvent.KEYCODE_A,30,KeyEvent.META_META_ON,paste);
+        assertEquals(List.of(0x11d,0x130,-0x130,-0x11d),sent);
+        sent.clear();
+        int meta=KeyEvent.META_META_ON|KeyEvent.META_META_RIGHT_ON;
+        assertTrue(route.route(physical(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_META_RIGHT,126,meta),paste));
+        stroke(route,KeyEvent.KEYCODE_A,30,KeyEvent.META_META_ON,paste);
+        assertTrue(route.route(physical(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_META_RIGHT,126,0),paste));
+        assertEquals(List.of(0x19d,0x130,-0x130,-0x19d),sent);
+        sent.clear();
+        assertTrue(route.route(physical(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_A,30,0),paste));
+        assertTrue(route.route(physical(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_B,48,0),paste));
+        assertTrue(route.route(physical(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_A,30,0),paste));
+        assertEquals(List.of(0x130),sent);
+        assertTrue(route.route(physical(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_B,48,0),paste));
+        assertEquals(List.of(0x130,-0x130),sent);
+        sent.clear();
+        route.route(physical(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_META_LEFT,125,KeyEvent.META_META_ON),paste);
+        stroke(route,KeyEvent.KEYCODE_V,47,KeyEvent.META_META_ON,paste);
+        route.route(physical(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_META_LEFT,125,0),paste);
+        assertEquals(1,pasted[0]);assertTrue(sent.isEmpty());
+        route.route(physical(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_META_LEFT,125,KeyEvent.META_META_ON),paste);
+        assertFalse(route.route(physical(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_TAB,15,KeyEvent.META_META_ON),paste));
+        route.route(physical(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_META_LEFT,125,0),paste);
+        assertTrue(sent.isEmpty());
+        stroke(route,KeyEvent.KEYCODE_V,47,0,paste);
+        assertEquals(List.of(0x11e,-0x11e),sent);
+        assertEquals(1,pasted[0]);
+    }
+
+    private static MenuItem menuItem(Menu menu,String title) {
+        for(int i=0;i<menu.size();i++) {
+            MenuItem item=menu.getItem(i);
+            if(title.contentEquals(item.getTitle()))return item;
+        }
+        throw new AssertionError("菜单缺少 "+title);
+    }
+    private static void selectMenu(String group,String title) {
+        android.widget.PopupMenu popup=ShadowPopupMenu.getLatestPopupMenu();
+        Menu menu=popup.getMenu();
+        if(group!=null)menu=menuItem(menu,group).getSubMenu();
+        MenuItem choice=menuItem(menu,title);
+        assertTrue(choice.isEnabled());
+        assertTrue(menu.performIdentifierAction(choice.getItemId(),0));
+        popup.dismiss();
+        ShadowLooper.idleMainLooper(250,TimeUnit.MILLISECONDS);
+    }
+    @Test public void editorCancelsDraftAndSavesOnlyOnePlatform() throws Exception {
+        var owner=Robolectric.buildActivity(Activity.class).setup();
+        Activity a=owner.get();
+        HandyUi.preferences(a).edit().clear().apply();
+        PhysicalKeyEditor.show(HandyUi.of(a),NONE);
+        AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+        try {
+            ShadowLooper.idleMainLooper(300,TimeUnit.MILLISECONDS);
+            View root=dialog.getWindow().getDecorView();
+            required(root,"按被控电脑设置键位");
+            required(root,"Windows，默认");
+            assertFalse(HandyUi.preferences(a).getBoolean(ExternalKeys.VISIBLE,false));
+            android.widget.Switch toggle=(android.widget.Switch)required(root,"在桌面显示外接键盘开关");
+            assertTrue(toggle.isEnabled()&&toggle.isClickable());
+            toggle.performClick();
+            assertTrue(toggle.isChecked());
+            assertTrue(HandyUi.preferences(a).getBoolean(ExternalKeys.VISIBLE,false));
+            render(root,"physical-settings");
+            click(root,"Windows，默认");
+            ShadowLooper.idleMainLooper(300,TimeUnit.MILLISECONDS);
+            assertFalse(required(root,"恢复默认").isEnabled());
+            click(root,"选择预设");
+            selectMenu(null,"左右 Command 分别对应左右 Ctrl");
+            required(root,"右 Command 对应 右 Ctrl");
+            click(root,"取消");
+            assertFalse(PhysicalKeyEditor.read(a,false).changed());
+            click(root,"Mac，默认");
+            ShadowLooper.idleMainLooper(300,TimeUnit.MILLISECONDS);
+            click(root,"选择预设");
+            selectMenu(null,"左右 Command 分别对应左右 Ctrl");
+            click(root,"添加普通键");
+            selectMenu("字母","A");
+            click(root,"A 对应 A");
+            selectMenu("功能键","F13");
+            required(root,"A 对应 F13");
+            click(root,"添加普通键");
+            Menu choices=ShadowPopupMenu.getLatestPopupMenu().getMenu();
+            assertFalse(menuItem(menuItem(choices,"字母").getSubMenu(),"A").isEnabled());
+            ShadowPopupMenu.getLatestPopupMenu().dismiss();
+            click(root,"A 对应 F13");
+            selectMenu(null,"移除这一行");
+            assertNull(find(root,"A 对应 F13"));
+            click(root,"添加普通键");
+            selectMenu("数字","1");
+            click(root,"1 对应 1");
+            selectMenu("小键盘","数字键盘 Enter");
+            render(root,"physical-editor");
+            click(root,"保存");
+            assertEquals(0x19c,PhysicalKeyEditor.read(a,true).target(0x102));
+            assertEquals(0x11d,PhysicalKeyEditor.read(a,true).target(91));
+            assertFalse(PhysicalKeyEditor.read(a,false).changed());
+            click(root,"Mac，已自定义");
+            click(root,"恢复默认");
+            assertFalse(required(root,"恢复默认").isEnabled());
+            assertTrue(PhysicalKeyEditor.read(a,true).changed());
+            click(root,"保存");
+            assertFalse(PhysicalKeyEditor.read(a,true).changed());
+            click(root,"完成");
+        } finally {
+            dialog.dismiss();
+            HandyUi.preferences(a).edit().clear().apply();
+            owner.pause().stop().destroy();
+        }
+    }
+
+    private static RemoteInput recordingKeys(java.util.function.IntConsumer record) {
+        return recordingEdges((code,down)->record.accept(code));
+    }
+    private static RemoteInput recordingEdges(java.util.function.BiConsumer<Integer,Boolean> record) {
+        return new RemoteInput() {
             public void sendMouseMove(short x,short y){fail();}
             public void sendMouseButtonDown(byte button){fail();}
             public void sendMouseButtonUp(byte button){fail();}
@@ -362,9 +746,83 @@ public class SessionChromeParityTest {
             public void sendMouseHighResScroll(short amount){fail();}
             public void sendMouseHighResHScroll(short amount){fail();}
             public void sendUtf8Text(String text){fail();}
-            public void sendKeyboardInput(short code,byte direction,byte modifiers,byte flags){keys[0]++;}
+            public void sendKeyboardInput(short code,byte direction,byte modifiers,byte flags){
+                record.accept(code&0x7fff,direction==com.limelight.nvstream.input.KeyboardPacket.KEY_DOWN);
+            }
         };
-        ControlPanel panel=new ControlPanel(a,root,sink,editing->{});
+    }
+
+    @Test public void externalEntryNeedsOptInAndFocusAndAlwaysReleasesOnBlurOrFold() throws Exception {
+        var owner=Robolectric.buildActivity(Activity.class).setup();
+        Activity a=owner.get();
+        FrameLayout root=new FrameLayout(a);
+        a.setContentView(root);
+        owner.windowFocusChanged(true);
+        HandyUi.preferences(a).edit().remove(ExternalKeys.VISIBLE).apply();
+        List<Integer> edges=new ArrayList<>();
+        ControlPanel panel=new ControlPanel(a,root,recordingKeys(edges::add),editing->{});
+        // Enable the fixture's in-memory sink without starting OfficeActivity.
+        Field field=ControlPanel.class.getDeclaredField("input");
+        field.setAccessible(true);
+        ((PanelInput)field.get(panel)).keyboardSupport(true,true);
+        panel.setReady(true);
+        panel.tabletRail(true);
+        TabletSessionTools tools=new TabletSessionTools(a,root,new OfficeActivity.Session.ToolState(),
+                NONE,NONE,NONE,NONE,NONE,NONE,NONE,panel);
+        try {
+            tools.render(true,"鼠标",true);
+            click(root,"展开工具栏");
+            assertNull(find(root,"外接键"));
+            HandyUi.preferences(a).edit().putBoolean(ExternalKeys.VISIBLE,true).apply();
+            tools.render(true,"鼠标",true);
+            ShadowLooper.idleMainLooper(400,TimeUnit.MILLISECONDS);
+            layout(root,390,844);
+            TextView external=(TextView)required(root,"外接键");
+            assertEquals(64,external.getWidth());
+            assertEquals(required(root,"输入").getHeight(),external.getHeight());
+            assertFalse(external.isSelected());
+            assertTrue(edges.isEmpty());
+            render(root,"physical-off");
+            click(root,"外接键");
+            assertTrue(external.isFocused()&&external.isSelected());
+            assertTrue(external.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_A,30,0)));
+            assertEquals(List.of(0x11e),edges);
+            render(root,"physical-on");
+            owner.windowFocusChanged(false);
+            assertFalse(external.isSelected());
+            assertEquals(List.of(0x11e,0x11e),edges);
+            owner.windowFocusChanged(true);
+            assertFalse(external.isSelected());
+            click(root,"外接键");
+            assertTrue(external.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_B,48,0)));
+            click(root,"收起工具栏");
+            assertFalse(external.isSelected());
+            assertEquals(List.of(0x11e,0x11e,0x130,0x130),edges);
+            ShadowLooper.idleMainLooper(400,TimeUnit.MILLISECONDS);
+            assertNull(find(root,"外接键"));
+            click(root,"展开工具栏");
+            click(root,"外接键");
+            assertTrue(external.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_PERIOD,52,
+                    KeyEvent.META_META_ON)));
+            assertFalse(external.isSelected());
+            assertEquals(4,edges.size());
+            tools.render(true,"鼠标",false);
+            assertNull(find(root,"外接键"));
+            external.performClick();
+            assertFalse(external.isSelected());
+        } finally {
+            tools.close();
+            panel.close();
+            HandyUi.preferences(a).edit().remove(ExternalKeys.VISIBLE).apply();
+            owner.pause().stop().destroy();
+        }
+    }
+
+    @Test public void shortcutTrayUsesRealDirectionsAndReleasesTheSelectedModifier() throws Exception {
+        OfficeActivity a=Robolectric.buildActivity(OfficeActivity.class).get();
+        FrameLayout root=new FrameLayout(a);
+        List<Integer> keys=new ArrayList<>();
+        ControlPanel panel=new ControlPanel(a,root,recordingEdges((code,down)->keys.add(down?code:-code)),editing->{});
         try {
             panel.setMacPeer(true);
             panel.setReady(true);
@@ -378,17 +836,28 @@ public class SessionChromeParityTest {
                 assertEquals(0,arrow.getText().length());
                 assertTrue(arrow.isEnabled());
             }
-            assertEquals(0,keys[0]);
-            TextView modifier=(TextView)required(root,"Control");
-            assertNotNull(modifier.getCompoundDrawablesRelative()[0]);
+            assertTrue(keys.isEmpty());
+            TextView modifier=(TextView)required(root,"左 Control");
             assertTrue(modifier.performClick());
             assertTrue(modifier.isSelected());
-            assertEquals(1,keys[0]);
+            assertTrue(keys.isEmpty());
             render(root,"shortcuts-390");
+            click(root,"向左");
+            assertEquals(List.of(162,37,-37,-162),keys);
+            assertFalse(modifier.isSelected());
+            click(root,"向右");
+            assertEquals(List.of(162,37,-37,-162,39,-39),keys);
+            click(root,"右 Control");
+            click(root,"单独发送修饰键");
+            assertEquals(List.of(162,37,-37,-162,39,-39,163,-163),keys);
+            click(root,"左 Control");
+            click(root,"清空");
+            assertFalse(modifier.isSelected());
+            click(root,"左 Control");
             panel.setReady(false);
             assertFalse(modifier.isSelected());
             assertFalse(modifier.isEnabled());
-            assertEquals(2,keys[0]);
+            assertEquals(8,keys.size());
         } finally {panel.close();}
     }
 

@@ -119,6 +119,42 @@ public class DesktopKeyboardTest {
         }
         return all;
     }
+    @Test public void v2KeyboardsPreserveClipboardActionsAndRegionalLegends() throws Exception {
+        OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
+        var prefs=HandyUi.preferences(activity);
+        List<String> sent=new ArrayList<>();
+        for(String variant:List.of("72","86","104","MAINLAND","US","UK","HONG_KONG","JAPAN")) {
+            boolean mac=Character.isLetter(variant.charAt(0));
+            if(mac)prefs.edit().putString(KeyboardOptions.REGION,variant).apply();
+            else prefs.edit().putInt(KeyboardOptions.SIZE,Integer.parseInt(variant))
+                    .putString(KeyboardOptions.PC_FINISH,"CARBON").apply();
+            DesktopKeyboard keyboard=new DesktopKeyboard(activity,keys->fail("preview must not type"));
+            keyboard.open(mac,true);
+            keyboard.clipboardActions(()->sent.add("local"),()->sent.add("remote"));
+            keyboard.clipboardState(true,true,true);
+            int width=variant.equals("104")?1080:996;
+            layout(keyboard,width,314);
+            View local=key(keyboard,"粘贴本机文字"),remote=key(keyboard,"剪贴板");
+            assertEquals(44,local.getHeight());
+            assertEquals(44,remote.getHeight());
+            assertFalse(Rect.intersects(box(local,keyboard),box(remote,keyboard)));
+            assertTrue(box(remote,keyboard).right<=width);
+            assertTrue(box(local,keyboard).left>=0);
+            render(keyboard,"reference-"+variant.toLowerCase(java.util.Locale.ROOT));
+            sent.clear();
+            click(keyboard,"粘贴本机文字");click(keyboard,"剪贴板");
+            assertEquals(List.of("local","remote"),sent);
+            click(board(keyboard),mac?"左 Cmd":"左 Ctrl");
+            assertNull(find(keyboard,"粘贴本机文字"));
+            assertNull(find(keyboard,"剪贴板"));
+            click(keyboard,"取消已选修饰键");
+            if(variant.equals("JAPAN")) {
+                click(keyboard,"导航与数字");layout(keyboard,width,314);
+                render(keyboard,"reference-japan-extra");
+            }
+            keyboard.close();
+        }
+    }
     @Test public void wideWindowsKeyboardHas104DistinctTargetsAndRealNumpad() throws Exception {
         OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
         HandyUi.preferences(activity).edit().putInt("handy.keyboard.windows.size",104).apply();
@@ -212,7 +248,7 @@ public class DesktopKeyboardTest {
         View sheet=appearance.getWindow().getDecorView();
         assertTrue(key(sheet,"Windows").isSelected());
         click(sheet,"试按 Q，不发送输入");
-        click(sheet,"回到键盘");
+        click(sheet,"完成");
         ShadowLooper.idleMainLooper();
         layout(host,1024,768);
         assertTrue(dock.typing());
@@ -481,7 +517,7 @@ public class DesktopKeyboardTest {
         KeyboardSettings page=new KeyboardSettings(ui);
         layout(page,380,680);
         assertEquals(13,checkTargets(key(page,"试按键帽，不发送输入")).size());
-        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE,key(page,"黑白").getAccessibilityLiveRegion());
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE,key(page,"机械键盘 · 黑白").getAccessibilityLiveRegion());
         assertTrue(key(page,"机械键盘 黑白").isSelected());
         assertFalse(new KeyboardOptions(ui,false).travel);
         assertEquals(0,KeyboardOptions.depth(false,false,false),0);
@@ -493,8 +529,8 @@ public class DesktopKeyboardTest {
         assertTrue(key(page,"86 键").isSelected());
         click(page,"72 键");click(page,"返回配色");
         click(page,"机械键盘 雾蓝");
-        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE,key(page,"雾蓝").getAccessibilityLiveRegion());
-        View travel=key(page,"按键特效");
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE,key(page,"机械键盘 · 雾蓝").getAccessibilityLiveRegion());
+        View travel=key(page,"按键下沉特效");
         assertTrue(travel.isEnabled()&&travel.isClickable());
         travel.performClick(); // CompoundButton toggles before notifying an optional click listener.
         click(page,"Mac");layout(page,380,680);
@@ -502,9 +538,9 @@ public class DesktopKeyboardTest {
         assertTrue(key(page,"MacBook Pro 深空黑").isSelected());
         click(page,"MacBook Neo 银色");layout(page,380,680);
         int neo=new KeyboardOptions(ui,true).colors.cap;
-        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE,key(page,"Neo 银色").getAccessibilityLiveRegion());
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE,key(page,"MacBook Neo · 银色").getAccessibilityLiveRegion());
         click(page,"MacBook Air 银色");layout(page,380,680);
-        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE,key(page,"Air 银色").getAccessibilityLiveRegion());
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE,key(page,"MacBook Air · 银色").getAccessibilityLiveRegion());
         assertNotEquals(neo,new KeyboardOptions(ui,true).colors.cap);
         render(page,"settings-mac");
         click(page,"查看完整配列");layout(page,380,680);
@@ -579,7 +615,9 @@ public class DesktopKeyboardTest {
             AlertDialog editor=dialog();
             EditText value=field(editor.getWindow().getDecorView());
             assertNotNull(value);
+            assertFalse(editor.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
             value.setText("123456789");
+            assertTrue(editor.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
             editor.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
             assertNotNull(value.getError());
             assertEquals("",new KeyboardOptions(ui,true).custom("KANA"));
@@ -590,6 +628,7 @@ public class DesktopKeyboardTest {
             assertEquals("输入",new KeyboardOptions(ui,true).legend("KANA").main);
             click(grid,"输入");
             editor=dialog();
+            assertFalse(editor.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
             field(editor.getWindow().getDecorView()).setText("");
             editor.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
             ShadowLooper.idleMainLooper();
@@ -740,7 +779,7 @@ public class DesktopKeyboardTest {
                 stale.performClick();
                 click(root,mac?"MacBook Neo 柑橘黄色":"机械键盘 松绿");
                 assertTrue(key(root,mac?"MacBook Neo 柑橘黄色":"机械键盘 松绿").isSelected());
-                click(root,"回到键盘");ShadowLooper.idleMainLooper();
+                click(root,"完成");ShadowLooper.idleMainLooper();
                 assertFalse(settings.isShowing());
                 assertNull(find(keyboard,"取消已选修饰键"));
                 stale.performClick();
@@ -784,16 +823,16 @@ public class DesktopKeyboardTest {
             click(keyboard,"配列与配色");
             View settings=dialog().getWindow().getDecorView();
             click(settings,"机械键盘 复古米白");
-            click(settings,"回到键盘");
+            click(settings,"完成");
             ShadowLooper.idleMainLooper();
             assertEquals(75,across.getScrollX());
             assertEquals(32,vertical.getScrollY());
             click(keyboard,"数字与菜单");
             click(keyboard,"配列与配色");
             settings=dialog().getWindow().getDecorView();
-            key(settings,"按键特效").performClick();
+            key(settings,"按键下沉特效").performClick();
             assertTrue(new KeyboardOptions(HandyUi.of(activity),false).travel);
-            click(settings,"回到键盘");
+            click(settings,"完成");
             ShadowLooper.idleMainLooper();
             assertTrue(key(keyboard,"主键盘").isSelected());
             assertNotNull(key(board(keyboard),"数字键盘 0"));
@@ -801,7 +840,7 @@ public class DesktopKeyboardTest {
             settings=dialog().getWindow().getDecorView();
             click(settings,"查看完整配列");
             click(settings,"104 键");
-            click(settings,"回到键盘");
+            click(settings,"完成");
             ShadowLooper.idleMainLooper();
             assertNull(find(keyboard,"数字与菜单"));
             assertNotNull(key(board(keyboard),"主键区 回车"));
@@ -822,24 +861,30 @@ public class DesktopKeyboardTest {
                 Rect first=box(key(sample,"试按 Q，不发送输入"),page);
                 Rect last=box(key(sample,"试按 U，不发送输入"),page);
                 Rect enter=box(key(sample,mac?"试按 return，不发送输入":"试按 Enter，不发送输入"),page);
-                assertTrue(first.toString(),first.width()>=44&&first.height()>=44&&first.left>=0);
+                assertTrue(first.toString(),first.width()>=44&&first.height()==52&&first.left>=0);
                 assertTrue(last+" in "+width,last.right<=width);
                 assertTrue(enter.toString(),enter.width()>=88&&enter.bottom>first.bottom&&enter.right<=width);
                 int chosen=0;
-                int firstRow=0,top=-1;
+                int firstRow=0,top=Integer.MAX_VALUE;
+                int neo=0,air=0,pro=0;
                 for(KeyboardOptions.Finish finish:KeyboardOptions.Finish.values()) {
                     if(mac!=finish.mac())continue;
                     View tile=key(page,finish.family.title+" "+finish.title);
                     assertTrue(tile.getWidth()>=44&&tile.getHeight()>=44);
                     int y=box(tile,page).top;
-                    if(top<0)top=y;
+                    if(y<top){top=y;firstRow=0;}
                     if(top==y)firstRow++;
-                    var chip=(android.graphics.drawable.GradientDrawable)
-                            ((TextView)tile).getCompoundDrawablesRelative()[0];
-                    assertEquals(finish.colors(false).plate,chip.getColors()[1]);
+                    var chip=(KeyboardSettings.Swatch)((TextView)tile).getCompoundDrawables()[1];
+                    assertEquals(42,chip.getBounds().width());
+                    assertEquals(42,chip.getBounds().height());
+                    assertEquals(finish.colors(dark).plate,chip.colors.plate);
+                    if(finish.family==KeyboardOptions.Family.NEO)neo=y;
+                    if(finish.family==KeyboardOptions.Family.AIR)air=y;
+                    if(finish.family==KeyboardOptions.Family.PRO)pro=y;
                     if(tile.isSelected())chosen++;
                 }
-                assertEquals(width<450?2:width==540?3:4,firstRow);
+                if(mac)assertTrue(neo<air&&air<pro);
+                assertEquals(mac?4:3,firstRow);
                 assertEquals(1,chosen);
                 if(width==320||width==620)render(page,"v80-"+(mac?"mac":"win")+"-"+width+(dark?"-dark":"-light"));
             }
@@ -877,7 +922,7 @@ public class DesktopKeyboardTest {
         HandyUi.preferences(activity).edit().putBoolean(KeyboardOptions.PRESS,true).apply();
         HandyUi ui=HandyUi.of(activity);
         assertTrue(new KeyboardOptions(ui,false).reduceMotion);
-        assertNotNull(key(new KeyboardSettings(ui),"系统已关闭动画，按键仅显示高亮。"));
+        assertNotNull(key(new KeyboardSettings(ui),"系统已开启减弱动态效果，当前仅显示高亮。"));
         DesktopKeyboard keyboard=new DesktopKeyboard(activity,keys->fail("local latch sent input"));
         keyboard.open(false,true);layout(keyboard,844,314);
         View cap=key(board(keyboard),"左 Shift");
@@ -938,7 +983,8 @@ public class DesktopKeyboardTest {
                     ()->fail("unexpected navigation")).populate(body,true,false,null);
             activity.setContentView(body);
             ShadowLooper.idleMainLooper();
-            click(body,"配列与配色，Windows 86 键 · Mac 中国大陆 · 拼音");
+            assertEquals("Windows 86 键 · Mac 中国大陆 · 拼音",KeyboardSettings.summary(ui));
+            click(body,"虚拟键盘，配列与配色 · 按键特效");
             AlertDialog dialog=dialog();
             View content=dialog.getWindow().getDecorView();
             assertTrue(key(content,"Windows").isSelected());
@@ -946,7 +992,8 @@ public class DesktopKeyboardTest {
             click(content,"查看完整配列");click(content,"104 键");click(content,"完成");
             ShadowLooper.idleMainLooper();
             assertFalse(dialog.isShowing());
-            assertNotNull(key(body,"配列与配色，Windows 104 键 · Mac 中国大陆 · 拼音"));
+            assertEquals("Windows 104 键 · Mac 中国大陆 · 拼音",KeyboardSettings.summary(ui));
+            assertNotNull(key(body,"虚拟键盘，配列与配色 · 按键特效"));
         } finally {controller.pause().stop().destroy();}
     }
 }

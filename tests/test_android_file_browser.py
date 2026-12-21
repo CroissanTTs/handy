@@ -238,7 +238,11 @@ def test_android_file_activity_sdk(tmp_path):
                 for (int w=300; w<=1920; w+=25) for (int h : new int[]{260, 340, 620, 900}) {
                     var layout = new FileTransferActivity.Layout(w, h, 1);
                     assert layout.available + layout.railWidth + 2*layout.edge == w;
-                    assert layout.available >= 276 && layout.available <= 1001;
+                    // V2 uses a 16 dp inset on both sides, even at 300 dp.
+                    assert layout.edge >= 16;
+                    assert layout.available == Math.min(w-layout.railWidth-32,
+                            1000 + ((w-layout.railWidth)&1));
+                    assert layout.available >= 268 && layout.available <= 1001;
                     if (h < 400) assert layout.shortWindow && layout.railWidth == 0;
                 }
             }

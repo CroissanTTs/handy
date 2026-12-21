@@ -42,6 +42,7 @@ docs/collaboration/windows-apple-rc23.md
 docs/collaboration/windows-apple-rc24.md
 docs/collaboration/windows-apple-rc25.md
 docs/collaboration/windows-apple-rc26.md
+docs/collaboration/android-v2-controls.json
 docs/collaboration/handy-click-check.html
 docs/collaboration/mobile-keyboard-75.md
 docs/collaboration/windows-apple-rc9.md
@@ -196,6 +197,7 @@ scripts/train-detail.py
 scripts/voice.lock.json
 tests/HandyNetworkTest.cs
 tests/android/tablet/TabletUiTest.java
+tests/android/tablet/AppleControlsTest.java
 tests/android/tablet/DesktopKeyboardTest.java
 tests/android/tablet/DesktopClipboardEditorTest.java
 tests/android/tablet/KeyboardParityTest.java
@@ -337,6 +339,7 @@ tests/split_latency_smoke.py
 tests/temporary_roundtrip.py
 tests/test_adaptive_interop.py
 tests/test_android_file_browser.py
+tests/test_android_v2_controls.py
 tests/test_android_files.py
 tests/test_android_key_buttons.py
 tests/test_android_mobile_clipboard.py

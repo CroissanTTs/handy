@@ -191,6 +191,11 @@ final class SpeechUi {
     class Sheet extends ScrollView {
         final LinearLayout body = column(), editor = column(), details = column(), input = column();
         Sheet() { super(SpeechUi.this.owner); }
+        void prepare(Button record) {}
+        void update(boolean idle,boolean valid,boolean local) {}
+        String convertLocalResult(String text){return text;}
+        void startTimer(){}
+        void stopTimer(){}
         void actions(EditText draft, Button rewrite, Button undo, Button close, Button confirm) {}
     }
     int dp(int n) { return n; }

@@ -127,6 +127,17 @@ public final class OutputReceiptsTest {
         void dispose(){disposed=true;}
     }
     DesktopClipboardEditor clipboardEditor;
+    static class SessionActions {}
+    SessionActions operations;
+    Main parent = new Main();
+    int returned;
+    static class Recipe {
+        void dispose() { throw new AssertionError("no combo in clipboard fixture"); }
+    }
+    Recipe recipe;
+    void stopRecipe(){throw new AssertionError();}
+    void loadLayout(){throw new AssertionError();}
+    /*RELEASE*/
     Main voice;
     AlertDialog dialog;
     BatchEditor batch;
@@ -147,19 +158,25 @@ public final class OutputReceiptsTest {
         AlertDialog own = dialog = new AlertDialog();
         BatchEditor ownBatch = batch = new BatchEditor();
         Main ownVoice = null;
-        DesktopClipboardEditor ownClipboard = clipboardEditor;
+        SessionActions ownActions=operations=clipboardEditor==null?null:new SessionActions();
+        Runnable keyboardReturn=ownActions==null?null:()->returned++;
         /*DISMISS*/
     }
     void clipboardDismiss() {
         DesktopClipboardEditor previous=clipboardEditor=new DesktopClipboardEditor();
         open();
         AlertDialog old=dialog;
+        // pause() releases the page immediately, before the old dialog posts onDismiss.
+        releaseOperation();
+        check(previous.disposed&&clipboardEditor==null);
         DesktopClipboardEditor current=clipboardEditor=new DesktopClipboardEditor();
         open();
+        SessionActions next=operations;
         old.dismiss();
         check(previous.disposed&&!current.disposed&&clipboardEditor==current);
+        check(next!=null&&operations==next&&returned==0);
         dialog.dismiss();
-        check(current.disposed&&clipboardEditor==null&&dialog==null);
+        check(current.disposed&&clipboardEditor==null&&dialog==null&&operations==null&&returned==1);
     }
     void send() { deliver(batch.draft(),batch); }
     void delayed(boolean success) {

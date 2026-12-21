@@ -358,12 +358,20 @@ def test_compile_activity_and_real_file_recognizer_if_sdk_cached(tmp_path):
     styles = ET.parse(ROOT/'android/app/src/main/res/values/remote_ui.xml').findall('style')
     assert {'HandyGraphiteStream', 'HandyIvoryStream'} <= {style.get('name') for style in styles}
     resources = tmp_path/'R.java'
+    vectors = sorted((MAIN.parents[3] / 'res/drawable').glob('handy*.xml'))
+    assert vectors
+    ids = ''.join(f'public static final int {v.stem}={i};' for i, v in enumerate(vectors, 1))
+    brand = tmp_path/'HandyDevices.java'
+    brand.write_text('package com.limelight.control; final class HandyDevices {'
+                     ' static android.widget.ImageView mark(com.limelight.ui.HandyUi ui,int size){return null;} }',
+                     encoding='utf8')
     resources.write_text('package com.limelight; public final class R {'
+                         ' public static final class drawable {' + ids + '}'
                          ' public static final class style {'
                          ' public static final int HandyGraphiteStream=1, HandyIvoryStream=2; } }', encoding='utf8')
     subprocess.run([tool('javac'), '-encoding', 'UTF-8', '--release', '17', '-d', tmp_path, '-cp',
                     os.pathsep.join(map(str,[api,jar])), helper, resources, MAIN.parent/'ui/HandyUi.java',
-                    MAIN/'ConnectionScreen.java', MAIN/'HandyMotion.java', MAIN/'ChineseUi.java',
+                    brand, MAIN/'MobileIcons.java', MAIN/'ConnectionScreen.java', MAIN/'HandyMotion.java', MAIN/'ChineseUi.java',
                     MAIN/'WhisperPack.java', MAIN/'WhisperVocabulary.java', MAIN/'WhisperPackActivity.java', MAIN/'OfflineVoice.java',
                     VOICE/'WhisperModel.java'], check=True, timeout=40)
     bytecode = subprocess.check_output([tool('javap'), '-cp', jar, '-p', '-c',

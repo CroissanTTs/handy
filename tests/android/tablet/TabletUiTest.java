@@ -142,6 +142,11 @@ public class TabletUiTest {
         controls.render(true,"鼠标",true);
         controls.rate("↓ 190KB/s","累计 10 KB");
         layout(host,1024,768);
+        assertNull(find(host,"断开"));
+        assertNull(find(host,"输入"));
+        render(host,"tools-folded");
+        click(host,"展开工具栏");
+        layout(host,1024,768);
         render(host,"tools");
         View group=host.getChildAt(1),rail=host.getChildAt(2);
         float top=group.getY();
@@ -165,9 +170,10 @@ public class TabletUiTest {
         assertTrue(y(required(host,"输入"))<y(required(host,"收起工具栏")));
         assertTrue(y(required(host,"断开"))<y(rail));
         assertNull(find(rail,"旋转"));
-        assertTrue(controls.show("画面",new String[0],new Runnable[0],null));
+        assertTrue(controls.show("画面",new String[]{"设置"},new Runnable[]{count},null));
         layout(host,1024,768);
-        assertNotNull(find(host,"旋转"));
+        assertNotNull(find(host,"设置"));
+        assertNull(find(host,"旋转"));
         assertTrue(controls.dismiss());
         assertNull(find(host,"文件"));
         assertEquals(0,invoked[0]);
@@ -235,17 +241,19 @@ public class TabletUiTest {
             host.addView(desktop);
             Runnable unrelated=()->fail("rotation must not invoke other tools");
             TabletSessionTools controls=new TabletSessionTools(activity,host,new OfficeActivity.Session.ToolState(),
-                    unrelated,unrelated,unrelated,unrelated,unrelated,unrelated,activity::rotate,null);
+                    unrelated,unrelated,unrelated,unrelated,unrelated,unrelated,()->{},null);
             controls.render(true,"鼠标",!viewer);
+            layout(host,1024,768);
+            click(host,"展开工具栏");
             View rail=host.getChildAt(2);
             for(int[] bounds:new int[][]{{1024,768,0},{768,1024,0},{390,844,0},{640,320,0},
                     {640,320,54},{568,280,54},{568,240,0}}) {
                 int w=bounds[0],h=bounds[1],bottom=bounds[2];
                 controls.reserve(bottom);
                 layout(host,w,h);
-                assertTrue(controls.show("画面",new String[0],new Runnable[0],null));
+                assertTrue(controls.show("设置",new String[]{"旋转本机画面"},new Runnable[]{activity::rotate},null));
                 layout(host,w,h);
-                View turn=required(host,"旋转"),end=required(host,"断开");
+                View turn=required(host,"旋转本机画面"),end=required(host,"断开");
                 assertTrue(y(end)+end.getHeight()<y(rail));
                 assertTrue("toolbar above shortcuts at "+w+" × "+h,y(rail)+rail.getHeight()<=h-bottom);
                 assertTrue("rotation target",turn.isClickable()&&turn.getWidth()>=40&&turn.getHeight()>=36);
@@ -268,7 +276,7 @@ public class TabletUiTest {
                 }
                 assertTrue("rotation receives the tap",hit[0]);
                 turn.setOnTouchListener(null);
-                click(host,"旋转");
+                click(host,"旋转本机画面");
                 assertEquals(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
                         activity.getRequestedOrientation());
             }
@@ -284,18 +292,18 @@ public class TabletUiTest {
         Runnable unrelated=()->fail("local rotation should not invoke a remote operation");
         for(boolean resumed:new boolean[]{false,true}) {
             TabletSessionTools controls=new TabletSessionTools(activity,host,state,unrelated,unrelated,
-                    unrelated,unrelated,unrelated,unrelated,activity::rotate,null);
+                    unrelated,unrelated,unrelated,unrelated,()->{},null);
             controls.render(true,"触控",true);
             layout(host,390,844);
-            if(resumed) {
+            {
                 assertNull(find(host,"旋转"));assertNull(find(host,"断开"));
                 click(host,"展开工具栏");
                 layout(host,390,844);
             }
             activity.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER);
-            assertTrue(controls.show("画面",new String[0],new Runnable[0],null));
+            assertTrue(controls.show("设置",new String[]{"旋转本机画面"},new Runnable[]{activity::rotate},null));
             layout(host,390,844);
-            click(host,"旋转");
+            click(host,"旋转本机画面");
             assertEquals(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
                     activity.getRequestedOrientation());
             click(host,"收起工具栏");
@@ -668,7 +676,8 @@ public class TabletUiTest {
         assertEquals(List.of("paste","keys","voice"),output);
         assertFalse(dock.typing());
         layout(host,1024,768);
-        assertEquals(768,pad.getHeight());assertEquals(1024,pad.getWidth());
+        assertNotNull(find(host,"弹出键盘"));
+        assertEquals(724,pad.getHeight());assertEquals(1024,pad.getWidth());
         assertTrue(remote.events.isEmpty());
         dock.close();overlay.close();
     }

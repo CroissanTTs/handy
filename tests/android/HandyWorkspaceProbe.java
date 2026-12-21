@@ -296,7 +296,8 @@ final class HandyWorkspaceProbe {
         call(root,"submit",new Class<?>[]{List.class},items);
         check(find(page,nearby)==null,"removed-peer");
         call(root,"searching",new Class<?>[]{boolean.class},false);
-        check(find(page,"附近的电脑")!=null,"sheet-done");
+        check(find(page,"查找附近电脑")!=null && find(page,"停止查找")==null &&
+                find(page,"正在搜索附近的电脑…")==null,"sheet-done");
         Object chosen=items.get(1);
         var state=details.getField("state");
         state.set(chosen,state.getType().getField("UNKNOWN").get(null));

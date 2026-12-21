@@ -471,7 +471,7 @@ final class HandyFileProbe {
         onUi("cross-page",()->idle() && count()==2 && (int)get(page,"offset")==0);
         render("selected");
         click("download");
-        dialog("local-folder",android.R.id.button1,"选择本机目录",NAMES[4]);
+        dialog("local-folder",android.R.id.button1,"选保存位置",NAMES[4]);
         onUi("downloaded",()->idle() && count()==0 && picker.downloads==1 && readOnly() &&
                 get(page,"receipts") instanceof String receipt && receipt.contains("已下载 2 个") &&
                 receipt.contains(NAMES[3]) && receipt.contains(NAMES[4]));
@@ -506,13 +506,13 @@ final class HandyFileProbe {
         }
         render("destination");
         click("upload");
-        dialog("remote-confirmation",android.R.id.button1,"确认上传","V:\\  ›  收件箱");
+        dialog("remote-confirmation",android.R.id.button1,"上传到这里","V:\\  ›  收件箱");
         onUi("uploaded",()->idle() && get(page,"uploads")==null && entries().size()==3 &&
                 get(page,"receipts") instanceof String receipt && receipt.contains("已上传 2 个") &&
                 receipt.contains("本机 1 (1).txt") && receipt.contains(NAMES[1]));
         render("receipt");
         click("details");
-        dialog("verify-receipts",android.R.id.button1,"知道了",NAMES[1]);
+        dialog("verify-receipts",android.R.id.button1,"关闭",NAMES[1]);
         onUi("receipt-dismissed",this::idle);
         output.putInt("uploads",2);
     }
@@ -532,7 +532,7 @@ final class HandyFileProbe {
         entry(0,"V:\\");
         onUi("revoked-visible-volume",()->idle() && entries().size()==64 && count()==1);
         click("download");
-        dialog("revoked-picker",android.R.id.button1,"选择本机目录","授权检查.txt");
+        dialog("revoked-picker",android.R.id.button1,"选保存位置","授权检查.txt");
         onUi("discard-revoked-list",()->idle() && picker.downloads==2 && get(page,"folder")==null
                 && entries().isEmpty() && count()==0 && get(page,"receipts")==null
                 && (int)call(get(page,"adapter"),"getCount")==0 && !((View)get(page,"path")).isShown()

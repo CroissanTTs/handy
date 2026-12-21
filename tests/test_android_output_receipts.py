@@ -28,6 +28,7 @@ def test_output_receipts(tmp_path):
     sections = {
         "RETAIN": section(panel, "static final class ResumeState", "private void dismissEditor"),
         "DISMISS": section(panel, "own.setOnDismissListener", "own.getWindow().setSoftInputMode"),
+        "RELEASE": section(panel, "private void releaseOperation()", "private boolean textOnly()"),
         "DELIVER": section(panel, "private void deliver(", "private JSONArray parseActions"),
         "PASTE": section(panel, "private void pastePhone()", "private void textDialog()"),
         "SYNC": section(share, "private boolean active(long ticket)", "private void hint("),

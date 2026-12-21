@@ -50,13 +50,13 @@ def test_live_ime_android_sdk(tmp_path):
     for api in ('android-37.0', 'android-37', 'android-36', 'android-35'):
         jar = platforms / api / 'android.jar'
         if jar.is_file():
-            compile_java(tmp_path, VIEW, ['-cp', jar])
+            compile_java(tmp_path, [*VIEW, CONTROL.parent / 'ui/HandyUi.java'], ['-cp', jar])
             return
     pytest.skip("No local Android 35+ SDK")
 
 
 def test_live_ime_connection(tmp_path):
-    """Substitute only the platform, including a deliberately re-entrant keyboard hide."""
+    """Simulate the platform, a theme and a deliberately re-entrant keyboard hide."""
     platform = {
         'annotation.TargetApi': 'public @interface TargetApi {int value();}',
         'R': 'public class R {public static class id {public static final int paste=1,pasteAsPlainText=2;}}',
@@ -230,7 +230,14 @@ def test_live_ime_connection(tmp_path):
         target = tmp_path / (simple + '.java')
         target.write_text(f'package {package};\n{source}', encoding='utf-8')
         stubs.append(target)
-    compile_java(tmp_path, [*VIEW, *stubs,
+    theme = tmp_path / 'HandyUi.java'
+    theme.write_text('''package com.limelight.ui;
+        public final class HandyUi {
+            public final int accent = 0xffffb45c;
+            public static HandyUi of(android.content.Context context) {return new HandyUi();}
+        }
+        ''', encoding='utf-8')
+    compile_java(tmp_path, [*VIEW, *stubs, theme,
                             ROOT / 'tests/java/LiveImeViewTest.java'])
     subprocess.run([java_tool('java'), '-cp', tmp_path, 'com.limelight.control.LiveImeViewTest'],
                    cwd=ROOT, check=True, timeout=20)

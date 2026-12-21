@@ -166,6 +166,8 @@ def test_reviewed_source_list_matches_product_inputs():
             'docs/collaboration/windows-apple-rc24.md', 'docs/release-0.15.0-rc.24.md',
             'docs/collaboration/windows-apple-rc25.md', 'docs/release-0.15.0-rc.25.md',
             'docs/collaboration/windows-apple-rc26.md', 'docs/release-0.15.0-rc.26.md',
+            'docs/collaboration/android-v2-controls.json', 'tests/test_android_v2_controls.py',
+            'tests/android/tablet/AppleControlsTest.java',
             'tests/android/tablet/DesktopClipboardEditorTest.java', 'tests/android/tablet/KeyboardParityTest.java',
             'tests/android/tablet/MobileIconsUiTest.java', 'tests/android/tablet/SessionChromeParityTest.java',
             'tests/android/tablet/WorkspaceParityTest.java', 'tests/android/tablet/WorkspaceProbeSmokeTest.java',
@@ -263,7 +265,7 @@ def test_names_and_transport_compatibility():
     assert release.product_name(release.BUILD, True)+'.zip' in intro
     assert release.android_filename(release.BUILD) in intro
     assert release.BUILD == '0.15.0-rc.26'
-    assert release.ANDROID_BUILD == '0.15.0-rc.18'
+    assert release.ANDROID_BUILD == '0.15.0-rc.19'
     assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.26'
     assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.26'
     with pytest.raises(TypeError):
@@ -430,7 +432,7 @@ def test_unified_android_apk_is_independent_of_windows_voice(tmp_path, include_v
                 release.copy_apk(tmp_path, stage, release.BUILD, include_voice)
             assert not stage.exists()
     standalone = release.copy_apk(tmp_path, stage, release.BUILD, include_voice)
-    assert standalone.name == 'Handy-Android-0.15.0-rc.18.apk'
+    assert standalone.name == 'Handy-Android-0.15.0-rc.19.apk'
     assert 'docs/handy-design/assets/brand/android/res/mipmap-anydpi-v26/ic_handy.xml' in set(
         release.source_paths(release.ROOT, release.BUILD))
     assert (stage/'Android'/standalone.name).read_bytes() == standalone.read_bytes() == apk.read_bytes()

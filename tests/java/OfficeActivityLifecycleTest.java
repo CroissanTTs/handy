@@ -230,6 +230,12 @@ public final class OfficeActivityLifecycleTest {
             import android.app.Activity;
             final class DesktopAlerts {
                 static String title,detail;
+                static AlertDialog checking(Activity page,String message,Runnable back){
+                    return show(page,"设备使用中",message,back,null,null);
+                }
+                static void confirmed(AlertDialog dialog,String message,Runnable accept){
+                    detail=message;AlertDialog.positive=(d,n)->accept.run();
+                }
                 static String target(String name){return name==null?"这台电脑":name;}
                 static AlertDialog show(Activity page,String heading,String message,Runnable back,String action,Runnable accept){
                     title=heading;detail=message;AlertDialog.positive=AlertDialog.neutral=null;
@@ -242,6 +248,7 @@ public final class OfficeActivityLifecycleTest {
         sources.put("com/limelight/control/DesktopRelease.java","""
             package com.limelight.control;
             final class DesktopRelease {
+                final boolean paused=false;
                 enum Result { RELEASED, STALE, IDENTITY, UNCONFIRMED }
                 interface Binding {void verify() throws Exception;}
                 volatile Result outcome=Result.RELEASED;
@@ -307,6 +314,7 @@ public final class OfficeActivityLifecycleTest {
                 public boolean canUseFiles(){return pcFiles&&!displayOnly&&!controllerOnly;}
                 String deliverySummary(){return "更新 30 次/秒 · 操作往返 4 ms";}
                 public boolean isInputChannelReady(){return canUseInput()&&(!isVersion4()||inputBound);}
+                long desktopBytes(boolean download){return download?91:63;}
                 boolean pauseCapable, paused;long epoch;
                 public final java.util.List<Boolean> pauseRequests=new java.util.ArrayList<>();
                 public boolean supportsDisplayPause(){return pauseCapable;}
@@ -431,6 +439,7 @@ public final class OfficeActivityLifecycleTest {
                 void recovering(Object bitmap,String label){begin();phase=label;image=bitmap;}
                 public final Runnable retry,back;
                 public ConnectionScreen(android.app.Activity a,String name,String mode,Runnable retry,Runnable back){super(a);this.retry=retry;this.back=back;}
+                void setTemporary(boolean temporary){}
                 public void begin(){phase="connect";stage=null;code=null;retryEnabled=false;setVisibility(VISIBLE);}
                 public void progress(String title,String message){phase=title;}
                 public void showNotice(String title,String message){begin();retryEnabled=true;progress(title,message);}
@@ -1264,8 +1273,11 @@ public final class OfficeActivityLifecycleTest {
                     reader(()->delayedEvents.onFrame(new OfficeFrame(1,true,true)));Handler.drain();((OfficeDesktopView)get(waiting,"desktop")).paint();
                     check(delayed.acks.equals(java.util.List.of(1L))&&!delayedPanel.ready,"painting and ACK continue without allowing early input");
                     View pendingToolbar=(View)get(waiting,"chrome"),pendingPage=(View)get(waiting,"connectionScreen");
-                    check(pendingToolbar.getVisibility()!=View.VISIBLE&&pendingPage.getVisibility()==View.VISIBLE,
-                            "first frame cannot expose controls during input authentication");
+                    check(pendingToolbar.getVisibility()==View.VISIBLE&&pendingPage.getVisibility()==View.GONE
+                            && !waiting.tabletControl() && !delayedPanel.ready && delayed.inputs.isEmpty(),
+                            "first frame is viewable but input remains gated until the second channel authenticates");
+                    check(waiting.desktopReceivedBytes()==91&&waiting.desktopSentBytes()==63,
+                            "traffic comes from the selected desktop connection only");
                     delayed.inputBound=true;delayedEvents.onInputReady();Handler.drain();
                     check(delayedPanel.ready,"late input authentication enables the painted desktop without waiting for another frame");
                     check(pendingToolbar.getVisibility()==View.VISIBLE&&pendingPage.getVisibility()==View.GONE,
@@ -1517,8 +1529,9 @@ public final class OfficeActivityLifecycleTest {
                         check(screen.zoom==2 && peer.inputs.isEmpty(),"PC crop is local regardless of input permission");
                         if(inputAllowed) {
                             check(!controls.ready&&card.summary.contains("验证中")&&card.info.contains("Mac v4"),"PC side authentication must gate input");
-                            check(((View)get(mac,"chrome")).getVisibility()!=View.VISIBLE,
-                                    "Mac first frame must not unhide a waiting input toolbar");
+                            check(((View)get(mac,"chrome")).getVisibility()==View.VISIBLE
+                                    && !mac.tabletControl() && peer.inputs.isEmpty(),
+                                    "Mac first frame reveals only display tools while waiting for input");
                             peer.inputBound=true;macEvents.onInputReady();Handler.drain();
                             check(card.fineScroll,"authenticated Mac peers use fine scroll");
                             mac.showPointerSettings();android.app.AlertDialog.choose(5);android.app.AlertDialog.choose(2);

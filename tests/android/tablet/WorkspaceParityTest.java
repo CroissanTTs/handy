@@ -152,7 +152,11 @@ public class WorkspaceParityTest {
             String mode=w==810||w==667||size.length>2?"light":"dark";
             String device=w==390?"phone":w==810?"pad":w<1000?"wide-"+w:"landscape";
             Context app=context(w,h,1);
-            HandyUi.preferences(app).edit().putString("theme",mode).remove("selection").remove("preferredComputer").apply();
+            // This detached configuration only changes the window. The real device model uses
+            // application resources, so seed the physical model for each synthetic preview.
+            HandyUi.preferences(app).edit().putString("theme",mode)
+                    .putString("local",Math.min(w,h)>=600?"droidpad":"android")
+                    .remove("selection").remove("preferredComputer").apply();
             List<ComputerDetails> sample=new ArrayList<>();
             for (int i=0;i<kinds.length;i++) {
                 ComputerDetails pc=computer(i+1);
@@ -191,6 +195,47 @@ public class WorkspaceParityTest {
             layout(home,w,h);
             required(home,"浏览 MacBook Pro 的文件");
             render(home,device+"-files-"+mode);
+        }
+    }
+
+    @Test public void confirmedDiagnosticReadsOneGreetingAndSendsNoDeviceIdentity()throws Exception {
+        for (String result:List.of("ok","notNegotiated","wrongIdentity","badFrame")) {
+            ComputerDetails fake=computer(1);
+            String expected=OfficeAuth.fingerprint(fake.serverCert);
+            String host="wrongIdentity".equals(result)?"f".repeat(64):expected;
+            String nonce="A".repeat(43);
+            byte[] json=("{\"type\":\"hello\",\"host\":\""+host+"\",\"nonce\":\""+nonce+"\"}")
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            byte[] packet=java.nio.ByteBuffer.allocate(json.length+5).putInt(json.length+1).put((byte)'J').put(json).array();
+            java.io.ByteArrayOutputStream writes=new java.io.ByteArrayOutputStream();
+            java.util.concurrent.atomic.AtomicInteger dials=new java.util.concurrent.atomic.AtomicInteger();
+            java.util.concurrent.atomic.AtomicInteger closes=new java.util.concurrent.atomic.AtomicInteger();
+            OfficeChannel.Connector connector=(channel,address,pin,securing)->{
+                dials.incrementAndGet();
+                assertSame(fake.serverCert,pin);
+                assertEquals("192.0.2.1",address);
+                assertTrue(channel.offerStatus);
+                channel.attach(()->closes.incrementAndGet());
+                securing.run();
+                channel.status=!"notNegotiated".equals(result);
+                channel.bind(new java.io.ByteArrayInputStream("badFrame".equals(result)?new byte[0]:packet),
+                        writes,timeout->{});
+            };
+            ConnectionCheck.Timeline timing=new ConnectionCheck.Timeline();
+            OfficeChannel channel=new OfficeChannel();
+            org.junit.function.ThrowingRunnable read=()->ConnectionCheck.readOnly(
+                    channel,connector,"192.0.2.1",fake.serverCert,timing);
+            if ("ok".equals(result)) {
+                ConnectionCheck.readOnly(channel,connector,"192.0.2.1",fake.serverCert,timing);
+                assertTrue(timing.summary().contains("hello 核对完成"));
+            } else if ("wrongIdentity".equals(result)) assertThrows(OfficeAuth.PinMismatch.class,read);
+            else assertThrows(java.io.IOException.class,read);
+            assertEquals(1,dials.get());
+            assertEquals(1,closes.get());
+            assertEquals(0,writes.size());
+            assertFalse(timing.summary().contains("192.0.2.1"));
+            assertFalse(timing.summary().contains(expected));
+            assertFalse(timing.summary().contains(nonce));
         }
     }
 
@@ -283,6 +328,135 @@ public class WorkspaceParityTest {
         assertEquals(List.of("stopSearch","refresh"),sent);
     }
 
+    @Test public void addedComputerIsOnlySelectedUntilTheUserChoosesPair() {
+        Context app=context(390,844,1);
+        HandyUi.preferences(app).edit().remove("selection").remove("preferredComputer").apply();
+        List<String> sent=new ArrayList<>();
+        HandyWorkspace home=new HandyWorkspace(app,(action,pc,anchor)->sent.add(action));
+        ComputerDetails added=computer(2);
+        added.serverCert=null;
+        added.pairState=PairingManager.PairState.NOT_PAIRED;
+        home.submit(List.of(computer(1),added));
+        home.added(added.uuid);
+        layout(home,390,844);
+        required(home,"192.0.2.2");
+        required(home,"附近发现");
+        assertTrue(sent.isEmpty());
+        click(home,"设备选项");
+        required(home,"邀请与诊断");
+        assertNull(find(home,"修改名称"));
+        assertNull(find(home,"移除配对"));
+        assertTrue(home.backToDevices());
+        click(home,"配对电脑");
+        assertEquals(List.of("pair"),sent);
+    }
+
+    @Test public void clipboardDefaultAndVirtualKeyboardLabelFollowTheDevice() {
+        for (int[] size:new int[][]{{390,844},{844,390},{810,1080},{1080,810}}) {
+            int w=size[0],h=size[1];
+            Context app=context(w,h,1);
+            HandyUi.preferences(app).edit().remove("mac_clipboard_sync").remove("theme").apply();
+            HandyWorkspace home=new HandyWorkspace(app,(action,pc,anchor)->fail(action));
+            click(home,"设置");
+            layout(home,w,h);
+            required(home,"跟随系统");
+            required(home,"虚拟键盘");
+            required(home,"配列与配色 · 按键特效");
+            android.widget.Switch sync=(android.widget.Switch)required(home,"将新复制的文字同步到 Mac");
+            boolean tablet=Math.min(w,h)>=600;
+            assertEquals(tablet,sync.isChecked());
+            assertTrue(sync.getHeight()>=44);
+            sync.performClick();
+            assertEquals(!tablet,HandyUi.preferences(app).getBoolean("mac_clipboard_sync",tablet));
+            click(home,"完成");
+            click(home,"设置");
+            assertEquals(!tablet,((android.widget.Switch)required(home,"将新复制的文字同步到 Mac")).isChecked());
+        }
+    }
+
+    private static EditText findInput(View view,String label) {
+        if (view instanceof EditText field && label.equals(field.getContentDescription())) return field;
+        if (view instanceof ViewGroup group) for (int i=0;i<group.getChildCount();i++) {
+            EditText field=findInput(group.getChildAt(i),label);
+            if (field!=null) return field;
+        }
+        return null;
+    }
+
+    @Test public void editDraftAndRemovalCanBeCancelledWithoutChangingIdentity() {
+        var lifecycle=Robolectric.buildActivity(Activity.class).setup();
+        try {
+            Activity context=lifecycle.get();
+            HandyUi ui=HandyUi.of(context);
+            ComputerDetails computer=computer(1);
+            String slot=HandyDevices.key(computer.serverCert);
+            var prefs=HandyUi.preferences(context);
+            String alias=DeviceNameBook.alias(prefs,slot);
+            boolean sharing=DeviceNameBook.sharing(prefs,slot);
+            List<String> sent=new ArrayList<>();
+            AlertDialog edit=DeviceNameEditor.edit(ui,slot,true,false,"测试设备","192.0.2.1",
+                    ()->sent.add("saved"),()->true);
+            View view=dialog();
+            assertFalse(edit.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
+            EditText field=findInput(view,"本机代号");
+            assertNotNull(field);
+            field.setText("新备注");
+            required(view,"设备名称");
+            android.widget.Switch toggle=(android.widget.Switch)required(view,"共享发现");
+            assertTrue(toggle.isEnabled());
+            toggle.performClick();
+            assertEquals(!sharing,toggle.isChecked());
+            assertEquals(sharing,DeviceNameBook.sharing(prefs,slot));
+            assertTrue(edit.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
+            click(view,"取消");
+            ShadowLooper.idleMainLooper();
+            assertEquals(alias,DeviceNameBook.alias(prefs,slot));
+            assertEquals(sharing,DeviceNameBook.sharing(prefs,slot));
+            PcPairActivity.confirmRemoval(ui,computer.serverCert,null,"测试设备","测试说明",
+                    ()->sent.add("remove"),()->sent.add("cancel"));
+            View remove=dialog();
+            required(remove,"确认移除");
+            assertTrue(sent.isEmpty());
+            click(remove,"取消");
+            ShadowLooper.idleMainLooper();
+            assertEquals(List.of("cancel"),sent);
+        } finally {lifecycle.pause().stop().destroy();}
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void addComputerDoesNotStartDiscoveryOrConnectWhileReviewingAnInvitation()throws Exception {
+        var controller=Robolectric.buildActivity(Activity.class).setup();
+        try {
+            Activity activity=controller.get();
+            for(boolean expanded:new boolean[]{false,true}) {
+                HandyWorkspace home=new HandyWorkspace(activity,(action,pc,anchor)->fail(action),false,
+                        address->fail("must wait for confirmation"));
+                home.searching(false);
+                click(home,"添加电脑");
+                View form=dialog();
+                assertFalse(button(form,"继续").isEnabled());
+                required(form,"扫描电脑上的二维码");
+                required(form,"查找附近电脑");
+                click(form,"使用邀请链接");
+                required(form,"粘贴 Handy 二维码中的链接");
+                assertFalse(button(form,"核对链接").isEnabled());
+                if(!expanded) {
+                    click(form,"使用邀请链接");
+                    assertNull(find(form,"粘贴 Handy 二维码中的链接"));
+                }
+                AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+                ViewGroup container=dialog.findViewById(android.R.id.custom);
+                View page=container.getChildAt(0);
+                dialog.dismiss();ShadowLooper.idleMainLooper();
+                assertFalse(page.isAttachedToWindow());
+                page.setBackgroundColor(HandyUi.of(activity).panel);
+                for(int width:new int[]{320,390,500}) {
+                    layout(page,width,740);
+                    render(page,(expanded?"invite-":"add-")+width);
+                }
+            }
+        } finally {controller.pause().stop().destroy();}
+    }
     @Test public void inviteNeedsCompleteFingerprintAndExplicitReviewBeforeAnyDispatch() {
         String prefix="lanremote://add?host=192.0.2.9&port=47989";
         String fingerprint="a".repeat(64);
@@ -295,7 +469,21 @@ public class WorkspaceParityTest {
             List<HostAddress> sent=new ArrayList<>();
             HandyWorkspace home=new HandyWorkspace(controller.get(),(action,pc,anchor)->fail(action),false,sent::add);
             click(home,"添加电脑");
-            click(dialog(),"使用邀请链接");
+            View form=dialog();
+            EditText address=(EditText)required(form,"电脑名称或 IP 地址");
+            address.setText("https://invalid.test/path");
+            assertFalse(button(form,"继续").isEnabled());
+            address.setText("192.0.2.22");
+            assertTrue(button(form,"继续").isEnabled());
+            click(form,"使用邀请链接");
+            EditText tentative=(EditText)required(form,"粘贴 Handy 二维码中的链接");
+            tentative.setText(prefix);
+            click(form,"核对链接");
+            required(form,"邀请链接缺少完整证书指纹");
+            click(form,"使用邀请链接");
+            assertEquals("",tentative.getText().toString());
+            assertNull(find(form,"粘贴 Handy 二维码中的链接"));
+            click(form,"使用邀请链接");
             View content=dialog();
             EditText input=(EditText)required(content,"粘贴 Handy 二维码中的链接");
             input.setText(prefix+"&fp="+fingerprint);
@@ -334,6 +522,45 @@ public class WorkspaceParityTest {
         return call.invoke(activity,args);
     }
 
+    @Test public void resultsDistinguishUnconfirmedFromSavedAndNeverRetryOnDismiss()throws Exception {
+        FileTransferActivity files=Robolectric.buildActivity(FileTransferActivity.class).get();
+        fileField("computer").set(files,"文件测试");
+        fileField("host").set(files,"192.0.2.83");
+        fileCall(files,"buildUi",new Class<?>[]{});
+        FileTransfer.Location folder=new FileTransfer.Location("fixture","授权目录",true,List.of());
+        FileTransfer.Page roots=new FileTransfer.Page();
+        roots.files.add(new FileTransfer.Entry("授权目录",0,true,folder));
+        fileField("folder").set(files,folder);
+        fileField("roots").set(files,roots);
+        fileField("grantWritable").setBoolean(files,true);
+        fileField("writable").setBoolean(files,true);
+        FileBrowser.Batch batch=new FileBrowser.Batch(3);
+        batch.results.add(new FileBrowser.Result("文档 (1).txt",null));
+        batch.results.add(new FileBrowser.Result(null,new FileTransfer.Problem("upload_unconfirmed")));
+        batch.succeeded=1;
+        fileCall(files,"complete",new Class<?>[]{Exception.class,FileBrowser.Batch.class,List.class,List.class,String.class},
+                null,batch,List.of("文档.txt","核对.txt"),null,"授权目录");
+        View review=dialog();
+        required(review,"已保存为 文档 (1).txt");
+        required(review,"回执未确认，请核对后再操作");
+        required(review,"未开始");
+        click(review,"关闭");
+        ShadowLooper.idleMainLooper();
+        View root=files.findViewById(android.R.id.content);
+        layout(root,390,844);
+        required(root,"刷新核对");
+        assertFalse(((View)fileField("upload").get(files)).isEnabled());
+        click(root,"收起提示");
+        assertNull(fileField("unconfirmed").get(files));
+        assertNull(fileField("active").get(files));
+        assertTrue(((String)fileField("receipts").get(files)).contains("待核对 1 个"));
+        click(root,"上次传输结果");
+        required(dialog(),"回执未确认，请核对后再操作");
+        fileCall(files,"resetLocations",new Class<?>[]{Exception.class},new FileTransfer.Problem("authorization"));
+        assertNull(fileField("resultDialog").get(files));
+        assertNull(fileField("receipts").get(files));
+    }
+
     @Test public void unavailableUploadLabelsDoNotBlockReviewOrSendAnythingOnCancel()throws Exception {
         FileTransferActivity files=Robolectric.buildActivity(FileTransferActivity.class).get();
         fileField("computer").set(files,"文件测试");
@@ -350,7 +577,7 @@ public class WorkspaceParityTest {
         TextView summary=review.findViewById(android.R.id.message);
         assertTrue(summary.getText().toString().contains(destination.breadcrumb()));
         assertTrue(summary.getText().toString().contains("已选 1 个本机文件"));
-        assertTrue(button(review,"确认上传").isEnabled());
+        assertTrue(button(review,"上传到这里").isEnabled());
         assertSame(chosen,fileField("uploads").get(files));
         click(review,"取消上传");
         ShadowLooper.idleMainLooper();

@@ -92,6 +92,7 @@ public class KeyboardParityTest {
     private static final class Commands implements InputDock.Host {
         final List<String> sent=new ArrayList<>();
         boolean allowed=true,full=true;
+        Runnable onPanel;
         int bottom;
         public boolean active(){return true;}
         public void typing(boolean open){}
@@ -101,8 +102,8 @@ public class KeyboardParityTest {
         public void text(String value){fail(value);}
         public void key(String value){sent.add(value);}
         public void batch(){sent.add("batch");}
-        public void voice(){sent.add("voice");}
-        public void keys(){sent.add("keys");}
+        public void voice(){sent.add("voice");if(onPanel!=null)onPanel.run();}
+        public void keys(){sent.add("keys");if(onPanel!=null)onPanel.run();}
         public boolean hasPaste(){return true;}
         public boolean fullKeyboard(){return full;}
         public boolean canPaste(){return allowed;}
@@ -118,6 +119,14 @@ public class KeyboardParityTest {
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Config(qualifiers="sw390dp-w844dp-h390dp-land-mdpi")
     public void landscapeInputAndShortcutFrames() throws Exception {inputFrames(844,390,"dark");}
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers="sw768dp-w810dp-h1080dp-port-mdpi")
+    public void portraitTabletInputAndShortcutFrames() throws Exception {inputFrames(810,1080,"light");}
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers="sw620dp-w1024dp-h620dp-land-mdpi")
+    public void landscapeTabletInputAndShortcutFrames() throws Exception {inputFrames(1024,620,"dark");}
 
     private void inputFrames(int w,int h,String theme) throws Exception {
         OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
@@ -137,6 +146,12 @@ public class KeyboardParityTest {
         click(host,"收起键盘");layout(host,w,h);
         iconTool(host,"弹出键盘",true);
         render(host,"docked"+suffix);
+        click(host,"收起功能栏");layout(host,w,h);
+        assertNull(find(host,"弹出键盘"));
+        assertNull(find(host,"切换窗口"));
+        required(host,"展开功能栏");
+        render(host,"folded"+suffix);
+        click(host,"展开功能栏");layout(host,w,h);
         click(host,"打开电脑键盘");layout(host,w,h);
         iconTool(host,"收起电脑键盘",true);
         render(host,"v"+suffix);
@@ -153,6 +168,36 @@ public class KeyboardParityTest {
         assertNotNull(required(page,"收起键盘"));
         assertTrue(required(page,"完成").isEnabled());
         render(page,"shortcut"+suffix);
+    }
+
+    @Test public void shortcutEditorFollowsPhysicalModifierOrderOnBothSides() {
+        Activity activity=Robolectric.buildActivity(Activity.class).get();
+        for(boolean mac:new boolean[]{false,true}) {
+            EditText field=new EditText(activity);
+            ShortcutKeyboard keyboard=new ShortcutKeyboard(activity,mac,field);
+            for(boolean right:new boolean[]{false,true}) {
+                if(right)click(keyboard,"切换到右侧");
+                layout(keyboard,390,844);
+                String side=right?"右 ":"左 ";
+                String[] expected=mac?new String[]{"Control","Shift","Option","Cmd"}:
+                        new String[]{"Ctrl","Shift","Alt","Win"};
+                ViewGroup row=(ViewGroup)required(keyboard,side+expected[0]).getParent();
+                assertEquals(4,row.getChildCount());
+                for(int n=0;n<expected.length;n++) {
+                    assertSame(row.getChildAt(n),required(keyboard,side+expected[n]));
+                    assertTrue(row.getChildAt(n).getHeight()>=44);
+                }
+                // On right-side modifiers the text-only chord preview also
+                // reads "右 Shift". Only the actual key is actionable.
+                View shift=row.getChildAt(1);
+                assertTrue(shift.isEnabled()&&shift.performClick());
+                assertTrue(shift.isSelected());
+                assertEquals(right?"RSHIFT":"SHIFT",field.getText().toString());
+                assertTrue(shift.performClick());
+                assertFalse(shift.isSelected());
+                assertEquals("",field.getText().toString());
+            }
+        }
     }
 
     @Test public void onlyFavoritesScrollAndHiddenToolsCannotReopenTheKeyboard() {
@@ -225,6 +270,7 @@ public class KeyboardParityTest {
         assertTrue(required(host,"收起电脑键盘").isSelected());
         TextView paste=(TextView)required(host,"粘贴本机文字");
         View manage=required(host,"剪贴板");
+        assertTrue(manage.getWidth()>=58&&manage.getHeight()>=44);
         assertEquals("",paste.getText().toString());
         assertNotNull(paste.getCompoundDrawables()[0]);
         assertEquals("配色",((TextView)required(host,"配列与配色")).getText().toString());
@@ -234,7 +280,7 @@ public class KeyboardParityTest {
         paste.performClick();manage.performClick();
         click(host,"取消已选修饰键");
         commands.allowed=false;dock.refreshPaste();
-        assertFalse(paste.isEnabled());assertNull(find(host,"剪贴板"));
+        assertFalse(paste.isEnabled());assertNull(find(host,"粘贴本机文字"));assertNull(find(host,"剪贴板"));
         paste.performClick();manage.performClick();
         assertEquals(List.of("local","manage"),commands.sent);
         click(host,"操作");layout(host,320,640);
@@ -291,6 +337,96 @@ public class KeyboardParityTest {
         click(keyboard,"主键盘");layout(keyboard,768,316);
         assertNotNull(required(keyboard,"左 Cmd"));
         keyboard.close();
+    }
+
+    @Test public void panelsReturnToTheParkedStripOnlyOnTheSameSession() {
+        OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
+        FrameLayout root=new FrameLayout(activity);
+        Commands commands=new Commands();
+        InputDock dock=new InputDock(activity,root,commands);
+        dock.tabletRail(true);dock.setAvailable(true);
+        Runnable[] restore={null};
+        commands.onPanel=()->{
+            assertNotNull(required(root,"弹出键盘"));
+            restore[0]=dock.afterPanel();
+            assertNotNull(restore[0]);
+            dock.fold();
+        };
+        dock.keyboard();layout(root,390,844);
+        View proxy=required(root,"实时输入，拼音选词后发送");
+        assertEquals(1,proxy.getWidth());assertEquals(1,proxy.getHeight());
+        assertFalse(proxy.isClickable());
+        assertNull(dock.afterPanel());
+        click(root,"快捷键设置");assertNull(find(root,"弹出键盘"));
+        restore[0].run();layout(root,390,844);
+        iconTool(root,"弹出键盘",true);
+        click(root,"打开电脑键盘");click(root,"语音输入");
+        dock.setAvailable(false);dock.setAvailable(true);
+        restore[0].run();layout(root,390,844);
+        assertNull(find(root,"弹出键盘"));
+        assertEquals(List.of("keys","voice"),commands.sent);
+        dock.close();
+    }
+
+    @Test public void documentsKeepWhitespaceAndNeverBypassTheDesktopOrCompositionGuard() {
+        var controller=Robolectric.buildActivity(Activity.class).setup();
+        try {
+            Activity activity=controller.get();
+            List<String> sent=new ArrayList<>(),documents=new ArrayList<>();
+            LiveImeView editor=new LiveImeView(activity,new LiveImeView.Listener(){
+                public boolean active(){return true;}
+                public void text(String v){sent.add(v);}
+                public void key(String k){sent.add(k);}
+                public Runnable systemPaste(){return ()->fail("must not read the system clipboard");}
+                public boolean document(String v){documents.add(v);return true;}
+                public void onDismiss(){}
+                public void onError(String message){fail(message);}
+            });
+            activity.setContentView(editor);controller.windowFocusChanged(true);
+            editor.open();
+            var connection=editor.onCreateInputConnection(new EditorInfo());
+            assertNotNull(connection);
+            assertTrue(connection.setComposingText("ni",1));
+            assertFalse(editor.canUseShortcut());assertFalse(editor.canPasteDocument());
+            assertFalse(editor.requestPaste());
+            connection.commitText("m  n",1);
+            assertTrue(documents.isEmpty());assertTrue(sent.isEmpty());
+            assertTrue(connection.commitText("你",1));
+            assertTrue(editor.canUseShortcut());
+            for(String text:new String[]{"a  b"," \t\n\n ","a\r\nb","a\u2028b"}) {
+                assertTrue(connection.commitText(text,1));
+                assertEquals(text,documents.get(documents.size()-1));
+            }
+            assertFalse(LiveImeView.isDocument("\n"));assertFalse(LiveImeView.isDocument("\t"));
+            assertFalse(LiveImeView.isDocument("a b"));
+            assertTrue(connection.commitText("\n",1));
+            assertEquals(List.of("你","ENTER"),sent);
+            connection.beginBatchEdit();assertFalse(editor.canUseShortcut());
+            connection.endBatchEdit();assertTrue(editor.canUseShortcut());
+            editor.close();
+            assertFalse(connection.commitText("late  paste",1));
+            assertEquals(4,documents.size());
+        } finally {controller.pause().stop().destroy();}
+    }
+
+    @Test public void fiveKeyLimitKeepsReplacementAndDeselectAvailable() {
+        Activity activity=Robolectric.buildActivity(Activity.class).get();
+        EditText field=new EditText(activity);
+        ShortcutKeyboard picker=new ShortcutKeyboard(activity,false,field);
+        layout(picker,390,760);
+        picker.setChord("CTRL+ALT+SHIFT+WIN+A");
+        click(picker,"切换到右侧");click(picker,"字母");layout(picker,390,760);
+        assertFalse(required(picker,"右 Ctrl").isEnabled());
+        assertTrue(required(picker,"B").isEnabled());
+        click(picker,"B");
+        assertEquals("CTRL+ALT+SHIFT+WIN+B",field.getText().toString());
+        click(picker,"B");click(picker,"右 Ctrl");
+        assertFalse(required(picker,"A").isEnabled());
+        assertTrue(required(picker,"右 Ctrl").isEnabled());
+        required(picker,"A").performClick();
+        assertEquals("CTRL+ALT+SHIFT+WIN+RCTRL",field.getText().toString());
+        click(picker,"清空");
+        assertFalse(required(picker,"清空").isEnabled());
     }
 
     @Test public void nameDismissAndManualEntryNeverCommitOrDestroyTheComposer() throws Exception {
@@ -350,6 +486,72 @@ public class KeyboardParityTest {
         assertEquals(1,sends[0]);assertTrue(send.isEnabled());
         assertSame(edit,required(batch,"批量输出编辑区"));
         assertEquals(" \n\n ",batch.draft().text.toString());
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void recipeEditingPreservesShortcutsAndDraftAcrossBothWindowModes() throws Exception {
+        Activity activity=Robolectric.buildActivity(Activity.class).get();
+        JSONArray values=new JSONArray()
+                .put(new JSONObject().put("label","复制").put("macro","key CTRL+C"))
+                .put(new JSONObject().put("label","示例组合").put("macro","text hello\nwait 100"));
+        ComboLibrary.write(activity,false,values);
+        ComboWorkspace page=new ComboWorkspace(activity,false,false,null);
+        layout(page,390,640);
+        assertNull(find(page,"执行"));assertNull(find(page,"复制"));assertNull(find(page,"我的组合"));
+        assertFalse(required(page,"删除").isEnabled());
+        click(page,"示例组合");
+        assertTrue(required(page,"示例组合").isSelected());
+        EditText name=(EditText)required(page,"组合名称");
+        EditText steps=(EditText)required(page,"组合步骤");
+        assertEquals("text hello\nwait 100",steps.getText().toString());
+        assertTrue(steps.getHeight()>=94);
+        click(page,"添加文字");assertTrue(page.pending());
+        render(page,"recipes-390");
+        layout(page,1024,620);
+        assertSame(steps,required(page,"组合步骤"));
+        assertTrue(steps.getHeight()>=198&&name.getHeight()>=44);
+        assertNotNull(required(page,"我的组合"));
+        assertTrue(required(page,"示例组合").isSelected());
+        render(page,"recipes-1024");
+        click(page,"保存");
+        assertFalse(page.pending());
+        JSONArray saved=ComboLibrary.read(activity,false);
+        assertEquals("key CTRL+C",saved.getJSONObject(0).getString("macro"));
+        assertEquals("text hello\nwait 100\n文字 你好",saved.getJSONObject(1).getString("macro"));
+        click(page,"新建组合");assertEquals("",name.getText().toString());
+        name.setText("第二组");click(page,"添加按键");click(page,"添加等待");
+        assertEquals("按键 CTRL+S\n等待 200",steps.getText().toString());
+        click(page,"保存");
+        assertEquals(3,ComboLibrary.read(activity,false).length());
+        steps.setText("wait invalid");click(page,"保存");
+        assertTrue(page.pending());assertEquals("wait invalid",steps.getText().toString());
+        assertEquals("按键 CTRL+S\n等待 200",ComboLibrary.read(activity,false).getJSONObject(2).getString("macro"));
+        page.dispose();
+    }
+
+    @Test public void recipePlaybackBlocksEditsAndTextOnlyRejectsHandTypedKeys() throws Exception {
+        Activity activity=Robolectric.buildActivity(Activity.class).get();
+        List<String> events=new ArrayList<>();
+        ComboWorkspace.Host host=new ComboWorkspace.Host(){
+            public void execute(Macro macro){events.add("run "+macro.steps.size());}
+            public void stop(){events.add("stop");}
+        };
+        ComboWorkspace page=new ComboWorkspace(activity,false,true,host);
+        assertFalse(required(page,"添加按键").isEnabled());
+        assertNull(find(page,"分步编辑"));
+        EditText steps=(EditText)required(page,"组合步骤");
+        steps.setText("文字 一\n按键 CTRL+S");
+        click(page,"执行");
+        assertTrue(events.isEmpty());assertTrue(steps.isEnabled());
+        steps.setText("文字 一\n等待 200");click(page,"执行");
+        page.progress(2,2);
+        assertNotNull(required(page,"正在执行第 2 步，共 2 步"));
+        assertFalse(steps.isEnabled());assertFalse(required(page,"保存").isEnabled());
+        click(page,"停止");assertTrue(steps.isEnabled());
+        assertEquals(List.of("run 2","stop"),events);
+        click(page,"执行");page.progress(0,0);
+        assertTrue(required(page,"执行").isEnabled());assertFalse(required(page,"添加按键").isEnabled());
+        page.dispose();
     }
 
     @Test public void localFiltersPreserveUnrelatedRecipesAndDiscardNeverWrites() throws Exception {
