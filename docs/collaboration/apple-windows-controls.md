@@ -1,5 +1,25 @@
 # Windows 与 Mac 双向控制
 
+## Apple 88 与 Windows RC 29、Android RC 30
+
+Apple 代码 [198bfcd](https://github.com/CroissanTTs/handy/tree/198bfcd0eb8786b224b1ee90ef231dca4499b8df)。Windows 控制端仍按 [316efba](https://github.com/CroissanTTs/handy/tree/316efbab7b292edae51b9c39990ef721b96fc05f) 复测。本机的合成视频、按键与剪贴板样本不接触真实桌面。双向 93 项功能回环通过。独立运动回环两轮各 6 项通过，每次都重新建立隔离会话。
+
+| Windows 控制 Mac | 首个可辨认变化 ms，两轮 | 后续最大相邻取帧间隔 ms，两轮 | 收到的不同画面 / 合成阶段数 |
+| --- | --- | --- | --- |
+| 切换空间 | 33.47 / 23.57 | 23.50 / 19.98 | 24 / 24，24 / 24 |
+| 整页滚动 | 19.28 / 14.74 | 17.50 / 18.75 | 24 / 24，24 / 24 |
+| 有固定侧栏的正文 | 19.54 / 20.44 | 17.16 / 17.03 | 24 / 24，24 / 24 |
+
+切换空间第一帧的采样等待两轮都是 0.08 ms，合成绘制 3.63 / 2.52 ms，绘制结束到提交 17.88 / 12.57 ms，收包到取走 10.46 / 7.33 ms。两轮均为新会话，不能据此归因于缓存或认定每次都低于 30 ms。[全屏独立时钟测试](handy-frame-efficiency.md#从画面发布到取走)另计输入等待下一次源刷新。这里的终点是控制端取帧，屏幕显示和硬件扫描尚未测量。
+
+手机和平板使用 Catalyst 隐藏窗口。对 Windows 和 Mac 各在 4 ms / 10 Mbps、180 ms / 1.6 Mbps 两种网络下复核，每组一次批准、三次桌面会话、三次点击与三次文字输入。Mac 暂停阶段没有新增采样。Windows 仅显示时没有建立输入通道，恢复后两个窗口尺寸各测试两次允许粘贴、一次拒绝，只收到两次 Ctrl+V。
+
+同机 Windows RC 29 控制 Mac，全屏合成视频 1920 × 1080，按需生成源帧，4 ms / 10 Mbps，16 秒内接收 960 帧，确认 71/71 个输入标记。TLS 下行均值 439.33 KB/s，整场滑动一秒峰值 450.686 KB/s。相邻取帧间隔 P95 为 22.78 ms，最长 25.59 ms。输入到取帧中位数 31.95 ms，P95 为 39.11 ms。其中第 30 个标记的等待采样为 15.42 ms。实际显示帧率未经测量。此测试与独立发布时钟的对照分开报告，均未达到输入反馈目标。
+
+[Android RC 30](https://github.com/CroissanTTs/handy/tree/5ea5277e1c7d3981dcb88f75b6c04cdbbd6d62d0) 已对照 [85d99df 的复核说明](https://github.com/CroissanTTs/handy/blob/85d99df50c1822fa0a0b7c2944e18b4887053e7a/docs/collaboration/windows-apple-check-87-android30.md)。本机确认与 RC 29 的 20 个传输类相同。Android JVM 到 Mac 合成主机，查看和控制各确认 9 帧，每种模式含 7 次保护画面、2 次恢复。没有进行真实锁屏测试，也未采集登录界面。[V2 的 M16 与 M17](handy-design-v2.md#87-键盘标题与粘贴入口)区分控件行、页面索引、图像内容和跳转说明变化。当前未在 Apple 侧运行 Android 的原生界面测试。
+
+复核命令与下文相同，Android 两项分别选择 `--rc30` 和 `--android-rc30`。单独运行 `nice -n 19 python3 -IB scripts/test_handy_mobile_controls.py` 检查稿件变化分类。现场按实际参与端选择[验收页](handy-device-check.html#apple88-padpc-rc29a30)。88 的默认组合是 Windows RC 29 与 Android RC 30，87 无后缀链接仍恢复 RC 29 和 Android RC 29。
+
 ## Apple 87 与 Windows RC 29、Android RC 26
 
 本轮使用 Apple 核心 `a5d9c0c`、[Windows 0.15 RC 29](https://github.com/CroissanTTs/handy/tree/316efbab7b292edae51b9c39990ef721b96fc05f) 和 [Android 0.15 RC 26](https://github.com/CroissanTTs/handy/tree/5aa03714e04ace635cbad59a791c07be6c03791e)。同机隔离回环、单编解码工作线程、合成画面和输入。测试未读取真实剪贴板、采集桌面或操作系统。以下结果不代替真机验收。
