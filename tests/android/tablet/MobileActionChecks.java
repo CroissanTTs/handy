@@ -23,6 +23,11 @@ final class MobileActionChecks {
         String detail=scene+" "+view.getClass().getSimpleName();
         assertTrue(detail+" last line clipped",layout.getLineBottom(last)<=available+1);
         for(int i=0;i<=last;i++) {
+            float left=layout.getLineLeft(i)-view.getScrollX();
+            float right=layout.getLineRight(i)-view.getScrollX();
+            if(layout.getLineMax(i)>0)
+                assertTrue(detail+" text off canvas at "+left+".."+right+" of "+width,
+                        left>=-1.5f&&right<=width+1.5f);
             if(layout.getEllipsisCount(i)>0)continue; // Intentional abbreviation of long device names.
             assertTrue(detail+" line too wide",layout.getLineMax(i)<=width+1.5f);
         }

@@ -265,6 +265,169 @@ public class SessionChromeParityTest {
         return -1;
     }
 
+    private static android.widget.Button tool(android.widget.LinearLayout row,String name) {
+        android.widget.Button item=new android.widget.Button(row.getContext());
+        item.setText(name);
+        item.setMinWidth(48);item.setMinimumWidth(48);
+        item.setOnClickListener(v->{});
+        row.addView(item);
+        return item;
+    }
+
+    private static int graphic(TextView button) throws Exception {
+        var draw=button.getCompoundDrawables()[0];
+        assertNotNull("Missing artwork for "+button.getContentDescription(),draw);
+        Field id=draw.getClass().getDeclaredField("id");
+        id.setAccessible(true);
+        return id.getInt(draw);
+    }
+
+    private static void assertVisibleBarCaption(TextView button) {
+        Bitmap frame=Bitmap.createBitmap(button.getWidth(),button.getHeight(),Bitmap.Config.ARGB_8888);
+        try {
+            Canvas canvas=new Canvas(frame);
+            button.draw(canvas);
+            int ink=0;
+            for(int x=button.getCompoundPaddingLeft()+1;x<button.getWidth()-button.getCompoundPaddingRight();x++) {
+                for(int y=9;y<button.getHeight()-9;y++) {
+                    int color=frame.getPixel(x,y);
+                    if(android.graphics.Color.alpha(color)>100&&android.graphics.Color.green(color)<130)ink++;
+                }
+            }
+            android.text.Layout line=button.getLayout();
+            assertTrue("missing caption: "+button.getText()+" shown as "+line.getText()+
+                    " scroll="+button.getScrollX()+" color="+Integer.toHexString(button.getCurrentTextColor())+
+                    " lines="+line.getLineCount()+" measured="+line.getLineMax(0)+" height="+line.getHeight()+
+                    " left="+line.getLineLeft(0)+" view="+button.getWidth()+" dots="+line.getEllipsisCount(0)+
+                    " ink="+ink,ink>20);
+        } finally {frame.recycle();}
+    }
+
+    @Test public void narrowCompatibilityBarKeepsIconsAndRestoresCaptionsAndOverflowNames() throws Exception {
+        Activity a=Robolectric.buildActivity(Activity.class).setup().get();
+        HandyUi.preferences(a).edit().putString("theme","light").apply();
+        android.widget.LinearLayout row=new android.widget.LinearLayout(a);
+        var back=tool(row,"返回");
+        var sessions=tool(row,"会话");
+        var picture=tool(row,"画面");
+        var stats=tool(row,"连接状态");
+        var rotate=tool(row,"旋转");
+        int[] touches={0};
+        picture.setOnClickListener(v->touches[0]++);
+        OfficeToolbar bar=new OfficeToolbar(a,row,null,"测试电脑");
+        for(int size:new int[]{320,810,240,390,810}) {
+            layout(bar,size,48);
+            assertEquals(size>400?"测试电脑":"",back.getText().toString());
+            assertEquals("返回",back.getContentDescription());
+            if(size>400)assertVisibleBarCaption(back);
+            assertEquals(size>400?"画面":"",picture.getText().toString());
+            assertNotNull(required(bar,"会话"));
+            for(var b:new TextView[]{back,sessions,picture,stats,rotate}) {
+                assertTrue(graphic(b)!=0);
+                if(size<400)assertFalse(b.getContentDescription().toString().isEmpty());
+            }
+            assertEquals(com.limelight.R.drawable.handy_ui_chart_bar,graphic(stats));
+            if(size==240) {
+                assertNull(find(bar,"旋转"));
+                click(bar,"更多桌面操作");
+                var choices=ShadowPopupMenu.getLatestPopupMenu();
+                assertNotNull(choices);
+                var end=choices.getMenu().findItem(5);
+                assertEquals("旋转",end.getTitle().toString());
+                assertNotNull(end.getIcon());
+                choices.dismiss();
+            } else assertNotNull(find(bar,"旋转"));
+            assertEquals(0,touches[0]);
+            render(bar,"compact-viewer-"+size);
+        }
+        click(bar,"画面");
+        assertEquals(1,touches[0]);
+    }
+
+    @Test public void compatibilityIconsTrackControlModeAndKeepTheOwnersClipboardLabel() throws Exception {
+        Activity a=Robolectric.buildActivity(Activity.class).setup().get();
+        HandyUi.preferences(a).edit().putString("theme","dark").apply();
+        android.widget.LinearLayout row=new android.widget.LinearLayout(a);
+        tool(row,"返回");
+        var clipboard=tool(row,"剪贴板 · 关");
+        clipboard.setContentDescription("双向剪贴板，关，点击管理");
+        var purpose=tool(row,"控制器");
+        var gyro=tool(row,"光标与体感");
+        tool(row,"旋转");
+        tool(row,"连接状态");
+        OfficeToolbar bar=new OfficeToolbar(a,row,null,"");
+        layout(bar,390,48);
+        int controller=graphic(purpose);
+        assertEquals(com.limelight.R.drawable.handy_ui_gyroscope,graphic(gyro));
+        assertEquals("双向剪贴板，关，点击管理",clipboard.getContentDescription());
+        purpose.setText("纯鼠标");
+        layout(bar,390,48);
+        assertNotEquals(controller,graphic(purpose));
+        int mouse=graphic(purpose);
+        render(bar,"compact-mouse-390");
+        purpose.setText("纯文字");
+        gyro.setVisibility(View.GONE);
+        clipboard.setText("剪贴板 · 开");
+        clipboard.setContentDescription("双向剪贴板，开，点击管理");
+        layout(bar,390,48);
+        assertNotEquals(mouse,graphic(purpose));
+        assertEquals("纯文字",purpose.getText().toString());
+        assertNull(find(bar,"光标与体感"));
+        assertEquals("双向剪贴板，开，点击管理",clipboard.getContentDescription());
+        render(bar,"compact-text-390");
+        layout(bar,844,44);
+        render(bar,"compact-text-844");
+    }
+
+    @Test @Config(sdk={21,28,35},qualifiers="sw320dp-w320dp-h568dp-port-mdpi")
+    @GraphicsMode(GraphicsMode.Mode.LEGACY)
+    public void compactBarKeepsTheSameButtonAndPermissionsAcrossResizeOnOlderAndroid() throws Exception {
+        Activity a=Robolectric.buildActivity(Activity.class).create().get();
+        android.widget.LinearLayout row=new android.widget.LinearLayout(a);
+        tool(row,"返回");
+        var screen=tool(row,"画面");
+        var rotate=tool(row,"旋转");
+        var file=tool(row,"文件");
+        int[] chosen={0};
+        rotate.setOnClickListener(v->chosen[0]++);
+        file.setEnabled(false);
+        OfficeToolbar bar=new OfficeToolbar(a,row,null,"很长的电脑名称，用于检查单行省略");
+        for(int w:new int[]{320,844,240,844,320}) {
+            layout(bar,w,48);
+            assertSame(rotate,required(bar,"旋转"));
+            assertEquals("旋转",rotate.getContentDescription().toString());
+            assertEquals(w==844?"旋转":"",rotate.getText().toString());
+            assertTrue(graphic(screen)!=0);
+            assertTrue(graphic(file)!=0);
+            assertSame(file,required(bar,"文件"));
+            assertFalse(file.isEnabled());
+            assertTrue(rotate.performClick());
+        }
+        assertEquals(5,chosen[0]);
+    }
+
+    @Test public void viewOnlyChartReportsTheCurrentVisibilityAtTheSameWidth() throws Exception {
+        OfficeActivity a=Robolectric.buildActivity(OfficeActivity.class).get();
+        OfficeActivity.Session session=new OfficeActivity.Session(a,"test.invalid",new TabletUiTest.Token(72));
+        FrameLayout root=new FrameLayout(a);
+        SessionOverlay overlay=new SessionOverlay(a,root,session.connection,NONE);
+        try {
+            android.widget.LinearLayout row=new android.widget.LinearLayout(a);
+            tool(row,"返回");
+            var stats=tool(row,"连接状态");
+            OfficeToolbar bar=new OfficeToolbar(a,row,null,"");
+            bar.bind(root,overlay,null,true,false);
+            for(boolean enabled:new boolean[]{false,true,false}) {
+                overlay.setStatsVisible(enabled);
+                layout(bar,320,48);
+                assertEquals(enabled,stats.isActivated());
+                assertEquals(enabled?com.limelight.R.drawable.handy_ui_chart_bar_fill:
+                        com.limelight.R.drawable.handy_ui_chart_bar,graphic(stats));
+                assertTrue(stats.getContentDescription().toString().contains(enabled?"隐藏":"显示"));
+            }
+        } finally {overlay.close();session.close();}
+    }
+
     @Test public void compatibilityZoomWaitsForAFrameAndRejectsRetiredViewOnlyActions() throws Exception {
         OfficeActivity a=Robolectric.buildActivity(OfficeActivity.class).get();
         field(a,"displayOnly",true);

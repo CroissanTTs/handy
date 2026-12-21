@@ -42,8 +42,9 @@ def test_each_apple_control_has_a_review_and_a_stable_address():
 
 def test_every_action_points_to_real_vector_artwork():
     icons = re.findall(r'^\+\s+case "([^"]+)": return R\.drawable\.(handy(?:77|_ui)_\w+);$', PATCH, re.M)
-    assert len(icons) == len(dict(icons)) == 96
-    for name in ("pause.circle", "scope", "minus.magnifyingglass", "plus.magnifyingglass", "magnifyingglass.circle.fill"):
+    assert len(icons) == len(dict(icons)) == 99
+    for name in ("chart.bar", "chart.bar.fill", "gyroscope", "pause.circle", "scope",
+                 "minus.magnifyingglass", "plus.magnifyingglass", "magnifyingglass.circle.fill"):
         assert dict(icons)[name] == "handy_ui_" + name.replace(".", "_")
     assert dict(icons)["keyboard.chevron.compact.down"] == "handy77_keyboard_hide"
     resources = {}

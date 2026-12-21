@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..cf5480cbe36826ea669725605761ff35fe3ee5d0 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..7a5419e6e30bfa23fbf330aa3d77aa265ea49e3e 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,47 @@
@@ -58,8 +58,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..cf5480cbe36826ea669725605761ff35
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.15.0-rc.27"
-+        versionCode = 66
++        versionName "0.15.0-rc.28"
++        versionCode = 67
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -19828,10 +19828,10 @@ index 0000000000000000000000000000000000000000..39bc80e3ae8021eeebf850364ec7fe83
 +}
 diff --git a/app/src/main/java/com/limelight/control/MobileIcons.java b/app/src/main/java/com/limelight/control/MobileIcons.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..1b175e24a146917c399510ea1d7555e627f36486
+index 0000000000000000000000000000000000000000..79051b1c4c95957477de822200bedbb2261cd456
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/MobileIcons.java
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,215 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -19873,6 +19873,8 @@ index 0000000000000000000000000000000000000000..1b175e24a146917c399510ea1d7555e6
 +            case "arrow.uturn.backward": return R.drawable.handy_ui_arrow_uturn_backward;
 +            case "bolt.slash": return R.drawable.handy_ui_bolt_slash;
 +            case "character.cursor.ibeam": return R.drawable.handy_ui_character_cursor_ibeam;
++            case "chart.bar": return R.drawable.handy_ui_chart_bar;
++            case "chart.bar.fill": return R.drawable.handy_ui_chart_bar_fill;
 +            case "checkmark": return R.drawable.handy_ui_checkmark;
 +            case "checkmark.circle": return R.drawable.handy_ui_checkmark_circle;
 +            case "checkmark.circle.fill": return R.drawable.handy_ui_checkmark_circle_fill;
@@ -19903,6 +19905,7 @@ index 0000000000000000000000000000000000000000..1b175e24a146917c399510ea1d7555e6
 +            case "folder": return R.drawable.handy_ui_folder;
 +            case "folder.fill": return R.drawable.handy_ui_folder_fill;
 +            case "gearshape": return R.drawable.handy_ui_gearshape;
++            case "gyroscope": return R.drawable.handy_ui_gyroscope;
 +            case "hand.draw": return R.drawable.handy_ui_hand_draw;
 +            case "hand.point.up.left": return R.drawable.handy_ui_hand_point_up_left;
 +            case "hand.tap": return R.drawable.handy_ui_hand_tap;
@@ -28074,10 +28077,10 @@ index 0000000000000000000000000000000000000000..b31be8869ccf13f0e7c1645d16354819
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeToolbar.java b/app/src/main/java/com/limelight/control/OfficeToolbar.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..edc3b4a873e0b6ed66d410d573ae0d35e7ca02f8
+index 0000000000000000000000000000000000000000..e8780dacff1e853e04203ce33d3426dbf1da592d
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeToolbar.java
-@@ -0,0 +1,488 @@
+@@ -0,0 +1,532 @@
 +package com.limelight.control;
 +
 +import com.limelight.ui.HandyUi;
@@ -28102,10 +28105,11 @@ index 0000000000000000000000000000000000000000..edc3b4a873e0b6ed66d410d573ae0d35
 +final class OfficeToolbar extends HorizontalScrollView {
 +    private final ArrayList<Button> actions = new ArrayList<>();
 +    private final ArrayList<FrameLayout> slots = new ArrayList<>();
++    private final String[] captions;
 +    private final Button more;
 +    private final String target;
 +    private final int primaryCount;
-+    private boolean marked, light, styled, smallFocus;
++    private boolean marked, light, styled, smallFocus, chartVisible;
 +    private final int gap;
 +    private PopupMenu menu;
 +    private Button pending;
@@ -28126,6 +28130,7 @@ index 0000000000000000000000000000000000000000..edc3b4a873e0b6ed66d410d573ae0d35
 +        }
 +        primaryCount=firstSecondary==null?actions.size():actions.indexOf(firstSecondary);
 +        if(primaryCount<1)throw new IllegalArgumentException("missing primary toolbar actions");
++        captions=new String[actions.size()];
 +        for (Button button : actions) {
 +            String label=button.getText().toString();
 +            if(!label.startsWith("鼠标")&&!label.startsWith("剪贴板"))ConnectionScreen.styleTool(button,false);
@@ -28135,7 +28140,10 @@ index 0000000000000000000000000000000000000000..edc3b4a873e0b6ed66d410d573ae0d35
 +            row.addView(slot, new LinearLayout.LayoutParams(-2, -1));
 +        }
 +        Button back=actions.get(0);
-+        back.setSingleLine(true);
++        // Horizontal scrolling centers short names in a virtual canvas before
++        // a newly expanded toolbar is attached. Keep the actual label in view.
++        back.setMaxLines(1);
++        back.setHorizontallyScrolling(false);
 +        back.setEllipsize(android.text.TextUtils.TruncateAt.END);
 +        back.setMaxWidth(dp(126));
 +        back.setContentDescription("返回");
@@ -28154,8 +28162,12 @@ index 0000000000000000000000000000000000000000..edc3b4a873e0b6ed66d410d573ae0d35
 +        addView(row, new FrameLayout.LayoutParams(-2, -1));
 +    }
 +
-+    private static String symbol(String label) {
++    private String symbol(String label) {
 +        if(label.startsWith("剪贴板"))return "doc.on.clipboard";
++        if(label.equals("光标与体感"))return "gyroscope";
++        if(label.equals("纯鼠标"))return "computermouse";
++        if(label.equals("纯文字"))return "character.cursor.ibeam";
++        if(label.equals("显示＋控制"))return "desktopcomputer";
 +        if(label.startsWith("鼠标")||label.startsWith("光标"))return "cursorarrow";
 +        if(label.startsWith("触控"))return "hand.tap";
 +        if(label.startsWith("浏览"))return "eye";
@@ -28165,24 +28177,55 @@ index 0000000000000000000000000000000000000000..edc3b4a873e0b6ed66d410d573ae0d35
 +        if(label.equals("文件"))return "folder";
 +        if(label.equals("旋转"))return "rotate.right";
 +        if(label.equals("更多"))return "ellipsis.circle";
-+        if(label.equals("连接状态"))return "arrow.left.arrow.right";
++        if(label.equals("连接状态"))return viewOnly&&overlay!=null&&overlay.areStatsVisible()?
++                "chart.bar.fill":"chart.bar";
 +        return "slider.horizontal.3";
++    }
++
++    // A compact, fixed action can hide its caption. State-bearing actions retain
++    // their live label and the more specific accessibility text from their owner.
++    private static boolean fixed(String title) {
++        return switch(title) {
++            case "返回","会话","画面","文件","旋转","光标与体感","连接状态" -> true;
++            default -> false;
++        };
++    }
++    private String title(int index) {
++        if(index==0)return "返回";
++        CharSequence current=actions.get(index).getText();
++        return current.length()==0&&captions[index]!=null?captions[index]:current.toString();
 +    }
 +
 +    private void decorate(boolean wide) {
 +        boolean small=ConnectionScreen.compactTools(getContext());
-+        if(styled&&marked==wide&&light==small)return;
-+        marked=wide; light=small; styled=true;
++        boolean chart=viewOnly&&overlay!=null&&overlay.areStatsVisible();
++        boolean restyle=!styled||marked!=wide||light!=small||chartVisible!=chart;
++        marked=wide; light=small; styled=true; chartVisible=chart;
 +        Button back=actions.get(0);
-+        back.setText(wide&&!target.isEmpty()?target:"返回");
-+        for(Button b:actions) {
-+            ConnectionScreen.styleTool(b,b.isActivated());
-+            int padding=dp(small?5:wide?8:5);
-+            b.setPadding(padding,0,padding,0);
-+            String label=b==back?"返回":b.getText().toString();
-+            if(wide)MobileIcons.leading(b,symbol(label),small?16:18);
-+            else b.setCompoundDrawablesRelative(null,null,null,null);
++        for(int i=0;i<actions.size();i++) {
++            Button b=actions.get(i);
++            String label=title(i);
++            if(!restyle&&label.equals(captions[i]))continue;
++            captions[i]=label;
++            boolean toggle=viewOnly&&label.equals("连接状态");
++            String description=toggle?(chart?"隐藏连接状态":"显示连接状态"):label;
++            if(restyle) {
++                ConnectionScreen.styleTool(b,toggle?chart:b.isActivated());
++                int padding=dp(small?5:wide?8:5);
++                b.setPadding(padding,0,padding,0);
++            }
++            if(!wide&&fixed(label)) {
++                MobileIcons.icon(b,symbol(label),description,20);
++            } else {
++                if(fixed(label)) {
++                    b.setText(b==back&&!target.isEmpty()?target:label);
++                    b.setContentDescription(description);
++                    if(Build.VERSION.SDK_INT>=26)b.setTooltipText(description);
++                }
++                MobileIcons.leading(b,symbol(label),small?16:18);
++            }
 +        }
++        if(!restyle)return;
 +        back.setTextColor(HandyUi.of(getContext()).ink);
 +        ConnectionScreen.styleTool(more,false);
 +        more.setPadding(0,0,0,0);
@@ -28233,6 +28276,7 @@ index 0000000000000000000000000000000000000000..edc3b4a873e0b6ed66d410d573ae0d35
 +        focus.setVisibility(GONE);
 +        host.addView(focus,new FrameLayout.LayoutParams(dp(50),dp(ConnectionScreen.barDp(getContext()))));
 +        overlay.onPadModeChanged(()->{if(entered)arrange();});
++        if(viewOnly)overlay.onStatsVisibilityChanged(this::requestLayout);
 +    }
 +
 +    private int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
@@ -28466,6 +28510,7 @@ index 0000000000000000000000000000000000000000..edc3b4a873e0b6ed66d410d573ae0d35
 +    void leave() {
 +        entered=false;
 +        overlay.onPadModeChanged(null);
++        if(viewOnly)overlay.onStatsVisibilityChanged(null);
 +        leaveTablet();
 +        bars(false);
 +    }
@@ -28522,8 +28567,10 @@ index 0000000000000000000000000000000000000000..edc3b4a873e0b6ed66d410d573ae0d35
 +        for (int i = 0; i < actions.size(); ++i) {
 +            Button button = actions.get(i);
 +            if (button.getVisibility() == VISIBLE && slots.get(i).getVisibility() == GONE) {
-+                String label=button.getText().toString();
-+                popup.getMenu().add(i<primaryCount?0:1,i+1,i,label).setEnabled(button.isEnabled())
++                String label=title(i);
++                String menuTitle=viewOnly&&label.equals("连接状态")?
++                        (overlay.areStatsVisible()?"隐藏连接状态":"显示连接状态"):label;
++                popup.getMenu().add(i<primaryCount?0:1,i+1,i,menuTitle).setEnabled(button.isEnabled())
 +                        .setIcon(MobileIcons.drawable(getContext(),symbol(label),18,button.isEnabled()?ui.ink:ui.faint));
 +            }
 +        }
@@ -32602,10 +32649,10 @@ index 0000000000000000000000000000000000000000..318b175a8ba53cb476bd05d9d272d776
 +}
 diff --git a/app/src/main/java/com/limelight/control/SessionOverlay.java b/app/src/main/java/com/limelight/control/SessionOverlay.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..9a3a458961c20022f00cf76ddb004df0426918fc
+index 0000000000000000000000000000000000000000..a80643962454800883a3d9a60ffa71516fa75c5c
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/SessionOverlay.java
-@@ -0,0 +1,631 @@
+@@ -0,0 +1,638 @@
 +package com.limelight.control;
 +
 +import com.limelight.ui.HandyUi;
@@ -32644,7 +32691,7 @@ index 0000000000000000000000000000000000000000..9a3a458961c20022f00cf76ddb004df0
 +    private LinearLayout portraitDeck;
 +    private View marker;
 +    private DesktopViewport.Portrait portrait;
-+    private Runnable padModeChanged;
++    private Runnable padModeChanged, statsVisibilityChanged;
 +    private boolean stackedInput, firstZoom;
 +    private float zoomOffsetY;
 +    private final Button mouseSwitch;
@@ -32821,6 +32868,7 @@ index 0000000000000000000000000000000000000000..9a3a458961c20022f00cf76ddb004df0
 +    }
 +
 +    void onPadModeChanged(Runnable listener) { padModeChanged=listener; }
++    void onStatsVisibilityChanged(Runnable listener) { statsVisibilityChanged=listener; }
 +    boolean canStack() { return inputActive()&&!controlOnly&&direct==null; }
 +
 +    void desktopScroll(boolean fine) { mouse.setDesktopScroll(fine); }
@@ -32964,9 +33012,14 @@ index 0000000000000000000000000000000000000000..9a3a458961c20022f00cf76ddb004df0
 +    public void setPadHidden(boolean value) {
 +        cancelInput();padHidden=value;applyInputState();
 +    }
++    private void showStatsCard(boolean value) {
++        if(value==areStatsVisible())return;
++        stats.setVisibility(value?View.VISIBLE:View.GONE);
++        if(statsVisibilityChanged!=null)statsVisibilityChanged.run();
++    }
 +    public void setStatsVisible(boolean value) {
 +        boolean refresh=value&&!areStatsVisible();
-+        stats.setVisibility(value?View.VISIBLE:View.GONE);
++        showStatsCard(value);
 +        if(portrait!=null)layoutGuide(portrait);
 +        if(refresh&&!closed)render(traffic.snapshot());
 +    }
@@ -33211,7 +33264,7 @@ index 0000000000000000000000000000000000000000..9a3a458961c20022f00cf76ddb004df0
 +        if(value&&tabletMeter!=null)tabletMeter.update("—","—","");
 +        if (value) resetStreamZoom();
 +        hidden=value; handler.removeCallbacks(poll);
-+        stats.setVisibility(value?View.GONE:View.VISIBLE);
++        showStatsCard(!value);
 +        applyInputState(); if (!value&&started) { render(read(false,true)); schedule(); }
 +    }
 +    public void pause() {
@@ -33234,6 +33287,7 @@ index 0000000000000000000000000000000000000000..9a3a458961c20022f00cf76ddb004df0
 +        resetStreamZoom();
 +        beginPinch=null;pinch=null;
 +        pause(); if(started) render(read(true,false)); mouse.setReady(false); closed=true;
++        statsVisibilityChanged=null;
 +        handler.removeCallbacksAndMessages(null);
 +    }
 +}
@@ -43746,6 +43800,32 @@ index 0000000000000000000000000000000000000000..6e0836082c0d524d41a0dc2471b18a94
 +        android:strokeLineCap="round" android:strokeLineJoin="round"
 +        android:fillColor="#00000000" android:pathData="M2 18L7 6L12 18M4.2 14H9.8M14 3Q18 3 18 6V18Q18 21 14 21M22 3Q18 3 18 6M22 21Q18 21 18 18M15.5 12H20.5"/>
 +</vector>
+diff --git a/app/src/main/res/drawable/handy_ui_chart_bar.xml b/app/src/main/res/drawable/handy_ui_chart_bar.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..0474677997665922242cd22644e3aff2ab6964f4
+--- /dev/null
++++ b/app/src/main/res/drawable/handy_ui_chart_bar.xml
+@@ -0,0 +1,8 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp"
++    android:viewportWidth="24" android:viewportHeight="24">
++    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.65"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:fillColor="#00000000"
++        android:pathData="M3 13.5h3.75V20H3Z M10.125 8.75h3.75V20h-3.75Z M17.25 4H21v16h-3.75Z"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy_ui_chart_bar_fill.xml b/app/src/main/res/drawable/handy_ui_chart_bar_fill.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..0d9a54efd5fcf94099d6ba6e9adcd44756d0a597
+--- /dev/null
++++ b/app/src/main/res/drawable/handy_ui_chart_bar_fill.xml
+@@ -0,0 +1,6 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp"
++    android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#FFFFFFFF"
++        android:pathData="M2.25 13.7Q2.25 12.7 3.25 12.7H6.5Q7.5 12.7 7.5 13.7V19.8Q7.5 20.8 6.5 20.8H3.25Q2.25 20.8 2.25 19.8Z M9.375 9Q9.375 8 10.375 8H13.625Q14.625 8 14.625 9V19.8Q14.625 20.8 13.625 20.8H10.375Q9.375 20.8 9.375 19.8Z M16.5 4.2Q16.5 3.2 17.5 3.2H20.75Q21.75 3.2 21.75 4.2V19.8Q21.75 20.8 20.75 20.8H17.5Q16.5 20.8 16.5 19.8Z"/>
++</vector>
 diff --git a/app/src/main/res/drawable/handy_ui_checkmark.xml b/app/src/main/res/drawable/handy_ui_checkmark.xml
 new file mode 100644
 index 0000000000000000000000000000000000000000..fb80b6dc41b8c2667bb957b694673d91fc159053
@@ -44133,6 +44213,21 @@ index 0000000000000000000000000000000000000000..d25a05328447e78adc32cb6bfd51f2b9
 +    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.75"
 +        android:strokeLineCap="round" android:strokeLineJoin="round"
 +        android:fillColor="#00000000" android:pathData="M22.0 11.0L22.0 13.0L19.8 14.4L19.1 15.8L19.7 18.3L18.3 19.7L15.8 19.1L14.4 19.8L13.0 22.0L11.0 22.0L9.6 19.8L8.2 19.1L5.7 19.7L4.3 18.3L4.9 15.8L4.2 14.4L2.0 13.0L2.0 11.0L4.2 9.6L4.9 8.2L4.3 5.7L5.7 4.3L8.2 4.9L9.6 4.2L11.0 2.0L13.0 2.0L14.4 4.2L15.8 4.9L18.3 4.3L19.7 5.7L19.1 8.2L19.8 9.6ZM8.8 12a3.2 3.2 0 1 0 6.4 0a3.2 3.2 0 1 0 -6.4 0Z"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy_ui_gyroscope.xml b/app/src/main/res/drawable/handy_ui_gyroscope.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..cbea34b2b95770154a4017a0d460fe17164ea731
+--- /dev/null
++++ b/app/src/main/res/drawable/handy_ui_gyroscope.xml
+@@ -0,0 +1,9 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp"
++    android:viewportWidth="24" android:viewportHeight="24">
++    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.65"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:fillColor="#00000000"
++        android:pathData="M2.25 12a9.75 4.2 0 1 0 19.5 0a9.75 4.2 0 1 0 -19.5 0Z M7.8 12a4.2 9.75 0 1 0 8.4 0a4.2 9.75 0 1 0 -8.4 0Z"/>
++    <path android:fillColor="#FFFFFFFF" android:pathData="M10.3 12a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0Z"/>
 +</vector>
 diff --git a/app/src/main/res/drawable/handy_ui_hand_draw.xml b/app/src/main/res/drawable/handy_ui_hand_draw.xml
 new file mode 100644
