@@ -427,3 +427,24 @@ nice -n 15 "$folder/quality" "$folder" full 4096
 - [构建 40 汇总](../../docs/benchmarks/apple-mobile-40.json)里的 `source_rgb_sha256` 只含合成原图摘要。`coding_static`、`window_static`、`window_outside` 分别取 `scene.json` 的 `static`、`windowStatic`、`outside`。先对照 Pillow 版本、字体和三个摘要，再比较不同主机。摘要一致仍不保证动效时刻和渲染耗时相同。
 - `static_exact` 取结束时的已解码 RGB 画布，排除顶部 68 行和第 544 至 607 行，以 SHA-256 核对 1,820,160 个像素。持续输入期间和视频停止后分别判断。结果为 false 仍保留以便定位，脚本成功退出只说明取样有效。
 - `playing_outside_exact` 另取首张画面约 12 秒后收到的一张解码画布。用帧序号回查主机，必须是第 9–15 秒内已成功发送的 H.264 帧。只排除从 (853, 360) 开始的 640 × 360 小窗，比较窗外全部 1,843,200 个 RGB 像素。取样结束后才计算摘要。单帧相等也不能证明整段保持一致，未检查区域透明度、真机温升或实际网络吞吐。
+
+## 同一次操作的视频反馈分段
+
+在空闲 Mac 上运行。使用已审阅的 Windows 控制端进程、单工作线程编解码器和 Swift Release 测试。每次只运行一条。均为本机隔离的合成会话。
+
+```sh
+nice -n 19 .venv/apple/bin/python -B -m pytest -q -p no:cacheprovider scripts/test_apple_video_trace.py
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-25 --sessions-only video --release-motion
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-24 --sessions-only video --release-motion
+```
+
+只有视频回环的 Swift 构建打开 `HANDY_VIDEO_TIMING`。采集合成图时绑定当前输入标记。提交网络写入之前，按实际发送帧号记录该图的生成时刻、提交时刻和应用层媒体字节。测量窗结束后才在私有临时目录写入这些数字。普通 App 不编译这段回调。
+
+本机两个进程共享单调时钟。Python 先验证 `perf_counter_ns` 能包围同一时刻的 `CLOCK_UPTIME_RAW`，再以标记和取到的实际序号联结两端。禁止跨机器按绝对时钟相减。漏掉任一标记、序号不符或时刻倒置都会失败。主指标保持从发送操作到取出相同标记画面的 P95。每个输入只选第一次取到的匹配帧。
+
+- `median` 和 `p95` 分别统计每列。每列 P95 可能来自不同操作。要看排在反馈 P95 的**同一次**操作，读 `tail`。共 71 个，按反馈升序取第 68 个。时间均为毫秒。
+- `input` 从控制端发出到主机内存输入回调。`sample` 从该回调到目标帧开始生成。`draw` 是合成画面生成。`encode` 从生成后到提交前，包括差分、编码、封包和任务调度。`link` 从提交前到接收端收齐并准备入队，包括本机 I/O、模拟限速和传播。`viewer` 从收齐到取帧。以上六段可在同一行内相加，存在舍入误差。
+- `decode` 是 `viewer` 中较宽的解码路径。RC 25 的 `pyav` 和 `rgb` 是其内部子区间。未观测到时不输出。`bytes` 是该帧写出前的媒体字节。`prior` 是同标记下已提交的更早帧数。
+- `sample` 分成上一帧仍未提交的 `busy` 和其余等待 `room`。这部分仍可能包括字节预算、写入屏障或等新像素，不能全部消除。模型 `no_wait` 逐次减去整个 `sample`，`serial` 逐次只减 `room`，再重新排序。两者均假设其他时段不变。`over` 是模型中仍达到或超过 30 毫秒的个数。模型用于筛查瓶颈，不构成优化后的实测。
+
+这里没有物理屏幕或操作系统重绘，合成画面在取样时现场生成。优先观察真实的显示回调和已经付清预算的时间窗。不可通过强行提前采集、放宽流量或确认约束来改善回环分数。

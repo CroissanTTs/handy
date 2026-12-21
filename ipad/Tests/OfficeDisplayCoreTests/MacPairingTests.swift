@@ -87,6 +87,10 @@ final class MacPairingTests: XCTestCase {
         var conflicts: [PCDesktopConflict] = []
         var incoming = [PCInput]()
         var onSecondInput: (() -> Void)?
+        #if HANDY_VIDEO_TIMING
+        var injected = [UInt64]()
+        var submissions = [[UInt64]]()
+        #endif
         var firstDisplayAcknowledged = false
         var loginInputs = [(UUID, PCInput)]()
         var wakes = 0
@@ -120,6 +124,9 @@ final class MacPairingTests: XCTestCase {
                     return try pattern.capture()
                 }, input: { [weak self] in
                     guard let self, let value = $0 else { return }
+                    #if HANDY_VIDEO_TIMING
+                    self.injected.append(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
+                    #endif
                     self.incoming.append(value)
                     if self.incoming.count == 2 { self.onSecondInput?() }
                 },
@@ -1945,7 +1952,23 @@ final class MacPairingTests: XCTestCase {
         if video {
             host.nextPicture = { [unowned host] in
                 ticks += 1
+                #if HANDY_VIDEO_TIMING
+                // Associate the marker with this exact surface. Another input
+                // may arrive while the actor is awaiting hardware compression.
+                let marker = host.incoming.count
+                let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+                var picture = try MacTestPicture.videoPlane(ticks, inputs: marker)
+                let drawn = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+                let arrival = marker > 0 ? host.injected[marker - 1] : 0
+                picture.submitted = { [weak host] sequence, bytes in
+                    let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+                    host?.submissions.append([UInt64(marker), UInt64(sequence), arrival,
+                                              start, drawn, now, UInt64(bytes)])
+                }
+                return picture
+                #else
                 return try MacTestPicture.videoPlane(ticks, inputs: host.incoming.count)
+                #endif
             }
         } else if kind.hasSuffix("24") {
             host.onSecondInput = { triggered = ProcessInfo.processInfo.systemUptime }
@@ -1996,6 +2019,13 @@ final class MacPairingTests: XCTestCase {
         XCTAssertEqual(host.reviews, 1)
         try await host.waitUntil(seconds: 8) { FileManager.default.fileExists(atPath: root.appendingPathComponent("end").path) }
         XCTAssertEqual(host.incoming, expected)
+        #if HANDY_VIDEO_TIMING
+        if video {
+            // Transfer numeric fixture timings only, after the measurement window.
+            try JSONEncoder().encode(host.submissions).write(
+                to: root.appendingPathComponent("submitted.json"), options: .atomic)
+        }
+        #endif
         if kind.hasSuffix("24") {
             XCTAssertEqual(ticks, 24)
             print(String(format: "source24 %@ input_to_capture_ms=%.2f draw_ms=%.2f", kind, waitMS, drawMS))

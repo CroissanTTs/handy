@@ -8,6 +8,7 @@ import time
 import pytest
 
 from scripts.apple_pause_trace import PauseTrace
+from scripts.apple_video_trace import Receipt, feedback_rows, scheduling_bounds, summarize
 from scripts.test_apple_loopback import ROOT, mac_test_command
 from tests.test_office_server import service
 from tests.test_office_session_v3 import setup
@@ -348,7 +349,11 @@ def video16_response(viewer, downlink):
     while time.perf_counter() < warm:
         number, image, *_ = viewer.frames.get(timeout=3)
         assert marker(image) == 0 and viewer.presented(number)
-    sends, decoded, gaps, decode_ms = [], {}, [], []
+    # Both processes are on this Mac. The PC viewer timestamps frames with
+    # perf_counter; verify epoch compatibility with the Swift fixture.
+    before = time.perf_counter_ns()
+    assert before <= time.clock_gettime_ns(time.CLOCK_UPTIME_RAW) <= time.perf_counter_ns()
+    sends, decoded, gaps, decode_ms, receipts = [], {}, [], [], {}
     previous = None
     start = time.perf_counter()
     end = start + 16
@@ -368,14 +373,19 @@ def video16_response(viewer, downlink):
             continue
         ready = time.perf_counter()
         with viewer._lock:
-            _, duration = viewer._pending[frame[0]]
+            arrived, duration = viewer._pending[frame[0]]
+            # RC 24 has only the broader decode interval.
+            sample = getattr(viewer, "_video_samples", {}).get(frame[0])
+            stages = (sample.decode_ns, sample.rgb_ns) if sample is not None else None
         value = marker(frame[1])
         assert viewer.presented(frame[0])
         if ready >= end:
             break
         assert 0 <= value <= len(sends)
-        if value:
-            decoded.setdefault(value, ready)
+        if value and value not in decoded:
+            decoded[value] = ready
+            receipts[value] = Receipt(frame[0], round(sends[value - 1] * 1e9), round(arrived * 1e9),
+                                      round(ready * 1e9), round(duration * 1e9), stages)
         if previous is not None:
             gaps.append(1000 * (ready - previous))
         previous = ready
@@ -390,6 +400,7 @@ def video16_response(viewer, downlink):
           f"gap_p95_ms={p95(gaps)} gap_max_ms={max(gaps):.2f} tls_down_kBps={rate}", flush=True)
     # A missing input marker is a failure, never silently censor slow input.
     assert len(delays) == 71
+    return receipts
 
 
 @pytest.mark.skipif(os.environ.get("HANDY_PC_MOTION_FIXTURE") != "1", reason="Use the one-worker motion fixture")
@@ -427,10 +438,16 @@ def test_windows_motion_mac(tmp_path, monkeypatch, gesture):
         first = viewer.frames.get(timeout=5)
         assert viewer.presented(first[0]) and viewer.split_input and viewer.dict_tiles
         if downlink is not None:
-            video16_response(viewer, downlink)
+            import json
+            receipts = video16_response(viewer, downlink)
             (tmp_path / "end").touch()
             viewer.cancel()
             task.result(timeout=5)
+            path = tmp_path / "submitted.json"
+            wait("source timings", path.is_file)
+            rows = feedback_rows(json.loads(path.read_text()), receipts)
+            print(summarize(rows), flush=True)
+            print(scheduling_bounds(rows), flush=True)
             return
         sustained = gesture.endswith("24")
         # The full-size striped page crosses the 200 ms JPEG startup budget.

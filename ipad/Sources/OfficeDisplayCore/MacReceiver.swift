@@ -1968,6 +1968,9 @@ private final class MacPeer {
         sentLogin = protectedSource == nil ? nil : picture.loginSession
         coverBlocksInput = picture.blocksInput
         waitingScreenSent = protectedSource != nil || picture.isWaitingScreen
+        #if HANDY_VIDEO_TIMING
+        picture.submitted?(number, encoded.wire.count)
+        #endif
         try write(encoded, to: current, number: number, started: started, now: now,
                   report: report || (encoded.early == .edit && metrics.earlyEditFrames == 1))
     }
