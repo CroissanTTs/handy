@@ -7,8 +7,9 @@
 ## 86 临时访问与滚动
 
 - [M06 临时邀请](handy-design-v2-controls.md#m06)默认核对本次安全码。仅在本机保存过这台电脑的已验证身份时提供「机主已指定这台设备」。Apple 86 与 Windows RC 28 配套使用，开关每次进入默认关闭。指定身份只使用机主本次授予的范围。
-- [M24 文件页](handy-design-v2-controls.md#m24)在临时授权结束时清除旧目录和操作。普通配对仍可在网络恢复后刷新。Android RC 23 的授权和布局对照沿用同一份控件表。
-- 滚动沿用原手势和工具栏。画面复制及补清不能对远端桌面施加额外动画。按[实机检查页](handy-device-check.html#apple86-padpc-rc28a23)分别观察开始、连续、反向和停止后的显示，另记主机和控制端实际版本。
+- [M24 文件页](handy-design-v2-controls.md#m24)在临时授权结束时清除旧目录和操作。普通配对仍可在网络恢复后刷新。[Android RC 24](https://github.com/CroissanTTs/handy/blob/3888dd812e5c22db40c4272609cf54ec04d50f5a/docs/collaboration/windows-apple-android-rc24.md)沿用同一份 Apple 86 控件表。用 `python3 -IB scripts/check-handy-mobile-controls.py --android-rc24` 复核。
+- [M16 功能栏](handy-design-v2-controls.md#m16)与 [M26 兼容入口](handy-design-v2-controls.md#m26)在短横屏上应先收起输入法，保持快捷栏可见。随后可手动折叠，点击键盘图标能再次输入。[手机和平板验收](handy-device-check.html#apple86-androidmac-rc28a24)。
+- 滚动沿用原手势和工具栏。画面复制及补清不能对远端桌面施加额外动画。按[实机检查页](handy-device-check.html#apple86-padpc-rc28a24)分别观察开始、连续、反向和停止后的显示，另记主机和控制端实际版本。
 
 ## 80 共用修订
 

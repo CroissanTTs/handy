@@ -1,12 +1,18 @@
 # Windows 与 Mac 双向控制
 
+## Android RC 24 与 Apple 86
+
+- [Android 端记录](https://github.com/CroissanTTs/handy/blob/3888dd812e5c22db40c4272609cf54ec04d50f5a/docs/collaboration/windows-apple-android-rc24.md)使用 Apple 86 的同一份 [V2 控件表](handy-design-v2-controls.md)。本机用 `scripts/check-handy-mobile-controls.py --android-rc24` 核对了表格的 Git 与 Windows 换行版本、26 页、150 项及实现位置，所引用修订与当前表格间没有行差异。Android 记录 111 项对齐、39 项平台或协议差异。这里不推断实际渲染完全相同。
+- `scripts/check-android-mac-lock.py` 使用 `--rc24 --covers` 和本地测试依赖。与 RC 23 比较的 20 个传输类内容相同。在 JVM 和隔离 Mac 接收端上，查看和控制分别确认 9 帧，包括 7 次保护画面和 2 次桌面恢复。没有操作真实锁屏。
+- 现场用[Android 控制 Mac](handy-device-check.html#apple86-androidmac-rc28a24)及[Android 控制 Windows](handy-device-check.html#apple86-androidpc-rc28a24)核对短横屏收起输入法时的停靠栏、重新授权用途、单选与多选、只读及临时通道中断。Android RC 22、23 的验收记录仍按原链接读取。
+
 ## W-061 与 Apple 86 指定访问
 
 [Apple 实现与测试](https://github.com/CroissanTTs/handy/commit/5fe3c629e285a70b1a2d4929ba3bd9e2a6b923f4) · [Windows RC 28](https://github.com/CroissanTTs/handy/blob/67190ff/docs/collaboration/windows-apple-rc28.md) · [Android RC 23](https://github.com/CroissanTTs/handy/blob/bbf410b9b5c01ec82c615ef7622596fd33215c9d/docs/collaboration/windows-apple-android-rc23.md)
 
 - 日常使用从「我的电脑」打开原配对。临时邀请默认核对本次安全码，独立生成本次身份。Apple 85 只有这条访客入口。Apple 86 的 Mac、iPhone 和 iPad 在「临时邀请」下新增 [M06 第 3 行](handy-design-v2-controls.md#m06)。移动端从已保存电脑的「更多」进入「邀请与诊断」。先选用途，仅当 Windows RC 28 机主在临时共享中选中本设备时才打开「机主已指定这台设备」，点击「使用指定身份连接」。收起、离开、换电脑或提交后复位。应用不自动判断机主是否选中，最终由机主端核准。
 - 指定访问仅在已核对的主机证书和原签名身份下使用 `Handy Apple/Selected-v1`。只用于 adaptive-v3/v4、匹配桌面的 input-v1 和 files-v2。关闭重新配对、自动重连、接管、设备资料交换、修改显示分辨率和共享剪贴板。仅查看时不开放输入和文件。普通接收器、错误身份、旧版与已过期访问不能转成常用配对。拒绝后如需本次安全码，由双方另行选择。
-- [M24 第 1 行](handy-design-v2-controls.md#m24)保持文件页原布局。Apple 86 在临时通道中断或超时后清除目录、选择和文件选择器，提示连接中断，不能用旧页重试。权限拒绝和证书失效单独提示。保留已确认或结果未确认的上传提示，不自动重传。普通配对保留网络恢复后的刷新能力。Android RC 23 已对齐授权或身份失效，网络中断后的临时页还请对照本行。两端共用原控件表与交互稿。
+- [M24 第 1 行](handy-design-v2-controls.md#m24)保持文件页原布局。Apple 86 在临时通道中断或超时后清除目录、选择和文件选择器，提示连接中断，不能用旧页重试。权限拒绝和证书失效单独提示。保留已确认或结果未确认的上传提示，不自动重传。普通配对保留网络恢复后的刷新能力。Android RC 23 已对齐授权或身份失效，RC 24 补上网络中断后的临时页。两端共用原控件表与交互稿。
 
 合成测试采用本机隔离的 TLS、图像、文件和按键，不触发系统授权。
 
