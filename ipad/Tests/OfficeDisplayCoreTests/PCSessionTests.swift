@@ -254,7 +254,9 @@ final class PCSessionTests: XCTestCase {
         let (port, key, pin) = try pairForPython()
         let repaired = expectation(description: "Lossless reset received")
         let closed = expectation(description: "Session stopped")
-        let capped = ProcessInfo.processInfo.environment["HANDY_TEST_AVC_CAPPED"] == "1"
+        let scenario = ProcessInfo.processInfo.environment["HANDY_TEST_AVC_SCENARIO"]
+        let capped = scenario == "coalesced"
+        let inFlight = scenario == "inflight"
         let expected: [UInt32] = damage == "1" ? [1, 6] : (capped ? [1, 3, 4, 5, 6] : [1, 2, 3, 4, 5, 6])
         var coalesced = 0
         var seen = [UInt32]()
@@ -271,7 +273,12 @@ final class PCSessionTests: XCTestCase {
                 seen.append(frame.sequence)
                 XCTAssertEqual(frame.image.width, frame.sequence < 4 ? 1280 : 321)
                 XCTAssertEqual(frame.image.height, frame.sequence < 4 ? 720 : 181)
-                if capped && (frame.sequence == 1 || frame.sequence == 4) {
+                if inFlight && frame.sequence == 1 { break }
+                if inFlight && frame.sequence == 2 {
+                    // A deliberately distant boundary makes this deterministic:
+                    // picture 3 must supersede 2 at the UI before this timer.
+                    viewer?.presented(1, refreshUS: nil, convertAt: ProcessInfo.processInfo.systemUptime + 60)
+                } else if capped && (frame.sequence == 1 || frame.sequence == 4) {
                     // Make the slot long enough for both TLS packets even under load.
                     viewer?.presented(frame.sequence, refreshUS: nil,
                                       convertAt: ProcessInfo.processInfo.systemUptime + 0.25)
@@ -294,7 +301,7 @@ final class PCSessionTests: XCTestCase {
                 XCTAssertEqual(reason, "已断开")
                 XCTAssertEqual(seen, expected)
                 XCTAssertEqual(fallback, damage == "1")
-                XCTAssertEqual(coalesced, capped ? 1 : 0)
+                XCTAssertEqual(coalesced, capped || inFlight ? 1 : 0)
                 XCTAssertTrue(sampled)
                 closed.fulfill()
             default: break

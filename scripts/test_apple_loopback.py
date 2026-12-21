@@ -705,12 +705,13 @@ def test_swift_busy_display(archived_pc_v3, monkeypatch, scenario):
     assert commands == [*before, *expected, dict(type="stop")]
 
 
-@pytest.mark.parametrize("damage, capped", [
-    pytest.param(False, False, id="False"), pytest.param(True, False, id="True"),
-    pytest.param(False, True, id="coalesced"),
+@pytest.mark.parametrize("scenario", [
+    pytest.param("normal", id="False"), pytest.param("damage", id="True"), "coalesced", "inflight",
 ])
-def test_swift_video(archived_pc_v3, monkeypatch, damage, capped):
+def test_swift_video(archived_pc_v3, monkeypatch, scenario):
     """Replay Windows encoder output over a real PC TLS socket. Never start a capture."""
+    damage = scenario == "damage"
+    capped = scenario in ("coalesced", "inflight")
     service, codecs = archived_pc_v3
     receiver, _, _, captures, inputs, _, folder = service
     setup(receiver)
@@ -745,13 +746,16 @@ def test_swift_video(archived_pc_v3, monkeypatch, damage, capped):
                 ready.set()
 
             await receiver._write(writer, lock, wire[4:5], body, queued=register)
-            if capped and sequence == 2:
+            if scenario == "inflight" and sequence == 1:
+                continue  # The receiver hands off 2 before its UI acknowledges 1.
+            if scenario == "coalesced" and sequence == 2:
                 # Send both predictions in one display slot. Wait after 3 and 5
                 # so the receiver must deliver the last surface without a new packet.
                 continue
             if damage and sequence in (3, 4, 5):
                 continue  # Simulate frames already in flight at the time of video_error.
-            expected = dict(type="video_error") if damage and sequence == 2 else dict(type="ack", sequence=sequence)
+            required = 1 if scenario == "inflight" and sequence == 2 else sequence
+            expected = dict(type="video_error") if damage and sequence == 2 else dict(type="ack", sequence=required)
             deadline = time.monotonic() + 4
             while expected not in received and time.monotonic() < deadline:
                 await asyncio.sleep(.005)
@@ -761,7 +765,7 @@ def test_swift_video(archived_pc_v3, monkeypatch, damage, capped):
     monkeypatch.setattr(receiver, "_read", read)
     monkeypatch.setattr(receiver, "_frames_v2", replay)
     env = dict(os.environ, HANDY_TEST_PORT=str(receiver.port), HANDY_TEST_DIR=str(folder),
-               HANDY_TEST_AVC_DAMAGE=str(int(damage)), HANDY_TEST_AVC_CAPPED=str(int(capped)))
+               HANDY_TEST_AVC_DAMAGE=str(int(damage)), HANDY_TEST_AVC_SCENARIO=scenario)
     run_swift_client(service, "PCSessionTests.testPythonVideo", env)
     assert codecs == ["pair", "adaptive-v3"]
     expected = [dict(type="ack", sequence=i) for i in range(1, 7)]

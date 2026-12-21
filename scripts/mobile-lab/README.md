@@ -467,5 +467,6 @@ nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" full60 --controller-refresh 3
 ```
 
 - `avc.frames` 是第 2 至 18 秒在接收端完成原生解码的 H 帧。存在推迟时，`deferred` 表示当时只保留原生表面，`avoided` 是其中未执行转色的数量，`converted` 是全部实际转色数量。三列旧数据为帧号、VideoToolbox 解码调用耗时和转色耗时。推迟的帧有第四列记录转色完成时刻，零表示被替换。接收回调对应的帧必须已转换。推迟的转色包含在交接时间内，不能再计入同步解码时间。转色均值只使用实际转换的样本。
+- `newer_decode_lead_ms` 在每次交付序号 N 时对照 N+1 完成解码的时刻。若后者更早，记录次数、领先超过 4 ms 的次数与最大差值。它能发现交付间隔稳定但画面滞后一帧的情况。解码完成时转色可能尚未执行，不能把计数直接当成屏幕丢帧。
 - `receiver_usage` 只在第一帧回调后满 2 秒和 18 秒的首次回调各读取一次接收进程自身的计数，按这两次之间实际回调数归一化。与主机首包起算的窗口有边界差异，另记时长和回调数。CPU 时间为进程用户态与内核态合计。能量采用 `RUSAGE_INFO_V6` 的 `ri_energy_nj` 差值，无法读取或不增长时省略。只用同档、相同场景与接近的 CPU 调度分布比较，不外推整机或移动设备功耗。
 - 使用 `--controller-refresh auto` 或 `--controller-refresh 60` 做回归。两种模式不应出现推迟转色。可把 `full60` 换成 `drag60` 或 `scroll60`。结果保留在本轮私有目录的 `clock.jsonl`，详见[实测与限制](../../docs/collaboration/handy-frame-efficiency.md)。

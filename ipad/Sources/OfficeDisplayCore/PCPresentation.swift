@@ -16,6 +16,13 @@ struct PCPresentation {
     private var waiting = [(sequence: UInt32, decoded: TimeInterval, includesPixels: Bool)]()
     private(set) var stats = PCPresentationStats()
 
+    /// A late ACK can cross a newer image already buffered on the main actor.
+    /// In that case let the UI coalesce the whole slot. Otherwise the main
+    /// timer can deliver an older image just before the native surface is ready.
+    func conversionDeadline(_ deadline: TimeInterval?, replacingDeferred: Bool) -> TimeInterval? {
+        waiting.isEmpty || replacingDeferred ? deadline : nil
+    }
+
     mutating func decoded(_ sequence: UInt32, at time: TimeInterval, includesPixels: Bool = true) throws {
         guard waiting.count < Self.maxPending else { throw PCDecoder.Failure.sequence }
         waiting.append((sequence, time, includesPixels))

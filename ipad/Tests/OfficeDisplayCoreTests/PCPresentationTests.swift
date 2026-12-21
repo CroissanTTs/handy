@@ -22,6 +22,33 @@ final class PCPresentationTests: XCTestCase {
         XCTAssertEqual([p.stats.cursorOnly, p.stats.accepted, p.stats.discarded], [2, 3, 1])
     }
 
+    func testOnlyOneQueueCanHoldTheNextVideoPicture() throws {
+        var p = PCPresentation()
+        let slot = 1.033
+        try p.decoded(.max, at: 1)
+        // The session produced another immediate picture before the first
+        // UI callback's cumulative ACK made it back onto the session queue.
+        try p.decoded(0, at: 1.001)
+        XCTAssertTrue(p.accept(.max, at: 1.002))
+        XCTAssertNil(p.conversionDeadline(slot, replacingDeferred: false))
+        // If the UI already owns picture 0, picture 1 must replace it there.
+        // Holding picture 1 in the decoder would make two queues wake together.
+        try p.decoded(1, at: 1.017)
+        XCTAssertNil(p.conversionDeadline(slot, replacingDeferred: false))
+        XCTAssertTrue(p.accept(1, at: slot))
+        XCTAssertEqual(p.stats.coalesced, 1)
+        XCTAssertEqual(p.conversionDeadline(1.066, replacingDeferred: false), 1.066)
+        try p.decoded(2, at: 1.041)
+        XCTAssertEqual(p.conversionDeadline(1.066, replacingDeferred: true), 1.066)
+        try p.decoded(3, at: 1.06)
+        XCTAssertNil(p.conversionDeadline(nil, replacingDeferred: true))
+        // The timer has published picture 3, but the UI hasn't accepted it.
+        XCTAssertNil(p.conversionDeadline(1.066, replacingDeferred: false))
+        XCTAssertTrue(p.accept(3, at: 1.067))
+        XCTAssertEqual(p.stats.coalesced, 2)
+        XCTAssertEqual(p.stats.pending, 0)
+    }
+
     func testPartialCumulativeAcceptanceAndResizeAcrossSequenceWrap() throws {
         var p = PCPresentation()
         for (i, n) in [UInt32.max - 1, .max, 0, 1].enumerated() {

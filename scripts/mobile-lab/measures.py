@@ -622,6 +622,12 @@ def controller_window(limit, host, client, down, up, begin=2, end=18, *, scene='
                peak_down_kB_s=peak_rate(down, lo, hi), hardware=host.get('hardware'))
     if 'times' in host:
         row['mean_callback_ms'] = _callback_budget(host['times'], starts, decoded, durations, callbacks, shown)
+    # A steady callback cadence can still present old frames. Compare the first
+    # newer native decode with each shown callback, even when RGB is pending.
+    leads = [1000 * (callbacks[n] - decoded[n + 1]) for n in shown
+             if n + 1 in decoded and decoded[n + 1] < callbacks[n]]
+    row['newer_decode_lead_ms'] = dict(count=len(leads), over_4ms=sum(v > 4 + 1e-6 for v in leads),
+                                       maximum=round(max(leads, default=0), 3))
     if 'usage' in client:
         row['receiver_usage'] = receiver_usage(callbacks, client['usage'])
     # Legacy traces have no stage samples. New traces cover each decoded H packet,

@@ -1135,8 +1135,8 @@ public final class PCSession {
             try deliverVideo()
         }
         let began = ProcessInfo.processInfo.systemUptime
-        let deadline = videoDeadline ?? 0
         let replacing = mediaStream.hasDeferredVideo
+        let deadline = presentation.conversionDeadline(videoDeadline, replacingDeferred: replacing) ?? 0
         let frame: PCFrame?
         let sequence: UInt32
         switch try mediaStream.consume(kind, data, geometry: geometry, deferVideo: deadline > began) {

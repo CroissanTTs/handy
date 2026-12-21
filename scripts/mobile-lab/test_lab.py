@@ -109,6 +109,13 @@ class Measurements(unittest.TestCase):
                 [n, t+.010, 12] for n, t in frames]))
         self.assertEqual(row['capture_to_callback_ms'], [21, 21])
         self.assertEqual(row['capture_to_ack_ms'], [25, 25])
+        self.assertEqual(row['newer_decode_lead_ms'], dict(count=0, over_4ms=0, maximum=0))
+        # The next sequence already completed decode before the older callback.
+        # Count the lead from that first newer picture, without assigning its ACK.
+        busy = [10.016, 11.516, 12.516, 13.612, 14.016]
+        delivery = [[n, t + .004] for n, t in zip(client['sequences'], busy, strict=True)]
+        stale = check(h=dict(host, receipts=delivery), c=dict(client, times=busy))
+        self.assertEqual(stale['newer_decode_lead_ms'], dict(count=2, over_4ms=1, maximum=6))
         self.assertEqual(row['decode_to_callback_ms'], [6, 6])
         self.assertEqual(row['first_gap_over_40ms']['coalesced'], 1)
         self.assertEqual(row['first_gap_over_40ms']['edge'], 1)
