@@ -33,7 +33,7 @@ RC16_RC17 = (RC15_RC16[-1], ("58759630387dbbf4e7481a8314850c8ac1781264", "064d1c
 RC19_RC20 = (("aeda512dfa435b15f7faf6407eec43f4a67beeab", "071942a1bcf256a74419d0ecb778edf00362f046c1299083903ca31b0ee9637c"),
              ("474fceb5552dab220a55b21da5732c1fe049df09", "d0eb251c84810150e925e2f5b3a472953f85802ee0142752a4225b22d21c5540"))
 RC21 = (("7c6b4068b441bd0a94939c9a1edeee53ce788141", "fef75e2de210362db303d3769f5027f699599224b0ac2f47736d14f1a091f35b"),)
-RC21_RC22 = (*RC21, ("8ee7481a8aa0b82ee48b551e505c330fdb4407e2", "6e24222ef03796f5dd902cf50d5a1d3cf95cb78d4ad20c4ec71d3d7c50c10756"))
+RC21_RC22 = (*RC21, ("ac743af50371ebc77309192acd7fcf355cb800b8", "6e24222ef03796f5dd902cf50d5a1d3cf95cb78d4ad20c4ec71d3d7c50c10756"))
 PROVIDER = "986b0fb92ec10e0c66b43e036ce0077e6150cfaecd1db9fb92b56672e157afe5"
 SOURCES = """ChineseUi ConfirmedPaste DesktopRelease FileTransfer HostAddress MobileSyncLink
 OfficeAuth OfficeChannel OfficeConnection OfficeFrame OfficeFrameOrder OfficeInputQueue

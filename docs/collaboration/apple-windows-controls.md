@@ -1,5 +1,13 @@
 # Windows 与 Mac 双向控制
 
+## W-061 及 Apple 86 的指定访问计划
+
+[Windows RC 28](https://github.com/CroissanTTs/handy/blob/67190ff/docs/collaboration/windows-apple-rc28.md) 和 Android RC 22 的来源固定为 [ac743af](https://github.com/CroissanTTs/handy/tree/ac743af50371ebc77309192acd7fcf355cb800b8)。85 安装包继续使用独立安全码。候选 86 的控件位置和交互见同一份 [M06 第 3 行](handy-design-v2-controls.md#m06)。文件页沿用 [M24 第 1 行](handy-design-v2-controls.md#m24)。
+
+- 只有机主在临时接收器中选中该控制端后，才可用已保存的设备密钥和主机证书建立指定访问。此用途的名称固定为 `Handy Apple/Selected-v1`，与安全码访客、普通配对互斥。桌面及其附属输入都携带同一标记。仅文件只能使用 files-v2。没有接管、设备名、共享发现、自动续连、自动重配或剪贴板。
+- 目标未选中、旧版不支持、证书或身份变更、过期和撤权时终止访问。旧文件页不得在恢复普通共享后复用常用授权。普通设备列表中的长期配对不受影响。对方没有声明兼容时，用户可另行选择本次安全码。
+- 验收分开记录本次安全码与指定身份。只用合成回环核对通道、切换目标和文件页。横竖屏、系统输入法、文件选择器及辅助功能还需真机观察。
+
 ## Apple 85 与 Windows RC 27、Android RC 22
 
 [同一份控件表](handy-design-v2-controls.md) · [临时邀请](handy-device-check.html#apple85-padpc-rc27a22) · [Windows 控制 Mac](handy-device-check.html#apple85-pcmac-rc27a22) · [Android 控制 Mac](handy-device-check.html#apple85-androidmac-rc27a22) · [画面开销与复测](handy-frame-efficiency.md#apple-85-的-mac-全帧发送)
