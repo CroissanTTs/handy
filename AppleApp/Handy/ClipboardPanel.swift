@@ -113,7 +113,9 @@ struct ClipboardPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("每次只交换一次。读取远端会替换下方草稿，不会自动改写本机剪贴板。")
+            Text(remote.canReadClipboardText
+                 ? "每次只交换一次。读取远端会替换下方草稿，不会自动改写本机剪贴板。"
+                 : "对方未提供纯文字读取。仍可编辑草稿并写入远端剪贴板。")
                 .font(.callout).foregroundStyle(.secondary)
             HStack {
                 #if os(macOS)
@@ -143,6 +145,7 @@ struct ClipboardPanel: View {
                     if text.isEmpty { exchange(writing: false) } else { confirmRead = true }
                 }
                 .accessibilityIdentifier("clipboard.read")
+                .disabled(!remote.canReadClipboardText)
                 .confirmationDialog("用远端剪贴板文字替换草稿？", isPresented: $confirmRead) {
                     Button("读取并替换") { exchange(writing: false) }
                 }
@@ -208,7 +211,7 @@ struct ClipboardPanel: View {
     }
 
     private func exchange(writing: Bool) {
-        guard available, !inProgress else { return }
+        guard available, !inProgress, writing || remote.canReadClipboardText else { return }
         let id = UUID()
         attempt = id
         message = ""
@@ -228,7 +231,7 @@ struct ClipboardPanel: View {
                     #endif
                 } else {
                     let received = try await channel.fetchText()
-                    guard id == attempt, available else { return }
+                    guard id == attempt, available, remote.canReadClipboardText else { return }
                     text = received
                     style = 0
                     message = "已读入草稿，未改写本机剪贴板"

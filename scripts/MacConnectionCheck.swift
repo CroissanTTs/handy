@@ -281,6 +281,59 @@ struct MacConnectionCheck {
                     "Selected invitation changed a saved device")
     }
 
+    private static func checkRead(_ channel: PCClipboard, remote: Remote, permanent: Bool) async throws {
+        let allowed = ProcessInfo.processInfo.environment["HANDY_PC_RC26_FIXTURE"] == "1"
+        try require(remote.canReadClipboardText == allowed, "Incorrect editor read availability")
+        guard allowed else {
+            do {
+                _ = try await channel.fetchText()
+                throw Failure(reason: "Legacy Windows must not receive a clipboard read")
+            } catch PCClipboardError.unsupported {}
+            return
+        }
+        // RC 26 advertises get_text but its temporary receiver refuses it.
+        // Verify the refusal, no get fallback, and a still-usable desktop.
+        if !permanent && ProcessInfo.processInfo.environment["HANDY_PC_RC26_FIXTURE"] == "1" {
+            do {
+                _ = try await channel.fetchText()
+                throw Failure(reason: "Recheck the pinned RC 26 guest limitation")
+            } catch PCClipboardError.disconnected {}
+            try require(remote.ready && remote.canInput, "Refused editor read closed the desktop")
+            try await channel.send(PCClipboardValue(text: "GUEST-WRITE"))
+            return
+        }
+        let received = try await channel.fetchText()
+        try require(received == "LOOPBACK", "Did not read the in-memory Windows clipboard")
+        if permanent {
+            do {
+                _ = try await channel.fetchText()
+                throw Failure(reason: "Accepted text mixed with a file selection")
+            } catch PCClipboardError.content {}
+            do {
+                _ = try await channel.fetchText()
+                throw Failure(reason: "Read survived authorization withdrawal")
+            } catch PCClipboardError.denied {}
+        }
+    }
+
+    private static func checkReadAfterSwitch(_ channel: PCClipboard, remote: Remote) async throws {
+        let delayed = Task { @MainActor in try await channel.fetchText() }
+        defer { delayed.cancel() }
+        try await waitFor(seconds: 4) { FileManager.default.fileExists(atPath: "clipboard-reply-ready") }
+        remote.selectPage(false)
+        try require(remote.isParked && !remote.canExchangeClipboard && !remote.canReadClipboardText &&
+                    remote.actionToken == nil, "Inactive tab retained a clipboard grant")
+        try Data().write(to: URL(fileURLWithPath: "clipboard-other-tab"))
+        do {
+            _ = try await delayed.value
+            throw Failure(reason: "Late text crossed the active tab boundary")
+        } catch PCClipboardError.denied {}
+        remote.selectPage(true)
+        try await waitFor { remote.canInput && remote.frame != nil }
+        try require(remote.canReadClipboardText && remote.actionToken == nil,
+                    "Returning to a desktop revived an old editor")
+    }
+
     private static func checkGuest(_ test: String, remote: Remote, preferences: UserDefaults,
                                    prior: [String]) async throws {
         let role: Remote.GuestScope
@@ -318,20 +371,23 @@ struct MacConnectionCheck {
                         "Guest desktop failed to start")
             let includesClipboard = test == "guest_clipboard"
             try require(remote.canInput == (role == .control) && remote.canOpenFiles == includesClipboard &&
-                        remote.canExchangeClipboard == includesClipboard && remote.sessionDevice == nil,
+                        remote.canExchangeClipboard == includesClipboard &&
+                        remote.canReadClipboardText == (includesClipboard &&
+                            ProcessInfo.processInfo.environment["HANDY_PC_RC26_FIXTURE"] == "1") &&
+                        remote.sessionDevice == nil,
                         "Guest inherited a different grant")
             if includesClipboard {
                 guard let token = remote.beginActions() else { throw Failure(reason: "Missing guest clipboard") }
                 let board = try remote.clipboard(token: token)
-                let value = try await board.fetchText()
+                try await checkRead(board, remote: remote, permanent: false)
                 remote.endActions(token: token)
-                try require(value == "LOOPBACK", "Unexpected synthetic clipboard value")
             }
             try await Task.sleep(nanoseconds: 120_000_000)
         }
         remote.disconnect()
         try require(remote.mode == before && !remote.busy && !remote.isGuest && !remote.isTemporary &&
-                    remote.fileTarget == nil && !remote.ready && !remote.canInput && remote.frame == nil,
+                    remote.fileTarget == nil && !remote.ready && !remote.canInput && remote.frame == nil &&
+                    !remote.canReadClipboardText && !remote.canExchangeClipboard,
                     "Guest leaked into the next connection")
         try require(MemoryStore.writes == 0 && MemoryStore.saved == nil &&
                     preferences.stringArray(forKey: "devices") == prior && remote.devices == prior,
@@ -761,6 +817,8 @@ struct MacConnectionCheck {
                         remote.frame?.image.height == (pattern ? 1080 : 80), "Incorrect frame")
             if temporary {
                 try require(!remote.canChangeDisplayRate, "Temporary test offered live changes")
+                try require(!remote.canReadClipboardText && !remote.canExchangeClipboard,
+                            "Temporary diagnostic inherited clipboard permissions")
                 remote.openFiles()
                 try require(!remote.canOpenFiles && remote.fileTarget == nil, "Unexpected file access")
                 try require(remote.needsResume && !remote.canInput, "Input allowed before pattern check")
@@ -784,8 +842,7 @@ struct MacConnectionCheck {
                 guard let token = remote.beginActions() else { throw Failure(reason: "Unable to open actions") }
                 stage = "clipboard read"
                 let clipboard = try remote.clipboard(token: token)
-                let received = try await clipboard.fetchText()
-                try require(received == "LOOPBACK", "Did not read the in-memory Windows clipboard")
+                try await checkRead(clipboard, remote: remote, permanent: true)
                 stage = "clipboard write"
                 try await clipboard.send(PCClipboardValue(text: "SYNTHETIC-CLIP"))
                 stage = "styled clipboard"
@@ -805,6 +862,10 @@ struct MacConnectionCheck {
                         try await clipboard.send(sample)
                         throw Failure(reason: "Sent styled text without support")
                     } catch PCClipboardError.unsupported {}
+                }
+                if remote.canReadClipboardText {
+                    stage = "clipboard during tab switch"
+                    try await checkReadAfterSwitch(clipboard, remote: remote)
                 }
                 remote.endActions(token: token)
                 try require(!remote.changeDisplayRate(.kbps256, generation: initialGeneration), "Stale menu action")

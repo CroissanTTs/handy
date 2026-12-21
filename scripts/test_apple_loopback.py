@@ -122,14 +122,18 @@ def exercise_guest(service, monkeypatch, role, run, *, explicit=False):
     hint_fixture(monkeypatch)
     previous.stop()
     clip = role == "clipboard"
+    rc26_guest = clip and os.environ.get("HANDY_PC_RC26_FIXTURE") == "1"
+    guest_writes, requests = [], []
     if clip:
         from windows import pc_clipboard
 
-        def read_only_synthetic(value=None):
-            assert value is None
-            return "LOOPBACK"
+        def guest_board(value=None, *, text_guard=None):
+            # RC 26's temporary scope rejects get_text before accessing the
+            # board. The separately authorized write must still work.
+            assert value == "GUEST-WRITE"
+            guest_writes.append(value)
 
-        monkeypatch.setattr(pc_clipboard, "clipboard", read_only_synthetic)
+        monkeypatch.setattr(pc_clipboard, "clipboard", guest_board)
     access = Access(view=role != "files", control=role == "control" or clip,
                     files=role == "files" or clip, clipboard=clip)
     receiver = pc_share.OneSessionReceiver(
@@ -139,6 +143,16 @@ def exercise_guest(service, monkeypatch, role, run, *, explicit=False):
     if access.view:
         setup(receiver)
     seen, reads, labels = [], [], []
+    if clip:
+        allows = receiver.allows
+
+        def observe_scope(value, *, reader=None):
+            accepted = allows(value, reader=reader)
+            if value.get("type") in ("get", "get_text"):
+                requests.append((value, accepted))
+            return accepted
+
+        monkeypatch.setattr(receiver, "allows", observe_scope)
     original = receiver._read
 
     async def read(reader):
@@ -158,7 +172,10 @@ def exercise_guest(service, monkeypatch, role, run, *, explicit=False):
             assert receiver.reason == "disconnected"
             assert "ack" in reads and captures
             assert seen == (["pair", "adaptive-v4"] + (["input-v1"] if access.control else [])
-                            + (["clipboard-v1"] if clip else []))
+                            + (["clipboard-v1"] * 2 if rc26_guest else []))
+            assert requests == ([({"type": "get_text"}, False)] if rc26_guest else [])
+            assert guest_writes == (["GUEST-WRITE"] if rc26_guest else [])
+            assert "get" not in reads and "get_text" not in reads
         else:
             assert not receiver.ended.is_set() and not receiver.done
             assert seen == ["pair", "files-v2", "files-v2"]

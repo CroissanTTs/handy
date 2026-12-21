@@ -606,8 +606,9 @@ final class TransferPermissionTests: XCTestCase {
                 })
             defer { receiver.stop() }
             var allowed = true
+            let mac = try PCFeatures(platform: "macos", capabilities: ["input", "clipboard-v1"])
             let client = PCClipboard(host: "127.0.0.1", pin: pin, identity: key, port: port,
-                                     allowStyled: true, current: { allowed })
+                                     allowStyled: true, readingFrom: mac, current: { allowed })
             func expectDenied(_ link: PCClipboard) async throws {
                 do { _ = try await link.fetchText(); XCTFail("Clipboard authorization bypass") }
                 catch PCClipboardError.denied {}
@@ -625,9 +626,10 @@ final class TransferPermissionTests: XCTestCase {
             let authorized = permission && mode == .desktop
             XCTAssertEqual(features?.clipboard, authorized)
             XCTAssertEqual(features?.styledClipboard, authorized)
+            XCTAssertEqual(features?.canReadClipboardText, authorized)
             if authorized {
                 let guest = PCClipboard(host: "127.0.0.1", pin: pin, identity: Curve25519.Signing.PrivateKey(),
-                                        port: port, current: { true })
+                                        port: port, readingFrom: mac, current: { true })
                 try await expectDenied(guest)
                 let plain = try await client.fetchText()
                 XCTAssertEqual(plain, "合成文字🙂")

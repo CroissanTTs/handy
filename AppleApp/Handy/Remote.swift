@@ -1913,6 +1913,10 @@ final class Remote: ObservableObject {
         canInput && mode == .desktop && !isTemporary && fileTarget == nil && features?.clipboard == true
     }
 
+    var canReadClipboardText: Bool {
+        canExchangeClipboard && features?.canReadClipboardText == true
+    }
+
     private func validatedCredentials() throws -> (String, Curve25519.Signing.PrivateKey)? {
         guard let pin = activePin else { return nil }
         if isGuest, let identity = guestIdentity {
@@ -1929,12 +1933,13 @@ final class Remote: ObservableObject {
         guard acceptsInput, canExchangeClipboard, actionToken == token else { throw PCClipboardError.denied }
         guard let (pin, identity) = try validatedCredentials() else { throw PCClipboardError.identity }
         let sessionID = connectionID
+        let readable = canReadClipboardText
         return PCClipboard(host: address, pin: pin, identity: identity, port: port, preference: activePreference,
-                           allowStyled: features?.styledClipboard == true,
+                           allowStyled: features?.styledClipboard == true, readingFrom: features,
                            visitor: usesVisitorName) { [weak self] in
             guard let self else { return false }
             return self.connectionID == sessionID && self.actionToken == token && self.acceptsInput &&
-                self.canExchangeClipboard && self.activePin == pin
+                self.canExchangeClipboard && self.activePin == pin && self.canReadClipboardText == readable
         }
     }
 

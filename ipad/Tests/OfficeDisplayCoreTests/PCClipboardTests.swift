@@ -2,6 +2,53 @@ import XCTest
 @testable import OfficeDisplayCore
 
 final class PCClipboardTests: XCTestCase {
+    func testTextReadNegotiatesAnExactCommandWithoutChangingWrites() throws {
+        let base = ["input", "input-v1", "clipboard-v1"]
+        let current = base + ["clipboard-text-read-v1"]
+        let old = try PCFeatures(platform: "windows", capabilities: base + ["clipboard-runs-v1"])
+        XCTAssertTrue(old.clipboard)
+        XCTAssertTrue(old.styledClipboard)
+        XCTAssertFalse(old.canReadClipboardText)
+        let windows = try PCFeatures(platform: "windows", capabilities: current, splitMode: .desktop)
+        XCTAssertTrue(windows.canReadClipboardText)
+        XCTAssertEqual(windows.clipboardRead?.rawValue, "get_text")
+        for caps in [base, current] {
+            let mac = try PCFeatures(platform: "macos", capabilities: caps, splitMode: .desktop)
+            XCTAssertEqual(mac.clipboardRead?.rawValue, "get")
+        }
+        for features in try [
+            PCFeatures(platform: nil, capabilities: current),
+            PCFeatures(platform: "other", capabilities: current),
+            PCFeatures(platform: "windows", capabilities: current, splitMode: .view),
+            PCFeatures(platform: "macos", capabilities: current, splitMode: .view),
+            PCFeatures(platform: "windows", capabilities: base + ["clipboard-text-read-v10"]),
+            PCFeatures(platform: "windows", capabilities: ["input", "clipboard-text-read-v1"]),
+            PCFeatures(platform: "windows", capabilities: ["clipboard-v1", "clipboard-text-read-v1"])
+        ] {
+            XCTAssertFalse(features.canReadClipboardText)
+            XCTAssertNil(features.clipboardRead)
+        }
+    }
+
+    @MainActor
+    func testUnavailableReadFailsBeforeOpeningTransportAndStaleActionsStillFailClosed() async throws {
+        let old = try PCFeatures(platform: "windows", capabilities: ["input", "clipboard-v1"])
+        var current = true
+        for features: PCFeatures? in [nil, old] {
+            let channel = PCClipboard(host: "", pin: "", identity: .init(), readingFrom: features) { current }
+            current = true
+            do {
+                _ = try await channel.fetchText()
+                XCTFail("Unexpected read without a text-only command")
+            } catch PCClipboardError.unsupported {}
+            current = false
+            do {
+                _ = try await channel.fetchText()
+                XCTFail("Expired action remained usable")
+            } catch PCClipboardError.denied {}
+        }
+    }
+
     func testPermissionsRequireBothInputAndAnExplicitClipboardCapability() throws {
         for capabilities: [String]? in [nil, [], ["input"], ["clipboard-v1"], ["input", "clipboard-runs-v1"]] {
             let result = try PCFeatures(platform: "windows", capabilities: capabilities)

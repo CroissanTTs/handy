@@ -490,6 +490,26 @@ class SyntheticLocalFiles:
         return len(self.files) + 1
 
 
+def mixed_selection(clipboard, text_guard):
+    """Run Windows' real format checks against an in-memory clipboard with both formats."""
+    from unittest.mock import MagicMock, patch
+    from windows import pc_clipboard
+
+    user = MagicMock()
+    user.CreateWindowExW.return_value = user.OpenClipboard.return_value = 1
+    user.IsClipboardFormatAvailable.side_effect = lambda fmt: fmt in (13, 15)
+    user.GetClipboardData.side_effect = AssertionError("Enumerated clipboard data before rejecting files")
+    api = MagicMock(wraps=pc_clipboard.c)
+    api.WinDLL = MagicMock(side_effect=[user, MagicMock()])
+    with patch.object(pc_clipboard, "c", api):
+        try:
+            return clipboard(text_guard=text_guard)
+        finally:
+            user.IsClipboardFormatAvailable.assert_called_once_with(15)
+            user.GetClipboardData.assert_not_called()
+            user.CloseClipboard.assert_called_once_with()
+
+
 @pytest.mark.parametrize("case", ["pin", "pin_port", "pin_preferred", "hello", "approval", "denied", "address_change", "rotated",
                                   "unauthorized", "first_frame", "success", "default_port", "permanent", "drop",
                                   "file_pair", "file_identity_changed", "file_batch", "file_withdrawn"])
@@ -508,12 +528,27 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
         local_files = SyntheticLocalFiles(receiver, folder, monkeypatch, case)
     synthetic_clipboard = ["LOOPBACK"]
     style_attempts = []
+    text_read = os.environ.get("HANDY_PC_RC26_FIXTURE") == "1"
+    text_attempts = []
     if split:
         # Only an in-memory implementation, and only in this loopback receiver.
         assert receiver.host == "127.0.0.1"
         from windows import pc_clipboard
-        def exchange(value=None):
+        original_clipboard = pc_clipboard.clipboard
+
+        def exchange(value=None, *, text_guard=None):
             if value is None:
+                # A legacy get can enumerate files. Even a text-only success
+                # must arrive guarded on a negotiated RC 26 read.
+                assert text_read and text_guard is not None
+                text_attempts.append(True)
+                if len(text_attempts) == 2:
+                    return mixed_selection(original_clipboard, text_guard)
+                text_guard()
+                if len(text_attempts) == 3:
+                    raise PermissionError("synthetic clipboard grant withdrawn")
+                if len(text_attempts) == 4:
+                    return "LATE-REPLY"
                 return synthetic_clipboard[-1]
             assert isinstance(value, str)
             synthetic_clipboard.append(value)
@@ -579,6 +614,14 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
             tls = writer.get_extra_info("ssl_object")
             wire.append((writer, tls.selected_alpn_protocol(), kind, value[0]))
         if kind == b"J":
+            if text_read and value == {"type": "text", "text": "LATE-REPLY"}:
+                # Pause only the outgoing reply, after Windows completed its
+                # authorization checks. The app should discard this valid text.
+                (folder / "clipboard-reply-ready").touch()
+                deadline = time.monotonic() + 4
+                while not (folder / "clipboard-other-tab").exists():
+                    assert time.monotonic() < deadline
+                    await asyncio.sleep(.01)
             if local_files:
                 local_files.sending(value)
             if case == "hello" and value["type"] == "hello":
@@ -624,14 +667,16 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
             expected.extend(["files-v2"] * local_files.verify())
     if case == "permanent":
         if split:
-            expected.extend(["clipboard-v1"] * (4 if styled else 2))
+            assert text_attempts == [True] * (4 if text_read else 0)
+            expected.extend(["clipboard-v1"] * (1 + len(text_attempts) + (2 if styled else 0)))
             expected.extend(["files-v2"] * (local_files.verify() if local_files else 1))
             assert style_attempts == ([True, True] if styled else [])
             assert synthetic_clipboard == ["LOOPBACK", "SYNTHETIC-CLIP"] + (["A中🙂<&>\n\n  混排Z"] if styled else [])
         expected.extend(session)
+        returns = 2 if text_read else 1
         if trace:
-            trace.check_return()
-        assert len(captures) == (3 if trace else 2) and not receiver.pc_pairs.reviews()
+            trace.check_return(returns)
+        assert len(captures) == (2 + returns if trace else 2) and not receiver.pc_pairs.reviews()
     assert [p["codec"] for p in proofs] == expected
     if check_pc_media:
         assert len(viewers) == 2 and {entry[0] for entry in wire} == set(viewers)

@@ -2,6 +2,13 @@ import CryptoKit
 import Foundation
 import Network
 
+/// Mac's get is text-only. On Windows get can enumerate and stream files,
+/// so the editor may use only the explicitly negotiated get_text command.
+enum PCClipboardRead: String {
+    case mac = "get"
+    case windows = "get_text"
+}
+
 /// A single, deliberate clipboard operation on a separate authenticated socket.
 /// The caller must keep the initiating display and UI permission alive throughout.
 @MainActor
@@ -12,18 +19,20 @@ public final class PCClipboard {
     private let identity: Curve25519.Signing.PrivateKey
     private let preference: PCPathPreference
     private let allowStyled: Bool
+    private let readOperation: PCClipboardRead?
     private let visitor: Bool
     private let current: @MainActor () -> Bool
 
     public init(host: String, pin: String, identity: Curve25519.Signing.PrivateKey, port: UInt16 = OfficeWire.port,
                 preference: PCPathPreference = .system, allowStyled: Bool = false,
-                visitor: Bool = false, current: @escaping @MainActor () -> Bool) {
+                readingFrom features: PCFeatures? = nil, visitor: Bool = false, current: @escaping @MainActor () -> Bool) {
         self.host = host
         self.pin = pin
         self.identity = identity
         self.port = port
         self.preference = preference
         self.allowStyled = allowStyled
+        readOperation = features?.clipboardRead
         self.visitor = visitor
         self.current = current
     }
@@ -33,7 +42,9 @@ public final class PCClipboard {
     }
 
     public func fetchText() async throws -> String {
-        let response = try await exchange(OfficeWire.message(["type": "get"]), writing: false)
+        try requireCurrent()
+        guard let readOperation else { throw PCClipboardError.unsupported }
+        let response = try await exchange(OfficeWire.message(["type": readOperation.rawValue]), writing: false)
         if response["type"] as? String == "names" { throw PCClipboardError.unsupported }
         return try PCClipboardValue.decode(response, allowStyled: false).text
     }

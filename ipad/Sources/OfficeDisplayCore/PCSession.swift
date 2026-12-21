@@ -62,6 +62,8 @@ public struct PCFeatures {
     public let splitInput: Bool
     public let fileBrowser: Bool
     public let clipboard, styledClipboard: Bool
+    let clipboardRead: PCClipboardRead?
+    public var canReadClipboardText: Bool { clipboardRead != nil }
     /// Nil when the host predates capability announcements.
     public let canReconfigure: Bool?
     public let canChangeStrategy: Bool
@@ -97,6 +99,13 @@ public struct PCFeatures {
             capabilities?.contains(PCKeys.regionalCapability) == true
         clipboard = input && capabilities?.contains("clipboard-v1") == true
         styledClipboard = clipboard && capabilities?.contains("clipboard-runs-v1") == true
+        if clipboard && macOS {
+            clipboardRead = .mac
+        } else if clipboard && platform == "windows" && capabilities?.contains("clipboard-text-read-v1") == true {
+            clipboardRead = .windows
+        } else {
+            clipboardRead = nil
+        }
         fileBrowser = capabilities?.contains("files-v2") == true
         files = fileBrowser || (capabilities?.contains("files-v1") ?? !splitDesktop)
         canReconfigure = capabilities?.contains("reconfigure")
