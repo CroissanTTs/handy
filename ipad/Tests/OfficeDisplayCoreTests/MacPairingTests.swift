@@ -68,6 +68,74 @@ final class MacPairingTests: XCTestCase {
         XCTAssertEqual(ledger.bytes, saved.dropLast())
     }
 
+    #if HANDY_VIDEO_TIMING
+    /// Publish a phase and the applied input count independently of the sampler.
+    /// Rendering is lazy so a missed tick cannot queue work or full-size images.
+    @MainActor
+    private final class VideoClock {
+        private var timer: DispatchSourceTimer?
+        private var tick = 0
+        private var marker = 0
+        private var picture: HostPicture?
+        private(set) var offers = [[UInt64]]()
+        private(set) var costs = [[UInt64]]()
+
+        private func usage() -> [UInt64] {
+            var r = rusage_info_v6()
+            var cpu = rusage()
+            let rc = withUnsafeMutablePointer(to: &r) { value in
+                value.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+                    proc_pid_rusage(getpid(), RUSAGE_INFO_V6, $0)
+                }
+            }
+            guard rc == 0, getrusage(RUSAGE_SELF, &cpu) == 0 else { return [] }
+            let micros = UInt64(cpu.ru_utime.tv_sec + cpu.ru_stime.tv_sec) * 1_000_000 +
+                UInt64(cpu.ru_utime.tv_usec + cpu.ru_stime.tv_usec)
+            return [micros, r.ri_energy_nj, r.ri_instructions, r.ri_cycles, r.ri_pcycles]
+        }
+
+        private func publish(_ count: Int, host: Host) {
+            tick += count
+            marker = host.injected.count
+            offers.append([UInt64(tick), clock_gettime_nsec_np(CLOCK_UPTIME_RAW), UInt64(marker)])
+            let wake = picture != nil
+            picture = nil
+            // Match the capture feed. An outstanding offer is replaced in place.
+            if wake { host.receiver.displayChanged() }
+        }
+
+        func take(_ host: Host) throws -> HostPicture {
+            if timer == nil {
+                publish(1, host: host)
+                let source = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
+                timer = source
+                source.setEventHandler { [weak self, weak host] in
+                    MainActor.assumeIsolated {
+                        guard let self, let host, let timer = self.timer else { return }
+                        self.publish(max(1, Int(timer.data)), host: host)
+                    }
+                }
+                let tick = DispatchTimeInterval.nanoseconds(16_666_667)
+                source.schedule(deadline: .now() + tick, repeating: tick, leeway: .microseconds(100))
+                source.activate()
+            }
+            let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+            if (marker == 1 && costs.isEmpty) || (marker == 71 && costs.count == 1) {
+                costs.append([UInt64(tick), start] + usage())
+            }
+            if picture == nil { picture = try MacTestPicture.videoPlane(tick, inputs: marker) }
+            let drawn = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+            let arrival = marker > 0 ? host.injected[marker - 1] : 0
+            return try host.traced(XCTUnwrap(picture), marker: marker, injected: arrival, start: start, drawn: drawn)
+        }
+
+        func stop() {
+            timer?.cancel()
+            timer = nil
+        }
+    }
+    #endif
+
     @MainActor
     private final class Host {
         let pattern = SyntheticDesktop(compact: true)
@@ -1949,6 +2017,10 @@ final class MacPairingTests: XCTestCase {
         let host = try Host()
         let space = kind.hasPrefix("space")
         let video = kind == "video16"
+        #if HANDY_VIDEO_TIMING
+        let videoClock = video && env["HANDY_PC_VIDEO_CLOCK"] == "1" ? VideoClock() : nil
+        defer { videoClock?.stop() }
+        #endif
         let expected: [PCInput]
         if video {
             expected = Array(repeating: .scrollAt(x: 400, y: 400, vertical: 120, horizontal: 0), count: 71)
@@ -1965,6 +2037,7 @@ final class MacPairingTests: XCTestCase {
             host.nextPicture = { [unowned host] in
                 ticks += 1
                 #if HANDY_VIDEO_TIMING
+                if let videoClock { return try videoClock.take(host) }
                 // Associate the marker with this exact surface. Another input
                 // may arrive while the actor is awaiting hardware compression.
                 let marker = host.incoming.count
@@ -2039,6 +2112,13 @@ final class MacPairingTests: XCTestCase {
         try await host.waitUntil(seconds: 8) { FileManager.default.fileExists(atPath: root.appendingPathComponent("end").path) }
         XCTAssertEqual(host.incoming, expected)
         #if HANDY_VIDEO_TIMING
+        if let videoClock {
+            videoClock.stop()
+            try JSONEncoder().encode(videoClock.costs).write(
+                to: root.appendingPathComponent("costs.json"), options: .atomic)
+            try JSONEncoder().encode(videoClock.offers).write(
+                to: root.appendingPathComponent("offers.json"), options: .atomic)
+        }
         if kind.hasSuffix("24") {
             try JSONEncoder().encode(host.motionSamples).write(
                 to: root.appendingPathComponent("sampled.json"), options: .atomic)

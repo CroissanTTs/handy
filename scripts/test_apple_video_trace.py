@@ -40,6 +40,82 @@ def test_only_time_after_previous_encoded_frame_can_be_advanced():
     assert 'serial_p95=25.00' in scheduling_bounds(rows)
 
 
+def test_fresh_surface_clock_separates_a_real_wait_from_a_late_pickup():
+    from scripts.apple_video_trace import SurfaceClock
+    # Only the second image with this marker is taken. Do not subtract
+    # time while we were waiting for pixels or still encoding a prior image.
+    clock = SurfaceClock([[1, 994*MS, 0], [2, 1004*MS, 1], [3, 1009*MS, 1]])
+    prior = host(marker=0, sequence=7)
+    prior[2:6] = [0, 995*MS, 999*MS, 1007*MS]
+    rows = feedback_rows([prior, host()], {1: viewer()}, count=1, clock=clock)
+    row, = rows
+    assert (row["surface"], row["pickup"], row["age"], row["advance"]) == (2, 6, 1, 3)
+    assert row["surface"] + row["pickup"] == row["sample"]
+    assert "fresh_p95=25.00" in scheduling_bounds(rows)
+    assert "fresh_p95=22.00" in scheduling_bounds(feedback_rows([host()], {1: viewer()}, count=1, clock=clock))
+
+
+def test_surface_report_counts_input_phases_and_holes_by_taken_sequence():
+    from scripts.apple_video_trace import SurfaceClock
+    clock = SurfaceClock([[2, 1000*MS, 0], [3, 1006*MS, 1], [5, 1020*MS, 2]])
+    # Two written images picked up from the same surface, then a gap.
+    one, two, three = host(), host(sequence=9), host(2, 10)
+    two[3] = 1018*MS
+    three[3] = 1024*MS
+    result = clock.report([one, two, three], [8, 9, 10])
+    assert "distinct=2/3" in result and "skipped=1" in result
+    assert "age_p95_ms=12.00" in result
+    assert "distinct=2/2" in clock.report([one, two, three], [8, 10])
+    for bad in ([], [7], [9, 8], [8, 8]):
+        with pytest.raises(ValueError):
+            clock.report([one, two, three], bad)
+
+
+@pytest.mark.parametrize("samples", [
+    [], [[1, 1]], [[1, 1, -1]], [[True, 1, 0]], [[0, 1, 0]],
+    [[1, 10, 0], [2, 10, 0]], [[3, 1, 0], [2, 10, 0]], [[2, 1, 1], [3, 2, 0]]
+])
+def test_surface_clock_rejects_reversed_and_corrupt_offers(samples):
+    from scripts.apple_video_trace import SurfaceClock
+    with pytest.raises(ValueError):
+        SurfaceClock(samples)
+
+
+@pytest.mark.parametrize("samples", [
+    [[1, 1011*MS, 1]], [[1, 1001*MS, 1]], [[1, 1006*MS, 0]], [[1, 1006*MS, 2]]
+])
+def test_surface_clock_requires_an_available_image_with_that_exact_marker(samples):
+    from scripts.apple_video_trace import SurfaceClock
+    with pytest.raises(ValueError):
+        feedback_rows([host()], {1: viewer()}, count=1, clock=SurfaceClock(samples))
+
+
+def test_clock_sweep_samples_a_whole_refresh_without_changing_the_legacy_probe():
+    from scripts.apple_video_trace import video_due
+    assert all(video_due(n, False) == n * .225 for n in range(71))
+    due = [video_due(n, True) for n in range(71)]
+    assert due[0] == 0 and due[-1] < 15.8
+    assert all(.20 < b-a < .25 for a, b in zip(due, due[1:]))
+    assert {int((t * 60 % 1) * 10) for t in due} == set(range(10))
+
+
+def test_host_cost_counts_distinct_source_ticks_and_checks_counter_order():
+    from scripts.apple_video_trace import host_cost
+    # tick, uptime ns, CPU us, energy nJ, instructions, cycles, performance cycles
+    start = [10, 994*MS, 1010, 200, 400, 90, 42]
+    end = [13, 1044*MS, 2010, 500200, 20400, 290, 92]
+    pairs = [(10, 994*MS), (10, 996*MS), (12, 1027*MS), (13, 1044*MS)]
+    report = host_cost([start, end], pairs)
+    assert "frames=2" in report and "cpu_ms=0.500" in report and "mJ=0.250" in report
+    assert "instructions=10000" in report and "pcycles=25.0%" in report
+    for records in ([], [start], [end, start], [start, end[:5]], [start, end[:-1]+[310]]):
+        with pytest.raises(ValueError):
+            host_cost(records, pairs)
+    for missing in (pairs[2:], pairs[:-1]):
+        with pytest.raises(ValueError):
+            host_cost([start, end], missing)
+
+
 def test_budget_recomputes_each_input_before_ranking_and_includes_equality():
     rows = [dict(feedback=39, sample=10, room=9), dict(feedback=35, sample=4, room=4)]
     report = scheduling_bounds(rows)

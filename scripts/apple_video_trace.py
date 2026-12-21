@@ -1,4 +1,5 @@
 """Join the synthetic Swift source and reviewed PC viewer on this Mac's uptime clock."""
+from bisect import bisect_right
 from math import ceil
 from statistics import median
 from typing import NamedTuple, Optional, Tuple
@@ -15,7 +16,85 @@ class Receipt(NamedTuple):
     stages: Optional[Tuple[int, int]]
 
 
-def feedback_rows(submitted, receipts, count=71):
+def video_due(n, clocked):
+    # Exactly 225 ms is 13.5 display periods. In clocked mode distribute the
+    # inputs over the whole cycle, without changing the historical RC 24 run.
+    return n * .225 + (n % 31) / (31 * 60) if clocked else n * .225
+
+
+def host_cost(snapshots, measured):
+    """Two snapshots just before drawing, normalized by distinct delivered source ticks."""
+    if len(snapshots) != 2 or any(len(row) != 7 or any(type(x) is not int or x < 0 for x in row)
+                                 for row in snapshots):
+        raise ValueError("Invalid video process samples")
+    (first, start, *_), (last, end, *_) = snapshots
+    if not (last > first and end > start and (first, start) in measured and (last, end) in measured):
+        raise ValueError("Missing clock boundary in decoded samples")
+    frames = len({tick for tick, when in measured if start <= when < end})
+    cpu, energy, instructions, cycles, pcycles = [b - a for a, b in zip(*snapshots)][2:]
+    if min(cpu, energy, instructions, cycles, pcycles) < 0 or pcycles > cycles:
+        raise ValueError("Video counter out of order")
+    ratio = f"{100 * pcycles / cycles:.1f}%" if cycles else "unavailable"
+    cost = f"{energy / frames / 1e6:.3f}" if energy else "unavailable"
+    return (f"video16 host seconds={(end-start)/1e9:.3f} frames={frames} cpu_ms={cpu/frames/1000:.3f} "
+            f"mJ={cost} instructions={instructions/frames:.0f} pcycles={ratio}")
+
+
+class SurfaceClock:
+    """Offers from an independent synthetic display. Only the latest image may be acquired."""
+
+    def __init__(self, offers):
+        if not offers:
+            raise ValueError("No surface offers")
+        self.first, self.times, self.offers = {}, [], offers
+        last = previous = marker = 0
+        for item in offers:
+            if len(item) != 3 or any(type(x) is not int or x < 0 for x in item):
+                raise ValueError("Invalid surface offer")
+            tick, when, value = item
+            if tick <= last or when <= previous or value < marker:
+                raise ValueError("Surface offers out of order")
+            last, previous, marker = tick, when, value
+            self.times.append(when)
+            self.first.setdefault(value, when)
+
+    def latest(self, marker, at):
+        index = bisect_right(self.times, at) - 1
+        if index < 0 or self.offers[index][2] != marker:
+            raise ValueError("Sample did not use the latest available surface")
+        return self.offers[index][:2]
+
+    def delays(self, marker, injected, at, available):
+        _, latest = self.latest(marker, at)
+        first = self.first[marker]
+        if first < injected:
+            raise ValueError("Surface predates its input")
+        return dict(surface=(first - injected) / MS, pickup=(at - first) / MS,
+                    age=(at - latest) / MS, advance=(at - max(first, available)) / MS)
+
+    def report(self, submitted, observed, snapshots=None):
+        # Include every decoded sequence during the window, not only input markers.
+        if not observed or any(a >= b for a, b in zip(observed, observed[1:])):
+            raise ValueError("Missing or reordered presentation samples")
+        taken = {row[1]: (row[0], row[3]) for row in submitted}
+        ticks, ages, measured = [], [], []
+        for sequence in observed:
+            if sequence not in taken:
+                raise ValueError("Missing source record for presented sequence")
+            marker, start = taken[sequence]
+            tick, when = self.latest(marker, start)
+            ticks.append(tick)
+            measured.append((tick, start))
+            ages.append((start - when) / MS)
+        distinct = len(set(ticks))
+        skipped = ticks[-1] - ticks[0] + 1 - distinct
+        p95 = sorted(ages)[ceil(.95 * len(ages)) - 1]
+        usage = "\n" + host_cost(snapshots, measured) if snapshots is not None else ""
+        return (f"video16 clock distinct={distinct}/{len(ticks)} skipped={skipped} "
+                f"age_median_ms={median(ages):.2f} age_p95_ms={p95:.2f} age_max_ms={max(ages):.2f}{usage}")
+
+
+def feedback_rows(submitted, receipts, count=71, *, clock=None):
     """Times on both sides are in ns. Never join different machines or combine marginal percentiles."""
     if count < 1 or set(receipts) != set(range(1, count + 1)):
         raise ValueError("Missing input marker")
@@ -48,6 +127,8 @@ def feedback_rows(submitted, receipts, count=71):
                    link=(peer.arrived - encoded) / MS, viewer=(peer.ready - peer.arrived) / MS,
                    decode=peer.decode / MS, bytes=size, prior=prior,
                    busy=busy / MS, room=(start - injected - busy) / MS)
+        if clock is not None:
+            row.update(clock.delays(marker, injected, start, injected + busy))
         if peer.stages is not None:
             codec, color = peer.stages
             if min(codec, color) < 0 or codec + color > peer.decode:
@@ -63,7 +144,10 @@ def scheduling_bounds(rows):
     """Counterfactual per input, keeping all measured downstream times fixed."""
     index = ceil(0.95 * len(rows)) - 1
     result = ["video16 model"]
-    for name, key in (("no_wait", "sample"), ("serial", "room")):
+    models = [("no_wait", "sample"), ("serial", "room")]
+    if "advance" in rows[0]:
+        models.append(("fresh", "advance"))
+    for name, key in models:
         values = [round(row["feedback"] - row[key], 6) for row in rows]
         result.append(f"{name}_p95={sorted(values)[index]:.2f}")
         result.append(f"{name}_over={sum(x >= 30 for x in values)}/{len(rows)}")

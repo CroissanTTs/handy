@@ -8,7 +8,8 @@ import time
 import pytest
 
 from scripts.apple_pause_trace import PauseTrace
-from scripts.apple_video_trace import Receipt, feedback_rows, motion_trace, scheduling_bounds, summarize
+from scripts.apple_video_trace import (Receipt, SurfaceClock, feedback_rows, motion_trace,
+                                       scheduling_bounds, summarize, video_due)
 from scripts.test_apple_loopback import ROOT, mac_test_command
 from tests.test_office_server import service
 from tests.test_office_session_v3 import setup
@@ -359,6 +360,8 @@ def video16_response(viewer, downlink):
     before = time.perf_counter_ns()
     assert before <= time.clock_gettime_ns(time.CLOCK_UPTIME_RAW) <= time.perf_counter_ns()
     sends, decoded, gaps, decode_ms, receipts = [], {}, [], [], {}
+    observed = []
+    clocked = os.environ.get("HANDY_PC_VIDEO_CLOCK") == "1"
     previous = None
     start = time.perf_counter()
     end = start + 16
@@ -367,7 +370,7 @@ def video16_response(viewer, downlink):
         now = time.perf_counter()
         if now >= end:
             break
-        due = start + len(sends) * .225 if len(sends) < 71 else end
+        due = start + video_due(len(sends), clocked) if len(sends) < 71 else end
         if now >= due:
             sends.append(now)
             viewer.send(dict(type="pointer_wheel", x=400, y=400, vertical=120, horizontal=0))
@@ -395,6 +398,7 @@ def video16_response(viewer, downlink):
             gaps.append(1000 * (ready - previous))
         previous = ready
         frames += 1
+        observed.append(frame[0])
         decode_ms.append(duration * 1000)
     delays = [1000 * (seen - sends[n - 1]) for n, seen in decoded.items()]
     assert len(sends) == 71 and frames > 1 and delays and min(delays) >= 0
@@ -411,7 +415,7 @@ def video16_response(viewer, downlink):
           f"tls_peak_kBps={peak:.3f} tls_session_peak_kBps={session_peak:.3f}", flush=True)
     # A missing input marker is a failure, never silently censor slow input.
     assert len(delays) == 71
-    return receipts
+    return receipts, observed
 
 
 @pytest.mark.skipif(os.environ.get("HANDY_PC_MOTION_FIXTURE") != "1", reason="Use the one-worker motion fixture")
@@ -450,13 +454,19 @@ def test_windows_motion_mac(tmp_path, monkeypatch, gesture):
         assert viewer.presented(first[0]) and viewer.split_input and viewer.dict_tiles
         if downlink is not None:
             import json
-            receipts = video16_response(viewer, downlink)
+            receipts, observed = video16_response(viewer, downlink)
             (tmp_path / "end").touch()
             viewer.cancel()
             task.result(timeout=5)
             path = tmp_path / "submitted.json"
             wait("source timings", path.is_file)
-            rows = feedback_rows(json.loads(path.read_text()), receipts)
+            submitted = json.loads(path.read_text())
+            clock = None
+            if os.environ.get("HANDY_PC_VIDEO_CLOCK") == "1":
+                clock = SurfaceClock(json.loads((tmp_path / "offers.json").read_text()))
+                snapshots = json.loads((tmp_path / "costs.json").read_text())
+                print(clock.report(submitted, observed, snapshots), flush=True)
+            rows = feedback_rows(submitted, receipts, clock=clock)
             print(summarize(rows), flush=True)
             print(scheduling_bounds(rows), flush=True)
             return

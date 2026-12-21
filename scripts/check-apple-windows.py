@@ -197,6 +197,8 @@ def main():
                            help="W-031, fixed experimental peer and prepared mobile video only")
     parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "caret", "handoff", "clipboard", "selected", "motion", "video", "scroll", "both"), const="both",
                         help="test isolated TLS desktops with RC 12 or RC 14–29, or replay the RC 29 scroll fixture")
+    parser.add_argument("--display-clock", action="store_true",
+                        help="publish synthetic video surfaces at 60 Hz independently of desktop sampling")
     parser.add_argument("--release-motion", action="store_true",
                         help="build the synthetic motion or video host with Swift release optimizations and one worker")
     parser.add_argument("--low-load-interop", action="store_true",
@@ -226,6 +228,8 @@ def main():
     pause_peer = args.rc15_12 or args.rc15_14 or args.rc15_15 or args.rc15_16 or caret_peer
     if args.sessions_only and (not args.rc15 or not pause_peer or args.input_only):
         parser.error("--sessions-only requires --rc15 and --rc15-12 or --rc15-14 through --rc15-29 without --input-only")
+    if args.display_clock and args.sessions_only != "video":
+        parser.error("--display-clock requires --sessions-only video")
     if args.release_motion and args.sessions_only not in ("motion", "video"):
         parser.error("--release-motion requires --sessions-only motion or video")
     if args.sessions_only == "scroll" and not args.rc15_29:
@@ -285,7 +289,7 @@ def main():
                  "HANDY_PC_RC14_FIXTURE", "HANDY_PC_RC16_FIXTURE", "HANDY_PC_CARET_FIXTURE",
                  "HANDY_PC_RC19_FIXTURE", "HANDY_PC_RC20_FIXTURE", "HANDY_PC_RC22_FIXTURE",
                  "HANDY_PC_RC24_FIXTURE", "HANDY_PC_RC26_FIXTURE", "HANDY_PC_RC27_FIXTURE", "HANDY_PC_RC28_FIXTURE", "HANDY_PC_MOTION_FIXTURE", "HANDY_RELEASE_MOTION",
-                 "HANDY_MOTION_HOST", "HANDY_MOTION_GESTURE", "HANDY_PC_VIDEO16_FIXTURE",
+                 "HANDY_MOTION_HOST", "HANDY_MOTION_GESTURE", "HANDY_PC_VIDEO16_FIXTURE", "HANDY_PC_VIDEO_CLOCK",
                  "HANDY_TABS_HOST", "HANDY_TABS_VIEWER", "HANDY_LOCK_HOST", "HANDY_CARET_HOST", "HANDY_CARET_MODE"):
         os.environ.pop(flag, None)
     if host_selected:
@@ -394,6 +398,8 @@ def main():
                     os.environ["HANDY_RELEASE_MOTION"] = "1"
                     if args.sessions_only == "video":
                         os.environ["HANDY_PC_VIDEO16_FIXTURE"] = "1"
+                        if args.display_clock:
+                            os.environ["HANDY_PC_VIDEO_CLOCK"] = "1"
         (peer / "tests/__init__.py").touch()
         sys.path[:0] = [str(peer), str(ROOT)]
         if args.sessions_only == "scroll":
