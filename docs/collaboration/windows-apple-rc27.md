@@ -26,3 +26,12 @@
 - `tests/test_pc_guest_approval.py` 复验访客与被指定设备的身份互斥、未选中设备及不支持通道的拒绝。保留旧访客不能使用持久权限的断言。
 - `WorkspaceParityTest`、`KeyboardParityTest`、`SessionChromeParityTest` 使用离线界面，覆盖弹出与收起、换目标、短横屏、取消、过期按钮和文件撤权。
 - 手动验收请使用空测试目录和无敏感内容的桌面。分别检查 Android 系统输入法、文件选择器、旋转时的焦点、读屏顺序以及 Mac 本次安全码。联调样张和报告中不保留安全码、用户文件或实际地址。
+
+## Apple 复测 · W-060
+
+在 Apple 82 的 `b06b5ac` 测试副本先应用 W-059 的 `patches/apple-82-interop.patch`，再应用增量 `patches/apple-82-visit-interop.patch`。两份补丁都只修改 Apple 的测试脚本。若上一份已经合入，先用 `git apply --check` 核实增量。新固定版本为 `95f8cc69ce78d9e7f33863a605e3527365f3cb59`。RC 21 的 20 个 Android 传输类中有 3 个文件变化，独立校验本次补丁与构建，保留 RC 19 和 RC 20 的一致性断言。
+
+- Windows 脚本 `scripts/check-apple-windows.py` 分别使用 `--rc15 --rc15-27 --sessions-only handoff`、`--rc15 --rc15-27 --sessions-only motion --release-motion`、`--rc15 --rc15-27 --sessions-only video --release-motion`。
+- Android 脚本 `scripts/check-android-mac-lock.py` 沿用已核对的本地 provider，追加 `--rc21 --covers`。
+
+Windows 已验证补丁应用、回退、重新应用、固定源码、Java 编译和参数选择，包含 20 组允许与 13 组拒绝。Apple 主机上的合成会话和临时访问需要另外验证。
