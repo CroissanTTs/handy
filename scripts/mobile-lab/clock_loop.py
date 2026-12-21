@@ -42,12 +42,14 @@ def verify_capture(host, client, capture, policy):
 
 
 async def measure(root, work, scene, regions='off', view=False, drop_one=False, refresh=None,
-                  eager=False, copy_video=False, *, capture=None, composite=False, ordinary_tiles=False):
+                  eager=False, copy_video=False, *, capture=None, composite=False, ordinary_tiles=False, fresh_offset=False):
     limit = controller_limit(scene, refresh, drop_one, eager=eager)
-    policy = 'composite' if composite else 'ordinary' if ordinary_tiles else 'native'
-    if capture is not None or composite or ordinary_tiles:
+    if sum((composite, ordinary_tiles, fresh_offset)) > 1:
+        raise ValueError('Change one capture variable at a time')
+    policy = 'composite' if composite else 'ordinary' if ordinary_tiles else 'fresh' if fresh_offset else 'native'
+    if capture is not None or policy != 'native':
         if (capture not in CAPTURES or scene not in MOTION or refresh != '60'
-                or copy_video or drop_one or eager or (ordinary_tiles and (composite or scene != 'scroll60'))):
+                or copy_video or drop_one or eager or ((ordinary_tiles or fresh_offset) and scene != 'scroll60')):
             raise ValueError('Choose one capture variable and a 60 fps controller for the synthetic motion scene')
     if copy_video and (scene not in MOTION or refresh not in ('auto', '60') or drop_one or eager):
         raise ValueError('Copy comparison requires a continuous smooth sender and uncapped controller')
@@ -138,6 +140,7 @@ if __name__ == '__main__':
     control = parser.add_mutually_exclusive_group()
     control.add_argument('--composite', action='store_true', help='omit source stride for the same capture')
     control.add_argument('--ordinary-tiles', action='store_true', help='retain the prior narrow tile policy on scroll60')
+    control.add_argument('--fresh-offset', action='store_true', help='estimate the full displacement on every scroll60 frame')
     args = parser.parse_args()
     with (ROOT/'.tmp/mobile-lab.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -147,7 +150,8 @@ if __name__ == '__main__':
         with tempfile.TemporaryDirectory(dir=folder, prefix='clock-') as directory:
             result = asyncio.run(measure(folder, Path(directory), args.scene, args.regions, args.view,
                                          args.drop_one, args.controller_refresh, args.eager_rgb, args.copy_video,
-                                         capture=args.capture, composite=args.composite, ordinary_tiles=args.ordinary_tiles))
+                                         capture=args.capture, composite=args.composite,
+                                         ordinary_tiles=args.ordinary_tiles, fresh_offset=args.fresh_offset))
         line = json.dumps(result)
         with (folder/'clock.jsonl').open('a') as f:
             print(line, file=f)

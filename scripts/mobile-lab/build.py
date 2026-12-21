@@ -39,6 +39,13 @@ def with_tile_switch(body):
     return body.replace(narrow, 'if !LabVideo.ordinaryTiles, ' + narrow[3:])
 
 
+def with_offset_switch(body):
+    hint = 'let hint = committedScroll.flatMap'
+    if body.count(hint) != 1:
+        raise ValueError('MacFrameEncoder previous displacement changed')
+    return body.replace(hint, 'let hint = (LabVideo.freshOffset ? nil : committedScroll).flatMap')
+
+
 def mac(path, *, trial60=False, regions=False):
     if trial60 and regions:
         raise ValueError('Change only one variable at a time')
@@ -83,7 +90,7 @@ def mac(path, *, trial60=False, regions=False):
         if body.count(point) != 1:
             raise ValueError('MacFrameEncoder surface allocation changed')
         alternate = path/encoder.name
-        body = with_tile_switch(body)
+        body = with_offset_switch(with_tile_switch(body))
         alternate.write_text(body.replace(point, '!LabVideo.copyVideo, ' + point))
         sources.append(LAB/'CaptureSeries.swift')
         sources[sources.index(encoder)] = alternate
@@ -215,7 +222,7 @@ if __name__ == '__main__':
         elif args.part == 'surface':
             encoder = CORE/'MacFrameEncoder.swift'
             alternate = folder/'SurfaceEncoder.swift'
-            alternate.write_text(with_tile_switch(encoder.read_text()))
+            alternate.write_text(with_offset_switch(with_tile_switch(encoder.read_text())))
             sources = sorted(CORE.glob('*.swift'))
             sources[sources.index(encoder)] = alternate
             subprocess.run([*compiler('macosx', 'macos14.0'), *sources,

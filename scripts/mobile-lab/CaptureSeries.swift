@@ -13,7 +13,7 @@ final class CaptureSeries {
 
     init(_ pictures: Pictures, width w: Int, height h: Int, policy: String = "native") throws {
         guard (1280...1920).contains(w), (720...1080).contains(h),
-              ["native", "ordinary", "composite"].contains(policy),
+              ["native", "ordinary", "composite", "fresh"].contains(policy),
               let space = CGColorSpace(name: CGColorSpace.sRGB)
         else { throw LabError.invalid }
         self.policy = policy

@@ -512,6 +512,16 @@ nice -n 19 "$folder/surface" "$folder" scroll60 1366 768 --compare-scroll
 nice -n 19 "$folder/surface" "$folder" scroll60 1663 1080 --compare-scroll
 ```
 
+对照相邻滚动帧时，使用 `--compare-offset`。两边都启用窄栏检测，仅在 A 组忽略前一张已发送画面的位移。B 组按当前画面重新确定可复制行并逐字节验证。每个尺寸自动运行 A、B、B、A。若任一轮缺帧、没有滚动、开关未生效，或四轮的 `stream`、`pixels` 不一致，命令失败。核对退出状态后再使用计时输出。`reused_offsets` 只计 120 次正式采样。
+
+```sh
+nice -n 19 "$folder/surface" "$folder" scroll60 1280 720 --compare-offset
+nice -n 19 "$folder/surface" "$folder" scroll60 1366 768 --compare-offset
+nice -n 19 "$folder/surface" "$folder" scroll60 1512 982 --compare-offset
+nice -n 19 "$folder/surface" "$folder" scroll60 1663 1080 --compare-offset
+nice -n 19 "$folder/surface" "$folder" scroll60 1920 1080 --compare-offset
+```
+
 下面给同一组画面加上发送时钟、流量预算、TLS 与 Mac 控制端回调。每轮独立启动一对本机进程，无需屏幕录制或模拟器。比较时按 A、B、B、A 顺序交替运行同组命令。程序检查两端选择的尺寸、主机使用的路径与实际行宽。测试开关只写入临时编译副本。
 
 ```sh
@@ -523,6 +533,10 @@ nice -n 19 "$py" -B "$lab/build.py" sink "$folder"
 # 滚动 A、B
 nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" scroll60 --controller-refresh 60 --capture 1366x768 --ordinary-tiles
 nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" scroll60 --controller-refresh 60 --capture 1366x768
+
+# 连续滚动位移 A、B
+nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" scroll60 --controller-refresh 60 --capture 1920x1080 --fresh-offset
+nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" scroll60 --controller-refresh 60 --capture 1920x1080
 
 # 视频 A、B
 nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" full60 --controller-refresh 60 --capture 1663x1080 --composite

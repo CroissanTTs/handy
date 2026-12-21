@@ -76,6 +76,15 @@ class Measurements(unittest.TestCase):
             with self.assertRaises(ValueError):
                 with_tile_switch(invalid)
 
+    def test_offset_comparison_disables_only_the_previous_displacement(self):
+        from build import with_offset_switch
+        token = "let hint = committedScroll.flatMap"
+        result = with_offset_switch("A " + token + " { } B")
+        self.assertEqual(result, "A let hint = (LabVideo.freshOffset ? nil : committedScroll).flatMap { } B")
+        for invalid in ["", token + token]:
+            with self.assertRaises(ValueError):
+                with_offset_switch(invalid)
+
     def test_capture_comparison_requires_only_the_requested_variable(self):
         from clock_loop import measure
         import asyncio
@@ -83,11 +92,15 @@ class Measurements(unittest.TestCase):
                      dict(capture="1280x720", refresh="60", copy_video=True),
                      dict(capture="1280x720", refresh="60", ordinary_tiles=True, composite=True),
                      dict(capture="1x1", refresh="60"), dict(composite=True, refresh="60"),
-                     dict(ordinary_tiles=True, refresh="60")]:
+                     dict(capture="1366x768", refresh="60", ordinary_tiles=True, fresh_offset=True),
+                     dict(capture="1366x768", refresh="60", composite=True, fresh_offset=True),
+                     dict(fresh_offset=True, refresh="60"), dict(ordinary_tiles=True, refresh="60")]:
             with self.assertRaises(ValueError):
                 asyncio.run(measure(None, None, "scroll60", **case))
         with self.assertRaises(ValueError):
             asyncio.run(measure(None, None, "full60", capture="1366x768", refresh="60", ordinary_tiles=True))
+        with self.assertRaises(ValueError):
+            asyncio.run(measure(None, None, "drag60", capture="1920x1080", refresh="60", fresh_offset=True))
 
     def test_capture_receipt_must_match_both_peers_and_the_selected_policy(self):
         from clock_loop import verify_capture
@@ -98,6 +111,7 @@ class Measurements(unittest.TestCase):
         for a, b, size, policy in [
                 (host, client, None, "native"), ({}, client, "1366x768", "native"),
                 (host, {}, "1366x768", "native"), (host, client, "1366x768", "composite"),
+                (host, client, "1366x768", "fresh"),
                 (host, client, "1280x720", "native"), (host, dict(capture=[1366, 720]), "1366x768", "native"),
                 (dict(capture={**receipt, "pitch": 1}), client, "1366x768", "native")]:
             with self.assertRaises(ValueError):

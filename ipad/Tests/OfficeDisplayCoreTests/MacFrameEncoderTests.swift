@@ -198,6 +198,60 @@ final class MacFrameEncoderTests: XCTestCase {
         XCTAssertEqual(try rgb(last.image), try rgb(moved.image))
     }
 
+    func testConsecutiveScrollRechecksBlankEdgesAndEveryPixelBeforeReusingAnOffset() async throws {
+        let width = 768, height = 448
+        func page(_ offset: Int, dot: Bool = false, margin: Int = 0) throws -> HostPicture {
+            try MacTestPicture.draw(width, height) { c in
+                c.setFillColor(gray: 1, alpha: 1)
+                c.fill(CGRect(x: 0, y: 0, width: width, height: height))
+                c.setFillColor(gray: 0, alpha: 1)
+                for y in stride(from: 0, to: height + 150, by: 13) {
+                    let line = y - offset
+                    c.fill(CGRect(x: margin, y: line, width: 385 + (y * 29) % 241 - margin, height: 5))
+                    c.fill(CGRect(x: width - 6, y: line, width: 6, height: 5))
+                }
+                if dot {
+                    c.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+                    c.fill(CGRect(x: 207, y: 215, width: 1, height: 1))
+                }
+            }
+        }
+        for dictionary in [false, true] {
+            let encoder = MacFrameEncoder(dictionary: dictionary, cadence: .smooth)
+            let decoder = PCDecoder(dictionary: dictionary)
+            let initial = try page(0)
+            let preview = try await encoder.encode(initial, sequence: 1, at: 0)
+            var last = try decode(XCTUnwrap(preview), decoder, .visual, 1)
+            for t in 1...10 {
+                let n = last.sequence + 1
+                if let packet = try await encoder.encode(initial, sequence: n, at: Double(t)) {
+                    last = try decode(packet, decoder, .tiles, n)
+                }
+            }
+            XCTAssertEqual(try rgb(last.image), try rgb(initial.image))
+            let offsets = [9, 18, 27, 36, 45, 54, 63, 54, 45, 31, 17, 3, 12, 21, 30, 39]
+            let fastSteps: Set<Int> = [1, 2, 3, 6, 8, 10, 11, 14]
+            for (i, offset) in offsets.enumerated() {
+                let source = try page(offset, dot: i == 4, margin: i >= 12 ? 28 : 0)
+                let n = last.sequence + 1
+                let now = 11 + Double(i) / 60 + (i == 15 ? 2 : 0)
+                if i == 2 {
+                    // A different, unpaid displacement must not become the next hint.
+                    do {
+                        _ = try await encoder.encode(page(39), sequence: n, at: now - 0.004, deltaLimit: 24)
+                        XCTFail("An unpaid shift advanced the reference")
+                    } catch is MacFrameEncoder.NeedsDrain {}
+                }
+                let encoded = try await encoder.encode(source, sequence: n, at: now)
+                let packet = try XCTUnwrap(encoded)
+                XCTAssertTrue(packet.isScroll, "step \(i)")
+                XCTAssertEqual(packet.reusedScrollOffset, fastSteps.contains(i), "step \(i)")
+                last = try decode(packet, decoder, .tiles, n)
+                XCTAssertEqual(try rgb(last.image), try rgb(source.image), "step \(i)")
+            }
+        }
+    }
+
     func testNarrowScrollWaitsForExactPixelsThenCopiesAndRepairsInBothDirections() async throws {
         let width = 1366, height = 768, left = 320, right = 512
         func page(_ offset: Int, edit: Bool = false) throws -> HostPicture {

@@ -6,6 +6,7 @@ import VideoToolbox
 enum LabVideo {
     static let copyVideo = CommandLine.arguments.last == "--copy-video"
     static let ordinaryTiles = CommandLine.arguments.last == "ordinary"
+    static let freshOffset = CommandLine.arguments.last == "fresh"
     // Submit all real pictures to the usual encoder except for the second
     // tick of the first full-screen video. The normal receiver handles its
     // completion, presentation ACKs, retries and bandwidth unchanged.
@@ -284,7 +285,7 @@ enum MobileLabHost {
         let host = try HostProbe(dir, args[2], args[3])
         #if HANDY_SMOOTH_LAB
         if capture {
-            guard let w = Int(args[5]), let h = Int(args[6]), args[7] != "ordinary" || args[2] == "scroll60"
+            guard let w = Int(args[5]), let h = Int(args[6]), !["ordinary", "fresh"].contains(args[7]) || args[2] == "scroll60"
             else { throw LabError.invalid }
             host.series = try CaptureSeries(host.pictures, width: w, height: h, policy: args[7])
         }

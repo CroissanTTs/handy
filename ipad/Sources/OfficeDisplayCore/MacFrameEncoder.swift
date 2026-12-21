@@ -91,6 +91,7 @@ actor MacFrameEncoder {
         let softened: Bool
         let early: MacFrameWindow.EarlyUpdate?
         let usedVideoSurface: Bool
+        var reusedScrollOffset = false
         var earlyCursor: Bool { early == .cursor }
         var isVideo: Bool { wire[4] == OfficeWire.Kind.h264.rawValue }
         var cursorOnly: Bool { wire.count == 24 }
@@ -118,6 +119,7 @@ actor MacFrameEncoder {
         let destination: Region
         let offset: Int  // Source row minus destination row.
         let changed: Range<Int>  // Includes edits outside the moving document.
+        var verifiedRows = false
     }
 
     static func copyNativeBGRA(_ image: CGImage, into context: CGContext) throws -> Bool {
@@ -399,12 +401,36 @@ actor MacFrameEncoder {
             return basis.enclosing(left: columns.lowerBound, top: first, right: columns.upperBound, bottom: last)
         }
 
+        // Reuse only a displacement, never the old vertical bounds. Trim
+        // unchanged margins again, then prove every byte in the new COPY.
+        private func repeatedScroll(from base: Bitmap, hint: Scroll, columns: Range<Int>) -> Scroll? {
+            let p = hint.destination, offset = hint.offset
+            guard p.x == columns.lowerBound, p.width == columns.count else { return nil }
+            let row = width * 4, size = p.width * 4
+            let current = pixels + p.x * 4, previous = base.pixels + p.x * 4
+            func same(_ y: Int) -> Bool {
+                memcmp(current + y * row, previous + y * row, size) == 0
+            }
+            var top = max(0, -offset), end = min(height, height - offset)
+            while top < end && same(top) { top += 1 }
+            while top < end && same(end - 1) { end -= 1 }
+            guard end - top >= 64 else { return nil }
+            for y in top..<end {
+                guard memcmp(current + y * row, previous + (y + offset) * row, size) == 0 else { return nil }
+            }
+            let target = Region(x: p.x, y: top, width: p.width, height: end - top)
+            return Scroll(destination: target, offset: offset, changed: columns, verifiedRows: true)
+        }
+
         // Fingerprints only nominate a vertical shift. Never use them as proof of equality.
-        mutating func scroll(from base: Bitmap) -> Scroll? {
+        mutating func scroll(from base: Bitmap, hint: Scroll? = nil) -> Scroll? {
             let height = self.height
             guard height >= 128 else { return nil }
             let columns = changedColumns(from: base)
             guard columns.count >= 64 else { return nil }
+            if let hint, let exact = repeatedScroll(from: base, hint: hint, columns: columns) {
+                return exact
+            }
             let step = (columns.count + 95) / 96
             let old = base.pixels, bytes = pixels
             let pitch = width * 4
@@ -557,6 +583,9 @@ actor MacFrameEncoder {
                         first = nil
                     }
                     if y == height { break }
+                    // Only the current, byte-verified rectangle is exempt.
+                    // Exposed strips and all other pixels still need patches.
+                    if scroll.verifiedRows && inside && moved.contains(y) { continue }
                     let source = inside && moved.contains(y) ? y + scroll.offset : y
                     if memcmp(bytes + (y * width + x) * 4, old + (source * width + x) * 4, w * 4) != 0 {
                         if first == nil { first = y }
@@ -813,6 +842,7 @@ actor MacFrameEncoder {
         let scroll: Scroll?
     }
     private var videoScrollCheck: ScrollCheck?
+    private var committedScroll: ScrollCheck?
     private var videoEncoder: MacVideoEncoder?
     // One short-lived hardware session after a quiet repair. The viewer
     // may have discarded every video reference, so require an IDR on reuse.
@@ -896,6 +926,7 @@ actor MacFrameEncoder {
         lastSmoothVideo = nil
         tileRunBegan = nil
         videoScrollCheck = nil
+        committedScroll = nil
         videoEncoder = nil
         standby = nil
         if let remaining = repair?.remainingBytes {
@@ -1164,6 +1195,7 @@ actor MacFrameEncoder {
             lastSmoothVideo = nil
             tileRunBegan = nil
             videoScrollCheck = nil
+            committedScroll = nil
         }
         // Do not draw over, or ever put into scratch, the committed reference
         // when the sampler supplies that very same surface for pointer or repair work.
@@ -1247,6 +1279,7 @@ actor MacFrameEncoder {
             if kind != .tiles { standby = nil }
             tileRunBegan = kind == .h264 ? tileCandidate : nil
             videoScrollCheck = kind == .h264 ? nextCheck : nil
+            committedScroll = scroll.map { ScrollCheck(at: now, scroll: $0) }
             if kind == .h264, smoothVideo { lastSmoothVideo = now }
             if kind == .visual { lastSmoothVideo = nil }
             let charge = Double(wire.count) / Double(rateKbps * 125)
@@ -1268,7 +1301,8 @@ actor MacFrameEncoder {
                            isScroll: scroll != nil, hardwareVideo: videoEncoder?.hardware, videoFailed: videoFailed,
                            jpegCharge: kind == .visual ? charge : nil, softened: softened, early: earlyEdit ? .edit : nil,
                            usedVideoSurface: kind == .h264 && area == nil && !reused
-                               && bitmap.mapping?.flags.contains(.readOnly) == true)
+                               && bitmap.mapping?.flags.contains(.readOnly) == true,
+                           reusedScrollOffset: scroll?.verifiedRows == true)
         }
 
         if let videoLimit {
@@ -1324,7 +1358,11 @@ actor MacFrameEncoder {
         let motionLimit = recentVideo && videoEncoder != nil
             ? min(limit, rateKbps * 125 / cadence.rawValue - 24) : limit
         func scrollPacket(from prior: Bitmap, replacing tileCount: Int? = nil) throws -> Encoded? {
-            guard let scroll = bitmap.scroll(from: prior) else { return nil }
+            let hint = committedScroll.flatMap { previous in
+                cadence == .smooth && !recentVideo && (0..<0.12).contains(now - previous.at)
+                    ? previous.scroll : nil
+            }
+            guard let scroll = bitmap.scroll(from: prior, hint: hint) else { return nil }
             if tileCount != nil, repair?.needsSourceRepair(scroll) == true { return nil }
             guard let regions = bitmap.residuals(from: prior, after: scroll) else { return nil }
             // With an affordable ordinary update, require a clear saving
