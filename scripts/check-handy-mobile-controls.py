@@ -156,6 +156,8 @@ ANDROID_REFERENCES = {
          '287ff96642a760dabea0a217924d50365f91e60d63cc65020dc48faa914bb93b'),
     25: ('af35258e30e2f9422601799b5c04bbd3b1113429', '94a0c6c8c56d08d26e48f4fb9046a147b133342b', 86,
          '287ff96642a760dabea0a217924d50365f91e60d63cc65020dc48faa914bb93b'),
+    26: ('5aa03714e04ace635cbad59a791c07be6c03791e', '94a0c6c8c56d08d26e48f4fb9046a147b133342b', 86,
+         '287ff96642a760dabea0a217924d50365f91e60d63cc65020dc48faa914bb93b'),
 }
 
 
@@ -194,9 +196,9 @@ def android_comparison(pages, rc):
     states = Counter(r['state'] for r in rows)
     check(all(r['evidence'].strip() for r in rows) and states == Counter(audit['summary']),
           'Missing Android evidence or inconsistent totals')
-    if rc == 25:
+    if rc in (25, 26):
         # The cross-platform decisions live in V2 alongside the original
-        # matrix. Every RC 25 difference needs exactly one disposition.
+        # matrix. Both Android versions cite the same Apple source revision.
         design = (DOCS / 'handy-design-v2.md').read_text(encoding='utf-8')
         section = design.partition('## Android RC 25 与 Apple 86\n')[2].split('\n## ', 1)[0]
         decisions = re.findall(r'\bM\d{2}\.\d+\b', section)

@@ -5,6 +5,24 @@ from measures import LinkClock, percentile, report, validate, packet_window, liv
 
 
 class Measurements(unittest.TestCase):
+    def test_video_peaks_include_setup_separately_and_ignore_the_tail(self):
+        from measures import video_peaks
+        # The burst straddles two aligned buckets. Exactly one second
+        # between transfers means they cannot share a half-open window.
+        lane = [(0, 800_000), (2, 100_000), (2.875, 300_000),
+                (3, 400_000), (4, 1), (18, 1_000_000)]
+        self.assertEqual(video_peaks(lane, 2, 18), (700, 800))
+        self.assertEqual(video_peaks(lane[:-1], 2, 18), (700, 800))
+        self.assertEqual(video_peaks([(1.9, 700_000), (2, 100_500)], 2, 18),
+                         (100.5, 800.5))
+
+    def test_video_peaks_require_measurements_in_the_window(self):
+        from measures import video_peaks
+        for lane in ([], [(1, 3)], [(2.3, 8)], [(0, 1), (2, 3), (1, 4)],
+                     [(1, 3), (2, -1)], [(1, 5), (float('nan'), 2), (3, 8)]):
+            with self.subTest(lane=lane), self.assertRaises(ValueError):
+                video_peaks(lane, 2, 18)
+
     def test_controller_preference_only_allowed_for_a_continuous_motion_scene(self):
         from measures import controller_limit
         from run import run

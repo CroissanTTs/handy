@@ -1,5 +1,30 @@
 # Windows 与 Mac 双向控制
 
+## Apple 87 与 Windows RC 29、Android RC 26
+
+本轮使用 Apple 核心 `a5d9c0c`、[Windows 0.15 RC 29](https://github.com/CroissanTTs/handy/tree/316efbab7b292edae51b9c39990ef721b96fc05f) 和 [Android 0.15 RC 26](https://github.com/CroissanTTs/handy/tree/5aa03714e04ace635cbad59a791c07be6c03791e)。同机隔离回环、单编解码工作线程、合成画面和输入。测试未读取真实剪贴板、采集桌面或操作系统。以下结果不代替真机验收。
+
+| 验证方向 | 结果 |
+| --- | --- |
+| Mac ↔ Windows | 双向 93 项通过。连续切换空间、整页滚动、固定侧栏滚动各 24 步全部到达。首个变化分别为 27.20、10.90、20.19 ms，最大相邻间隔为 19.49、19.78、17.18 ms。 |
+| Windows 原始滚动包 → Apple | 1366×768、1661×1080、1920×1080 各 6 种区域，共 18 组。仅首屏重新封装。288 次滚动更新均直接交给正式解码器，当前帧与保留中的上一帧逐像素核对，回到起点再核对首帧。 |
+| 手机、平板 → Windows 或 Mac | 隐藏的 Catalyst 界面各在 4 ms／10 Mbps 和 180 ms／1.6 Mbps 下配对一次、建立三次桌面会话。核对输入、暂停和恢复。Windows 另测查看授权与恢复后粘贴，每种尺寸允许 2 次、拒绝 1 次，恰好发出两次 Ctrl+V。 |
+| Android → Mac | RC 26 与 RC 25 的 20 个传输类相同。JVM 查看与控制各确认 9 帧，含 7 次保护画面与 2 次返回，无旧输入重放。未验证系统锁屏画面的采集能力。 |
+| 移动界面 | [同一份 V2](handy-design-v2.md#android-rc-26-的本机查看)现有 26 页、157 项。RC 26 原核对表 150 项中 111 对齐、39 项差异。新增的 7 项本机缩放控件单独对照源码。A-062 仍待对端跟进。 |
+
+### 全屏视频的帧间隔与下行峰值
+
+Mac 发送 1920×1080 动态测试图，Windows 接收端每次观察 16 秒。固定往返 4 ms、链路上限 10 Mbps。每轮 71 次滚轮输入均与对应画面匹配。下行按两条 TLS 流合计，1 KB 为 1000 字节，不含 TCP、IP 或隧道头。峰值取任意连续一秒，分别计算稳定段与从建连至观测截止的全段。
+
+| 轮次 | 解码取帧 | 输入至取帧 P95 | 帧间隔 P95／最长 | 平均下行 | 稳定／全段峰值 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 960 帧，60.00 Hz | 37.39 ms | 24.31／28.10 ms | 439.33 KB/s | 未采集 |
+| 2 | 959 帧，59.94 Hz | 37.96 ms | 23.80／27.34 ms | 439.33 KB/s | 449.624／449.624 KB/s |
+
+第二轮采样前等待 P95 为 15.13 ms，编码 P95 为 10.20 ms。各阶段分位数不能直接相加。取帧尚未经过窗口绘制和扫描显示，输入至可见变化低于 30 ms 的目标未达到。[分段口径及滚动能耗](handy-frame-efficiency.md)另列。
+
+复跑时依次使用 `scripts/check-apple-windows.py --rc15 --rc15-29` 加 `--low-load-interop`、`--sessions-only scroll`、`--sessions-only motion --release-motion`、`--sessions-only video --release-motion`。移动回环分别使用 `scripts/check-apple-windows.py --rc15-link --rc15-29 --low-load-interop` 和 `scripts/check-mobile-layout.py --link`。Android 使用 `scripts/check-android-mac-lock.py --rc26 --covers` 加本机 `--provider`，以及 `scripts/check-handy-mobile-controls.py --android-rc26`。
+
 ## W-062 与 Apple 86 移动端复核
 
 已在单独目录对照 [94a0c6c 基准](https://github.com/CroissanTTs/handy/tree/94a0c6c8c56d08d26e48f4fb9046a147b133342b)审阅 [Windows 端补丁](https://github.com/CroissanTTs/handy/blob/a11cc57daab1243add3cd0fd53003144df1285e5/patches/apple-86-mobile.patch)。保留本分支已有的 RC 24 停靠栏、取消和结果记录，加上临时邀请撤权、[RC 25](https://github.com/CroissanTTs/handy/blob/af35258e30e2f9422601799b5c04bbd3b1113429/docs/collaboration/windows-apple-android-rc25.md) 输入热区与读屏检查。按实际参与的两端版本区分结果。

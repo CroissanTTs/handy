@@ -12,6 +12,19 @@
 
 在 Mac 上运行 `nice -n 19 python3 -IB scripts/check-mobile-layout.py --zoom-only` 复查这四种尺寸与 320 × 568 窄屏。加 `--home-samples .tmp/zoom-samples` 可在尚不存在的目录中重建图稿。另查光标消失、恢复时点按区域随高度变化，以及完成、还原后是否回到正确的输入方式。
 
+### Android RC 26 的本机查看
+
+[RC 26 的对照表](https://github.com/CroissanTTs/handy/blob/5aa03714e04ace635cbad59a791c07be6c03791e/docs/collaboration/android-v2-controls.json)仍引用 Apple 86 的 150 行。原有 111 行对齐、39 行差异的分类见下文。下表按当前 [M26](handy-design-v2-controls.md#m26) 补核 Android 实现，不把新增行计入旧统计。以下为代码核对，未实测 Android 触摸和上屏。
+
+| 行号 | Android RC 26 | 对齐要求 |
+| --- | --- | --- |
+| M26.6 | [进入条件](https://github.com/CroissanTTs/handy/blob/5aa03714e04ace635cbad59a791c07be6c03791e/patches/android.patch#L22086-L22112)要求当前会话有首帧且处于前台。[从 1 倍开始](https://github.com/CroissanTTs/handy/blob/5aa03714e04ace635cbad59a791c07be6c03791e/patches/android.patch#L26008-L26025)进入 2 倍，保留已放大画面。 | 兼容入口可用「浏览与缩放」「平移与缩放」。[设置和画面选单](https://github.com/CroissanTTs/handy/blob/5aa03714e04ace635cbad59a791c07be6c03791e/patches/android.patch#L22028-L22086)随布局切换。统一 M14 标题时不得把设置重新放回右上角，兼容入口需可达。 |
+| M26.7 | [说明与排版](https://github.com/CroissanTTs/handy/blob/5aa03714e04ace635cbad59a791c07be6c03791e/patches/android.patch#L19008-L19084)采用右上外距 6、圆角 16、内边距 8／8／8／4，宽度上限 260 dp。 | Apple 262 pt 为测量值。Android 允许窄屏换行，按钮不可被裁切。主题沿用各端面板和强调色。 |
+| M26.8 | [定位按钮](https://github.com/CroissanTTs/handy/blob/5aa03714e04ace635cbad59a791c07be6c03791e/patches/android.patch#L19112-L19121)随有效坐标显隐，[准星定位](https://github.com/CroissanTTs/handy/blob/5aa03714e04ace635cbad59a791c07be6c03791e/patches/android.patch#L8790-L8797)使用像素中心并保留较高倍率。 | 只读状态也只移动本地焦点。 |
+| M26.9 | [缩小、放大与百分比](https://github.com/CroissanTTs/handy/blob/5aa03714e04ace635cbad59a791c07be6c03791e/patches/android.patch#L19034-L19046)使用图标、等宽读数和半倍步进。[调节](https://github.com/CroissanTTs/handy/blob/5aa03714e04ace635cbad59a791c07be6c03791e/patches/android.patch#L8783-L8790)以可见中心为基准。 | 1 倍、4 倍分别禁用减号、加号。切换阅读方式时另核对已有的更高倍率。 |
+| M26.10、M26.11 | [还原和完成](https://github.com/CroissanTTs/handy/blob/5aa03714e04ace635cbad59a791c07be6c03791e/patches/android.patch#L19046-L19055)分别回到适配大小或保留倍率退出，[关闭时](https://github.com/CroissanTTs/handy/blob/5aa03714e04ace635cbad59a791c07be6c03791e/patches/android.patch#L19096-L19112)恢复先前控件。 | 两个动作均不重设电脑的分辨率。 |
+| M26.12 | [面板外手势](https://github.com/CroissanTTs/handy/blob/5aa03714e04ace635cbad59a791c07be6c03791e/patches/android.patch#L19130-L19143)转换成本地坐标。模式切换时清理上一手势。[视口边界](https://github.com/CroissanTTs/handy/blob/5aa03714e04ace635cbad59a791c07be6c03791e/patches/android.patch#L8836-L8852)限制平移。 | 面板按键之间的空隙也不可穿透。切换前后的手指应重新按下才生效。 |
+
 ## 86 临时访问与滚动
 
 - [M06 临时邀请](handy-design-v2-controls.md#m06)默认核对本次安全码。仅在本机保存过这台电脑的已验证身份时提供「机主已指定这台设备」。Apple 86 与 Windows RC 28 配套使用，开关每次进入默认关闭。指定身份只使用机主本次授予的范围。

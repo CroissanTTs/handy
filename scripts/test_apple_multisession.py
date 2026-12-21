@@ -398,11 +398,17 @@ def video16_response(viewer, downlink):
         decode_ms.append(duration * 1000)
     delays = [1000 * (seen - sends[n - 1]) for n, seen in decoded.items()]
     assert len(sends) == 71 and frames > 1 and delays and min(delays) >= 0
+    from importlib import import_module
+    measures = import_module("scripts.mobile-lab.measures")
+    with downlink.lock:
+        delivered = list(downlink.delivered)
     rate = downlink.kb_per_second(start, end)
-    assert rate > 0
+    peak, session_peak = measures.video_peaks(delivered, start, end)
+    assert rate > 0 and 0 < peak <= session_peak
     print(f"video16 rtt_ms=4 cap_mbps=10 ack={frames} decoder_hz={frames/16:.2f} "
           f"markers={len(delays)}/71 feedback_p95_ms={p95(delays)} decode_p95_ms={p95(decode_ms)} "
-          f"gap_p95_ms={p95(gaps)} gap_max_ms={max(gaps):.2f} tls_down_kBps={rate}", flush=True)
+          f"gap_p95_ms={p95(gaps)} gap_max_ms={max(gaps):.2f} tls_down_kBps={rate} "
+          f"tls_peak_kBps={peak:.3f} tls_session_peak_kBps={session_peak:.3f}", flush=True)
     # A missing input marker is a failure, never silently censor slow input.
     assert len(delays) == 71
     return receipts

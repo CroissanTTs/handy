@@ -325,6 +325,21 @@ def peak_rate(lane, lo, hi=None):
     return top / 1000
 
 
+def video_peaks(lane, start, end):
+    """Peaks for the steady window and the full session through the same cutoff.
+
+    The viewer snapshots both TLS streams under the link lock after the loop.
+    It need not wait for a post-window packet to establish the end.
+    """
+    if not math.isfinite(start) or not math.isfinite(end) or end <= start:
+        raise ValueError('invalid video time range')
+    if any(not math.isfinite(t) for t, _ in lane):
+        raise ValueError('invalid video timestamp')
+    before_end = [(t, n) for t, n in lane if t < end]
+    steady = peak_rate(before_end, start)
+    return steady, peak_rate(before_end, before_end[0][0])
+
+
 def startup_transition(app, packets, base, cutoff):
     """First V/H identities and visible changes, independent of the longest UI gap.
 
