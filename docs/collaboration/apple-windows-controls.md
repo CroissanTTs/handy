@@ -1,5 +1,12 @@
 # Windows 与 Mac 双向控制
 
+## Apple 85 临时邀请隔离
+
+[2e5bf11](https://github.com/CroissanTTs/handy/blob/2e5bf114a11df7c99543d0c15a1e30a1a1cb5fd2/AppleApp/Handy/Remote.swift#L1293-L1333) 已在 Apple 端停用将普通身份用作临时访客的入口。常用配对仍能直接连接。访问已配对电脑的临时共享会核对原证书，并单独生成访客身份。A-061 的机主指定身份需双方支持后再开放。行为以 [M06](handy-design-v2-controls.md#m06) 和 [M24](handy-design-v2-controls.md#m24) 为准。
+
+- `--sessions-only clipboard` 在 RC 25、26、27 各通过 6 项。[旧页回归](https://github.com/CroissanTTs/handy/blob/2e5bf114a11df7c99543d0c15a1e30a1a1cb5fd2/scripts/test_apple_diagnostics.py#L80-L165)在同一合成主机和端口先后运行临时和普通共享，核对旧页刷新仍只持访客身份，拒绝后清空目录与选择，不读普通私钥、不触达长期文件授权。页面再次刷新不发请求。
+- Windows RC 27 的 `--low-load-interop` 通过 77 项，覆盖文件收发和恢复。Mac 隔离窗口及 UIKit 当前与 iOS 15 兼容布局已核对。以上均未连接真实设备。
+
 ## Apple 84 与 Windows 0.15 RC 27、Android 0.15 RC 21
 
 ### W-060 和 A-060　临时连接的范围
