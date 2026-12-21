@@ -4,6 +4,22 @@ import XCTest
 @testable import OfficeDisplayCore
 
 final class PCRecoveryTests: XCTestCase {
+    func testTerminalInterruptionUsesOnlyVerifiedCodesAndNeverReplaysTakeover() {
+        XCTAssertEqual(PCInterruptionReason.remote("desktop_replaced"), .replaced)
+        XCTAssertEqual(PCInterruptionReason.remote("access_revoked"), .accessChanged)
+        for legacy in [nil, "private fragment", "desktop_active"] {
+            XCTAssertEqual(PCInterruptionReason.remote(legacy), .hostEnded)
+        }
+        XCTAssertEqual(PCEndCause.network.interruption(afterRetry: true), .retryFailed)
+        XCTAssertEqual(PCEndCause.network.interruption(afterRetry: false), .transport)
+        for reason in [PCInterruptionReason.replaced, .accessChanged, .binding, .busy] {
+            XCTAssertFalse(reason.canRetry)
+            var plan = PCRecoveryPlan()
+            _ = plan.becameReady(at: 1)
+            XCTAssertNil(plan.retry(.interruption(reason), at: 2))
+        }
+    }
+
     func testNetworkLossNeverIncludesTrustRefusalOrRevocation() {
         for code in [-1, -2, -4, -6, -7, -8, -9, 0] {
             XCTAssertEqual(PCEndCause.peer(code), .terminal)

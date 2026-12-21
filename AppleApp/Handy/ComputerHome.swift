@@ -639,8 +639,8 @@ struct ComputerHome<Status: View>: View {
         }
         .background(palette.canvas).tint(palette.accent)
         .foregroundStyle(palette.ink)
-        .disabled(remote.occupancy != nil)
-        .accessibilityHidden(remote.occupancy != nil)
+        .disabled(remote.occupancy != nil || workspace?.interruption != nil)
+        .accessibilityHidden(remote.occupancy != nil || workspace?.interruption != nil)
         .overlay {
             if let result = remote.occupancy {
                 DesktopOccupancyPopup(computer: remote.deviceLabel(result.host), reason: result.notice.reason,
@@ -649,9 +649,16 @@ struct ComputerHome<Status: View>: View {
                                       cancel: { remote.dismissOccupancy(result.id) },
                                       release: { remote.releaseDesktop(result.id, reconnect: true) })
                     .id(result.id).transition(HandyMotion.appear(reducedMotion))
+            } else if let workspace, let item = workspace.interruption {
+                DesktopNoticePanel(title: "连接中断", icon: "bolt.slash", explanation: item.explanation,
+                                   primary: item.canRetry ? "重新连接" : nil, identifier: "connection.interruption",
+                                   waiting: false,
+                                   cancel: { workspace.respondToInterruption(item.id, retry: false) },
+                                   confirm: { workspace.respondToInterruption(item.id, retry: true) })
+                    .id(item.id).transition(HandyMotion.appear(reducedMotion))
             }
         }
-        .animation(HandyMotion.modal(reducedMotion), value: remote.occupancy?.id)
+        .animation(HandyMotion.modal(reducedMotion), value: remote.occupancy?.id ?? workspace?.interruption?.id)
         .task(id: presencePlan, priority: .utility) { [presencePlan] in
             await directory.refresh(presencePlan, remote: remote)
         }

@@ -28,10 +28,42 @@ public enum PCDesktopConflict: String, Sendable {
     }
 }
 
+/// Only stable, allow-listed facts are carried out of the session. Never put
+/// an untrusted status string, peer label or network address into a dialog.
+public enum PCInterruptionReason: Equatable, Sendable {
+    case transport, retryFailed, hostEnded, replaced, accessChanged, binding, busy, unknown
+
+    public var canRetry: Bool {
+        switch self {
+        case .transport, .retryFailed, .hostEnded, .unknown: return true
+        case .replaced, .accessChanged, .binding, .busy: return false
+        }
+    }
+
+    static func remote(_ value: String?) -> Self {
+        switch value {
+        case "desktop_replaced": return .replaced
+        case "access_revoked": return .accessChanged
+        default: return .hostEnded
+        }
+    }
+}
+
 /// A protocol refusal or deliberate disconnect must never be inferred from localized UI strings.
 enum PCEndCause: Equatable {
     case network, busy, terminal, pairingRequired
     case occupied(PCDesktopNotice, retryAsBusy: Bool)
+    case interruption(PCInterruptionReason)
+
+    func interruption(afterRetry: Bool) -> PCInterruptionReason {
+        switch self {
+        case .network: return afterRetry ? .retryFailed : .transport
+        case .terminal: return .unknown
+        case .busy, .occupied: return .busy
+        case .pairingRequired: return .accessChanged
+        case .interruption(let reason): return reason
+        }
+    }
 
     // A legacy refusal may not name the owner or give a reason. Preserve
     // its existing recovery policy independently of the foreground prompt.

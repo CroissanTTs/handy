@@ -11,6 +11,10 @@ public final class PCConnection {
     /// manual renewal, but this connection never initiates a pairing on its own.
     public var onPairingRequired: (() -> Void)?
     public var onDesktopConflict: ((PCDesktopNotice) -> Void)?
+    /// Called once before a terminal close of a previously usable desktop.
+    /// Local stop, admission errors and successful retries never publish one.
+    public var onInterruption: ((PCInterruptionReason) -> Void)?
+    private var wasUsable = false
     private let host: String
     private let port: UInt16
     private let pin: String?
@@ -322,6 +326,7 @@ public final class PCConnection {
             let report = plan.becameReady(at: now)
             if report != nil { inputPaused = true }
             ready = true
+            wasUsable = true
             expiryTask?.cancel()
             expiryTask = nil
             event(value)
@@ -335,9 +340,15 @@ public final class PCConnection {
         }
     }
 
-    private func timedOut() {
+    private func terminate(_ message: String, reason: PCInterruptionReason) {
+        guard !stopped else { return }
         stop()
-        event(.closed("重连超时，请检查网络后手动连接"))
+        if wasUsable { onInterruption?(reason) }
+        event(.closed(message))
+    }
+
+    private func timedOut() {
+        terminate("重连超时，请检查网络后手动连接", reason: .retryFailed)
     }
 
     private func ended(_ reason: String, cause reported: PCEndCause) {
@@ -345,6 +356,9 @@ public final class PCConnection {
         if case .occupied(let notice, _) = reported, !pair, !guestPair, pin != nil, mode.displays,
            backgroundSince == nil, plan.expires == nil {
             onDesktopConflict?(notice)
+        }
+        if wasUsable, case .occupied(_, false) = reported {
+            return terminate(reason, reason: .busy)
         }
         let cause = reported.recoveryCause
         if cause == .pairingRequired, !pair, pin != nil { onPairingRequired?() }
@@ -360,8 +374,8 @@ public final class PCConnection {
               let retry = plan.retry(cause, at: now, interruptedOpening: interruptedOpening),
               let expires = plan.expires else {
             let endedDuringRetry = plan.expires != nil && (cause == .network || cause == .busy)
-            stop()
-            event(.closed(endedDuringRetry ? "\(reason)，已停止重连" : reason))
+            terminate(endedDuringRetry ? "\(reason)，已停止重连" : reason,
+                      reason: cause.interruption(afterRetry: endedDuringRetry))
             return
         }
         armExpiry(expires)
@@ -370,8 +384,7 @@ public final class PCConnection {
     }
 
     private func invalidBinding() {
-        stop()
-        event(.closed("无法确认原配对，已停止连接，请检查本地配对和钥匙串"))
+        terminate("无法确认原配对，已停止连接，请检查本地配对和钥匙串", reason: .binding)
     }
 
     private func armExpiry(_ expires: TimeInterval) {

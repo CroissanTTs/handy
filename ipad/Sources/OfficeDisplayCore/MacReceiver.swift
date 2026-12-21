@@ -1193,7 +1193,7 @@ private final class MacPeer {
 
     func endForRelease() {
         guard stage == .stream else { return }
-        let message = ["type": "disconnect"]
+        let message = ["type": "disconnect", "reason": "desktop_replaced"]
         if let inputLink, let data = try? OfficeWire.message(message) {
             inputLink.send(content: data, completion: .contentProcessed { _ in })
         }

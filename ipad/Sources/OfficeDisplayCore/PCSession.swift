@@ -916,7 +916,11 @@ public final class PCSession {
                     }
                 }
             case "keepalive": break
-            case "stop", "disconnect", "error": return session.finish("主机已关闭独立输入通道")
+            case "stop", "disconnect":
+                return session.finish("主机已关闭独立输入通道", .interruption(.remote(message.reason?.value)))
+            case "error":
+                let changed = message.code == -4 || message.code == -2 || message.code == -6
+                return session.finish("主机已关闭独立输入通道", changed ? .interruption(.accessChanged) : .terminal)
             default: throw OfficeWire.Failure.invalidConfiguration
             }
             session.receiveInput()
@@ -935,11 +939,14 @@ public final class PCSession {
                 return finish("这台 Mac 未保存当前设备的配对，请重新请求授权", .pairingRequired)
             }
             if (value.code == -2 || value.code == -6) && value.reason?.value == "scope" {
-                return finish("当前配对未授权此操作，请在 Mac 核对共享范围")
+                return finish("当前配对未授权此操作，请在 Mac 核对共享范围", .interruption(.accessChanged))
             }
+            let cause: PCEndCause
+            if value.code == -4 || value.code == -2 || value.code == -6 { cause = .interruption(.accessChanged) }
+            else { cause = split && stage != .streaming ? .terminal : .peer(value.code, streaming: stage == .streaming) }
             return finish([-2: "设备未授权，请重新配对", -3: "远端显示已占用", -4: "对方已撤销授权",
                            -5: "对方连接超时", -6: "对方输入不可用", -7: "远端传输中断"][value.code ?? 0] ?? "远端拒绝请求",
-                          split && stage != .streaming ? .terminal : .peer(value.code, streaming: stage == .streaming))
+                          cause)
         }
         let invalid = OfficeWire.Failure.invalidConfiguration
         func size() throws -> (Int, Int) {
@@ -1033,7 +1040,8 @@ public final class PCSession {
                                                       fps: value.fps?.value)
             }
             report()
-        case (.streaming, "stop"), (.streaming, "disconnect"): finish("对方已断开")
+        case (.streaming, "stop"), (.streaming, "disconnect"):
+            finish("对方已断开", .interruption(.remote(value.reason?.value)))
         default: throw invalid
         }
     }

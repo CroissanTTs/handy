@@ -533,6 +533,7 @@ final class MacPairingTests: XCTestCase {
             try await host.pair(owner)
             let before = host.unlinked
             var ready = false, closed = false
+            var interruptions: [PCInterruptionReason] = []
             let current = PCConnection(host: "127.0.0.1", port: try XCTUnwrap(host.port).rawValue,
                                        pin: host.identity.fingerprint, identity: owner, mode: .desktop, pair: false,
                                        split: split, validateBinding: { true }) {
@@ -544,6 +545,7 @@ final class MacPairingTests: XCTestCase {
                 }
             }
             defer { current.stop() }
+            current.onInterruption = { interruptions.append($0) }
             current.start()
             try await host.waitUntil { ready }
             current.input(.key(17, true))
@@ -558,6 +560,7 @@ final class MacPairingTests: XCTestCase {
             XCTAssertFalse(closed)
             try await host.release(offer, next)
             try await host.waitUntil { host.unlinked == before + 1 && closed }
+            XCTAssertEqual(interruptions, [.replaced])
             XCTAssertEqual(host.incoming.filter { $0 == .key(17, false) }.count, 1)
             XCTAssertEqual(host.receiver.pairings?.peers.count, 2)
             try await host.access(next, mode: .desktop, input: true)
@@ -2118,6 +2121,8 @@ final class MacPairingTests: XCTestCase {
             }
         }
         defer { link.stop() }
+        var interruptions: [PCInterruptionReason] = []
+        link.onInterruption = { interruptions.append($0) }
         link.start()
         try await server.waitUntil { frames > 0 }
         link.enterBackground()
@@ -2128,6 +2133,7 @@ final class MacPairingTests: XCTestCase {
         try await server.waitUntil { closed != nil }
         XCTAssertNil(server.pending)
         XCTAssertTrue(closed?.contains("配对") == true)
+        XCTAssertEqual(interruptions, [.accessChanged])
         XCTAssertLessThanOrEqual(retries, 1)
     }
 }

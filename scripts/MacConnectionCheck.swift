@@ -451,6 +451,7 @@ struct MacConnectionCheck {
         let other = Curve25519.Signing.PrivateKey()
         let first = Remote(store: MemoryStore.self, preferences: preferences, port: guestPort)
         first.address = host
+        let workspace = ControllerWorkspace(initial: first)
         defer { first.disconnect() }
         first.connect()
         try await waitFor(seconds: 3) { pending != nil && first.code != nil }
@@ -511,7 +512,31 @@ struct MacConnectionCheck {
                         server.pairings?.peers.count == 2, "Release renewed or lost a pairing")
             first.disconnect()
         }
-        print("Verified both explicit desktop release actions and stale device selection")
+        try require(workspace.interruption == nil, "A local disconnect or rejected admission became an interruption")
+        first.autoReconnect = false
+        first.connect()
+        try await waitFor(seconds: 4) { first.ready }
+        workspace.showDevices()
+        try require(workspace.current.remote !== first && first.busy, "Could not park the synthetic desktop")
+        server.stop()
+        try await waitFor(seconds: 4) { workspace.interruption != nil && !first.busy }
+        guard let lost = workspace.interruption, lost.canRetry, lost.host == host,
+              lost.reason == .transport || lost.reason == .unknown else {
+            throw Failure(reason: "Lost the interrupted background desktop")
+        }
+        let savedPeerPin = MemoryStore.saved
+        MemoryStore.saved = nil
+        workspace.respondToInterruption(lost.id, retry: true)
+        guard let stale = workspace.interruption, stale.reason == .binding, !stale.canRetry,
+              !workspace.current.remote.busy, reviews == count else {
+            throw Failure(reason: "Retry silently paired a changed or missing binding")
+        }
+        MemoryStore.saved = savedPeerPin
+        workspace.respondToInterruption(lost.id, retry: false)
+        try require(workspace.interruption?.id == stale.id, "Old alert dismissed a new alert")
+        workspace.respondToInterruption(stale.id, retry: false)
+        try require(workspace.interruption == nil, "Dismiss did not consume the alert")
+        print("Verified signed release, interrupted background tab and stale retry protection")
     }
 
     private static func check() async throws {

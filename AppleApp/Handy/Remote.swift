@@ -719,6 +719,59 @@ final class Remote: ObservableObject {
     }
     private(set) var fileIntent = false
     @Published private var retryPairing: (host: String, pin: String, key: Data)?
+    struct Interruption: Identifiable {
+        let id = UUID()
+        let host: String
+        let name: String
+        let reason: PCInterruptionReason
+        let mode: PCMode
+        fileprivate let pin: String?
+        fileprivate let publicKey: Data?
+        fileprivate let path: PCPathPreference
+
+        var canRetry: Bool { reason.canRetry && pin != nil && publicKey != nil }
+
+        var explanation: String {
+            let target = "「\(name)」"
+            switch reason {
+            case .transport: return "与\(target)的连接已丢失。请检查网络和对方的 Handy 接收状态。"
+            case .retryFailed: return "与\(target)的连接已丢失，自动重连未成功。请检查两端网络。"
+            case .hostEnded: return "\(target)已结束本次连接。"
+            case .replaced: return "另一台设备已接管\(target)。配对仍然保留。"
+            case .accessChanged: return "\(target)不再允许本次访问。请核对配对和共享权限。"
+            case .binding: return "无法确认\(target)的原配对或身份。请先核对设备。"
+            case .busy: return "\(target)当前无法恢复这个桌面。请稍后查看设备状态。"
+            case .unknown: return "与\(target)的会话意外结束，未能确认具体原因。"
+            }
+        }
+
+        func invalidated() -> Self {
+            Self(host: host, name: name, reason: .binding, mode: mode, pin: nil, publicKey: nil, path: .system)
+        }
+    }
+
+    var onInterruption: ((Interruption) -> Void)?
+
+    /// An explicit retry must use the original binding. It must never enter
+    /// connect()'s first-use path if a second window has removed the pairing.
+    func retryInterrupted(_ item: Interruption) -> Bool {
+        guard !busy, !backgrounded, fileTarget == nil, invitation == nil, occupancy == nil,
+              item.canRetry, let pin = item.pin, let oldKey = item.publicKey,
+              PCDestination.validated(item.host) == item.host else { return false }
+        do {
+            guard try store.pin(item.host) == pin, let bytes = try store.read("ed25519") else { return false }
+            let key = try Curve25519.Signing.PrivateKey(rawRepresentation: bytes)
+            guard key.publicKey.rawRepresentation == oldKey else { return false }
+            address = item.host
+            beginTimeline()
+            if mode != item.mode { modeToRestore = mode; mode = item.mode }
+            preferDirect = item.path == .preferDirect && supportsDirect
+            activePreference = preference
+            start(host: item.host, pin: pin, identity: key, pair: false)
+            return true
+        } catch { return false }
+    }
+
     private func probeAllowed(_ host: String) -> Bool {
         !busy && !backgrounded && occupancy == nil && invitation == nil && fileTarget == nil &&
         certificateChange == nil && devices.contains(host) && PCDestination.validated(host) == host
@@ -1401,6 +1454,15 @@ final class Remote: ObservableObject {
         }) { [weak self] event in
             guard let self, self.connectionID == id else { return }
             self.accept(event)
+        }
+        link.onInterruption = { [weak self] reason in
+            guard let self, self.connectionID == id, !self.fileIntent, self.target == host else { return }
+            let trusted = self.savesBinding && self.invitation == nil
+            let item = Interruption(host: host, name: self.deviceLabel(host),
+                                    reason: self.certificateChange == nil ? reason : .binding,
+                                    mode: self.mode, pin: trusted ? self.activePin : nil,
+                                    publicKey: trusted ? self.activePublicKey : nil, path: self.activePreference)
+            self.onInterruption?(item)
         }
         if !pair, savesBinding, !fileIntent, invitation == nil, let pin {
             link.onDesktopConflict = { [weak self] notice in

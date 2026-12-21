@@ -19,6 +19,27 @@ final class ControllerWorkspace: ObservableObject {
     @Published private(set) var showingFiles = false
     @Published var adding = false
     @Published private(set) var revealClient = UUID()
+    // A parked tab may close before its view is shown again. Keep only the
+    // notice, never a retained desktop or authentication secret. Present from
+    // the directory once it is safe to interact with this particular window.
+    @Published private var interruptions: [Remote.Interruption] = []
+    var interruption: Remote.Interruption? {
+        guard canSwitch, !current.remote.busy, current.remote.occupancy == nil,
+              current.remote.invitation == nil, clientVisible else { return nil }
+        return interruptions.first
+    }
+
+    func respondToInterruption(_ id: UUID, retry: Bool) {
+        guard let item = interruption, item.id == id else { return }
+        if !retry { interruptions.removeFirst(); return }
+        guard item.canRetry, !current.remote.isParked else { return }
+        if openExisting(item.host, mode: item.mode) || current.remote.retryInterrupted(item) {
+            interruptions.removeFirst()
+        } else {
+            interruptions[0] = item.invalidated()
+        }
+    }
+
     let filePage: Remote
     private var detachedForm: Page?
     private var subscriptions: [UUID: AnyCancellable] = [:]
@@ -39,6 +60,12 @@ final class ControllerWorkspace: ObservableObject {
 
     private func observe(_ page: Page) {
         let id = page.id
+        page.remote.onInterruption = { [weak self] item in
+            guard let self, self.subscriptions[id] != nil else { return }
+            self.interruptions.removeAll { $0.host == item.host && $0.mode == item.mode }
+            if id == self.current.id { self.interruptions.insert(item, at: 0) }
+            else { self.interruptions.append(item) }
+        }
         subscriptions[id] = page.remote.$busy.removeDuplicates().sink { [weak self] _ in
             // Published emits before the write. Wait for the actual session to
             // be installed, including file-only and diagnostic exclusions.
@@ -192,6 +219,7 @@ final class ControllerWorkspace: ObservableObject {
     func closeAll(_ reason: String = "已断开") {
         let pages = tabs + (tabs.contains { $0.id == current.id } ? [] : [current])
         tabs.removeAll()
+        interruptions.removeAll()
         panel = nil
         adding = false
         showingFiles = false
