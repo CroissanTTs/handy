@@ -160,8 +160,12 @@ public final class OfficeRecoveryUiTest {
             hello(app,windows,true);image(app,1);
             check(app.tabletControl(),"ready before a pause");
             s.tools.initialized=true;s.tools.toolEdge=2;
+            s.tools.toolsCollapsed=false;s.tools.railY=.72f;
+            app.rotate();
+            int savedOrientation=app.requested;
             if(mode.equals("switch")) {
                 app.switchSession("");
+                check(!app.currentDesktop(s.tools),"old expanded controls cannot end the next desktop");
                 s.onDisplayPaused(true,link.epoch);Handler.drain();
                 check(OfficeSessions.find(s.id)==s&&s.still!=null&&session(app)==null,"held desktop keeps only its own still");
                 app.onDestroy();
@@ -172,6 +176,9 @@ public final class OfficeRecoveryUiTest {
                 app.onPause();
                 check(link.paused&&link.suspended&&s.still!=null&&progress(app).image==null,"background is opaque and has stopped media");
                 s.onDisplayPaused(true,link.epoch);Handler.drain();
+                app.onStop();Handler.advance(2000);
+                check(session(app)==s&&!link.closed&&link.suspended&&!app.currentDesktop(s.tools)&&
+                        link.pauseRequests.equals(List.of(true)),"two seconds on Home never dials, resumes or unlocks input");
                 if(mode.equals("low-memory")){app.onLowMemory();check(s.still==null,"memory pressure drops pixels");}
                 if(mode.equals("timeout")) {
                     Handler.advance(120001);
@@ -186,6 +193,8 @@ public final class OfficeRecoveryUiTest {
                 app.onResume();
             }
             check(link.pauseRequests.equals(List.of(true,false)),"balanced pause and resume");
+            check(!s.tools.toolsCollapsed&&s.tools.toolEdge==2&&s.tools.railY==.72f&&app.requested==savedOrientation,
+                    "restore only this desktop's toolbar, placement and local orientation");
             check(progress(app).getVisibility()==View.VISIBLE&&s.awaitingPicture&&!app.tabletControl()&&link.suspended,
                     "recovery screen stays in front without live input");
             check((progress(app).image!=null)!=mode.equals("low-memory"),"show the old picture only while valid");
@@ -197,6 +206,9 @@ public final class OfficeRecoveryUiTest {
                 app.onDestroy();continue;
             }
             image(app,2);
+            app.onWindowFocusChanged(true);
+            check(app.currentDesktop(s.tools)&&!app.currentDesktop(new OfficeActivity.Session.ToolState()),
+                    "only the live desktop owns the current expanded tools");
             check(link.presented==2&&link.acks.equals(List.of(1L,2L))&&app.tabletControl()&&
                     s.still==null&&progress(app).image==null&&progress(app).getVisibility()==View.GONE,"fresh presentation alone unlocks");
             finish(app);

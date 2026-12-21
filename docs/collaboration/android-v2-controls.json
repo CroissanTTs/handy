@@ -2,12 +2,12 @@
   "format": 1,
   "reference": {
     "repo": "CroissanTTs/handy",
-    "revision": "94a0c6c8c56d08d26e48f4fb9046a147b133342b",
+    "revision": "74bde8f506e01db64f75cbdb724748fa1465d479",
     "build": 86,
     "path": "docs/collaboration/handy-design-v2-controls.md",
     "sha256": "e24d0d358e69bade261fd46371c04c6869662e1ca255735ba55a0e251f4ff7ca"
   },
-  "android": "0.15.0-rc.26",
+  "android": "0.15.0-rc.27",
   "scope": "移动控制端，手机与平板横竖屏。逐项比对设计、源码和所覆盖的自动化场景。没有将模拟截图视作实机验证。",
   "states": {
     "aligned": "控件和交互对齐",
@@ -15,8 +15,8 @@
     "pending": "尚待处理"
   },
   "summary": {
-    "aligned": 111,
-    "platform": 39,
+    "aligned": 115,
+    "platform": 35,
     "pending": 0
   },
   "pages": [
@@ -95,7 +95,7 @@
     {"page":"M08","row":7,"control":"快捷键设置、快捷操作、虚拟键盘、外接键盘","state":"aligned","evidence":"WorkspaceTools 按键盘图、组合键图、调色盘、键盘图排列四项。快捷键设置进入单组按键编辑，快捷操作进入多步组合。虚拟键盘保留配列与配色、按键特效，外接键盘单独配置。"},
     {"page":"M08","row":8,"control":"关于、Handy","state":"aligned","evidence":"WorkspaceTools 只读行显示信息圆标与 Handy，行尾以实际 BuildConfig 展示版本及构建号。使用帮助单列在 Android 选项中。"},
     {"page":"M09","row":1,"control":"正在连接桌面、正在连接电脑、正在连接文件","state":"aligned","evidence":"ConnectionScreen 在 PcPairActivity、FileTransferActivity 与桌面中按用途显示标题，限宽 440、内边距 24、52 标记、临时沙漏和取消。等待时隐藏地址表单与文件操作，初次目录和权限返回后展示文件页。"},
-    {"page":"M09","row":2,"control":"核对安全码","state":"platform","evidence":"PcPairActivity.showCode 仅在收到核对请求后显示私密弹窗。分组安全码、20 内边距、18 圆角，普通会话提示键鼠与文字权限。Android 保留两端确认，身份变化时停止。"},
+    {"page":"M09","row":2,"control":"核对安全码","state":"aligned","evidence":"PcPairActivity 仅在收到本次核对请求后展示私密安全码与取消。普通配对由被控电脑核对并确认，须等当前核对页显示且签名挑战对应的主机回执有效。身份、超时、取消均检查。临时邀请和重新授权仍按各自流程核对。"},
     {"page":"M09","row":3,"control":"取消","state":"aligned","evidence":"ConnectionScreen 取消为 124 × 48 胶囊，OfficeActivity.cancelConnection 清除恢复并结束当前连接，不生成中断提示。"},
     {"page":"M09","row":4,"control":"首帧、正在等待新画面","state":"aligned","evidence":"OfficeActivity.revealSession 允许首个有效画面先显示，controlsReady 另行开放输入。ConnectionScreen 整页拦截触点。"},
     {"page":"M10","row":1,"control":"设备使用中","state":"aligned","evidence":"DesktopAlerts.Card 采用 40% 遮罩、最大宽 396、最小高 208、内边距 22，短屏滚动、大字纵排，并保留系统模态焦点。"},
@@ -104,12 +104,12 @@
     {"page":"M10","row":4,"control":"连接中断、返回、重新连接","state":"aligned","evidence":"OfficeActivity、DesktopNotice 按八类中断原因确认是否可重连，-3 繁忙提示暂时无法恢复，禁用重连。SessionChromeParityTest 覆盖保留原有状态编号与原因优先级。"},
     {"page":"M11","row":1,"control":"正在恢复桌面、取消","state":"aligned","evidence":"ConnectionScreen 在 140 ms 后将黑色进度胶囊淡入 140 ms，减弱动态时直接显示。OfficeStill 限当前身份和模式，结束或撤权清图。"},
     {"page":"M11","row":2,"control":"切换电脑、完成","state":"aligned","evidence":"TabletSessionTools 切机触区为 56 × 48，OfficeSessionMenu 面板宽 318、内边距 16、完成高 44，只关闭弹窗。"},
-    {"page":"M11","row":3,"control":"电脑行","state":"platform","evidence":"OfficeSessionMenu 列表限高 260，行高至少 48，当前项打勾，后台及兼容状态保留。Android 另有独立断开键和权限说明。"},
+    {"page":"M11","row":3,"control":"电脑行","state":"aligned","evidence":"OfficeSessionMenu 电脑行左右 12、高至少 48，列表高不超过 260。图标、名称、勾或后台状态，点按只切换。OfficeSessions 只保留已确认暂停的普通桌面，短暂回主屏保留原目标与工具状态。受限协议先解释切换影响。首页按 SessionStrip 单列后台标签，只能关闭选定的连接。"},
     {"page":"M11","row":4,"control":"连接另一台电脑","state":"aligned","evidence":"OfficeSessionMenu 底部加号整行进入目录。OfficeSessions 按目标身份与模式复用会话，旧端不能暂停时先确认。"},
     {"page":"M12","row":1,"control":"全屏桌面","state":"aligned","evidence":"OfficeToolbar 按当前安全区 280 × 220 及能力判断浮动布局，OfficeActivity 等首帧，收放时不更改桌面坐标。"},
     {"page":"M12","row":2,"control":"信号、切换电脑","state":"platform","evidence":"TabletSessionTools 使用 48 + 56 分区，左 12、顶 10、右留 94，三边吸附，无管理器隐藏切机。Android 14 以上用高对比度提高不透明度。"},
     {"page":"M12","row":3,"control":"展开工具栏","state":"aligned","evidence":"TabletSessionTools 首次右侧折叠，44 × 60 把手贴右边，上下留 10。拖动保留相对高度，展开时工具栏重新居中。"},
-    {"page":"M12","row":4,"control":"断开连接","state":"platform","evidence":"TabletSessionTools 电源 52 × 48，右 12、顶 10，与栏间隔至少 16，收起即失效。Android 保留结束当前桌面的确认。"},
+    {"page":"M12","row":4,"control":"断开连接","state":"aligned","evidence":"TabletSessionTools 断开用电源图形，52 × 48，右 12、顶 10，与栏留至少 16。展开时单次点按只结束当前桌面。收起、关闭或切换后原按钮失效。"},
     {"page":"M12","row":5,"control":"画面","state":"aligned","evidence":"TabletSessionTools 画面首项用 18 图形、11 标签和琥珀色选中态。面板限宽 316，距栏 8，避开信号组并拦截外部关闭触点。"},
     {"page":"M12","row":6,"control":"鼠标","state":"aligned","evidence":"TabletSessionTools 的鼠标和画面互斥，重复点按关闭。失去控制权限时隐藏鼠标并使原选项失效。"},
     {"page":"M12","row":7,"control":"输入","state":"aligned","evidence":"OfficeToolbar 的输入直接调用 ControlPanel.showTextInput，先关面板，不重置视口，只在具备输入能力时出现。"},
@@ -119,7 +119,7 @@
     {"page":"M13","row":2,"control":"连接状态、详细诊断、关闭","state":"aligned","evidence":"TabletSessionTools 连接状态锚点间隔 8，标题高 56，关闭 44，宽限 340 / 536 和窗口宽减 106，内容纵滚并隔离背后读屏。"},
     {"page":"M13","row":3,"control":"TCP 往返、下载、接收帧率","state":"aligned","evidence":"TabletSessionTools 三行依序显示 TCP 往返、下载和接收帧率，用等宽数字、缺样占位和小于 1 ms 提示，不含设置入口。"},
     {"page":"M13","row":4,"control":"详细诊断内容","state":"platform","evidence":"OfficeVideoSurface 将解码后被替换的计数与画面等待样本分开，任一有数据即可显示。MediaCodec 直接输出 Surface，没有 Apple 的独立 RGB 转色采样和合并计数。切机及过期清空。"},
-    {"page":"M14","row":1,"control":"画面、关闭面板","state":"platform","evidence":"TabletSessionTools 画面顶栏 54，叉 44，内容内边距 14，高度按策略、分辨率和缩放变化。Android 另留 44 设置图标通往旋转等本机选项。"},
+    {"page":"M14","row":1,"control":"画面、关闭面板","state":"aligned","evidence":"TabletSessionTools 普通画面标题只留标题与关闭叉。高度 54、关闭 44、内容边距 14。策略、分辨率和还原按实际能力显示。Android 默认方向在首页设置，长按画面打开本机选项。"},
     {"page":"M14","row":2,"control":"办公优先、自动均衡、视频优先","state":"aligned","evidence":"OfficeActivity.tabletStrategy 要求在线能力、未回退及至少 1024 kbps。TabletSessionTools 依办公、自动、视频排序打勾，不能切换时按原因说明。"},
     {"page":"M14","row":3,"control":"接收画面、调整分辨率","state":"aligned","evidence":"TabletSessionTools 将接收尺寸和调整入口并排。OfficeActivity.canChangeResolution 核对已保存、控制权限及主机能力，本机改动后隐藏按钮并提示。"},
     {"page":"M14","row":4,"control":"还原画面","state":"aligned","evidence":"OfficeActivity 仅在视口放大时提供还原，TabletSessionTools 以向内斜箭头显示还原画面，只执行本机 fitToScreen。"},
@@ -195,7 +195,7 @@
     {"page":"M25","row":5,"control":"传输结果、关闭","state":"aligned","evidence":"FileTransferActivity.showReceipts 区分已保存、回执未确认、失败、已取消和未开始，可重看，撤权清除旧结果。"},
     {"page":"M26","row":1,"control":"显示与控制、仅显示","state":"aligned","evidence":"OfficeActivity 首帧与输入就绪分开，OfficeToolbar 只读不显示鼠标、输入和外接键，临时访问不触发正式桌面恢复。"},
     {"page":"M26","row":2,"control":"仅控制、纯文字输入","state":"aligned","evidence":"OfficeActivity、InputDock 和 ControlPanel 在纯文字模式保留整行可点的 44 dp 输入区、麦克风与收起。停止订阅画面，禁止远端退格、修饰键及物理键转发。"},
-    {"page":"M26","row":3,"control":"兼容工具、全屏、工具栏","state":"platform","evidence":"OfficeToolbar 仅在小窗口、特大字号、临时或非桌面等条件使用兼容栏。平板头高 48、把手 44 × 60，保留 Android 控制器功能。旧串流入口的键盘折叠也改用同一键盘图形和 44 dp 热区。 LocalZoomDialog 参照 Apple 86 兼容查看面板，定位光标、缩小、放大与调整入口均有矢量图标。普通悬浮栏从画面内的设置进入，兼容工具从画面进入。"},
+    {"page":"M26","row":3,"control":"兼容工具、全屏、工具栏","state":"platform","evidence":"OfficeToolbar 仅在小窗口、特大字号、临时或非桌面等条件使用兼容栏。平板头高 48、把手 44 × 60，保留 Android 控制器功能。旧串流入口的键盘折叠也改用同一键盘图形和 44 dp 热区。 LocalZoomDialog 参照 Apple 86 兼容查看面板，定位光标、缩小、放大与调整入口均有矢量图标。普通悬浮栏长按画面进入本机选项，兼容工具从画面进入。"},
     {"page":"M26","row":4,"control":"兼容快捷键","state":"aligned","evidence":"ControlPanel 兼容按键面板支持左右修饰键暂存、清空和单独发送，按下一键后逆序释放，折叠或失去输入权限清空。"},
     {"page":"M26","row":5,"control":"触控手势说明","state":"aligned","evidence":"SessionOverlay 按鼠标、直接触控和本机浏览提供手势说明。TrackpadTouch 与 TabletSessionTools 处理失焦释放及浮层触点隔离。"}
   ]

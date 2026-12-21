@@ -57,7 +57,6 @@ final class HandySessionsProbe {
         if(!view.isShown()||!view.isEnabled())return false;
         String desc=String.valueOf(view.getContentDescription());
         String text=view instanceof TextView?((TextView)view).getText().toString().trim():"";
-        if("关闭后台".equals(label)&&desc.startsWith("切换到 "))return click(view,"断开 ");
         if(view.isClickable()&&(label.equals(text)||desc.startsWith(label)))return view.performClick();
         if(view instanceof ViewGroup) {
             ViewGroup group=(ViewGroup)view;
@@ -96,7 +95,7 @@ final class HandySessionsProbe {
             Object a=start("alpha",false);
             await("firstInput",()->(boolean)get(a,"controlsEnabled"));
             tap("tabsA","切换电脑或添加连接");
-            tap("parkA","返回设备列表");
+            tap("parkA","连接另一台电脑");
             await("parked",()->home.hasWindowFocus()&&count()==1&&get(a,"video")==null&&
                     ((java.lang.ref.WeakReference<?>)get(a,"owner")).get()==null);
             long paused=SystemClock.elapsedRealtime();
@@ -112,13 +111,12 @@ final class HandySessionsProbe {
             if(canvas==null)throw new IllegalStateException("Missing previous viewer");
             await("resumed",()->presented()&&count()==1&&get(canvas,"session")==a&&
                     (boolean)get(a,"controlsEnabled")&&!(boolean)get(b,"closed"));
-            tap("tabsAgain","切换电脑或添加连接");
-            tap("closeBackground","关闭后台");
-            await("onlyA",()->count()==0&&(boolean)get(b,"closed")&&!(boolean)get(a,"closed"));
-            tap("exitA","返回设备列表");
-            await("returnToDevices",()->home.hasWindowFocus()&&count()==1);
+            tap("expandA","展开工具栏");
+            tap("closeCurrent","断开");
+            await("onlyB",()->home.hasWindowFocus()&&count()==1&&(boolean)get(a,"closed")&&
+                    !(boolean)get(b,"closed")&&((java.lang.ref.WeakReference<?>)get(b,"owner")).get()==null);
             ui(()->{call(pool,"clear");return null;});
-            await("closed",()->count()==0&&(boolean)get(a,"closed"));
+            await("closed",()->count()==0&&(boolean)get(b,"closed"));
             out.putBoolean("sessions",true);
         } finally {
             if(desktop!=null)lab.removeMonitor(desktop);

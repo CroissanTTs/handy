@@ -2,7 +2,7 @@
 
 用手机操作电脑，在平板上看桌面，或在另一台电脑上切换多个已连接的桌面。Handy 直接连接双方设备，局域网内无需注册账号或搭建中转服务器。已有虚拟局域网也可使用，链路是否经过中继由该网络决定。
 
-**Windows 0.15.0-rc.29 · Android 0.15.0-rc.26**　Windows 主程序为 `Handy.exe`。新电脑通过安全码首次常规配对时，预选画面、键鼠、文件和剪贴板。文件默认可读写本机账户有权访问的磁盘，允许上传新文件。请先核对设备和范围，按需改为只读、仅传输目录或关闭。升级本身不扩大已有设备的权限。
+**Windows 0.15.0-rc.29 · Android 0.15.0-rc.27**　Windows 主程序为 `Handy.exe`。新电脑通过安全码首次常规配对时，预选画面、键鼠、文件和剪贴板。文件默认可读写本机账户有权访问的磁盘，允许上传新文件。请先核对设备和范围，按需改为只读、仅传输目录或关闭。升级本身不扩大已有设备的权限。
 
 **[滚动和视频诊断](docs/collaboration/windows-apple-rc25.md)**　滚动长文档时，页眉数字变化也能复用正文。Windows 在「显示流量与性能详情」里区分视频解码与转色，Android 在「连接状态 → 详细诊断」里区分视频取出和纹理接收。
 
@@ -10,7 +10,9 @@
 
 **[Windows 控制 Mac](docs/collaboration/windows-apple-rc23.md)**　请在被控 Mac 使用构建 78 或后续版本。早期 Mac 接收端会把双击当成两次单击。无需更换 Windows 鼠标映射。
 
-**[Android](docs/release-android-0.15.0-rc.26.md)**　点「画面 → 设置 → 浏览与缩放」可临时放大、平移或定位光标，兼容工具栏从「画面」进入。在「配列与配色」里切换 Windows 或 Mac 键盘并试按，试按不会发给电脑。Windows 提供 6 套配色，Mac 提供 9 套，按键下沉特效默认关闭。当前电脑的收藏快捷键与键盘共用可折叠功能栏。侧栏可直接旋转画面，「仅显示」也能用。在「设置 → 外观 → 应用图标」可选择六种颜色。
+**[Android](docs/release-android-0.15.0-rc.27.md)**　普通配对时在被控电脑核对设备和安全码，电脑同意后手机自动继续。会话中点「切换电脑」只切换，右上角电源键只断开当前桌面。回到「我的电脑」可用顶部标签切回或关闭指定会话。长按侧栏「画面」打开本机选项，旋转、临时放大、平移与定位光标在「仅显示」下也能用。
+
+在「设置 → 虚拟键盘」中切换 Windows 或 Mac 配列并试按。试按只在本机预览。Windows 有 6 套配色，Mac 有 9 套，按键下沉特效默认关闭。键盘下折图标收起键盘并保留快捷键。应用图标与默认桌面方向在「设置 → Android 选项」。
 
 **[Windows 与 Android](docs/release-0.15.0-rc.23.md)**　首次核对页勾选「本次连接不授权文件系统」后，只允许本次桌面访问，最多 15 分钟。若要指定地址、时长或仅开放文件，请从「共享本机」进入[临时共享](docs/release-0.15.0-rc.9.md)。
 
@@ -32,7 +34,7 @@
 
 **手机与平板**　Android 从「我的电脑」选择设备，进入桌面、控制器或文件。设置中可分别编辑快捷键和多步操作，进入[画质与流量](docs/release-android-0.15.0-rc.22.md)设置下次连接的画面。iPhone 与 iPad 的最低部署目标为 15.0。Apple 端的独立开发进度见 [Apple 协作状态](https://github.com/CroissanTTs/handy/blob/codex/apple/docs/collaboration/apple-status.json)。[工作台与手势](docs/release-0.15.0-rc.2.md) · [iPad 直连 Windows](docs/ipad-handoff.md)
 
-[Windows RC 29](docs/release-0.15.0-rc.29.md) · [Android RC 26](docs/release-android-0.15.0-rc.26.md) · [移动端控件核对](docs/collaboration/windows-apple-android-rc26.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
+[Windows RC 29](docs/release-0.15.0-rc.29.md) · [Android RC 27](docs/release-android-0.15.0-rc.27.md) · [移动端控件核对](docs/collaboration/windows-apple-android-rc27.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
 
 在 0.12 的 1080p 合成代码页中，固定光标，图标每秒变化 30 次，Windows 到 Android 模拟器的加密下行由 **55.98 降至 24.51 kB/s**。另一次混合测试中，小窗和全屏视频每秒确认 29.89 和 29.67 次，媒体流量约为 407 和 427 kB/s。这些是[特定负载下的实测值](docs/performance-012.md)，实际用量取决于内容、链路和设备。
 

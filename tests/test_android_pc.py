@@ -171,7 +171,8 @@ def verify_desktop(server, tls, fingerprint, public, controller, split=False, re
             assert controls.recv(1) == b''
 
 
-@pytest.mark.parametrize('mode', ['approved','pairedFalse','desktop','denied','cancel','mismatch','badNonce'])
+@pytest.mark.parametrize('mode', ['approved','pairedFalse','desktop','denied','cancel','mismatch','badNonce',
+                                   'lateCancel','changedWhileWaiting'])
 def test_pair_android_pc(java, tmp_path, mode):
     tls, fingerprint = host(tmp_path, 'host')
     changed, other = host(tmp_path, 'other')
@@ -197,7 +198,8 @@ def test_pair_android_pc(java, tmp_path, mode):
                 if mode == 'pairedFalse':
                     send(peer, dict(type='paired', temporary=False))
                 elif mode != 'cancel':
-                    send(peer, dict(type='paired' if mode in ('approved','desktop') else 'denied'))
+                    allowed = mode in ('approved','desktop','lateCancel','changedWhileWaiting')
+                    send(peer, dict(type='paired' if allowed else 'denied'))
         if mode == 'desktop':
             verify_desktop(server,tls,fingerprint,public,False)
             tls.set_alpn_protocols(['handy-pc-v4'])
@@ -230,7 +232,7 @@ def test_pair_android_pc(java, tmp_path, mode):
 
 @pytest.mark.parametrize('mode', [
     'guestLegacy', 'guestTrue', 'guestFalse', 'guestKnown', 'guestRevoked', 'guestChanged',
-    'guestCancel', 'guestDenied', 'hostKnown', 'hostSplit', 'malformedString', 'malformedInt',
+    'guestCancel', 'guestDenied', 'hostKnown', 'hostSplit', 'hostVisitCancelled', 'malformedString', 'malformedInt',
     'malformedNull', 'malformedUnexpected', 'malformedExtra', 'malformedDuplicate',
 ])
 def test_temporary_android_pc(java, tmp_path, mode):

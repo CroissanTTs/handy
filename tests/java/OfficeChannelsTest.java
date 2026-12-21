@@ -896,6 +896,7 @@ public final class OfficeChannelsTest {
             long previous=c.displayEpoch();
             side.blockRelease=true;
             check(c.setDisplayPaused(true)&&!c.acceptsDisplayFrames()&&!c.isInputChannelReady(),"Pause failed to gate input");
+            check(!c.canParkDesktop(),"An outstanding pause is not a host confirmation");
             check(c.deliverySummary().startsWith("更新 0 次/秒"),"Pause retained the preceding presentation count");
             await(side.blocked,"Release write missing");
             s.resume.countDown();media.ping(); // No pause or delayed ACK can overtake the release.
@@ -932,8 +933,12 @@ public final class OfficeChannelsTest {
             check("new".equals(side.take("text").get("text")),"Old controls arrived after the fence");
             check(c.setDisplayPaused(true),"Second pause");media.expectPause(true);media.paused(true);
             s.event("true:"+c.displayEpoch());side.ping();media.ping();
+            check(!c.canParkDesktop(),"The UI still owns active input");
+            c.suspendInput(true);
+            check(c.canParkDesktop()&&!c.offerText("background")&&c.startClipboard(null)==null,
+                    "Park only the settled pause with suspended input and no clipboard");
             media.json("{\"type\":\"error\",\"code\":-6}");await(s.closed,"Revocation lost during pause");
-            check(s.error==-6&&s.opened.get()==2&&!c.supportsDisplayPause()&&!c.setDisplayPaused(false),
+            check(s.error==-6&&s.opened.get()==2&&!c.supportsDisplayPause()&&!c.setDisplayPaused(false)&&!c.canParkDesktop(),
                     "Pause masked revocation or redialed");
         }
     }
@@ -1181,8 +1186,11 @@ public final class OfficeChannelsTest {
             media.take("auth");media.take("config");media.ready(3,",\"capabilities\":"+PAUSE_CAPS);
             media.state(true);media.frame(1);media.take("ack");s.manualPresentation=true;
             c.suspendInput(true);c.setDisplayPaused(true);media.expectPause(true);
+            check(!c.canParkDesktop(),"Cannot park pending a compatibility pause");
             media.paused(true);s.event("true:1");c.configurePolicy("auto",512);media.ping();
+            check(c.canParkDesktop(),"Compatibility host acknowledged its pause");
             c.setDisplayPaused(false);media.expectPause(false);media.paused(false);s.event("false:1");
+            check(!c.canParkDesktop(),"Resumed compatibility transport cannot be parked");
             media.keyframe(2);s.event("video:2");
             // Display fallback can issue another state even at the same size.
             media.state(true,32,16);media.ping();

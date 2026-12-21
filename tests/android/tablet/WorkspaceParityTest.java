@@ -373,7 +373,7 @@ public class WorkspaceParityTest {
                 last=at;
             }
             for(String name:new String[]{"本机名称","界面外观","画质与流量","普通桌面画质","双指滚动",
-                    "快捷键设置","快捷操作","虚拟键盘","外接键盘","应用图标","语音识别","文件传输"}) {
+                    "快捷键设置","快捷操作","虚拟键盘","外接键盘","应用图标","桌面方向","语音识别","文件传输"}) {
                 View action=button(home,name);
                 assertTrue(name,action.getHeight()>=44&&action.getWidth()>=44);
                 assertFalse(name,action.getContentDescription()==null);
@@ -748,6 +748,193 @@ public class WorkspaceParityTest {
             required(root,"已配对电脑");
             assertNull(find(root,"本次核对安全码"));
             assertTrue(button(root,"添加并核对").isEnabled());
+        } finally {active.setBoolean(page,false);controller.destroy();}
+    }
+
+    private static OfficeActivity.Session hold(Activity list,ComputerDetails device) throws Exception {
+        OfficeActivity page=Robolectric.buildActivity(OfficeActivity.class).get();
+        Field name=OfficeActivity.class.getDeclaredField("pcName");
+        name.setAccessible(true);name.set(page,device.name);
+        Field viewing=OfficeActivity.class.getDeclaredField("displayOnly");
+        viewing.setAccessible(true);viewing.setBoolean(page,true);
+        OfficeActivity.Session held=new OfficeActivity.Session(page,"test.invalid",device.serverCert);
+        held.owner.clear();
+        for(String key:new String[]{"displayPaused","pauseWanted","pauseNegotiated","displayStage","suspended"}) {
+            Field field=OfficeConnection.class.getDeclaredField(key);
+            field.setAccessible(true);field.setBoolean(held.connection,true);
+        }
+        assertTrue(OfficeSessions.park(list,held));
+        return held;
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void homeStripProtectsOtherDesktopsAndStaleTabsEvenWhenACountIsReused() throws Exception {
+        OfficeSessions.clear();
+        var lifecycle=Robolectric.buildActivity(Activity.class).setup();
+        Activity activity=lifecycle.get();
+        try {
+            ComputerDetails first=computer(1),second=computer(2);
+            var a=hold(activity,first);
+            var b=hold(activity,second);
+            HandyUi.preferences(activity).edit().putString("theme","light").apply();
+            HandyWorkspace home=new HandyWorkspace(activity,(action,pc,anchor)->fail(action));
+            home.submit(List.of(first,second));
+            Field running=HandyWorkspace.class.getDeclaredField("resumed");
+            running.setAccessible(true);running.setBoolean(home,true);
+            Method build=HandyWorkspace.class.getDeclaredMethod("build");
+            build.setAccessible(true);
+            for(int[] size:new int[][]{{320,568},{844,390},{1024,768},{810,1080},{390,844}}) {
+                layout(home,size[0],size[1]);build.invoke(home);layout(home,size[0],size[1]);
+                ViewGroup strip=(ViewGroup)home.getChildAt(0);
+                assertEquals(52,strip.getHeight());
+                assertTrue(required(strip,"设备").isSelected());
+                assertEquals(44,required(strip,"添加电脑").getWidth());
+                assertEquals(44,required(strip,"断开 "+a.title()).getHeight());
+                assertEquals(44,required(strip,"断开 "+a.title()).getWidth());
+                assertTrue(required(strip,"切回 "+b.title()+"，后台").getWidth()>=44);
+                assertNull(find(strip,"会话 2"));
+                render(home,"session-strip-"+size[0]);
+                if(size[0]==810) {
+                    home.added(first.uuid);layout(home,810,1080);
+                    required(home,"切回桌面");
+                    render(home,"session-detail-810");
+                    assertTrue(home.backToDevices());
+                }
+            }
+            activity.setContentView(home);
+            ShadowLooper.idleMainLooper();
+            View old=required(home,"断开 "+a.title());
+            View staleResume=required(home,"切回 "+b.title()+"，后台");
+            OfficeSessions.discard(a);
+            var replacement=hold(activity,first);
+            assertEquals(2,OfficeSessions.count());
+            old.performClick();
+            staleResume.performClick();
+            ShadowLooper.idleMainLooper();
+            assertTrue(a.closed);
+            assertFalse(replacement.closed||b.closed);
+            assertNotSame(old,required(home,"断开 "+replacement.title()));
+            org.robolectric.shadows.ShadowActivity shadow=org.robolectric.shadow.api.Shadow.extract(activity);
+            assertNull(shadow.getNextStartedActivity());
+            click(home,"断开 "+replacement.title());
+            ShadowLooper.idleMainLooper();
+            assertTrue(replacement.closed);
+            assertFalse(b.closed);
+            assertSame(b,OfficeSessions.find(b.id));
+            assertEquals(1,OfficeSessions.count());
+            View end=required(home,"断开 "+b.title());
+            click(home,"切回 "+b.title()+"，后台");
+            end.performClick();
+            assertFalse(b.closed);
+            android.content.Intent target=shadow.getNextStartedActivity();
+            assertEquals(b.id,target.getStringExtra(OfficeSessions.RESTORE));
+            assertEquals(1,target.getExtras().size());
+            assertNull(shadow.getNextStartedActivity());
+            OfficeSessions.discard(b);
+            ShadowLooper.idleMainLooper();
+            assertNull(find(home,"断开 "+b.title()));
+        } finally {OfficeSessions.clear();lifecycle.pause().stop().destroy();}
+    }
+
+    @Test public void primaryActionKeepsTheOriginalViewerGrantAndCannotReopenAReplacement() throws Exception {
+        OfficeSessions.clear();
+        var lifecycle=Robolectric.buildActivity(Activity.class).setup();
+        Activity activity=lifecycle.get();
+        try {
+            ComputerDetails first=computer(1);
+            var a=hold(activity,first);
+            HandyWorkspace home=new HandyWorkspace(activity,(action,pc,anchor)->fail(action));
+            home.submit(List.of(first));
+            home.added(first.uuid);
+            Field running=HandyWorkspace.class.getDeclaredField("resumed");
+            running.setAccessible(true);running.setBoolean(home,true);
+            activity.setContentView(home);
+            ShadowLooper.idleMainLooper();
+            View stale=button(home,"切回桌面");
+            OfficeSessions.discard(a);
+            var other=hold(activity,first);
+            ShadowLooper.idleMainLooper();
+            org.robolectric.shadows.ShadowActivity shadow=org.robolectric.shadow.api.Shadow.extract(activity);
+            stale.performClick();
+            assertNull(shadow.getNextStartedActivity());
+            click(home,"切回桌面");
+            android.content.Intent target=shadow.getNextStartedActivity();
+            assertEquals(other.id,target.getStringExtra(OfficeSessions.RESTORE));
+            assertTrue(OfficeSessions.find(other.id).displayOnly);
+            assertEquals(1,target.getExtras().size());
+        } finally {OfficeSessions.clear();lifecycle.pause().stop().destroy();}
+    }
+
+    @Test public void desktopDirectionIsLocalAndCanGoBackToTheDeviceDefault() throws Exception {
+        var controller=Robolectric.buildActivity(Activity.class).setup();
+        var a=controller.get();
+        try {
+            var prefs=a.getSharedPreferences("remote_panel",Context.MODE_PRIVATE);
+            prefs.edit().remove("desktop_direction").apply();
+            HandyWorkspace home=new HandyWorkspace(a,(action,pc,anchor)->fail(action));
+            click(home,"设置");layout(home,390,844);
+            assertEquals(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,OfficeActivity.desktopDirection(a,false));
+            assertEquals(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER,OfficeActivity.desktopDirection(a,true));
+            int initial=a.getRequestedOrientation();
+            for(int i:new int[]{2,1,3,0}) {
+                click(home,"桌面方向");
+                android.widget.ListView rows=ShadowAlertDialog.getLatestAlertDialog().getListView();
+                assertEquals(4,rows.getCount());
+                rows.performItemClick(null,i,rows.getItemIdAtPosition(i));
+                layout(home,390,844);
+                int portrait=android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+                int auto=android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER;
+                int wide=android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
+                assertEquals(i==2?portrait:i==3?auto:wide,OfficeActivity.desktopDirection(a,false));
+                assertEquals(i==2?portrait:i==1?wide:auto,OfficeActivity.desktopDirection(a,true));
+                assertEquals(initial,a.getRequestedOrientation());
+            }
+            prefs.edit().putInt("desktop_direction",99).apply();
+            assertEquals(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER,OfficeActivity.desktopDirection(a,true));
+            prefs.edit().remove("desktop_direction").apply();
+        } finally {controller.pause().stop().destroy();}
+    }
+
+    @Test public void pairingShowsOnlyCancelForOrdinaryDesktopButKeepsLocalVisitReview() throws Exception {
+        var controller=Robolectric.buildActivity(PcPairActivity.class).create();
+        PcPairActivity page=controller.get();
+        Field active=PcPairActivity.class.getDeclaredField("active");
+        Field pending=PcPairActivity.class.getDeclaredField("pending");
+        Field timing=PcPairActivity.class.getDeclaredField("timing");
+        Field generation=PcPairActivity.class.getDeclaredField("generation");
+        Method show=PcPairActivity.class.getDeclaredMethod("showCode",int.class,String.class,String.class,PcPairing.class);
+        for(Field f:new Field[]{active,pending,timing,generation})f.setAccessible(true);
+        show.setAccessible(true);
+        active.setBoolean(page,true);
+        try {
+            for(boolean temporary:new boolean[]{false,true}) {
+                var attempt=new PcPairing(page,"192.0.2.81",47993,temporary,PcIdentity.Purpose.CONTROL);
+                Field sent=PcPairing.class.getDeclaredField("displayed");
+                Field displayed=PcPairing.class.getDeclaredField("visible");
+                sent.setAccessible(true);displayed.setAccessible(true);
+                sent.setBoolean(attempt,true);
+                pending.set(page,attempt);
+                timing.set(page,new ConnectionCheck.Timeline());
+                int id=generation.getInt(page);
+                show.invoke(page,id,"192.0.2.81","测试占位",attempt);
+                View panel=dialog();
+                AlertDialog prompt=ShadowAlertDialog.getLatestAlertDialog();
+                required(panel,"核对安全码");
+                required(panel,"测试占位");
+                assertTrue((prompt.getWindow().getAttributes().flags &
+                        android.view.WindowManager.LayoutParams.FLAG_SECURE)!=0);
+                assertEquals(temporary,find(panel,"一致，确认")!=null);
+                panel.getViewTreeObserver().dispatchOnPreDraw();
+                ShadowLooper.idleMainLooper(40,java.util.concurrent.TimeUnit.MILLISECONDS);
+                assertEquals(temporary?1L:0L,((java.util.concurrent.CountDownLatch)displayed.get(attempt)).getCount());
+                assertTrue(prompt.getButton(AlertDialog.BUTTON_NEGATIVE).performClick());
+                ShadowLooper.idleMainLooper();
+                assertNull(pending.get(page));
+                assertFalse(prompt.isShowing());
+                show.invoke(page,id,"192.0.2.81","过期",attempt);
+                assertSame(prompt,ShadowAlertDialog.getLatestAlertDialog());
+                assertFalse(prompt.isShowing());
+            }
         } finally {active.setBoolean(page,false);controller.destroy();}
     }
 

@@ -416,7 +416,38 @@ public class SessionChromeParityTest {
         }
     }
 
-    @Test public void viewerUsesSettingsForLocalRotationAndDismissedPanelsCannotAct() throws Exception {
+    @Test public void disconnectIsImmediateAndOnlyTheCurrentExpansionCanEndTheDesktop() {
+        Activity a=Robolectric.buildActivity(Activity.class).setup().get();
+        FrameLayout root=new FrameLayout(a);
+        TabletSessionTools tools=tools(a,root,NONE);
+        AlertDialog prior=ShadowAlertDialog.getLatestAlertDialog();
+        layout(root,844,390);
+        View old=required(root,"断开");
+        click(root,"收起工具栏");
+        old.performClick();
+        assertFalse(a.isFinishing());
+        click(root,"展开工具栏");
+        old.performClick();
+        assertFalse(a.isFinishing());
+        View second=required(root,"断开");
+        tools.render(false,"",false);
+        second.performClick();
+        tools.render(true,"鼠标",true);
+        second.performClick();
+        assertFalse(a.isFinishing());
+        View previous=required(root,"断开");
+        tools.close();
+        previous.performClick();
+        assertFalse(a.isFinishing());
+        tools=tools(a,root,NONE);
+        layout(root,844,390);
+        click(root,"断开");
+        assertTrue(a.isFinishing());
+        assertSame(prior,ShadowAlertDialog.getLatestAlertDialog());
+        tools.close();
+    }
+
+    @Test public void cleanPictureHeaderAndLocalRotationStaySeparateAndDismissedPanelsCannotAct() throws Exception {
         Activity a=Robolectric.buildActivity(Activity.class).create().get();
         FrameLayout root=new FrameLayout(a);
         int[] clicks={0};
@@ -431,14 +462,18 @@ public class SessionChromeParityTest {
         assertNull(find(root,"旋转"));
         assertNull(find(root,"调整分辨率"));
         assertNull(find(root,"还原画面"));
-        View settings=required(root,"设置");
-        assertEquals(44,settings.getWidth());
-        assertEquals(44,settings.getHeight());
+        assertNull(find(root,"设置"));
+        View close=required(root,"关闭面板");
+        assertEquals(44,close.getWidth());
+        assertEquals(44,close.getHeight());
         assertTrue(required(rail,"画面").isSelected());
         View panel=((ViewGroup)root.getChildAt(root.getChildCount()-1)).getChildAt(0);
         assertEquals(8,rail.getX()-panel.getX()-panel.getWidth(),1f);
         render(root,"viewer-320");
-        assertTrue(settings.performClick());
+        assertTrue(close.performClick());
+        assertTrue(required(rail,"画面").performLongClick());
+        assertEquals(1,clicks[0]);
+        clicks[0]=0;
         assertTrue(tools.show("设置",new String[]{"旋转本机画面"},new Runnable[]{()->clicks[0]++},null));
         layout(root,320,568);
         View old=required(root,"旋转本机画面");
@@ -1126,7 +1161,41 @@ public class SessionChromeParityTest {
         } finally {panel.close();}
     }
 
-    @Test public void pickerSeparatesSwitchAndDisconnect() throws Exception {
+    @Test public void parkedComputerSurvivesHomeForTwoSecondsAndExpiresWhenLeftInBackground() throws Exception {
+        OfficeActivity page=Robolectric.buildActivity(OfficeActivity.class).get();
+        OfficeActivity.Session held=new OfficeActivity.Session(page,"test.invalid",new TabletUiTest.Token(65));
+        OfficeSessions.clear();
+        held.owner.clear();
+        held.tools.toolsCollapsed=false;
+        held.tools.railY=.71f;
+        try {
+            assertFalse(OfficeSessions.park(page,held));
+            for(String name:new String[]{"displayPaused","pauseWanted","pauseNegotiated","displayStage","suspended"}) {
+                Field f=OfficeConnection.class.getDeclaredField(name);
+                f.setAccessible(true);
+                f.setBoolean(held.connection,true);
+            }
+            assertTrue(OfficeSessions.park(page,held));
+            Field f=OfficeSessionMenu.class.getDeclaredField("visibility");
+            f.setAccessible(true);
+            var callbacks=(Application.ActivityLifecycleCallbacks)f.get(null);
+            callbacks.onActivityStopped(page);
+            ShadowLooper.idleMainLooper(2,TimeUnit.SECONDS);
+            assertSame(held,OfficeSessions.find(held.id));
+            callbacks.onActivityStarted(page);
+            ShadowLooper.idleMainLooper(121,TimeUnit.SECONDS);
+            assertSame(held,OfficeSessions.find(held.id));
+            assertFalse(held.connection.acceptsDisplayFrames());
+            assertFalse(held.tools.toolsCollapsed);
+            assertEquals(.71f,held.tools.railY,.001f);
+            callbacks.onActivityStopped(page);
+            ShadowLooper.idleMainLooper(121,TimeUnit.SECONDS);
+            assertNull(OfficeSessions.find(held.id));
+            assertTrue(held.closed);
+        } finally {OfficeSessions.clear();held.close();}
+    }
+
+    @Test public void pickerOnlySwitchesAndNeverOffersAnIndependentDisconnect() throws Exception {
         OfficeActivity a=Robolectric.buildActivity(OfficeActivity.class).get();
         OfficeActivity.Session session=new OfficeActivity.Session(a,"test.invalid",new TabletUiTest.Token(58));
         OfficeSessionMenu.show(a,session);
@@ -1137,18 +1206,20 @@ public class SessionChromeParityTest {
             required(root,"连接另一台电脑");
             required(root,"当前");
             String title=session.title();
-            View end=required(root,"断开 "+title);
+            assertNull(find(root,"断开 "+title));
+            assertNull(find(root,"断开"));
             String mode=session.connection.canUseInput()?"显示与控制":"仅显示";
             View select=required(root,"当前会话 "+title+"，当前，"+mode);
-            assertNotSame(select,end.getParent());
             assertTrue(select.isSelected());
-            assertEquals("",((TextView)end).getText().toString());
             View content=(View)required(root,"完成").getParent().getParent();
             content.measure(View.MeasureSpec.makeMeasureSpec(318,View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(600,View.MeasureSpec.AT_MOST));
             content.layout(0,0,318,content.getMeasuredHeight());
             render(content,"picker");
+            assertTrue(select.getWidth()>=280);
+            assertTrue(select.getHeight()>=48);
             click(root,"完成");
+            select.performClick();
             assertFalse(dialog.isShowing());
             assertFalse(session.closed);
         } finally {dialog.dismiss();}

@@ -31,6 +31,8 @@ def test_each_apple_control_has_a_review_and_a_stable_address():
     assert by_id["M06", 3]["control"] == "本次核对安全码、机主已指定这台设备"
     assert by_id["M06", 3]["state"] == "aligned"
     assert by_id["M07", 4]["state"] == "aligned"
+    for key in [("M09", 2), ("M11", 3), ("M12", 4), ("M14", 1)]:
+        assert by_id[key]["state"] == "aligned"
     assert "临时授权" in by_id["M24", 1]["evidence"]
     assert "超时" in by_id["M24", 1]["evidence"]
     assert by_id["M24", 6]["state"] == "aligned"
@@ -40,8 +42,8 @@ def test_each_apple_control_has_a_review_and_a_stable_address():
 
 def test_every_action_points_to_real_vector_artwork():
     icons = re.findall(r'^\+\s+case "([^"]+)": return R\.drawable\.(handy(?:77|_ui)_\w+);$', PATCH, re.M)
-    assert len(icons) == len(dict(icons)) == 95
-    for name in ("scope", "minus.magnifyingglass", "plus.magnifyingglass", "magnifyingglass.circle.fill"):
+    assert len(icons) == len(dict(icons)) == 96
+    for name in ("pause.circle", "scope", "minus.magnifyingglass", "plus.magnifyingglass", "magnifyingglass.circle.fill"):
         assert dict(icons)[name] == "handy_ui_" + name.replace(".", "_")
     assert dict(icons)["keyboard.chevron.compact.down"] == "handy77_keyboard_hide"
     resources = {}

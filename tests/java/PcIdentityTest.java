@@ -148,19 +148,33 @@ public final class PcIdentityTest {
         PcIdentity.Purpose purpose=mode.equals("guestViewWin")?PcIdentity.Purpose.VIEW:
                 mode.equals("guestFilesWin")?PcIdentity.Purpose.FILES:PcIdentity.Purpose.CONTROL;
         PcPairing attempt=new PcPairing(context,host,port,guest,purpose);
+        String[] offered={null};
+        boolean[] reviewed={false};
         PcPairing.ShowCode shown=code->{
             check(!mode.equals("guestChanged"));
-            System.out.println(code);
+            if(offered[0]==null) {
+                check(attempt.needsLocalReview()==guest);
+                offered[0]=code;
+                System.out.println(code);
+            } else {
+                check(!guest&&!reviewed[0]&&offered[0].equals(code)&&attempt.needsLocalReview());
+            }
             if(mode.equals("guestCancel"))attempt.cancel();
-            else attempt.approve();
+            else if(attempt.needsLocalReview()) {
+                reviewed[0]=true;
+                if(mode.equals("hostVisitCancelled"))attempt.cancel();
+                else attempt.approve();
+            } else attempt.presented();
         };
-        if(mode.startsWith("malformed")||mode.equals("guestChanged")||mode.equals("guestCancel")) {
+        if(mode.startsWith("malformed")||mode.equals("guestChanged")||mode.equals("guestCancel")||mode.equals("hostVisitCancelled")) {
             reject(()->attempt.run(shown));
+            check(reviewed[0]==mode.equals("hostVisitCancelled"));
         } else if(mode.equals("guestDenied")) {
             try {attempt.run(shown);throw new AssertionError("temporary denied");}
             catch(IOException error) {check("temporary_required".equals(error.getMessage()));}
         } else {
             PcIdentity.Temporary handle=attempt.run(shown);
+            check(reviewed[0]);
             check(handle!=null&&handle.host.equals(host)&&handle.pin.equals(cert));
             if(known)check(handle.client.equals(previous.client)!=guest);
             if(!known||guest)reject(()->PcIdentity.open(context,host,cert,handle.client));
@@ -244,6 +258,7 @@ public final class PcIdentityTest {
             boolean files=mode.equals("renewFiles");
             PcPairing renewal=new PcPairing(context,host,port,false,
                     files?PcIdentity.Purpose.FILES:PcIdentity.Purpose.CONTROL,entry);
+            check(renewal.needsLocalReview());
             PcPairing.ShowCode confirm=code->{System.out.println(code);renewal.approve();};
             if (mode.equals("renewDenied")) reject(()->renewal.run(confirm));
             else {
@@ -358,11 +373,42 @@ public final class PcIdentityTest {
         reject(()->PcIdentity.open(context,address,cert,"0".repeat(64)));
         check(PcIdentity.saved(context).isEmpty());
         PcPairing attempt=new PcPairing(context,address,port);
+        check(!attempt.needsLocalReview());
+        if(mode.equals("lateCancel")||mode.equals("changedWhileWaiting")) {
+            // Block the final write until the same challenge has been approved.
+            // Cancel the request or create a different local identity in between.
+            CountDownLatch shown=new CountDownLatch(1),hold=new CountDownLatch(1);
+            java.util.concurrent.FutureTask<Void> task=new java.util.concurrent.FutureTask<>(()->{
+                reject(()->attempt.run(code->{
+                    System.out.println(code);shown.countDown();
+                    try {check(hold.await(3,TimeUnit.SECONDS));}
+                    catch(InterruptedException e) {throw new AssertionError(e);}
+                    attempt.presented();
+                }));
+                return null;
+            });
+            Thread worker=new Thread(task);
+            worker.start();
+            check(shown.await(4,TimeUnit.SECONDS));
+            synchronized(PcIdentity.class) {
+                hold.countDown();
+                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(4);
+                while(worker.getState()!=Thread.State.BLOCKED&&!task.isDone()&&System.nanoTime()<deadline)
+                    Thread.sleep(5);
+                check(worker.getState()==Thread.State.BLOCKED);
+                if(mode.equals("lateCancel"))attempt.cancel();
+                else PcIdentity.beginPair(context,address).remember(context,other);
+            }
+            task.get(4,TimeUnit.SECONDS);
+            if(mode.equals("lateCancel"))check(PcIdentity.saved(context).isEmpty());
+            else check(PcIdentity.saved(context).size()==1&&PcIdentity.saved(context).get(0).pin.equals(other));
+            return;
+        }
         Call pair=()->attempt.run(code->{
             check(PcIdentity.saved(context).isEmpty());
             System.out.println(code);
             if(mode.equals("cancel"))attempt.cancel();
-            else attempt.approve();
+            else attempt.presented(); // ordinary Android has no second approve action
         });
         if(!mode.equals("approved")&&!mode.equals("desktop")&&!mode.equals("pairedFalse")) {
             reject(pair);

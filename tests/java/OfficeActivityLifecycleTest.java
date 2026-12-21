@@ -328,6 +328,7 @@ public final class OfficeActivityLifecycleTest {
                     paused=desired;return true;
                 }
                 public boolean acceptsDisplayFrames(){return !paused&&!closed;}
+                boolean canParkDesktop(){return pauseCapable&&paused&&suspended&&!closed&&!ended;}
                 public long displayEpoch(){return epoch;}
                 boolean suspended; public void suspendInput(boolean value){suspended=value;}
                 public final java.util.List<Long> acks=new java.util.ArrayList<>();

@@ -48,7 +48,9 @@ public final class OfficeReleaseUiTest {
             String client="b".repeat(64);
             set(owner,"pcClient",client);
             OfficeActivity.Session parked=new OfficeActivity.Session(owner,"fixture.invalid",pin);
+            parked.connection.pauseCapable=true;
             parked.connection.paused=true;
+            parked.connection.suspendInput(true);
             parked.owner.clear();
             check(OfficeSessions.park(owner,parked),"Park a signed, authenticated desktop");
             parked.connection.ended=true;

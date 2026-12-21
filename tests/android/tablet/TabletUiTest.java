@@ -173,7 +173,8 @@ public class TabletUiTest {
         assertNull(find(rail,"旋转"));
         assertTrue(controls.show("画面",new String[]{"设置"},new Runnable[]{count},null));
         layout(host,1024,768);
-        assertNotNull(find(host,"设置"));
+        assertNull(find(host,"设置"));
+        assertNotNull(find(host,"关闭面板"));
         assertNull(find(host,"旋转"));
         assertTrue(controls.dismiss());
         assertNull(find(host,"文件"));

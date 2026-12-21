@@ -116,18 +116,18 @@ def check(lab):
                       'media packets',len(side.frames),'ACKs',len(side.acks))
         streams = lambda side:[codec for codec in side.auth if codec in ('adaptive-v3','adaptive-v4','input-v1')]
         assert streams(a)==['adaptive-v4','input-v1'] and streams(b)==['adaptive-v4']
-        assert [v for _,v in a.switches]==[True,False,True] and [v for _,v in b.switches]==[True]
+        assert [v for _,v in a.switches]==[True,False] and [v for _,v in b.switches]==[True]
         start,end = [t for t,_ in a.switches[:2]]
         assert end-start>=15 and b.switches[0][0]<end
-        before,after,closed = a.boundaries
-        assert 0 < before == after < closed == len(a.frames)
+        before,after = a.boundaries
+        assert 0 < before == after < len(a.frames)
         pings = [writer for t,writer in a.pings if start<t<end]
         assert len(set(pings))==2
         last, first = a.frames[before-1], a.frames[after]
         assert first[2] and first[1]==(last[1]+1)%2**32 and first[1] in a.acks
         assert b.boundaries == [len(b.frames)]
         print('Android UI A-B-A OK, paused',round(end-start,2),'s, 0 media bytes, heartbeats',len(pings),
-              'resumed at',first[1],'and closed B separately')
+              'resumed at',first[1],'and closed the current A without losing B')
 
 
 if __name__ == '__main__':
