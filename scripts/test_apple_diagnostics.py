@@ -77,6 +77,142 @@ def drive(program, case, folder, port, receiver=None, seen=None, closed=None, cl
                 child.terminate()
 
 
+def observe_visit(server, received, saved, monkeypatch):
+    original = server._read
+
+    async def read(reader):
+        message = await original(reader)
+        if message.get("type") == "pc_auth":
+            received.append((message["codec"], message["name"], message["key"] == saved))
+        return message
+
+    monkeypatch.setattr(server, "_read", read)
+
+
+def regular_after_visit(previous, folder, port, key, received, bindings, monkeypatch):
+    # Preserve the ephemeral loopback bind policy, the OS-assigned port
+    # and the TLS identity. Stop before enumerating any ordinary folder.
+    server = type(previous)(folder, host=previous.host, port=0, capture_factory=previous.capture_factory,
+                            input_factory=previous.input_factory)
+    server.port = port
+    observe_visit(server, received, key, monkeypatch)
+
+    def refuse(cert, codec):
+        bindings.append((codec, cert == bytes.fromhex(key)))
+        raise PermissionError("Unexpected ordinary file lease")
+
+    monkeypatch.setattr(server.file_grants, "bind", refuse)
+    server.start()
+    return server
+
+
+@pytest.mark.parametrize("scenario", [
+    "view", "control", "files", "changed", "changed_files", "missing", "wrong_pin", "ordinary", "expired", "revoked",
+    "stopped", "control_files", "view_extra", "control_extra", "live_revoked", "live_expired",
+])
+def test_selected_host_visit(app_probe, service, monkeypatch, scenario):
+    if os.environ.get("HANDY_PC_RC28_FIXTURE") != "1":
+        pytest.skip("Requires a reviewed Windows RC 28 selected receiver")
+    exercise_selected_host(app_probe, service, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize("scenario", ["legacy", "legacy_files"])
+def test_selected_visit_legacy(app_probe, service, monkeypatch, scenario):
+    if os.environ.get("HANDY_PC_RC27_FIXTURE") != "1" or os.environ.get("HANDY_PC_RC28_FIXTURE") == "1":
+        pytest.skip("Requires the reviewed RC 27 peer without Apple selected support")
+    exercise_selected_host(app_probe, service, monkeypatch, scenario)
+
+
+def exercise_selected_host(app_probe, service, monkeypatch, scenario):
+    """Prove the visit stays distinct even with the same host, port, TLS identity and durable key."""
+    from windows import pc_share
+    from windows.pc_pairing import Access
+
+    previous, _, _, _, inputs, _, folder = service
+    assert previous.host == "127.0.0.1" and not previous.pc_pairs.devices()
+    setup(previous)
+    file_case = scenario in ("files", "expired", "revoked", "stopped", "changed_files", "legacy_files")
+    control = scenario in ("control", "control_files", "control_extra", "live_revoked", "live_expired")
+    extra = scenario in ("view_extra", "control_extra")
+    files = file_case or scenario == "control_files" or extra
+    termination = scenario.removeprefix("live_")
+    guest = ordinary = None
+    seen, later, regular_grants = [], [], []
+    requests = []
+    label = "Handy Apple/Selected-v1"
+
+    def switch():
+        nonlocal guest, ordinary
+        if not (folder / "select").exists():
+            return False
+        key, = previous.pc_pairs.devices()
+        requests.append(key)
+        previous.stop()
+        if scenario == "ordinary":
+            ordinary = regular_after_visit(previous, folder, previous.port, key, seen, regular_grants, monkeypatch)
+            port = ordinary.port
+        else:
+            guest = pc_share.OneSessionReceiver(
+                folder, previous.host, previous.host, selected=key,
+                scope=Access(view=not file_case, control=control or extra, files=files, clipboard=extra),
+                seconds=2 if termination == "expired" else 420,
+                file_scope="write" if extra else "folder-read" if files else "off", port=0,
+                capture_factory=previous.capture_factory, input_factory=previous.input_factory)
+            (folder / "Transfers").mkdir(exist_ok=True)
+            (folder / "Transfers" / "visit.txt").write_bytes(b"synthetic")
+            observe_visit(guest, seen, key, monkeypatch)
+            guest.start()
+            port = guest.port
+        (folder / "next-port").write_text(str(port))
+        (folder / "next-port").rename(folder / "selected-port")
+        return True
+
+    def checkpoint():
+        nonlocal ordinary
+        if guest is None:
+            return False
+        if not file_case:
+            if not (folder / "input-attempt").exists():
+                return False
+            if control and not any(e.get("text") == "SYNTHETIC-VISIT" for s in inputs for e in s.events):
+                return False
+            if not scenario.startswith("live_"):
+                return True
+        elif not (folder / "switch-regular").exists():
+            return False
+        if termination == "revoked":
+            guest.pc_pairs.remove(requests[0])
+        if termination in ("expired", "revoked"):
+            assert guest.ended.wait(5), "The selected receiver did not stop"
+            assert guest.reason == termination
+        port = guest.port
+        guest.stop()
+        if file_case and scenario != "stopped":
+            ordinary = regular_after_visit(previous, folder, port, requests[0], later, regular_grants, monkeypatch)
+        return True
+
+    valid = control or scenario in ("view", "view_extra", "files", "expired", "revoked", "stopped")
+    try:
+        drive(app_probe, "guest_selected_" + scenario, folder, previous.port, previous, seen=switch,
+              closed=checkpoint if valid else None)
+        assert len(requests) == 1
+        channels = ([] if scenario in ("missing", "wrong_pin") else ["files-v2"] if file_case
+                    else ["adaptive-v4", "input-v1"] if control else ["adaptive-v4"])
+        if scenario == "control_files":
+            channels.append("files-v2")
+        assert seen == [(codec, label, not scenario.startswith("changed")) for codec in channels]
+        assert later == ([("files-v2", label, True)] if file_case and valid and scenario != "stopped" else [])
+        assert not regular_grants and not previous.pc_pairs.reviews()
+        assert len(previous.pc_pairs.devices()) == (0 if termination == "revoked" else 1)
+        events = [e.get("text") for s in inputs for e in s.events]
+        assert events == (["SYNTHETIC-VISIT"] if control else [])
+    finally:
+        if guest is not None:
+            guest.stop()
+        if ordinary is not None:
+            ordinary.stop()
+
+
 def test_guest_saved_host_isolation(app_probe, service, monkeypatch):
     """A temporary file page must not inherit the key when normal sharing returns."""
     if os.environ.get("HANDY_PC_RC9_FIXTURE") != "1":
@@ -90,17 +226,6 @@ def test_guest_saved_host_isolation(app_probe, service, monkeypatch):
     guest = ordinary = None
     seen, ordinary_requests, bindings = [], [], []
 
-    def observe(server, received, saved):
-        original = server._read
-
-        async def read(reader):
-            message = await original(reader)
-            if message.get("type") == "pc_auth":
-                received.append((message["codec"], message["name"], message["key"] == saved))
-            return message
-
-        monkeypatch.setattr(server, "_read", read)
-
     def switch():
         nonlocal guest
         if not (folder / "select").exists():
@@ -113,7 +238,7 @@ def test_guest_saved_host_isolation(app_probe, service, monkeypatch):
             input_factory=previous.input_factory)
         (folder / "Transfers").mkdir(exist_ok=True)
         (folder / "Transfers" / "visit.txt").write_bytes(b"synthetic")
-        observe(guest, seen, key)
+        observe_visit(guest, seen, key, monkeypatch)
         guest.start()
         (folder / "next-port").write_text(str(guest.port))
         (folder / "next-port").rename(folder / "selected-port")
@@ -134,20 +259,8 @@ def test_guest_saved_host_isolation(app_probe, service, monkeypatch):
             return False
         port = guest.port
         guest.stop()
-        # Keep the fixture's ephemeral loopback bind policy for the same
-        # OS-assigned port. A just-closed TLS connection can be in TIME_WAIT.
-        ordinary = type(previous)(folder, host=previous.host, port=0, capture_factory=previous.capture_factory,
-                                  input_factory=previous.input_factory)
-        ordinary.port = port
         key, = previous.pc_pairs.devices()
-        observe(ordinary, ordinary_requests, key)
-
-        def refuse(cert, codec):
-            bindings.append((codec, cert == bytes.fromhex(key)))
-            raise PermissionError("Test stops before opening a regular file grant")
-
-        monkeypatch.setattr(ordinary.file_grants, "bind", refuse)
-        ordinary.start()
+        ordinary = regular_after_visit(previous, folder, port, key, ordinary_requests, bindings, monkeypatch)
         return True
 
     try:

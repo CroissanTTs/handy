@@ -1270,6 +1270,37 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             }
         }
         let idle = Remote(preferences: defaults)
+        // Exercise the actual disclosure body without reading a key or
+        // contacting a receiver. These are content widths after page insets.
+        let visitSuite = "HandyVisitCheck." + UUID().uuidString
+        guard let visitDefaults = UserDefaults(suiteName: visitSuite) else { throw Failure(detail: "No visit profile") }
+        defer { visitDefaults.removePersistentDomain(forName: visitSuite) }
+        let visit = Remote(store: PictureStore.self, preferences: visitDefaults)
+        visit.address = "192.0.2.9"
+        let hidden = try sample("invitation-new", phone, VisitInvitation(remote: visit, expanded: true))
+        guard hidden["visitRole"] != nil, hidden["visitAction"] != nil,
+              hidden["visitSelection"] == nil, hidden["visitHelp"] == nil else {
+            throw Failure(detail: "Unpaired visit offered an existing identity")
+        }
+        visitDefaults.set([visit.address], forKey: "devices")
+        visit.refreshSavedHosts()
+        for width in [CGFloat(254), 320, 420, 680] {
+            for selected in [false, true] {
+                let area = CGSize(width: width, height: 640)
+                let surface = VisitInvitation(remote: visit, expanded: true,
+                                              selectedVisitHost: selected ? visit.address : nil)
+                let frames = try sample("invitation-\(Int(width))-\(selected)", area, surface)
+                let fields = ["visitRole", "visitSelection", "visitHelp", "visitAction"]
+                let rows = fields.compactMap { frames[$0] }
+                guard rows.count == fields.count, rows.allSatisfy({ $0.minX >= -1 && $0.maxX <= width + 1 &&
+                        $0.minY >= -1 && $0.maxY <= area.height + 1 && $0.width > 0 }),
+                      zip(rows, rows.dropFirst()).allSatisfy({ $0.maxY + 8 <= $1.minY }),
+                      [rows[0], rows[1], rows[3]].allSatisfy({ $0.height >= 43.5 }), !visit.busy else {
+                    throw Failure(detail: "Invitation controls overlap at \(width) \(rows)")
+                }
+            }
+        }
+        print("Invitation scope, selected identity and safe-code actions passed at 4 widths")
         let transition = try sample("opening", size, MobileConnectionTransition(remote: idle))
         guard transition["transitionCancel"] != nil else { throw Failure(detail: "No way out of the transition") }
         let home = ComputerHome(remote: idle, panel: .constant(nil),

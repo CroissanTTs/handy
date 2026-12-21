@@ -259,6 +259,75 @@ struct Home: View {
     }
 }
 
+struct VisitInvitation: View {
+    @ObservedObject var remote: Remote
+    @State var expanded = false
+    @State var selectedVisitHost: String?
+    @State private var guestScope = Remote.GuestScope.view
+
+    private func reset() {
+        guestScope = .view
+        selectedVisitHost = nil
+    }
+
+    var body: some View {
+        let host = remote.selectedHost
+        let selected = remote.canSelectVisit && selectedVisitHost != nil && selectedVisitHost == host
+        DisclosureGroup("临时邀请", isExpanded: $expanded) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("请机主先打开「临时共享」，核对电脑地址和本次权限。若对方提示长期授权，请取消。本机不新增配对、不同步设备、不自动重连。")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Picker("本次用途", selection: $guestScope) {
+                    ForEach(Remote.GuestScope.allCases, id: \.self) { scope in
+                        Text(scope.rawValue).tag(scope)
+                    }
+                }.pickerStyle(.menu)
+                #if os(iOS)
+                .frame(minHeight: 44)
+                #endif
+                .measuredForLayoutCheck("visitRole")
+                if remote.canSelectVisit {
+                    Toggle("机主已指定这台设备", isOn: Binding(get: { selected }, set: { enabled in
+                        selectedVisitHost = enabled ? remote.selectedHost : nil
+                    }))
+                    #if os(iOS)
+                    .frame(minHeight: 44)
+                    #endif
+                    .measuredForLayoutCheck("visitSelection")
+                    .accessibilityIdentifier("connection.guest.selected")
+                    Text(selected
+                         ? "需 Windows RC 28 或更高版本。仅按本次授权访问，不共享剪贴板。对方不支持时，请关闭开关并与机主核对本次安全码。"
+                         : "默认使用本次安全码。只有机主在临时共享中选中这台设备时才打开。平时可从「我的电脑」直接连接。")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .measuredForLayoutCheck("visitHelp")
+                }
+                Button {
+                    let role = guestScope
+                    let expected = selectedVisitHost
+                    reset()
+                    guard let host, host == remote.selectedHost,
+                          expected == nil || (remote.canSelectVisit && expected == host) else { return }
+                    remote.connectGuest(role, selected: expected != nil)
+                } label: {
+                    Text(selected ? "使用指定身份连接" : "本次核对安全码")
+                        #if os(iOS)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                        #endif
+                }
+                .measuredForLayoutCheck("visitAction")
+                .disabled(host == nil)
+                .accessibilityIdentifier("connection.guest")
+            }
+            .padding(.vertical, 6)
+        }
+        .onChange(of: expanded) { if !$0 { reset() } }
+        .onChange(of: host) { _ in reset() }
+        .onChange(of: remote.canSelectVisit) { if !$0 { reset() } }
+        .onDisappear(perform: reset)
+    }
+}
+
 private struct WorkspacePage: View {
     @ObservedObject var filePage: Remote
     @ObservedObject var workspace: ControllerWorkspace
@@ -271,7 +340,6 @@ private struct WorkspacePage: View {
     private var palette: HandyPalette { HandyPalette(scheme: scheme) }
     @Environment(\.scenePhase) private var phase
     let controllerOnly: Bool
-    @State private var guestScope = Remote.GuestScope.view
     @State private var trial: Remote.Trial?
 
     var body: some View {
@@ -304,7 +372,6 @@ private struct WorkspacePage: View {
             ComputerPanelContent(page: page, remote: workspace.settingsRemote, close: { workspace.panel = nil })
         }
         .onChange(of: workspace.current.id) { _ in
-            guestScope = .view
             trial = nil
         }
         .sheet(isPresented: $workspace.adding) {
@@ -435,35 +502,6 @@ private struct WorkspacePage: View {
         remote.connect()
     }
 
-    @ViewBuilder private var guestControls: some View {
-        DisclosureGroup("临时邀请") {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("请机主先打开「临时共享」，核对电脑地址和本次权限。若对方提示长期授权，请取消。本机不新增配对、不同步设备、不自动重连。")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Picker("本次用途", selection: $guestScope) {
-                    ForEach(Remote.GuestScope.allCases, id: \.self) { scope in
-                        Text(scope.rawValue).tag(scope)
-                    }
-                }.pickerStyle(.menu)
-                if remote.isListed {
-                    Text("临时访问使用本次安全码，不沿用常用配对的权限。平时仍可从「我的电脑」直接连接。")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-                Button("本次核对安全码") {
-                    let role = guestScope
-                    guestScope = .view
-                    remote.connectGuest(role)
-                }
-                .disabled(remote.selectedHost == nil)
-                .accessibilityIdentifier("connection.guest")
-            }
-            .padding(.vertical, 6)
-        }
-        .onChange(of: remote.selectedHost) { _ in
-            guestScope = .view
-        }
-    }
-
     @ViewBuilder private var connectionStatus: some View {
         if remote.isGuest {
             Label("临时邀请 · 不新增配对，不自动重连", systemImage: "hourglass").font(.callout)
@@ -510,7 +548,7 @@ private struct WorkspacePage: View {
         }
         #endif
         if !remote.busy {
-            guestControls
+            VisitInvitation(remote: remote)
             DisclosureGroup("联调与诊断") {
                 #if os(macOS)
                 HStack { trialButtons }.buttonStyle(.bordered)

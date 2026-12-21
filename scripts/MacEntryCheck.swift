@@ -1569,11 +1569,13 @@ struct MacEntryCheck {
             var writes = [PCFileLocation]()
             var lostReceipt = false
             var revoked = false
+            var listingFailure: TransferError?
             var device = true
             var allowWrite = true
             var probes = [Bool]()
             func browse(_ location: PCFileLocation?, offset: Int, requiringDevice: Bool) async throws -> PCFileListing {
                 probes.append(requiringDevice)
+                if let listingFailure { throw listingFailure }
                 guard !revoked, !requiringDevice || device else { throw TransferError.permission }
                 if !device {
                     return PCFileListing(location: try PCFileLocation(root: "transfer", label: "示例", writable: true),
@@ -1687,6 +1689,36 @@ struct MacEntryCheck {
         try waitUntil { !saved.busy }
         guard !saved.device, !saved.hasError, saved.location?.root == "transfer" else {
             throw Failure("Explicit refresh did not recover the transfer location")
+        }
+
+        // A transport error cannot prove revocation. Only temporary pages
+        // end their visit. Ordinary users can still refresh after a dropout.
+        for failure in [TransferError.timeout, .transport] {
+            for temporary in [false, true] {
+                let peer = BrowserProbe()
+                peer.device = false
+                let page = FileBrowserModel(peer, temporary: temporary)
+                page.load(0)
+                try waitUntil { !page.busy }
+                guard page.entries.count == 1 else { throw Failure("Missing initial listing") }
+                page.beginSelection()
+                page.togglePage()
+                peer.listingFailure = failure
+                page.load(0)
+                try waitUntil { !page.busy }
+                guard page.hasError, page.visitEnded == temporary else { throw Failure("Wrong visit lifetime") }
+                if temporary {
+                    guard page.status.contains("连接中断"), page.entries.isEmpty, page.location == nil,
+                          !page.selecting, page.selection.items.isEmpty, !page.canUpload, !page.offerLegacy
+                    else { throw Failure("An interrupted visitor retained file actions") }
+                }
+                let count = peer.probes.count
+                peer.listingFailure = nil
+                page.refreshPermissions()
+                try waitUntil { !page.busy }
+                guard peer.probes.count == count + (temporary ? 0 : 1), page.hasError == temporary
+                else { throw Failure("Retry used a different visit lifetime") }
+            }
         }
 
         // A visitor never turns an authorization failure into a new grant,

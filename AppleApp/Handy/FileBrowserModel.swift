@@ -131,17 +131,24 @@ final class FileBrowserModel: ObservableObject {
         offerLegacy = false
     }
 
-    /// Permissions are checked on each new file connection. A rejected
-    /// visit cannot be retried as a legacy listing or as an ordinary peer.
-    private func endVisitIfNeeded(_ error: Error) -> Bool {
+    /// Each visit is bound to one short-lived receiver. Losing contact does
+    /// not prove revocation, but the old page can no longer assume that the
+    /// same service is listening. Leave cancelled and unconfirmed saves alone.
+    private func endVisitIfNeeded(_ error: Error) -> String? {
+        guard temporary else { return nil }
         let transfer = error as? TransferError
-        guard temporary, transfer == .permission || transfer == .identity || error is PCFingerprintChange else {
-            return false
+        let message: String
+        if transfer == .permission || transfer == .identity || error is PCFingerprintChange {
+            message = "临时文件授权已失效，请关闭此页并重新接受邀请"
+        } else if transfer == .transport || transfer == .timeout {
+            message = "临时文件连接中断，请关闭此页，向机主确认邀请后重新连接"
+        } else {
+            return nil
         }
         discardLocations()
         visitEnded = true
         token = UUID()
-        return true
+        return message
     }
 
     /// Reload only the locations the host already grants. An unconfirmed
@@ -316,9 +323,9 @@ final class FileBrowserModel: ObservableObject {
                 try Task.checkCancellation()
                 try await model.update(first.location, offset: 0)
             } catch {
-                if model.endVisitIfNeeded(error) {
+                if !model.closed, !Task.isCancelled, let message = model.endVisitIfNeeded(error) {
                     model.hasError = true
-                    return receipt + "。临时文件授权已失效，请关闭此页并重新接受邀请。"
+                    return receipt + "。" + message + "。"
                 }
                 let failure = error as? TransferError
                 if failure == .permission || failure == .identity || error is PCFingerprintChange {
@@ -386,8 +393,8 @@ final class FileBrowserModel: ObservableObject {
                 }
             } catch {
                 self.hasError = true
-                if !self.closed, !Task.isCancelled, self.endVisitIfNeeded(error) {
-                    self.status = "临时文件授权已失效，请关闭此页并重新接受邀请"
+                if !self.closed, !Task.isCancelled, let message = self.endVisitIfNeeded(error) {
+                    self.status = message
                     return
                 }
                 if !self.closed && !Task.isCancelled { self.certificateChange = error as? PCFingerprintChange }

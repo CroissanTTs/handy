@@ -149,22 +149,31 @@ public struct PCFiles {
     private let preference: PCPathPreference
     public let browser: Bool
     private let reportCertificateChanges: Bool
-    private let visitor: Bool
+    private let visit: PCVisit
     private let names: DeviceNameClient?
 
     public init(host: String, pin: String, identity: Curve25519.Signing.PrivateKey, port: UInt16 = OfficeWire.port,
                 preference: PCPathPreference = .system, browser: Bool = true,
                 reportCertificateChanges: Bool = false, deviceNames: PCDeviceNames? = nil,
-                visitor: Bool = false) {
+                visitor: Bool) {
+        self.init(host: host, pin: pin, identity: identity, port: port, preference: preference, browser: browser,
+                  reportCertificateChanges: reportCertificateChanges, deviceNames: deviceNames,
+                  visit: visitor ? .guest : .regular)
+    }
+
+    public init(host: String, pin: String, identity: Curve25519.Signing.PrivateKey, port: UInt16 = OfficeWire.port,
+                preference: PCPathPreference = .system, browser: Bool = true,
+                reportCertificateChanges: Bool = false, deviceNames: PCDeviceNames? = nil,
+                visit: PCVisit = .regular) {
         self.host = host
         self.pin = pin
         self.identity = identity
         self.port = port
         self.preference = preference
         self.browser = browser
-        self.visitor = visitor
-        self.reportCertificateChanges = !visitor && reportCertificateChanges
-        names = visitor ? nil : deviceNames.map {
+        self.visit = visit
+        self.reportCertificateChanges = visit == .regular && reportCertificateChanges
+        names = visit != .regular ? nil : deviceNames.map {
             DeviceNameClient(book: $0, host: host, port: port, pin: pin,
                              identity: identity, preference: preference, fileOnly: true)
         }
@@ -173,6 +182,7 @@ public struct PCFiles {
     private func withChannel<T>(_ codec: PCChannel = .files,
                                 _ operation: (PCStream, FileMessage) async throws -> T) async throws -> T {
         try Task.checkCancellation()
+        if visit == .selected && codec != .fileBrowser { throw TransferError.permission }
         if codec == .fileBrowser && !browser { throw TransferError.permission }
         guard let port = NWEndpoint.Port(rawValue: port), !host.isEmpty, pin.utf8.count == 64 else {
             throw TransferError.identity
@@ -190,7 +200,7 @@ public struct PCFiles {
                 let hello = try await channel.receive("hello", timeout: 10)
                 guard trust.verified, hello.host == pin, let nonce = hello.nonce else { throw TransferError.identity }
                 let proof = try PCProof(identity: identity, host: pin, nonce: nonce, channel: codec,
-                                        name: visitor ? PCProof.appleGuestName : PCProof.appleName)
+                                        visit: visit)
                 try await channel.send(OfficeWire.jsonPacket(proof))
                 let grant = try await channel.receive("files", tree: codec == .fileBrowser)
                 names?.ready()

@@ -31,6 +31,20 @@ struct PCPairApproval: Decodable {
     }
 }
 
+/// How the controller identifies this visit. A selected visit is authorized
+/// only by a temporary receiver with a preselected device and a live grant.
+public enum PCVisit: Sendable {
+    case regular, guest, selected
+
+    fileprivate var label: String {
+        switch self {
+        case .regular: return PCProof.appleName
+        case .guest: return PCProof.appleGuestName
+        case .selected: return "Handy Apple/Selected-v1"
+        }
+    }
+}
+
 public struct PCProof: Codable {
     /// A signed label can only narrow what is offered. Neither label can
     /// identify a trusted device or take the place of the owner's decision.
@@ -73,11 +87,15 @@ public struct PCProof: Codable {
     }
 
     private static func challenge(_ host: String, _ nonce: String, _ channel: PCChannel,
-                                  _ name: String, _ session: String?) throws -> Data {
+                                  _ name: String, _ session: String?, selected: Bool = false) throws -> Data {
         _ = try bytes(host, count: 32)
+        if selected {
+            guard name == PCVisit.selected.label, [.desktop, .splitDesktop, .splitInput, .fileBrowser].contains(channel)
+            else { throw OfficeWire.Failure.invalidIdentity }
+        }
         guard nonce.utf8.count == 43, nonce.utf8.allSatisfy({
             (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
-        }), validName(name) else { throw OfficeWire.Failure.invalidIdentity }
+        }), selected || validName(name) else { throw OfficeWire.Failure.invalidIdentity }
         var fields = ["LRPC1", host, nonce, channel.rawValue, name]
         if channel.needsSession {
             guard let session, session.utf8.count == 43, session.utf8.allSatisfy({
@@ -90,12 +108,26 @@ public struct PCProof: Codable {
 
     public init(identity: Curve25519.Signing.PrivateKey, host: String, nonce: String,
                 channel: PCChannel, name: String, session: String? = nil) throws {
+        try self.init(identity: identity, host: host, nonce: nonce, channel: channel,
+                      label: name, session: session, selected: false)
+    }
+
+    /// Only the outgoing, typed visit can request the reserved label.
+    /// Generic name validation and verification remain unchanged on the Mac.
+    init(identity: Curve25519.Signing.PrivateKey, host: String, nonce: String,
+         channel: PCChannel, visit: PCVisit, session: String? = nil) throws {
+        try self.init(identity: identity, host: host, nonce: nonce, channel: channel,
+                      label: visit.label, session: session, selected: visit == .selected)
+    }
+
+    private init(identity: Curve25519.Signing.PrivateKey, host: String, nonce: String,
+                 channel: PCChannel, label name: String, session: String?, selected: Bool) throws {
         type = "pc_auth"
         key = identity.publicKey.rawRepresentation.hex
         self.name = name
         codec = channel
         self.session = session
-        signature = try identity.signature(for: Self.challenge(host, nonce, channel, name, session)).hex
+        signature = try identity.signature(for: Self.challenge(host, nonce, channel, name, session, selected: selected)).hex
     }
 
     public func verify(host: String, nonce: String) throws -> Data {

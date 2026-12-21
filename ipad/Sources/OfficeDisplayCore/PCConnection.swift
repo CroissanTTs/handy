@@ -21,7 +21,7 @@ public final class PCConnection {
     private let identity: Curve25519.Signing.PrivateKey
     private let mode: PCMode
     private let pair: Bool
-    private let guestPair: Bool
+    private let visit: PCVisit
     private var strategy: PCStrategy
     private var rate: PCDisplayRate
     private var supportsRateChanges = false
@@ -57,11 +57,29 @@ public final class PCConnection {
     private var inputPaused = false
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
+    /// Compatibility with clients that only distinguish one-time guest keys.
+    public convenience init(host: String, port: UInt16 = OfficeWire.port, pin: String?,
+                            identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool, guestPair: Bool,
+                            strategy: PCStrategy = .office, rate: PCDisplayRate = .kbps4096,
+                            preference: PCPathPreference = .system, split: Bool = true, refresh: PCRefreshLimit = .automatic,
+                            deviceKind: PCDeviceKind? = nil, knownV3Hints: Bool = false, deviceNames: PCDeviceNames? = nil,
+                            validateBinding: (() -> Bool)? = nil, autoReconnect: Bool = true,
+                            limits: PCStartLimits = PCStartLimits(), progress: @escaping (PCStep) -> Void = { _ in },
+                            certificateChanged: @escaping (PCFingerprintChange) -> Void = { _ in },
+                            event: @escaping (PCEvent) -> Void) {
+        self.init(host: host, port: port, pin: pin, identity: identity, mode: mode, pair: pair,
+                  visit: guestPair ? .guest : .regular, strategy: strategy, rate: rate,
+                  preference: preference, split: split, refresh: refresh, deviceKind: deviceKind,
+                  knownV3Hints: knownV3Hints, deviceNames: deviceNames, validateBinding: validateBinding,
+                  autoReconnect: autoReconnect, limits: limits, progress: progress,
+                  certificateChanged: certificateChanged, event: event)
+    }
+
     /// A saved binding is checked before returning to a still-open socket, even
     /// if the user disables automatic reconnection after network loss.
     /// The callback is never used to enroll a device or change its certificate.
     public init(host: String, port: UInt16 = OfficeWire.port, pin: String?,
-                identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool, guestPair: Bool = false,
+                identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool, visit: PCVisit = .regular,
                 strategy: PCStrategy = .office, rate: PCDisplayRate = .kbps4096,
                 preference: PCPathPreference = .system, split: Bool = true, refresh: PCRefreshLimit = .automatic,
                 deviceKind: PCDeviceKind? = nil, knownV3Hints: Bool = false, deviceNames: PCDeviceNames? = nil,
@@ -75,7 +93,7 @@ public final class PCConnection {
         self.identity = identity
         self.mode = mode
         self.pair = pair
-        self.guestPair = guestPair
+        self.visit = visit
         self.strategy = strategy
         presentation = PCPictureClock(refresh)
         self.rate = rate
@@ -86,14 +104,14 @@ public final class PCConnection {
         // until this pinned host actually negotiated hints in a display session.
         // A failed handshake must never cause a second, downgraded attempt.
         let compatible = mode.offersSplit(enabled: split, pair: pair) || knownV3Hints
-        let bound = !pair && !guestPair && pin != nil
+        let bound = !pair && visit == .regular && pin != nil
         self.deviceKind = bound && compatible ? deviceKind : nil
         self.deviceNames = bound ? deviceNames : nil
         self.limits = limits
         self.progress = progress
         self.certificateChanged = certificateChanged
         self.validateBinding = bound ? validateBinding : nil
-        self.autoReconnect = !guestPair && autoReconnect
+        self.autoReconnect = visit == .regular && autoReconnect
         self.event = event
     }
 
@@ -139,7 +157,7 @@ public final class PCConnection {
     /// starts at the host's current size and negotiates permissions anew.
     @discardableResult
     public func requestDisplayResolution(_ value: PCDisplayResolution) -> Bool {
-        guard backgroundSince == nil, ready, !stopped, !pair, !guestPair, pin != nil, !inputPaused,
+        guard backgroundSince == nil, ready, !stopped, !pair, visit == .regular, pin != nil, !inputPaused,
               mode == .desktop, supportsResolutionChanges, let session else { return false }
         session.requestDisplayRate(rate, resolution: value)
         return true
@@ -239,7 +257,7 @@ public final class PCConnection {
         let token = generation
         let buffer = PCDisplayBuffer()
         display = buffer
-        let link = PCSession(identity: identity, mode: mode, pair: pair, guestPair: guestPair, strategy: strategy, rate: rate,
+        let link = PCSession(identity: identity, mode: mode, pair: pair, visit: visit, strategy: strategy, rate: rate,
                              split: split, deviceKind: deviceKind, limits: limits, progress: { [weak self] step in
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == token else { return }
@@ -354,7 +372,7 @@ public final class PCConnection {
 
     private func ended(_ reason: String, cause reported: PCEndCause) {
         clearAttempt()
-        if case .occupied(let notice, _) = reported, !pair, !guestPair, pin != nil, mode.displays,
+        if case .occupied(let notice, _) = reported, !pair, visit == .regular, pin != nil, mode.displays,
            backgroundSince == nil, plan.expires == nil {
             onDesktopConflict?(notice)
         }
@@ -362,7 +380,7 @@ public final class PCConnection {
             return terminate(reason, reason: .busy)
         }
         let cause = reported.recoveryCause
-        if cause == .pairingRequired, !pair, pin != nil { onPairingRequired?() }
+        if cause == .pairingRequired, !pair, visit == .regular, pin != nil { onPairingRequired?() }
         if backgroundSince != nil, autoReconnect, validateBinding != nil, cause == .network || cause == .busy {
             deferredEnd = (reason, cause)
             return

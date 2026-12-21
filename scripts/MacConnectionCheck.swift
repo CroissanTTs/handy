@@ -14,7 +14,7 @@ private enum MemoryStore: ClientDeviceStore {
     static var lastHost: String?
     static var saved: String? = String(repeating: "0", count: 64)
     static var hasKey = true
-    static let key = Curve25519.Signing.PrivateKey()
+    static var key = Curve25519.Signing.PrivateKey()
     static func read(_ account: String) -> Data? { reads += 1; return hasKey ? key.rawRepresentation : nil }
     static func identity() -> Curve25519.Signing.PrivateKey { reads += 1; return key }
     static func pin(_ address: String) -> String? {
@@ -234,9 +234,102 @@ struct MacConnectionCheck {
         print("Verified shortcuts, invitations, migration, removal and missing credentials")
     }
 
-    // Use the existing pin for continuity, never the permanent key to
-    // visit an invitation. Refreshing the page after a restart must fail.
-    private static func checkSavedHostVisit(_ remote: Remote, preferences: UserDefaults) async throws {
+    private static func checkSelectedVisit(_ scenario: String, _ invited: Remote) async throws {
+        try require(invited.canSelectVisit && !invited.busy, "Stored target not eligible for selection")
+        let originalMode = invited.mode
+        let fileCase = ["files", "expired", "revoked", "stopped", "changed_files", "legacy_files"].contains(scenario)
+        let controls = scenario.hasPrefix("control") || scenario.hasPrefix("live_")
+        let role: Remote.GuestScope = fileCase ? .files : (controls ? .control : .view)
+        let reject = ["changed", "changed_files", "legacy", "legacy_files", "ordinary", "wrong_pin"].contains(scenario)
+        let pin = MemoryStore.saved
+        let key = MemoryStore.key
+        defer {
+            MemoryStore.key = key
+            MemoryStore.saved = pin
+            MemoryStore.hasKey = true
+        }
+        if scenario == "missing" { MemoryStore.hasKey = false }
+        if scenario == "wrong_pin" { MemoryStore.saved = String(repeating: "0", count: 64) }
+        if scenario.hasPrefix("changed") { MemoryStore.key = Curve25519.Signing.PrivateKey() }
+        invited.connectGuest(role, selected: true)
+        if scenario == "missing" {
+            try require(!invited.busy && invited.fileTarget == nil && invited.code == nil &&
+                        invited.status.contains("原配对"), "Missing key became an invitation")
+        } else if fileCase {
+            guard let model = invited.fileTarget?.model else { throw Failure(reason: "Missing selected file page") }
+            try require(!invited.busy && !invited.canSelectVisit && invited.code == nil, "File-only opened a desktop")
+            model.load(0)
+            try await waitFor { !model.busy }
+            if !reject {
+                try require(!model.hasError && !model.writable && !model.canUpload &&
+                            model.entries.map(\.name) == ["visit.txt"], "Selected file scope changed")
+                model.beginSelection()
+                model.togglePage()
+                let token = model.pickerToken
+                try Data().write(to: URL(fileURLWithPath: "switch-regular"))
+                try await waitFor { FileManager.default.fileExists(atPath: "session-closed") }
+                model.load(0)
+                try await waitFor { !model.busy }
+                try require(model.pickerToken != token, "Old picker survived a rejected visit")
+                if scenario == "stopped" {
+                    try require(model.status.contains("中断"), "Transport loss was mistaken for revocation")
+                }
+            }
+            try require(model.hasError && model.visitEnded && !model.selecting && model.entries.isEmpty &&
+                        model.location == nil && !model.canUpload && !model.offerLegacy,
+                        "Selected visit retained a file grant after rejection")
+            model.load(0)
+            try require(!model.busy, "Expired invitation attempted a further operation")
+            invited.fileTarget = nil
+        } else {
+            try await waitFor { invited.ready || !invited.busy || invited.code != nil }
+            if reject {
+                try require(!invited.busy && !invited.ready && invited.frame == nil &&
+                            invited.code == nil && invited.pending == nil, "Rejected selection opened a second path")
+            } else {
+                try require(invited.ready && invited.frame != nil && invited.visit == .selected &&
+                            !invited.savesBinding && !invited.canSelectVisit && invited.sessionDevice == nil &&
+                            invited.features?.splitDesktop == true && invited.canInput == (role == .control) &&
+                            invited.canOpenFiles == ["control_files", "control_extra"].contains(scenario) &&
+                            !invited.canExchangeClipboard && !invited.canReadClipboardText,
+                            "Unexpected selected desktop grant")
+                if scenario == "control_files" {
+                    invited.openFiles()
+                    guard let model = invited.fileTarget?.model else { throw Failure(reason: "Missing selected files") }
+                    model.load(0)
+                    try await waitFor { !model.busy }
+                    try require(!model.hasError && !model.writable && model.entries.map(\.name) == ["visit.txt"],
+                                "Selected control lost its own file scope")
+                    invited.fileTarget = nil
+                    // Closing the file page resumes a paused display. A fresh
+                    // frame, not the sheet dismissal, enables remote input.
+                    try await waitFor { invited.canInput && invited.frame != nil }
+                }
+                invited.input(.text("SYNTHETIC-VISIT"))
+                try Data().write(to: URL(fileURLWithPath: "input-attempt"))
+                try await waitFor { FileManager.default.fileExists(atPath: "session-closed") }
+                if scenario.hasPrefix("live_") {
+                    try await waitFor { !invited.busy }
+                    try require(!invited.canInput && !invited.ready && invited.frame == nil &&
+                                !invited.canOpenFiles && invited.code == nil && invited.recovery == nil,
+                                "Closed visit left controls or started a reconnect")
+                }
+                if scenario == "view" {
+                    let steps = invited.diagnostics.map(\.step)
+                    try require(steps.contains(.identity) && !steps.contains(.temporaryIdentity),
+                                "Selected access reported creating a one-time key")
+                }
+            }
+        }
+        invited.disconnect()
+        try require(invited.mode == originalMode && !invited.busy && !invited.isGuest && !invited.canInput &&
+                    invited.fileTarget == nil && invited.code == nil, "Selected visit leaked into the next target")
+    }
+
+    // Both visit types start with the same ordinary pairing. Opening the
+    // file page after a receiver restart must never use an ordinary grant.
+    private static func checkSavedHostVisit(_ remote: Remote, preferences: UserDefaults,
+                                            selected: String? = nil) async throws {
         let address = "127.0.0.1"
         MemoryStore.saved = nil
         remote.address = address
@@ -261,6 +354,12 @@ struct MacConnectionCheck {
         defer { invited.disconnect() }
         invited.controllerWindow = remote.controllerWindow
         invited.address = address
+        if let selected {
+            try await checkSelectedVisit(selected, invited)
+            try require(MemoryStore.writes == 1 && MemoryStore.saved == pin &&
+                        prior == preferences.stringArray(forKey: "devices"), "Selection changed saved trust or recents")
+            return
+        }
         let keyReads = MemoryStore.reads - MemoryStore.pinReads
         let pinReads = MemoryStore.pinReads
         invited.connectGuest(.files)
@@ -656,6 +755,11 @@ struct MacConnectionCheck {
                                  styleMask: [.titled], backing: .buffered, defer: false)
         remote.controllerWindow = window
         defer { remote.disconnect(); withExtendedLifetime(window) {} }
+        if test.hasPrefix("guest_selected_") {
+            try await checkSavedHostVisit(remote, preferences: preferences,
+                                          selected: String(test.dropFirst("guest_selected_".count)))
+            return
+        }
         if test.hasPrefix("guest_") {
             try await checkGuest(test, remote: remote, preferences: preferences, prior: prior)
             return

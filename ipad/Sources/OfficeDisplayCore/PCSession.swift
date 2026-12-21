@@ -74,7 +74,12 @@ public struct PCFeatures {
     public let negotiatedDeviceHints: Bool
 
     init(platform: String?, capabilities: [String]?, splitMode: PCMode? = nil,
-         dictionary: Bool = false, deviceKind: PCDeviceKind? = nil, hints: Bool = false) throws {
+         dictionary: Bool = false, deviceKind: PCDeviceKind? = nil, hints: Bool = false,
+         selectedMode: PCMode? = nil) throws {
+        if let selectedMode {
+            guard platform == "windows", selectedMode.displays, splitMode == nil || splitMode == selectedMode
+            else { throw OfficeWire.Failure.invalidConfiguration }
+        }
         guard !dictionary || splitMode != nil, (capabilities?.count ?? 0) <= 64, capabilities?.allSatisfy({ $0.utf8.count <= 64 }) != false
         else { throw OfficeWire.Failure.invalidConfiguration }
         macOS = platform == "macos"
@@ -92,12 +97,12 @@ public struct PCFeatures {
             input = splitInput
         } else {
             splitInput = false
-            input = capabilities?.contains("input") ?? true
+            input = selectedMode != .view && (capabilities?.contains("input") ?? (selectedMode == nil))
         }
         legacyMacKeyboard = input && macOS && capabilities?.contains(PCKeys.fullCapability) != true
         regionalMacKeyboard = input && macOS && !legacyMacKeyboard &&
             capabilities?.contains(PCKeys.regionalCapability) == true
-        clipboard = input && capabilities?.contains("clipboard-v1") == true
+        clipboard = selectedMode == nil && input && capabilities?.contains("clipboard-v1") == true
         styledClipboard = clipboard && capabilities?.contains("clipboard-runs-v1") == true
         if clipboard && macOS {
             clipboardRead = .mac
@@ -106,11 +111,11 @@ public struct PCFeatures {
         } else {
             clipboardRead = nil
         }
-        fileBrowser = capabilities?.contains("files-v2") == true
-        files = fileBrowser || (capabilities?.contains("files-v1") ?? !splitDesktop)
+        fileBrowser = selectedMode != .view && capabilities?.contains("files-v2") == true
+        files = fileBrowser || (selectedMode == nil && (capabilities?.contains("files-v1") ?? !splitDesktop))
         canReconfigure = capabilities?.contains("reconfigure")
         canChangeStrategy = canReconfigure == true && capabilities?.contains("h264") == true
-        canChangeResolution = input && platform == "windows" && canReconfigure == true &&
+        canChangeResolution = selectedMode == nil && input && platform == "windows" && canReconfigure == true &&
             capabilities?.contains("display-mode") == true && capabilities?.contains("viewport") == true
         displayPhase = dictionary && capabilities?.contains("h264") == true &&
             capabilities?.contains(OfficeWire.displayPhaseCapability) == true
@@ -274,7 +279,7 @@ public final class PCSession {
     private let identity: Curve25519.Signing.PrivateKey
     private let mode: PCMode
     private let pair: Bool
-    private let signedName: String
+    private let visit: PCVisit
     private let offerSplit: Bool
     private let deviceKind: PCDeviceKind?
     private var hints = false
@@ -336,7 +341,7 @@ public final class PCSession {
                   deviceKind: deviceKind, onEnd: { reason, _ in event(.closed(reason)) }, event: event)
     }
 
-    init(identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool, guestPair: Bool = false, strategy: PCStrategy,
+    init(identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool, visit: PCVisit = .regular, strategy: PCStrategy,
          rate: PCDisplayRate = .kbps4096, split: Bool = true,
          deviceKind: PCDeviceKind? = nil, limits: PCStartLimits = PCStartLimits(), progress: @escaping (PCStep) -> Void = { _ in },
          certificateChanged: @escaping (PCFingerprintChange) -> Void = { _ in },
@@ -345,9 +350,9 @@ public final class PCSession {
         self.mode = mode
         self.pair = pair
         // Keep the signed guest label on the desktop and its auxiliary lane too.
-        self.signedName = guestPair ? PCProof.appleGuestName : PCProof.appleName
+        self.visit = visit
         self.offerSplit = mode.offersSplit(enabled: split, pair: pair)
-        self.deviceKind = pair || guestPair ? nil : deviceKind
+        self.deviceKind = pair || visit != .regular ? nil : deviceKind
         self.strategy = strategy
         self.rate = rate
         self.mediaStream = PCMediaStream(video: mode.displays && strategy != .office)
@@ -380,6 +385,9 @@ public final class PCSession {
                       preference: PCPathPreference = .system) {
         queue.async {
             guard self.connection == nil, self.stage == .opening else { return }
+            if self.visit == .selected, self.pair || !self.mode.displays {
+                return self.finish("指定身份只能用于本次远程桌面")
+            }
             guard self.pair || pin != nil else { return self.finish("请先配对") }
             guard port > 0, let endpoint = NWEndpoint.Port(rawValue: port) else { return self.finish("端口无效") }
             let destination: String
@@ -844,7 +852,7 @@ public final class PCSession {
         supportsRateChanges = mode.displays && !pair && features.canReconfigure == true
         supportsStrategyChanges = supportsRateChanges && features.canChangeStrategy
         supportsResolutionChanges = supportsRateChanges && mode == .desktop && features.canChangeResolution &&
-            signedName != PCProof.appleGuestName
+            visit == .regular
         reportsDisplayPhase = features.displayPhase
         supportsDisplayPause = mode.displays && features.canPauseDisplay
         event(.features(features))
@@ -882,7 +890,7 @@ public final class PCSession {
                     guard nonce != desktopNonce else { throw OfficeWire.Failure.invalidHello }
                     let proof = try PCProof(identity: session.identity, host: fingerprint, nonce: nonce,
                                             channel: .splitInput,
-                                            name: session.signedName,
+                                            visit: session.visit,
                                             session: desktopNonce)
                     session.write(try OfficeWire.jsonPacket(proof), lane: .input)
                     session.readInput { session, data in
@@ -956,6 +964,9 @@ public final class PCSession {
                                                            mode: mode, split: split)
                 return finish(message, cause)
             }
+            if visit == .selected, stage == .ready, [-2, -4, -6].contains(value.code ?? 0) {
+                return finish("指定访问未获允许或已结束。请核对机主选择，或改用本次安全码", .interruption(.accessChanged))
+            }
             if value.code == -2 && value.reason?.value == "pairing_required" {
                 return finish("这台 Mac 未保存当前设备的配对，请重新请求授权", .pairingRequired)
             }
@@ -984,7 +995,7 @@ public final class PCSession {
             if split { desktopNonce = try OfficeWire.validatedHello(data, fingerprint: fingerprint) }
             let channel: PCChannel = pair ? .pair : (split ? .splitDesktop : .desktop)
             let proof = try PCProof(identity: identity, host: fingerprint, nonce: nonce,
-                                    channel: channel, name: signedName)
+                                    channel: channel, visit: visit)
             write(try OfficeWire.jsonPacket(proof))
             if pair {
                 stage = .approval
@@ -1005,7 +1016,7 @@ public final class PCSession {
             guard let fingerprint else { throw invalid }
             let approval = try JSONDecoder().decode(PCPairApproval.self, from: data)
             reached(.confirmation)
-            let temporary = signedName == PCProof.appleGuestName || approval.temporary
+            let temporary = visit == .guest || approval.temporary
             event(temporary ? .temporaryPair(fingerprint) : .paired(fingerprint))
             finish("对方已批准")
         case (.ready, "ready"):
@@ -1014,7 +1025,8 @@ public final class PCSession {
             _ = try size()
             let features = try PCFeatures(platform: value.platform, capabilities: value.capabilities,
                                           splitMode: split ? mode : nil, dictionary: mediaStream.dictionary,
-                                          deviceKind: hints ? value.device_kind?.kind : nil, hints: hints)
+                                          deviceKind: hints ? value.device_kind?.kind : nil, hints: hints,
+                                          selectedMode: visit == .selected ? mode : nil)
             guard mode.displays || features.input else { return finish("对方只允许查看，请选择显示模式") }
             // Only this transition consumes a first authenticated ready. No
             // reply or round trip is required before binding the input lane.

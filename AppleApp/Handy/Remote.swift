@@ -633,7 +633,9 @@ final class Remote: ObservableObject {
     }
     var canOpenFiles: Bool { ready && !isTemporary && features?.files == true && !adjustingZoom && normalControls }
     @Published private(set) var isTemporary = false
-    @Published private(set) var isGuest = false
+    @Published private(set) var visit: PCVisit = .regular
+    var isGuest: Bool { visit != .regular }
+    var canSelectVisit: Bool { !busy && fileTarget == nil && isListed }
     // Missing credentials must end a visit. Never fall back to the ordinary
     // identity when a guest opens a secondary input, file or clipboard link.
     private var guestIdentity: Curve25519.Signing.PrivateKey?
@@ -1290,9 +1292,9 @@ final class Remote: ObservableObject {
         case view = "仅显示", control = "显示与控制", files = "仅文件"
     }
 
-    /// Check the host's existing pin, but never send the ordinary key.
-    /// A file operation can open a new socket after the invitation ends.
-    func connectGuest(_ scope: GuestScope) {
+    /// The default invitation always uses a fresh identity. An explicit
+    /// selection can use the saved key only with the visit-specific label.
+    func connectGuest(_ scope: GuestScope, selected: Bool = false) {
         guard !busy, fileTarget == nil else { return }
         beginTimeline()
         let host: String
@@ -1303,6 +1305,7 @@ final class Remote: ObservableObject {
         address = host
         let expected: String?
         let qrOnly: Bool
+        let identity: Curve25519.Signing.PrivateKey
         do {
             let saved = try store.pin(host)
             qrOnly = saved == nil && invitation != nil
@@ -1317,19 +1320,34 @@ final class Remote: ObservableObject {
                 status = "已保存设备缺少证书指纹，请先核实目标和配对记录"
                 return
             }
+            if selected {
+                guard canSelectVisit, selectedHost == host, saved != nil,
+                      let bytes = try store.read("ed25519"), let stored = try? Curve25519.Signing.PrivateKey(rawRepresentation: bytes)
+                else {
+                    status = "缺少原配对，无法使用指定身份。请机主改用本次安全码"
+                    return
+                }
+                identity = stored
+            } else {
+                identity = .init()
+            }
         } catch {
             status = "无法核对本地配对，请检查钥匙串访问权限"
             return
         }
-        let identity = Curve25519.Signing.PrivateKey()
+        record(selected ? .identity : .temporaryIdentity)
+        if selected, scope == .files {
+            guard let expected else { return }
+            openPairedFiles(host: host, pin: expected, identity: identity, preference: preference, visit: .selected)
+            return
+        }
         activePreference = preference
         modeToRestore = mode
         mode = scope == .control ? .desktop : .view
         fileIntent = scope == .files
-        isGuest = true
+        visit = selected ? .selected : .guest
         guestIdentity = identity
-        record(.temporaryIdentity)
-        start(host: host, pin: expected, identity: identity, pair: true, qrOnly: qrOnly)
+        start(host: host, pin: expected, identity: identity, pair: !selected, qrOnly: qrOnly)
     }
 
     func connect(renew: Bool = false, files: Bool = false, temporary: Bool = false) {
@@ -1393,10 +1411,11 @@ final class Remote: ObservableObject {
     }
 
     private func openPairedFiles(host: String, pin: String, identity: Curve25519.Signing.PrivateKey,
-                                 preference: PCPathPreference, guest: Bool = false) {
+                                 preference: PCPathPreference, visit: PCVisit = .regular) {
+        let guest = visit != .regular
         let client = PCFiles(host: host, pin: pin, identity: identity, port: port, preference: preference,
                              reportCertificateChanges: !guest, deviceNames: guest ? nil : deviceNames,
-                             visitor: guest)
+                             visit: visit)
         fileTarget = FileTarget(address: host, client: client, temporary: guest)
         status = guest ? "临时邀请 · 仅文件，关闭后不保存新配对" : "文件传输独立连接，无需开启桌面"
     }
@@ -1425,7 +1444,7 @@ final class Remote: ObservableObject {
             }
         }
         let link = PCConnection(host: host, port: port, pin: pin, identity: identity, mode: mode, pair: pair,
-                                guestPair: isGuest,
+                                visit: visit,
                                 strategy: strategy, rate: displayRate, preference: activePreference,
                                 split: !isTemporary, refresh: refreshLimit, deviceKind: pair || !savesBinding ? nil : LocalArtwork.kind,
                                 knownV3Hints: pin != nil && pin == knownHintHost,
@@ -1615,7 +1634,7 @@ final class Remote: ObservableObject {
                 return disconnect("本地设备身份已更改，请重新连接")
             }
             guestIdentity = pairingKey
-            isGuest = true
+            visit = .guest
         }
         if isGuest {
             guard guestIdentity?.publicKey.rawRepresentation == pairingKey.publicKey.rawRepresentation else {
@@ -1655,10 +1674,10 @@ final class Remote: ObservableObject {
             // actor. Hand them to this file page once, without a second read.
             // Future pages and reconnects still go through fresh validation.
             let route = activePreference
-            let guest = isGuest
+            let currentVisit = visit
             guard !isTemporary else { return disconnect() }
             disconnect()
-            openPairedFiles(host: host, pin: pending, identity: pairingKey, preference: route, guest: guest)
+            openPairedFiles(host: host, pin: pending, identity: pairingKey, preference: route, visit: currentVisit)
         } else {
             start(host: host, pin: pending, identity: pairingKey, pair: false)
         }
@@ -1726,7 +1745,7 @@ final class Remote: ObservableObject {
         pendingAsGuest = false
         pairingKey = nil
         isTemporary = false
-        isGuest = false
+        visit = .regular
         guestIdentity = nil
         target = nil
         activePin = nil
@@ -1896,7 +1915,7 @@ final class Remote: ObservableObject {
     }
 
     var canExchangeClipboard: Bool {
-        canInput && mode == .desktop && !isTemporary && fileTarget == nil && features?.clipboard == true
+        canInput && mode == .desktop && !isTemporary && visit != .selected && fileTarget == nil && features?.clipboard == true
     }
 
     var canReadClipboardText: Bool {
@@ -2156,7 +2175,7 @@ final class Remote: ObservableObject {
                                                     browser: features?.fileBrowser ?? false,
                                                     reportCertificateChanges: !isGuest,
                                                     deviceNames: isGuest ? nil : deviceNames,
-                                                    visitor: isGuest), temporary: isGuest)
+                                                    visit: visit), temporary: isGuest)
         } catch { status = "无法访问钥匙串，请检查设备权限" }
     }
 
