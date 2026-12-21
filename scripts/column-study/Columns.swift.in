@@ -1,0 +1,187 @@
+import CoreGraphics
+import Foundation
+
+struct Bitmap {
+    let context: CGContext
+    var width: Int { context.width }
+    var height: Int { context.height }
+
+    init(_ width: Int, _ height: Int) {
+        precondition((1...4096).contains(width) && (1...4096).contains(height))
+        context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                            bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue |
+                                        CGImageAlphaInfo.noneSkipFirst.rawValue)!
+        precondition(context.bytesPerRow == width * 4)
+    }
+
+    // INSERT_SCANS
+
+    @inline(never) func original(_ other: Bitmap, _ rows: Range<Int>?) -> UInt64 {
+        packed(baseline(from: other, rows: rows))
+    }
+
+    @inline(never) func optimized(_ other: Bitmap, _ rows: Range<Int>?) -> UInt64 {
+        packed(candidate(from: other, rows: rows))
+    }
+}
+
+func packed(_ range: Range<Int>) -> UInt64 {
+    UInt64(range.lowerBound) << 32 | UInt64(range.upperBound)
+}
+
+struct Variant {
+    let name: String
+    let scan: () -> UInt64
+}
+
+struct Scenario {
+    let a: Bitmap, b: Bitmap, w: Int, h: Int
+    let pa: UnsafeMutablePointer<UInt32>, pb: UnsafeMutablePointer<UInt32>
+
+    init(_ w: Int, _ h: Int) {
+        self.w = w
+        self.h = h
+        a = Bitmap(w, h)
+        b = Bitmap(w, h)
+        pa = a.context.data!.assumingMemoryBound(to: UInt32.self)
+        pb = b.context.data!.assumingMemoryBound(to: UInt32.self)
+        for i in 0..<(w * h) {
+            pa[i] = UInt32(truncatingIfNeeded: i &* 360409) | 0xff000000
+        }
+        clear()
+    }
+
+    func clear() { memcpy(pb, pa, w * h * 4) }
+
+    func edit(_ x: Int, _ y: Int, _ width: Int = 1, _ height: Int = 1) {
+        precondition(x >= 0 && y >= 0 && x + width <= w && y + height <= h)
+        for row in y..<(y + height) {
+            for col in x..<(x + width) { pb[row * w + col] ^= 0x0010f073 }
+        }
+    }
+
+    func truth(_ rows: Range<Int>) -> UInt64 {
+        var left = w, right = 0
+        for row in rows {
+            for col in 0..<w where pa[row * w + col] != pb[row * w + col] {
+                left = min(left, col)
+                right = max(right, col + 1)
+            }
+        }
+        return packed(min(left, right)..<right)
+    }
+
+    func variants(_ rows: Range<Int>) -> [Variant] {
+        precondition(rows.lowerBound >= 0 && rows.upperBound <= h)
+        var items = [Variant(name: "swift.old") { a.original(b, rows == 0..<h ? nil : rows) }]
+        #if WITH_RUST
+        items.append(Variant(name: "rust.old") {
+            rust_plain(a.context.data!, b.context.data!, a.context.width, rows.lowerBound, rows.upperBound)
+        })
+        #endif
+        items.append(Variant(name: "swift.new") { a.optimized(b, rows == 0..<h ? nil : rows) })
+        #if WITH_RUST
+        items.append(Variant(name: "rust.new") {
+            rust_single(a.context.data!, b.context.data!, a.context.width, rows.lowerBound, rows.upperBound)
+        })
+        #endif
+        return items
+    }
+}
+
+func verify() {
+    var seed: UInt64 = 1
+    func random(_ n: Int) -> Int {
+        seed = seed &* 6364136223846793005 &+ 1
+        return Int((seed >> 32) % UInt64(n))
+    }
+    var total = 0
+    for (w, h) in [(1, 1), (17, 31), (63, 32), (64, 33), (129, 71), (533, 123), (1279, 197)] {
+        let item = Scenario(w, h)
+        for index in 0..<112 {
+            item.clear()
+            switch index % 8 {
+            case 0: break
+            case 1: item.edit(0, 0)
+            case 2: item.edit(w - 1, h - 1)
+            case 3: item.edit(random(w), random(h))
+            case 4:
+                item.edit(0, h - 1)
+                item.edit(w - 1, 0)
+            case 5: item.edit(w / 4, h / 2, max(1, w / 2), max(1, h / 3))
+            default: for _ in 0..<random(99) { item.edit(random(w), random(h)) }
+            }
+            let start = random(h + 1)
+            for rows in [0..<h, start..<(start + random(h - start + 1))] {
+                let ref = item.truth(rows)
+                for v in item.variants(rows) {
+                    precondition(v.scan() == ref, "\(v.name) \(w)x\(h) case \(index) rows \(rows)")
+                }
+                total += 1
+            }
+        }
+    }
+    print("verified", total)
+}
+
+func cpuUS() -> Double {
+    var u = rusage()
+    precondition(getrusage(RUSAGE_SELF, &u) == 0)
+    return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) * 1e6 +
+           Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec)
+}
+
+@inline(never) func batch(_ n: Int, _ f: () -> UInt64) -> UInt64 {
+    var sum: UInt64 = 0
+    for _ in 0..<n { sum &+= f() }
+    return sum
+}
+
+func median(_ four: [Double]) -> String {
+    guard four.count == 4 else { return "unavailable" }
+    let sorted = four.sorted()
+    return String(format: "%.2f", (sorted[1] + sorted[2]) / 2)
+}
+
+func measure(_ item: Scenario, _ iterations: Int) {
+    let rows = 0..<item.h, ref = item.truth(rows)
+    let variants = item.variants(rows)
+    var cpu = [[Double]](repeating: [], count: variants.count)
+    var energy = cpu
+    for v in variants { precondition(batch(8, v.scan) == ref &* 8) }
+    for round in 0..<4 {
+        for j in variants.indices {
+            if ProcessInfo.processInfo.thermalState.rawValue >= 2 { exit(75) }
+            let i = (j + round) % variants.count
+            let variant = variants[i]
+            let before = ownEnergyNJ(), start = cpuUS()
+            let sum = batch(iterations, variant.scan)
+            let elapsed = cpuUS() - start, after = ownEnergyNJ()
+            precondition(sum == ref &* UInt64(iterations))
+            cpu[i].append(elapsed / Double(iterations))
+            if before > 0 && after > before {
+                energy[i].append(Double(after - before) / Double(iterations) / 1000)
+            }
+        }
+    }
+    print("variant CPU_us energy_uJ (median per scan over 4 batches of \(iterations))")
+    for i in variants.indices { print(variants[i].name, median(cpu[i]), median(energy[i])) }
+}
+
+verify()
+let name = CommandLine.arguments[1]
+if name == "verify" { exit(0) }
+let item = Scenario(1920, 1080)
+switch name {
+case "caret":
+    item.edit(1311, 975)
+    measure(item, 1550)
+case "video":
+    item.edit(320, 180, 1280, 720)
+    measure(item, 3250)
+case "sidebar":
+    item.edit(288, 0, 1360, 1080)
+    measure(item, 5300)
+default: exit(64)
+}

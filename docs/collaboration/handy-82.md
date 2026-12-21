@@ -2,6 +2,8 @@
 
 [统一交互稿](handy-design-v2.html#v80-live) · [V2 行为表](handy-design-v2.md) · [如何读数](../apple-prototype.md#查看延迟与流量) · [Mac 81 发送端对照](handy-81.md)
 
+[82 之后的画面能耗对照](handy-frame-efficiency.md)单列候选算法、Swift 与 Rust 的测量和 Windows RC 25 复验。下文为 82 版本自身的数据。
+
 ## 从当前连接开始
 
 这次改的是接收端测量。无需更换配对、开启额外权限或升级被控端。Apple 82 控制 Mac 或 Windows 时，移动端点左上角的信号，再点「详细诊断」。Mac 打开本次连接的统计。信号简表保持不变。
