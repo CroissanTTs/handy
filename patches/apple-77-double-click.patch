@@ -1,0 +1,303 @@
+diff --git a/AppleApp/Handy/MacSharing.swift b/AppleApp/Handy/MacSharing.swift
+--- a/AppleApp/Handy/MacSharing.swift
++++ b/AppleApp/Handy/MacSharing.swift
+@@ -13,6 +13,28 @@
+         let number: Int64
+         let count: Int64
+     }
++    /// Only the approved desktop supplies a click context. The separate login
++    /// input path and emergency releases retain their single-click behavior.
++    struct Context {
++        let time: TimeInterval
++        let interval: TimeInterval
++        let window: Int
++        let epoch: UInt64
++    }
++    private struct Series {
++        let context: Context
++        let origin: CGPoint
++        let count: Int64
++
++        func contains(_ point: CGPoint) -> Bool {
++            // Display points, independent of the stream scale. Keep the
++            // first anchor so small successive offsets cannot walk the target.
++            let dx = point.x - origin.x, dy = point.y - origin.y
++            return dx * dx + dy * dy <= 16
++        }
++    }
++    private var series: Series?
++    mutating func cancelClicks() { series = nil }
+     private var held = [Int: Press]()
+     private var serial: Int64 = 0
+     var pressed: [Int] { held.keys.sorted() }
+@@ -25,7 +47,8 @@
+         return result
+     }
+ 
+-    mutating func change(_ button: Int, _ down: Bool, at point: CGPoint) -> CGEvent? {
++    mutating func change(_ button: Int, _ down: Bool, at point: CGPoint,
++                         context: Context? = nil) -> CGEvent? {
+         guard (held[button] == nil) == down else { return nil }
+         let kind: CGEventType, native: CGMouseButton
+         switch button {
+@@ -36,16 +59,35 @@
+         }
+         if down {
+             serial = serial >= Int64(Int16.max) ? 1 : serial + 1
+-            let press = Press(button: native, number: serial, count: 1)
++            let previous = series
++            series = nil
++            var next: Series?
++            if button == 1, held.isEmpty, let context,
++               context.interval > 0, context.interval.isFinite, context.time.isFinite {
++                if let previous, previous.context.window == context.window,
++                   previous.context.epoch == context.epoch, previous.contains(point),
++                   context.time >= previous.context.time,
++                   context.time - previous.context.time <= context.interval,
++                   previous.count < 3 {
++                    next = Series(context: context, origin: previous.origin, count: previous.count + 1)
++                } else {
++                    next = Series(context: context, origin: point, count: 1)
++                }
++            }
++            let press = Press(button: native, number: serial, count: next?.count ?? 1)
+             guard let result = event(kind, at: point, press: press) else { return nil }
++            series = next
+             held[button] = press
+             return result
+         }
+         guard let press = held.removeValue(forKey: button) else { return nil }
+-        return event(kind, at: point, press: press)
+-    }
+-
+-    func move(to point: CGPoint) -> CGEvent? {
++        let result = event(kind, at: point, press: press)
++        if result == nil || series?.contains(point) == false { cancelClicks() }
++        return result
++    }
++
++    mutating func move(to point: CGPoint) -> CGEvent? {
++        if series?.contains(point) == false { cancelClicks() }
+         guard let button = held.keys.min(), let press = held[button] else {
+             return CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point,
+                            mouseButton: .left)
+@@ -519,6 +561,7 @@
+         let wasAsleep = displayAsleep, wasProtected = protected
+         let restricted = console.update(event, state)
+         if wasAsleep != console.displayAsleep {
++            buttons.cancelClicks()
+             displayAsleep = console.displayAsleep
+             sleepingPicture = nil
+         }
+@@ -1115,6 +1158,7 @@
+                 else { self.primaryDevice = device }
+             }, onDisplayPause: { [weak self] paused in
+                 guard let self, self.listenerID == generation, self.streaming else { return }
++                self.buttons.cancelClicks()
+                 self.displayPaused = paused
+                 if paused {
+                     self.lastCover = nil
+@@ -1470,6 +1514,7 @@
+     }
+ 
+     private func releaseHeldInputs() {
++        buttons.cancelClicks()
+         selectionCopy.cancel()
+         for transition in keys.release() { keyboard(transition) }
+         for button in buttons.pressed { mouse(button, false, CGEvent(source: nil)?.location ?? .zero) }
+@@ -1511,26 +1556,34 @@
+             return CGPoint(x: bounds.minX + CGFloat(x) * bounds.width / dimensions.width,
+                            y: bounds.minY + CGFloat(y) * bounds.height / dimensions.height)
+         }
+-        func overHandy(_ location: CGPoint) -> Bool {
++        func windowAt(_ location: CGPoint) -> Int {
+             let position = CGPoint(x: location.x, y: CGDisplayBounds(CGMainDisplayID()).height - location.y)
+-            let top = NSWindow.windowNumber(at: position, belowWindowWithWindowNumber: 0)
+-            return top > 0 && NSApp.window(withWindowNumber: top) != nil
+-        }
++            return NSWindow.windowNumber(at: position, belowWindowWithWindowNumber: 0)
++        }
++        var target: Int?
++        var buttonPoint: CGPoint?
+         // Release events must always be able to reach the system.
+         switch input {
+         case .text, .key(_, true):
+             if boundary.blocksKeyboard { return releaseHeldInputs() }
+         case .click(let x, let y, _, true), .scrollAt(let x, let y, _, _):
+-            if overHandy(point(x, y)) { return releaseHeldInputs() }
++            target = windowAt(point(x, y))
+         case .button(_, true), .scroll:
+-            guard let cursor = CGEvent(source: nil)?.location, !overHandy(cursor) else { return releaseHeldInputs() }
++            guard let cursor = CGEvent(source: nil)?.location else { return releaseHeldInputs() }
++            target = windowAt(cursor)
++            buttonPoint = cursor
++        default: break
++        }
++        if let top = target, top > 0, NSApp.window(withWindowNumber: top) != nil { return releaseHeldInputs() }
++        switch input {
++        case .key, .text, .scroll, .scrollAt: buttons.cancelClicks()
+         default: break
+         }
+         switch input {
+         case .move(let x, let y):
+             pointer(buttons.move(to: point(x, y)))
+-        case .click(let x, let y, let b, let down): mouse(b, down, point(x, y))
+-        case .button(let b, let down): mouse(b, down, CGEvent(source: nil)?.location ?? .zero)
++        case .click(let x, let y, let b, let down): mouse(b, down, point(x, y), target: target)
++        case .button(let b, let down): mouse(b, down, buttonPoint ?? CGEvent(source: nil)?.location ?? .zero, target: target)
+         case .scroll(let v, let h):
+             pointer(MacScroll.event(vertical: v, horizontal: h))
+         case .scrollAt(let x, let y, let v, let h):
+@@ -1566,8 +1619,13 @@
+         event?.post(tap: .cghidEventTap)
+     }
+ 
+-    private func mouse(_ button: Int, _ down: Bool, _ point: CGPoint) {
+-        pointer(buttons.change(button, down, at: point))
++    private func mouse(_ button: Int, _ down: Bool, _ point: CGPoint, target: Int? = nil) {
++        let context = target.map { window in
++            MacPointerButtons.Context(time: ProcessInfo.processInfo.systemUptime,
++                                      interval: NSEvent.doubleClickInterval, window: window,
++                                      epoch: (receiver as? MacReceiver)?.pointerEpoch ?? 0)
++        }
++        pointer(buttons.change(button, down, at: point, context: context))
+     }
+ }
+ 
+diff --git a/ipad/Sources/OfficeDisplayCore/MacInputOwnership.swift b/ipad/Sources/OfficeDisplayCore/MacInputOwnership.swift
+--- a/ipad/Sources/OfficeDisplayCore/MacInputOwnership.swift
++++ b/ipad/Sources/OfficeDisplayCore/MacInputOwnership.swift
+@@ -17,6 +17,8 @@
+     }
+     private var presses = [Press]()
+     private var dragOwner: Owner?
++    private var previousButtonOwner: Owner?
++    private(set) var pointerEpoch: UInt64 = 0
+ 
+     mutating func accept(_ input: PCInput, from owner: Owner) -> PCInput? {
+         let control: Control, down: Bool, up: PCInput
+@@ -40,7 +42,11 @@
+             guard index == nil else { return nil }
+             let first = !presses.contains { $0.control == control }
+             presses.append(Press(owner: owner, control: control, up: up))
+-            if control.isButton { dragOwner = owner }
++            if control.isButton {
++                if previousButtonOwner != owner { pointerEpoch &+= 1 }
++                previousButtonOwner = owner
++                dragOwner = owner
++            }
+             return first ? input : nil
+         }
+         guard let index else { return nil }
+@@ -53,6 +59,12 @@
+ 
+     /// A change of coordinate space invalidates both sets of held controls.
+     mutating func release(_ owner: Owner? = nil) -> [PCInput] {
++        // Even a completed click must not combine with the next controller,
++        // a reconnected socket or the first input in a new coordinate space.
++        if owner == nil || owner == previousButtonOwner {
++            previousButtonOwner = nil
++            pointerEpoch &+= 1
++        }
+         let pending = presses.reversed().filter { owner == nil || $0.owner == owner }
+         return pending.compactMap { accept($0.up, from: $0.owner) }
+     }
+diff --git a/ipad/Sources/OfficeDisplayCore/MacReceiver.swift b/ipad/Sources/OfficeDisplayCore/MacReceiver.swift
+--- a/ipad/Sources/OfficeDisplayCore/MacReceiver.swift
++++ b/ipad/Sources/OfficeDisplayCore/MacReceiver.swift
+@@ -92,6 +92,8 @@
+     private var incoming: [UUID: (link: NWConnection, operation: Task<Void, Never>)] = [:]
+     private var stopped = false
+     private var ownership = MacInputOwnership()
++    /// Changes when consecutive mouse presses cannot belong to the same desktop controller.
++    public var pointerEpoch: UInt64 { ownership.pointerEpoch }
+     private let allowDisplayPause: Bool
+     private let onDisplayPause: (Bool) -> Void
+     private let onDisplayWake: () -> Void
+diff --git a/ipad/Tests/OfficeDisplayCoreTests/MacInputOwnershipTests.swift b/ipad/Tests/OfficeDisplayCoreTests/MacInputOwnershipTests.swift
+--- a/ipad/Tests/OfficeDisplayCoreTests/MacInputOwnershipTests.swift
++++ b/ipad/Tests/OfficeDisplayCoreTests/MacInputOwnershipTests.swift
+@@ -2,6 +2,25 @@
+ @testable import OfficeDisplayCore
+ 
+ final class MacInputOwnershipTests: XCTestCase {
++    func testClicksCannotSpanOwnersOrSessionBoundaries() {
++        var input = MacInputOwnership()
++        func pair(_ owner: MacInputOwnership.Owner) -> UInt64 {
++            XCTAssertNotNil(input.accept(.click(12, 9, 1, true), from: owner))
++            XCTAssertNotNil(input.accept(.click(12, 9, 1, false), from: owner))
++            return input.pointerEpoch
++        }
++        let first = pair(.primary)
++        XCTAssertEqual(pair(.primary), first)
++        let second = pair(.companion)
++        XCTAssertNotEqual(first, second)
++        XCTAssertEqual(pair(.companion), second)
++        XCTAssertTrue(input.release(.companion).isEmpty)
++        let third = pair(.companion)
++        XCTAssertNotEqual(second, third)
++        XCTAssertTrue(input.release().isEmpty)
++        XCTAssertNotEqual(third, pair(.companion))
++    }
++
+     func testResizeReleasesSharedKeysAndMultipleButtonsExactlyOnce() {
+         var input = MacInputOwnership()
+         _ = input.accept(.key(17, true), from: .primary)
+diff --git a/scripts/MacEntryCheck.swift b/scripts/MacEntryCheck.swift
+--- a/scripts/MacEntryCheck.swift
++++ b/scripts/MacEntryCheck.swift
+@@ -2935,7 +2935,53 @@
+             guard mouse.change(button, false, at: point) != nil else { throw Failure("Missing disconnect release") }
+         }
+         guard mouse.pressed.isEmpty else { throw Failure("Pointer left down") }
+-        print("Private Quartz and AppKit click pairs, drags and button releases passed")
++        // Use a deterministic local clock. These events are inspected, never posted.
++        func tap(_ t: TimeInterval, _ expected: Int, dx: CGFloat = 0, window: Int = 7,
++                 epoch: UInt64 = 1, interval: TimeInterval = 0.5, drag: Bool = false) throws {
++            let location = CGPoint(x: point.x + dx, y: point.y)
++            let context = MacPointerButtons.Context(time: t, interval: interval, window: window, epoch: epoch)
++            guard let down = mouse.change(1, true, at: location, context: context) else { throw Failure("Missing click down") }
++            if drag {
++                _ = mouse.move(to: CGPoint(x: 99, y: 32))
++                _ = mouse.move(to: location)
++            }
++            guard let up = mouse.change(1, false, at: location) else { throw Failure("Missing click up") }
++            let number = down.getIntegerValueField(.mouseEventNumber)
++            guard numbers.insert(number).inserted, mouse.pressed.isEmpty else { throw Failure("Click identity reused") }
++            for edge in [down, up] {
++                guard edge.getIntegerValueField(.mouseEventNumber) == number,
++                      edge.getIntegerValueField(.mouseEventClickState) == Int64(expected),
++                      NSEvent(cgEvent: edge)?.clickCount == expected else { throw Failure("Wrong desktop click count") }
++            }
++        }
++        try tap(1, 1)
++        _ = mouse.move(to: CGPoint(x: 51, y: 32))
++        try tap(1.2, 2, dx: 1)
++        try tap(1.4, 3)
++        try tap(2, 1)
++        try tap(2.1, 1, dx: 5)
++        try tap(2.2, 1)
++        try tap(2.3, 1, window: 8)
++        try tap(2.4, 1, window: 8, epoch: 2)
++        try tap(2.6, 1, window: 8, epoch: 2, interval: 0.1)
++        try tap(3.5, 1, drag: true)
++        try tap(3.6, 1)
++        mouse.cancelClicks()
++        try tap(3.7, 1)
++        _ = mouse.change(3, true, at: point)
++        _ = mouse.change(3, false, at: point)
++        try tap(3.8, 1)
++        _ = mouse.move(to: .zero)
++        _ = mouse.move(to: point)
++        try tap(3.9, 1)
++        // Login input has no desktop context, even when the positions match.
++        for _ in 0..<2 {
++            for down in [true, false] {
++                guard let event = mouse.change(1, down, at: point),
++                      event.getIntegerValueField(.mouseEventClickState) == 1 else { throw Failure("Login click changed") }
++            }
++        }
++        print("Private Quartz and AppKit single, double, triple, drag and reset checks passed")
+     }
+ 
+     private static func checkScroll() throws {

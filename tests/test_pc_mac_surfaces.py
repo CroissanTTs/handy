@@ -137,6 +137,29 @@ def test_five_surfaces_keep_one_desktop_and_only_current_input(tmp_path, size, p
         assert desk.metrics()['decoded_frames'] == 5 and not desk.peer.cancelled.is_set()
 
 
+@pytest.mark.parametrize("flush", [False, True], ids=["single-batch", "individual-edges"])
+def test_mac_double_click_keeps_two_positioned_pairs_without_extra_events(tmp_path, flush):
+    _, view, _ = session(tmp_path)
+    desk = view.desktop
+    split(desk)
+    with renderer(desk):
+        desk._queue_picture(b'V', surface(1, 'green', (80, 80)))
+        view.frame = desk.frames.get(timeout=3)
+        view._last_presented = view.frame[1]
+        assert desk.presented(1)
+        desk._take_media()
+        point = SimpleNamespace(x=16, y=38)
+        actual = []
+        for down in (True, False, True, False):
+            view.click(point, 1, down)
+            if flush:
+                actual.extend(desk._take_commands())
+        actual.extend(desk._take_commands())
+        assert actual == [DRAG, dict(DRAG, down=False)] * 2
+        assert not view.controls.buttons and not desk._held
+        assert not desk._take_media()
+
+
 def test_same_size_replacement_retires_old_shell_decoder_and_dispatched_input(tmp_path):
     _, view, _ = session(tmp_path)
     desk = view.desktop
