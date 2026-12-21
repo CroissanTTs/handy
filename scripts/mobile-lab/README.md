@@ -514,3 +514,5 @@ nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" full60 --controller-refresh 6
 ```
 
 `--capture` 仅用于 `full60`、`scroll60` 或 `drag60`，要求控制端指定 60。它按实际时钟选取固定帧序列，慢速接收可能跳过中间画面。图像很快重复，短增量包可以复用已传过的内容。请同时比较 `accepted_s`、`stalls_40ms`、`capture_to_callback_ms`、`first_capture_callback_ms` 和 `session_peak_down_kB_s`。控制端回调早于实际显示，且不包含用户输入时间。[结果与限制](../../docs/collaboration/handy-frame-efficiency.md#apple-86-的窄栏滚动)。
+
+`surface` 的 `scroll60` 输出还会在 `receiver` 内单列同一批数据包的解码成本。依次运行上一节的 `surface` 命令，在两个修订各自构建的程序间交替，尺寸相同，去掉 `--compare-scroll`。先确认所有行的 `stream`、`pixels` 和 `decoded` 相同，再比较 `receiver` 下的 CPU、指令数、性能核占比、进程 mJ 和 P95。测试会保留上一张图到下一次解码结束，模拟桌面视图持有快照的情况。实时对照保持同一 `host60` 与素材，在各自目录使用对应修订构建的 `clock-sink`，两边都运行滚动 B 命令。[基线、实现与结果](../../docs/collaboration/handy-frame-efficiency.md#apple-86-的接收端滚动)。
