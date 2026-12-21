@@ -1,5 +1,14 @@
 # Windows 与 Mac 双向控制
 
+## Apple 85 与 Windows RC 27、Android RC 22
+
+[同一份控件表](handy-design-v2-controls.md) · [临时邀请](handy-device-check.html#apple85-padpc-rc27a22) · [Windows 控制 Mac](handy-device-check.html#apple85-pcmac-rc27a22) · [Android 控制 Mac](handy-device-check.html#apple85-androidmac-rc27a22) · [画面开销与复测](handy-frame-efficiency.md#apple-85-的-mac-全帧发送)
+
+- 已核对 [Android RC 22 记录](https://github.com/CroissanTTs/handy/blob/8ee7481a8aa0b82ee48b551e505c330fdb4407e2/docs/collaboration/android-v2-controls.json)与 Apple 84 的 26 组 150 行。Android 对照记录为 107 项一致，43 项平台差异。没有第二份设计稿。此结论只覆盖表内证据，未确认 Android 系统键盘、旋转、安全区或实机触感。
+- 给 Windows 端的版本差异为 [M06.3](handy-design-v2-controls.md#m06)、[M24.1](handy-design-v2-controls.md#m24)。没有更换图标、间距或原稿。旧快照的 SHA-256 是 Windows 工作区的 CRLF 字节，换行还原后完全一致。后续请用 `git cat-file blob` 的原始字节生成版本校验，避免平台换行造成误报。
+- `scripts/check-android-mac-lock.py --rc22 --covers` 另需提供本地锁定的 `--provider`。RC 21、22 参与回环的 20 个传输类内容一致。RC 22 只看和控制各确认 9 帧，含 7 次遮罩、2 次恢复。此检查用 JVM 及本地合成图，不含真实锁屏和显示输出。
+- 临时安全码加本次完整授权的桌面可在 RC 27 上读取纯文字。仅显示、仅文件和指定身份不可借用剪贴板。Apple 临时邀请不使用常用身份。A-061 如新增支持，需分别验证支持、不支持与授权中途终止。
+
 ## Apple 85 临时邀请隔离
 
 [2e5bf11](https://github.com/CroissanTTs/handy/blob/2e5bf114a11df7c99543d0c15a1e30a1a1cb5fd2/AppleApp/Handy/Remote.swift#L1293-L1333) 已在 Apple 端停用将普通身份用作临时访客的入口。常用配对仍能直接连接。访问已配对电脑的临时共享会核对原证书，并单独生成访客身份。A-061 的机主指定身份需双方支持后再开放。行为以 [M06](handy-design-v2-controls.md#m06) 和 [M24](handy-design-v2-controls.md#m24) 为准。

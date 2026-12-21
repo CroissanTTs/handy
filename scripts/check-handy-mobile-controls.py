@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Audit or export the mobile appendix of Handy V2. Reads the local checkout only."""
 import argparse
+from collections import Counter
+import hashlib
 from functools import lru_cache
 import json
 from pathlib import Path
@@ -144,12 +146,55 @@ def rows(text):
         yield cells
 
 
+def android_rc22(pages, html):
+    """Check the cited Apple snapshot against the Android audit, not device rendering."""
+    peer = '8ee7481a8aa0b82ee48b551e505c330fdb4407e2'
+    revision = '9808d8f221327036cebe8c8af464961469b74bb5'
+    name = PAGE.relative_to(ROOT).as_posix()
+
+    def blob(commit, path):
+        return subprocess.check_output(['git', 'cat-file', 'blob', commit + ':' + path], cwd=ROOT)
+
+    audit = json.loads(blob(peer, 'docs/collaboration/android-v2-controls.json'))
+    ref = audit['reference']
+    check(audit['android'] == '0.15.0-rc.22' and ref['revision'] == revision
+          and ref['build'] == 84 and ref['path'] == name, 'Unexpected Android design reference')
+    source = blob(revision, name)
+    # RC 22 recorded the hash of a Windows checkout. Compare both byte
+    # representations explicitly. Do not strip whitespace or rewrite either file.
+    check(hashlib.sha256(source).hexdigest() == 'a6d48bac09f0b65d0776f44d8242bf6a6304a65d481bca44032fb74bfdac6326'
+          and hashlib.sha256(source.replace(b'\n', b'\r\n')).hexdigest() == ref['sha256'],
+          'Android did not use the cited control table')
+    baseline = read_matrix(source.decode('utf-8'), html)['pages']
+    index = [{'page': p['id'], 'title': p['title'], 'items': len(p['controls'])} for p in baseline]
+    check(audit['pages'] == index, 'Android page index changed')
+
+    def by_row(groups):
+        return {(p['id'], i): row for p in groups for i, row in enumerate(p['controls'], 1)}
+
+    old, current = by_row(baseline), by_row(pages)
+    rows = audit['controls']
+    check([(r['page'], r['row'], r['control']) for r in rows] ==
+          [(k[0], k[1], v['label']) for k, v in old.items()], 'Android control order or label changed')
+    states = Counter(r['state'] for r in rows)
+    check(all(r['evidence'].strip() for r in rows) and states == Counter(audit['summary']),
+          'Missing Android evidence or inconsistent totals')
+    changed = [f'{code}.{i}' for code, i in sorted(old.keys() | current.keys())
+               if old.get((code, i)) != current.get((code, i))]
+    return dict(android=audit['android'], reference=revision, states=audit['summary'], changed=changed)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--json', action='store_true', help='emit UTF-8 JSON to stdout only')
     parser.add_argument('--page', help='emit one page, e.g. M16 (implies --json)')
+    parser.add_argument('--android-rc22', action='store_true',
+                        help='compare the Android RC 22 audit with its source and list newer Apple rows')
     args = parser.parse_args()
-    report = read_matrix(PAGE.read_text(encoding='utf-8'), (DOCS / 'handy-design-v2.html').read_text(encoding='utf-8'))
+    html = (DOCS / 'handy-design-v2.html').read_text(encoding='utf-8')
+    report = read_matrix(PAGE.read_text(encoding='utf-8'), html)
+    if args.android_rc22:
+        report['comparison'] = android_rc22(report['pages'], html)
     if args.page:
         report['pages'] = [p for p in report['pages'] if p['id'] == args.page.upper()]
         if not report['pages']:
@@ -159,6 +204,9 @@ def main():
     else:
         print(len(report['pages']), 'pages,', sum(len(p['controls']) for p in report['pages']),
               'controls, all source ranges and originals verified')
+        if args.android_rc22:
+            comparison = report['comparison']
+            print(comparison['android'], comparison['states'], 'Changed Apple rows:', ', '.join(comparison['changed']) or 'none')
 
 
 if __name__ == '__main__':

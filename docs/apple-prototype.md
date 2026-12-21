@@ -2,6 +2,14 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
+## Apple 85 的临时邀请与 Mac 视频
+
+[iPad 控制 Windows](collaboration/handy-device-check.html#apple85-padpc-rc27a22) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple85-phone-rc27a22) · [Windows 控制 Mac](collaboration/handy-device-check.html#apple85-pcmac-rc27a22) · [Android 控制 Mac](collaboration/handy-device-check.html#apple85-androidmac-rc27a22)
+
+- 推荐配套 Windows 0.15 RC 27、Android 0.15 RC 22。iOS 和 iPadOS 最低 15.0。普通配对仍从「我的电脑」进入。限时共享使用「临时邀请」和本次安全码，结束后不能从旧文件页进入普通共享。常用配对保持不变。
+- 旧 Apple 包访问临时共享时请核对本次安全码，暂勿选择「使用已保存身份」。Windows RC 27 已修复 RC 26 完整授权的临时桌面拒绝读取纯文字的问题。仅显示、仅文件、撤权和文字混合文件时仍应拒读。
+- Mac 发送连续全屏视频时，符合条件的硬件编码可少一次整帧复制。首帧、局部变化和无损补清保持兼容。详见[实测与限制](collaboration/handy-frame-efficiency.md#apple-85-的-mac-全帧发送)。回环的 59.94 帧/秒是解码速率，输入到解码 P95 仍超出 30 ms。请在验收页独立记录目标设备的实际屏幕表现。
+
 ## Apple 84 的剪贴板兼容
 
 [移动控件 M22](collaboration/handy-design-v2-controls.md#m22) · [iPad 控制 Windows](collaboration/handy-device-check.html#apple84-padpc-rc26a20) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple84-phone-rc26a20) · [Mac 控制旧 Windows](collaboration/handy-device-check.html#apple84-macpc-rc25a17) · [Android 控制 Mac](collaboration/handy-device-check.html#apple84-androidmac-rc26a20)
