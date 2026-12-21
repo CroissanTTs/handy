@@ -456,20 +456,36 @@ footer .footnote b:before{background:currentColor;border-radius:100%;content:"";
   "display": {"g":0,"title":"这台电脑的画面","tag":"移动端 · Windows 目标","note":"画面策略和分辨率跟随电脑，保存在控制设备。刷新率放在「更多设置」，图中选中 30 帧/秒。","rule":"刷新率限定控制端显示节奏。临时调整 Windows 分辨率需主机支持与确认，断开时由主机恢复。","links":{"menu":"返回设备选项","resolution":"看会话内调整","loading":"连接这台电脑"}},
   "renew": {"g":0,"title":"重新授权","tag":"移动端 · 恢复访问","note":"配对失效或想增加权限时，再按桌面或文件选择。正常已配对设备不需要进入此页。","rule":"区分权限不足和配对失效。不能用重新授权覆盖机主明确作出的拒绝。","links":{"menu":"返回设备选项","approve":"看被控端核对"}},
   "busy": {"g":0,"title":"设备使用中","tag":"iPad · 占用弹窗","note":"占用信息在设备页上方出现，关闭后原布局不动。可以重新连接，或按权限申请断开原桌面。","rule":"占用仅针对独占桌面。主动断开需相应权限和确认，不能影响无关文件传输。","links":{"home":"关闭弹窗","loading":"重新连接"}},
-  "switcher": {"g":0,"title":"切换电脑","tag":"移动端 · 多会话","note":"在设备页和已连接的桌面间切换。顶栏保留各自的名称和关闭入口。","rule":"仅前台桌面请求实时更新。恢复后用当前会话的新画面接管，禁止旧输入跨设备。","links":{"screen":"切换桌面","list":"设备列表","add":"添加电脑","recovery":"恢复中"}},
+  "switcher": {"g":0,"title":"设备页会话标签","tag":"移动端 · 较早的首页","note":"这是设备页的标签栏。点设备名切回桌面，点其右侧叉号只断开这一台。","rule":"仅前台桌面请求实时更新。恢复后用当前会话的新画面接管，禁止旧输入跨设备。","links":{"screen":"切换桌面","list":"设备列表","add":"添加电脑","recovery":"恢复中","tabphone":"手机和平板新版","picker":"桌面内切机","compactphone":"兼容工具"}},
+  "tabphone": {"g":0,"title":"设备页会话标签","tag":"手机竖屏 · 浅色","note":"首个标签可完整显示。向左滑动中部标签区，可找到其余设备和各自的关闭键。","rule":"左侧为设备，右侧加号添加电脑。标签名切回原连接，叉号只断开这一台。两者相邻且热区分开。","links":{"tabphonedark":"深色","screen":"切回桌面","add":"添加电脑","picker":"对照桌面内切换","parkfailure":"模拟恢复失败","tabside":"下一种布局"}},
+  "tabphonedark": {"g":0,"title":"设备页会话标签","tag":"手机竖屏 · 深色","note":"首个标签可完整显示。向左滑动中部标签区，可找到其余设备和各自的关闭键。","rule":"左侧为设备，右侧加号添加电脑。标签名切回原连接，叉号只断开这一台。两者相邻且热区分开。","links":{"tabphone":"浅色","screen":"切回桌面","add":"添加电脑","picker":"对照桌面内切换","parkfailure":"模拟恢复失败","tabsidedark":"下一种布局"}},
+  "tabside": {"g":0,"title":"设备页会话标签","tag":"手机横屏 · 浅色","note":"横屏可用高度较小，目录和详情并排。标签行上方无第二个工具栏。","rule":"左侧为设备，右侧加号添加电脑。标签名切回原连接，叉号只断开这一台。两者相邻且热区分开。","links":{"tabsidedark":"深色","screen":"切回桌面","add":"添加电脑","picker":"对照桌面内切换","parkfailure":"模拟恢复失败","tabtall":"下一种布局"}},
+  "tabsidedark": {"g":0,"title":"设备页会话标签","tag":"手机横屏 · 深色","note":"横屏可用高度较小，目录和详情并排。标签行上方无第二个工具栏。","rule":"左侧为设备，右侧加号添加电脑。标签名切回原连接，叉号只断开这一台。两者相邻且热区分开。","links":{"tabside":"浅色","screen":"切回桌面","add":"添加电脑","picker":"对照桌面内切换","parkfailure":"模拟恢复失败","tabtalldark":"下一种布局"}},
+  "tabtall": {"g":0,"title":"设备页会话标签","tag":"平板竖屏 · 浅色","note":"示例中的 laptop 只有查看权限。点「切回桌面」沿用该会话和原权限。","rule":"左侧为设备，右侧加号添加电脑。标签名切回原连接，叉号只断开这一台。两者相邻且热区分开。","links":{"tabtalldark":"深色","screen":"切回桌面","add":"添加电脑","picker":"对照桌面内切换","parkfailure":"模拟恢复失败","tabpad":"下一种布局"}},
+  "tabtalldark": {"g":0,"title":"设备页会话标签","tag":"平板竖屏 · 深色","note":"示例中的 laptop 只有查看权限。点「切回桌面」沿用该会话和原权限。","rule":"左侧为设备，右侧加号添加电脑。标签名切回原连接，叉号只断开这一台。两者相邻且热区分开。","links":{"tabtall":"浅色","screen":"切回桌面","add":"添加电脑","picker":"对照桌面内切换","parkfailure":"模拟恢复失败","tabpaddark":"下一种布局"}},
+  "tabpad": {"g":0,"title":"设备页会话标签","tag":"平板横屏 · 浅色","note":"同一行保留可暂停和兼容桌面。中部按创建顺序排列，切换时保持顺序。","rule":"左侧为设备，右侧加号添加电脑。标签名切回原连接，叉号只断开这一台。两者相邻且热区分开。","links":{"tabpaddark":"深色","screen":"切回桌面","add":"添加电脑","picker":"对照桌面内切换","parkfailure":"模拟恢复失败","tabphone":"下一种布局"}},
+  "tabpaddark": {"g":0,"title":"设备页会话标签","tag":"平板横屏 · 深色","note":"同一行保留可暂停和兼容桌面。中部按创建顺序排列，切换时保持顺序。","rule":"左侧为设备，右侧加号添加电脑。标签名切回原连接，叉号只断开这一台。两者相邻且热区分开。","links":{"tabpad":"浅色","screen":"切回桌面","add":"添加电脑","picker":"对照桌面内切换","parkfailure":"模拟恢复失败","tabphonedark":"下一种布局"}},
+  "parkfailure": {"g":0,"title":"后台会话中断","tag":"恢复失败 · 深色","note":"合成示例中，被挂起的 studio 没能恢复。系统移除该标签，保留其他电脑。","rule":"无法核实原身份时只有「返回」。可信的可重试会话可显示「重新连接」。提示打开时不响应顶部标签。","links":{"tabphonedark":"返回设备页示例","recovery":"查看恢复过程","picker":"对照切机列表"}},
   "files": {"g":0,"title":"这台电脑的文件","tag":"iPad · 文件传输","note":"从选定电脑打开文件。图中是合成目录，展示上传、下载和多选的位置。","rule":"操作范围以主机实际授权为准。临时免文件的连接不自动打开目录，覆盖和删除仍需确认。","links":{"home":"关闭文件","transfer":"对照 Mac 入口","guest":"看临时授权"}},
   "settings": {"g":0,"title":"设置","tag":"iPad · 输入与操作","note":"全局开关适用于这台控制设备连接的所有电脑。快捷键、组合操作与虚拟键盘分别管理。","rule":"键盘打开时默认暂停桌面触控。开启后允许边输入边操作。保留外接键盘的独立设置。","links":{"edits":"快捷键设置","actions":"快捷操作","pcprefs":"虚拟键盘","locked":"查看触控开关效果","home":"完成"}},
   "loading": {"g":1,"title":"正在连接桌面","tag":"移动端 · 等待首帧","note":"身份复核通过到首帧可用之间，只保留连接提示与取消。点「模拟收到首帧」继续。","rule":"在新桌面可展示前保持过渡界面。不得闪出旧调试页、原始地址或上一台电脑的画面。","links":{"screen":"模拟收到首帧","busy":"目标已占用","home":"取消连接"}},
-  "screen": {"g":1,"title":"沉浸桌面","tag":"iPad 横屏 · 侧栏收起","note":"点右侧把手展开工具，点左上角查看状态或切换电脑。黑边保留远端的原始比例。","rule":"状态组可吸附在上、左、下三边，给右侧工具留出位置。拖动控件不能触发远程点击。","links":{"rail":"展开侧栏","signal":"连接状态","switcher":"切换电脑","drag":"进入拖拽","recovery":"切回应用"}},
-  "rail": {"g":1,"title":"右侧工具","tag":"iPad 横屏","note":"从上到下是画面、鼠标、输入和收起。断开独立放在右上角，仅随工具栏一起出现。","rule":"把手可上下移动，展开后工具固定在右侧中间。展开、收起与菜单切换均不挤动画面。","links":{"video":"画面","mouse":"鼠标与触控","padbar":"查看输入功能栏","screen":"收起侧栏","signal":"状态","switcher":"切换电脑","home":"断开示例"}},
-  "portrait": {"g":1,"title":"竖屏工具","tag":"iPad 竖屏","note":"宽幅桌面按比例显示。工具栏靠右居中，断开与收起分别占据不同位置。","rule":"顶部和底部黑边可容纳浮动控件。横竖屏改变不能改变当前桌面或修改主机分辨率。","links":{"video":"画面","mouse":"鼠标与触控","screen":"收起侧栏","signal":"状态","switcher":"切换电脑","home":"断开示例","tallbar":"竖屏功能栏","tallkeys":"竖屏键盘"}},
-  "small": {"g":1,"title":"窄屏工具","tag":"iPhone 竖屏","note":"有限宽度留给桌面，画面和鼠标二级面板从侧栏左侧出现。","rule":"不能把菜单挤到屏幕外。短屏和分屏使用可滚动内容，保留收起与断开。","links":{"smallres":"小屏分辨率","mouse":"鼠标与触控","phonebar":"竖屏功能栏","screen":"收起示例","signal":"状态","switcher":"切换电脑","phone":"断开示例"}},
-  "short": {"g":1,"title":"短屏工具","tag":"iPhone 横屏","note":"工具收紧到可用高度内，右上角仍与其他操作分离。","rule":"断开与输入不可重叠。小尺寸下校验悬浮组、菜单、指针和安全区。","links":{"shortmouse":"鼠标与触控","video":"画面","sidebar":"横屏功能栏","signal":"连接状态","screen":"收起示例","switcher":"切换电脑","landscape":"断开示例"}},
+  "screen": {"g":1,"title":"沉浸桌面","tag":"iPad 横屏 · 侧栏收起","note":"点右侧把手展开工具，点左上角查看状态或切换电脑。黑边保留远端的原始比例。","rule":"状态组可吸附在上、左、下三边，给右侧工具留出位置。拖动控件不能触发远程点击。","links":{"rail":"展开侧栏","signal":"连接状态","picker":"切换电脑","drag":"进入拖拽","recovery":"切回应用"}},
+  "picker": {"g":1,"title":"切换电脑","tag":"切换电脑 · 浅色","note":"这是会话内切机列表。勾号表示当前电脑，原有的仅显示权限随会话保留。列表内没有关闭按钮。","rule":"标签页在设备首页。点击下方「连接另一台电脑」进入目录。要断开当前电脑，可用展开工具栏时的电源键。","links":{"screen":"完成","pickersmall":"窄屏","recovery":"恢复另一台","tabpaddark":"连接另一台电脑","switcher":"对照较早的首页"}},
+  "pickersmall": {"g":1,"title":"切换电脑","tag":"窄屏切换 · 深色","note":"窗口高度缩小时，列表在标题与添加按钮之间滚动。自动定位到当前会话。","rule":"280 × 220 为可用弹层容器的示例大小。顶部和底部始终可点，列表高度按剩余空间收缩。","links":{"screen":"完成","picker":"标准尺寸","tabphone":"连接另一台电脑"}},
+  "compactphone": {"g":1,"title":"兼容工具","tag":"手机竖屏 · 兼容","note":"可控制。大字号下回到兼容工具。点放大镜可进入本机查看，点柱形图展开统计。","rule":"使用系统大字号触发。普通字号默认使用悬浮工具。合成桌面不含真实用户数据。","links":{"zoomphone":"打开本机查看","compactstats":"连接统计","screen":"对照普通桌面","compactside":"下一种布局"}},
+  "compactside": {"g":1,"title":"兼容工具","tag":"手机横屏 · 兼容","note":"仅显示。保留更多、统计、断开、收起、画面和本机查看。不显示输入按钮。","rule":"使用系统大字号触发。普通字号默认使用悬浮工具。合成桌面不含真实用户数据。","links":{"zoomside":"打开本机查看","screen":"对照普通桌面","compacttall":"下一种布局"}},
+  "compacttall": {"g":1,"title":"兼容工具","tag":"平板竖屏 · 兼容","note":"仅显示。此处用大字号进入兼容工具，竖屏不会额外出现旧触控板。","rule":"使用系统大字号触发。普通字号默认使用悬浮工具。合成桌面不含真实用户数据。","links":{"zoomtall":"打开本机查看","screen":"对照普通桌面","compactpad":"下一种布局"}},
+  "compactpad": {"g":1,"title":"兼容工具","tag":"平板横屏 · 兼容","note":"可控制。显示鼠标方式、组合操作、更多、连接统计、断开与收起。平板不提供体感入口。","rule":"使用系统大字号触发。普通字号默认使用悬浮工具。合成桌面不含真实用户数据。","links":{"zoompad":"打开本机查看","screen":"对照普通桌面","compactphone":"下一种布局"}},
+  "compactstats": {"g":1,"title":"连接统计","tag":"兼容统计 · 浅色","note":"兼容工具下点柱形图展开详情。接收、解码、图层与输入反馈分别显示。图中读数均为合成示例。","rule":"小窗口内可滚动查看，点同一柱形图收起。无可靠样本时保留缺失标记。","links":{"compactphone":"收起统计","zoomphone":"打开本机查看","diag":"对照常规诊断"}},
+  "rail": {"g":1,"title":"右侧工具","tag":"iPad 横屏","note":"从上到下是画面、鼠标、输入和收起。断开独立放在右上角，仅随工具栏一起出现。","rule":"把手可上下移动，展开后工具固定在右侧中间。展开、收起与菜单切换均不挤动画面。","links":{"video":"画面","mouse":"鼠标与触控","padbar":"查看输入功能栏","screen":"收起侧栏","signal":"状态","picker":"切换电脑","home":"断开示例"}},
+  "portrait": {"g":1,"title":"竖屏工具","tag":"iPad 竖屏","note":"宽幅桌面按比例显示。工具栏靠右居中，断开与收起分别占据不同位置。","rule":"顶部和底部黑边可容纳浮动控件。横竖屏改变不能改变当前桌面或修改主机分辨率。","links":{"video":"画面","mouse":"鼠标与触控","screen":"收起侧栏","signal":"状态","picker":"切换电脑","home":"断开示例","tallbar":"竖屏功能栏","tallkeys":"竖屏键盘"}},
+  "small": {"g":1,"title":"窄屏工具","tag":"iPhone 竖屏","note":"有限宽度留给桌面，画面和鼠标二级面板从侧栏左侧出现。","rule":"不能把菜单挤到屏幕外。短屏和分屏使用可滚动内容，保留收起与断开。","links":{"smallres":"小屏分辨率","mouse":"鼠标与触控","phonebar":"竖屏功能栏","screen":"收起示例","signal":"状态","picker":"切换电脑","phone":"断开示例"}},
+  "short": {"g":1,"title":"短屏工具","tag":"iPhone 横屏","note":"工具收紧到可用高度内，右上角仍与其他操作分离。","rule":"断开与输入不可重叠。小尺寸下校验悬浮组、菜单、指针和安全区。","links":{"shortmouse":"鼠标与触控","video":"画面","sidebar":"横屏功能栏","signal":"连接状态","screen":"收起示例","picker":"切换电脑","landscape":"断开示例"}},
   "video": {"g":1,"title":"画面策略","tag":"移动端 · 画面","note":"办公优先、自动均衡、视频优先集中在同一层。接收画面尺寸旁可进入分辨率选择。","rule":"全局流量上限留在设置。只在当前主机具有对应能力时显示尺寸入口。","links":{"resolution":"调整分辨率","display":"记住此电脑的偏好","rail":"关闭面板","mouse":"鼠标与触控","padbar":"功能栏","screen":"收起侧栏","zoomphone":"对照兼容界面的本机查看"}},
-  "zoomphone": {"g":1,"title":"本机查看","tag":"iPhone 竖屏 · 浅色","note":"兼容工具栏点「放大画面」。从原始比例进入时，画面以中心为焦点放大到 200%。上排右侧的准星只在有光标坐标时出现。","rule":"点「完成」收起并保留倍率和位置。点「还原」回到 100% 居中并收起。常规浮层沿用捏合与还原画面。","links":{"zoomside":"手机横屏","zoomtall":"平板竖屏","zoompad":"平板横屏","video":"对照常规画面设置"}},
-  "zoomside": {"g":1,"title":"本机查看","tag":"iPhone 横屏 · 深色","note":"仅显示也能在本机平移或缩放。图中没有光标坐标，隐藏准星和对应空间。面板外一指平移，两指捏合。","rule":"减号和加号每次改变 50 个百分点。下限 100%，上限 400%。缩放只影响这台手机，不给电脑发滚轮、点击或分辨率请求。","links":{"zoomphone":"手机竖屏","zoomtall":"平板竖屏","zoompad":"平板横屏","video":"对照常规画面设置"}},
-  "zoomtall": {"g":1,"title":"本机查看","tag":"iPad 竖屏 · 浅色","note":"无光标时，上排只保留手势提示，下面一排跟着上移。黑边来自原桌面比例。","rule":"在「仅显示」中退出查看仍是只读。有可用光标坐标才显示准星，不能以只读状态判断有没有光标。","links":{"zoomphone":"手机竖屏","zoomside":"手机横屏","zoompad":"平板横屏","video":"对照常规画面设置"}},
-  "zoompad": {"g":1,"title":"本机查看","tag":"iPad 横屏 · 深色","note":"光标可在可见区域以外。点准星把焦点移到对应像素，至少放大到 200%，更高倍率保持不变。","rule":"面板随字号和光标变化。完整覆盖它下面的触摸区，腾出的空间应立即能平移。再次展开时保留上次完成的倍率和中心。","links":{"zoomphone":"手机竖屏","zoomside":"手机横屏","zoomtall":"平板竖屏","video":"对照常规画面设置"}},
+  "zoomphone": {"g":1,"title":"本机查看","tag":"iPhone 竖屏 · 浅色","note":"兼容工具栏点「放大画面」。从原始比例进入时，画面以中心为焦点放大到 200%。上排右侧的准星只在有光标坐标时出现。","rule":"点「完成」收起并保留倍率和位置。点「还原」回到 100% 居中并收起。常规浮层沿用捏合与还原画面。","links":{"compactphone":"查看兼容入口","zoomside":"手机横屏","zoomtall":"平板竖屏","zoompad":"平板横屏","video":"对照常规画面设置"}},
+  "zoomside": {"g":1,"title":"本机查看","tag":"iPhone 横屏 · 深色","note":"仅显示也能在本机平移或缩放。图中没有光标坐标，隐藏准星和对应空间。面板外一指平移，两指捏合。","rule":"减号和加号每次改变 50 个百分点。下限 100%，上限 400%。缩放只影响这台手机，不给电脑发滚轮、点击或分辨率请求。","links":{"compactside":"查看兼容入口","zoomphone":"手机竖屏","zoomtall":"平板竖屏","zoompad":"平板横屏","video":"对照常规画面设置"}},
+  "zoomtall": {"g":1,"title":"本机查看","tag":"iPad 竖屏 · 浅色","note":"无光标时，上排只保留手势提示，下面一排跟着上移。黑边来自原桌面比例。","rule":"在「仅显示」中退出查看仍是只读。有可用光标坐标才显示准星，不能以只读状态判断有没有光标。","links":{"compacttall":"查看兼容入口","zoomphone":"手机竖屏","zoomside":"手机横屏","zoompad":"平板横屏","video":"对照常规画面设置"}},
+  "zoompad": {"g":1,"title":"本机查看","tag":"iPad 横屏 · 深色","note":"光标可在可见区域以外。点准星把焦点移到对应像素，至少放大到 200%，更高倍率保持不变。","rule":"面板随字号和光标变化。完整覆盖它下面的触摸区，腾出的空间应立即能平移。再次展开时保留上次完成的倍率和中心。","links":{"compactpad":"查看兼容入口","zoomphone":"手机竖屏","zoomside":"手机横屏","zoomtall":"平板竖屏","video":"对照常规画面设置"}},
   "resolution": {"g":1,"title":"临时分辨率","tag":"移动端 · Windows 目标","note":"可使用主机原分辨率或选择临时尺寸。区分当前收到的画面、用户请求和主机确认的结果。","rule":"未确认时保留等待状态。长期偏好在设备选项中设置，Mac 不显示此 Windows 专用入口。","links":{"video":"返回画面","display":"设置长期偏好","smallres":"看窄屏","rail":"关闭面板"}},
   "smallres": {"g":1,"title":"窄屏分辨率","tag":"iPhone · 320 点宽","note":"最窄尺寸允许文字换行，返回与关闭留在面板顶部。","rule":"选项、等待状态与右侧工具同时可辨，点击菜单时不得将点击透传给远端。","links":{"small":"返回小屏工具","resolution":"对照宽屏","video":"返回画面"}},
   "mouse": {"g":1,"title":"鼠标与触控","tag":"移动端 · 两种模式","note":"使用鼠标时可调整悬停。使用触控时可控制光标是否显示。光标大小与当前操作方式一起设置。","rule":"保留两个主选项。长按拖拽、双指缩放和滚动不能争抢同一组触点。","links":{"drag":"看拖拽提示","shortmouse":"看短屏","rail":"关闭面板","video":"画面","padbar":"功能栏","screen":"收起侧栏"}},
@@ -539,6 +555,9 @@ const sets=[{"home":"iPad 横屏","ivory":"浅色","list":"iPad 竖屏","phone":
   {"approve":"常用设备","guest":"仅本次","wake":"受保护画面"},
   {"files":"移动端","transfer":"桌面端"},
   {"settings":"本机设置","pcprefs":"Windows 键盘","bookprefs":"Mac 键盘"},
+  {"tabphone":"手机竖屏浅色","tabphonedark":"手机竖屏深色","tabside":"手机横屏浅色","tabsidedark":"手机横屏深色","tabtall":"平板竖屏浅色","tabtalldark":"平板竖屏深色","tabpad":"平板横屏浅色","tabpaddark":"平板横屏深色"},
+  {"picker":"正常高度","pickersmall":"紧凑高度"},
+  {"compactphone":"手机竖屏","compactside":"手机横屏","compacttall":"平板竖屏","compactpad":"平板横屏","compactstats":"展开统计"},
   {"switcher":"移动端","tabs":"桌面端"},
   {"add":"添加电脑","home":"设备页"}];
 
@@ -559,7 +578,7 @@ const hits = {
   files:{home:[91,3.7,8,8]},
   settings:{home:[85,3.5,13,5],locked:[81,66.1,16,5.7],edits:[3,77.2,94,5.2],actions:[3,82.5,94,5.2],pcprefs:[3,87.8,94,5.2]},
   loading:{home:[42.2,61,15.7,8]},recovery:{home:[54,1.2,9,8]},
-  screen:{signal:[1,1,4.4,6.2],switcher:[5.5,1,4.7,6.2],rail:[95.65,45.4,4.35,9.2]},
+  screen:{signal:[1,1,4.4,6.2],picker:[5.5,1,4.7,6.2],rail:[95.65,45.4,4.35,9.2]},
   signal:{diag:[12.7,10.4,11.5,8],screen:[36.7,10.8,5.8,7.5]},
   diag:{signal:[12.7,10.4,11.5,8],screen:[60.7,10.8,5.8,7.5]},
   resolution:{video:[65.5,23.8,5.3,6.3],rail:[87.4,23.8,5,6.3]},
@@ -587,12 +606,27 @@ for(const [id,w,h,bar,back] of [['rail',1180,820,'padbar','home'],['portrait',82
   const x=w-82,item=Math.min(56,Math.max(44,Math.floor((h-111)/4)));
   const height=4*item+27,y=Math.min(h-height-10,Math.max(74,(h-height)/2))+6;
   hitGrid(id,w,h,{
-    signal:[12,10,48,48],switcher:[60,10,56,48],[back]:[w-64,10,52,48],
+    signal:[12,10,48,48],picker:[60,10,56,48],[back]:[w-64,10,52,48],
     [id==='small'?'smallres':'video']:[x,y,70,item],
     [id==='short'?'shortmouse':'mouse']:[x,y+item,70,item],
     [bar]:[x,y+2*item,70,item],screen:[x,y+3*item+15,70,item]
   });
 }
+
+for (const [name,w,h] of [['tabphone',390,844],['tabside',844,390],['tabtall',820,1180],['tabpad',1180,820]]) {
+  for (const suffix of ['','dark']) {
+    // Select the leading label. Do not give the adjacent close target an unrelated action.
+    hitGrid(name+suffix,w,h,{screen:[106,4,92,44],add:[w-54,4,44,44]});
+  }
+}
+hitGrid('picker',318,400,{screen:[258,16,44,44],recovery:[16,70,286,48],tabpaddark:[16,340,286,44]});
+hitGrid('pickersmall',280,220,{screen:[220,16,44,44],tabphone:[16,160,248,44]});
+hitGrid('parkfailure',390,844,{tabphonedark:[41,476,308,44]});
+hitGrid('compactphone',390,844,{zoomphone:[218,58,44,44],compactstats:[250,9,44,44]});
+hitGrid('compactside',844,390,{zoomside:[784,81,44,44]});
+hitGrid('compacttall',820,1180,{zoomtall:[760,81,44,44]});
+hitGrid('compactpad',1180,820,{zoompad:[1060,58,44,44]});
+hitGrid('compactstats',390,844,{zoomphone:[218,58,44,44],compactphone:[250,9,44,44]});
 hits.video={rail:[87.6,32.3,4.9,6.3],resolution:[80.6,59.9,10.7,6.8],mouse:hits.rail.mouse,padbar:hits.rail.padbar,screen:hits.rail.screen};
 hits.mouse={rail:hits.video.rail,video:hits.rail.video,padbar:hits.rail.padbar,screen:hits.rail.screen};
 hits.drag={rail:[45.3,22.6,9.5,6.6],mouse:hits.rail.mouse,screen:hits.rail.screen};

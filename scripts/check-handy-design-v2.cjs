@@ -30,7 +30,7 @@ async function run() {
       assert.ok(ids.includes(link), 'Unknown link ' + id + ' > ' + link);
       visited.add(link);
     }
-    assert.equal(ids.length, 68);
+    assert.equal(ids.length, 84);
     async function landing(file) {
       await page.goto(pathToFileURL(file).href);
       await page.waitForSelector('#v80 [data-state="idle"]');
@@ -283,7 +283,26 @@ async function run() {
     await shot('night');
     await page.click('#browse');await shot('search');await page.click('#exitAll');
     await visit('home');
-    assert.equal(total,172);
+    assert.equal(total,201);
+    await visit('screen');
+    await click('regions','picker');
+    await click('variants','pickersmall');
+    await click('regions','tabphone');
+    for(const [id,w,h] of [['tabphone',390,844],['tabside',844,390],['tabtall',820,1180],['tabpad',1180,820]]) {
+      for(const tone of ['', 'dark']) {
+        if(id+tone!=='tabphone')await click('variants',id+tone);
+        const size=await page.locator('#picture').evaluate(i=>[i.naturalWidth,i.naturalHeight]);
+        assert.deepEqual(size,[w,h],id+tone+' home tab size');
+      }
+    }
+    await click('flow','parkfailure');
+    await click('regions','tabphonedark');
+    await click('flow','picker');
+    await click('regions','tabpaddark');
+    await visit('compactphone');
+    await click('regions','compactstats');
+    await click('regions','compactphone');
+    await click('regions','zoomphone');
     await visit('video');
     await click('flow','zoomphone');
     for(const [id,w,h] of [['zoomphone',390,844],['zoomside',844,390],['zoomtall',820,1180],['zoompad',1180,820]]) {

@@ -160,6 +160,8 @@ ANDROID_REFERENCES = {
          '287ff96642a760dabea0a217924d50365f91e60d63cc65020dc48faa914bb93b'),
     27: ('da68f392eb52966526745f9a6032f4494b4f4573', '74bde8f506e01db64f75cbdb724748fa1465d479', 86,
          '287ff96642a760dabea0a217924d50365f91e60d63cc65020dc48faa914bb93b'),
+    28: ('7fd2efb1d72123797d1de16c8d09129d0eadb9ab', '74bde8f506e01db64f75cbdb724748fa1465d479', 86,
+         '287ff96642a760dabea0a217924d50365f91e60d63cc65020dc48faa914bb93b'),
 }
 
 
@@ -198,14 +200,14 @@ def android_comparison(pages, rc):
     states = Counter(r['state'] for r in rows)
     check(all(r['evidence'].strip() for r in rows) and states == Counter(audit['summary']),
           'Missing Android evidence or inconsistent totals')
-    if rc in (25, 26, 27):
+    if rc in (25, 26, 27, 28):
         # The Apple 86 control rows are identical across these revisions.
         # Compare exact row sets. RC 27 resolved the four A-062 differences.
         design = (DOCS / 'handy-design-v2.md').read_text(encoding='utf-8')
         section = design.partition('## Android RC 25 与 Apple 86\n')[2].split('\n## ', 1)[0]
         decisions = re.findall(r'\bM\d{2}\.\d+\b', section)
         expected = [f"{r['page']}.{r['row']}" for r in rows if r['state'] == 'platform']
-        resolved = ['M09.2', 'M11.3', 'M12.4', 'M14.1'] if rc == 27 else []
+        resolved = ['M09.2', 'M11.3', 'M12.4', 'M14.1'] if rc >= 27 else []
         check(Counter(decisions) == Counter(expected + resolved),
               f'Missing, duplicate or unexpected RC {rc} platform row')
         if resolved:
