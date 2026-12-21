@@ -20,6 +20,23 @@ public struct PCDesktopNotice: Sendable, Equatable {
 
     public enum Failure: Error { case stale, noConfirmation }
 
+    /// A status query cannot release the desktop. An old host can still support
+    /// signed release without the separate, optional display name lookup.
+    @MainActor
+    public func ownerName(host: String, port: UInt16, pin: String, identity: Curve25519.Signing.PrivateKey,
+                          preference: PCPathPreference, current: @MainActor () -> Bool) async throws -> String? {
+        guard let offer else { return nil }
+        do {
+            let data = try await PCDesktopPresence.query(host: host, port: port, pin: pin, identity: identity,
+                                                         preference: preference, offer: offer, current: current)
+            if let fields = try? JSONDecoder().decode([String: String].self, from: data),
+               fields.count == 2, fields["type"] == "desktop_owner", let label = fields["controller_name"] {
+                return PCDesktopPresence.safeName(label)
+            }
+            throw Failure.stale
+        } catch PCDesktopPresence.QueryError.unsupported { return nil }
+    }
+
     /// No optimistic reconnect. Only a complete acknowledgment from this
     /// pinned host may trigger a separate, ordinary desktop admission.
     @MainActor

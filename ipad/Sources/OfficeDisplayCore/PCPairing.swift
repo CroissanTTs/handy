@@ -10,6 +10,10 @@ public enum PCChannel: String, Codable {
     case deviceName = "device-name-v1"
     case splitDesktop = "adaptive-v4", splitInput = "input-v1"
     case desktopRelease = "desktop-release-v1"
+    case desktopStatus = "desktop-status-v1", desktopOwner = "desktop-owner-v1"
+
+    var needsSession: Bool { self == .splitInput || self == .desktopRelease || self == .desktopOwner }
+    var isDesktopQuery: Bool { self == .desktopStatus || self == .desktopOwner }
 }
 
 /// An old peer can omit the field. A peer that sends null or a non-boolean
@@ -75,7 +79,7 @@ public struct PCProof: Codable {
             (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
         }), validName(name) else { throw OfficeWire.Failure.invalidIdentity }
         var fields = ["LRPC1", host, nonce, channel.rawValue, name]
-        if channel == .splitInput || channel == .desktopRelease {
+        if channel.needsSession {
             guard let session, session.utf8.count == 43, session.utf8.allSatisfy({
                 (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
             }) else { throw OfficeWire.Failure.invalidIdentity }

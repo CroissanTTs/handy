@@ -474,6 +474,11 @@ struct MacConnectionCheck {
         try server.remember(ownerID)
         try await waitFor(seconds: 3) { otherPin == identity.fingerprint }
         let count = reviews
+        let readsBefore = MemoryStore.reads
+        let unknown = await first.checkDesktopPresence("other.invalid")
+        try require(unknown == .unknown && readsBefore == MemoryStore.reads, "Unbound row touched credentials")
+        let idle = await first.checkDesktopPresence(host)
+        try require(idle == .idle && reviews == count && !first.busy, "Read-only check changed admission")
         for reconnect in [false, true] {
             var ready = false, ended = false
             let owner = PCConnection(host: host, port: currentPort, pin: otherPin, identity: other,
@@ -484,11 +489,15 @@ struct MacConnectionCheck {
             defer { owner.stop() }
             owner.start()
             try await waitFor(seconds: 3) { ready }
+            let active = await first.checkDesktopPresence(host)
+            try require(active == .controlled && first.occupancy == nil && !ended, "Probe changed active desktop")
             first.connect()
             try await waitFor(seconds: 3) { !first.busy }
             guard let conflict = first.occupancy, conflict.notice.mayRelease else {
                 throw Failure(reason: "No desktop release offered")
             }
+            try await waitFor(seconds: 3) { first.occupancy?.checkingOwner == false }
+            try require(first.occupancy?.owner == nil && !ended, "Generic name must use anonymous fallback")
             first.address = "other.invalid"
             first.releaseDesktop(conflict.id, reconnect: reconnect)
             try require(!ended && !first.busy && first.occupancy == nil, "Stale offer survived target change")

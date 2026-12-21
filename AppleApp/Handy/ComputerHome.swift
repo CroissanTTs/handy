@@ -302,94 +302,206 @@ struct ComputerRow: Identifiable {
     }
 }
 
-/// The idle page never opens a socket by selecting a row. All actions
-/// refine or use Remote's current target, including its QR constraint.
-/// Keep a refusal out of the layout of the selected computer. The optional
-/// release confirmation is scoped to this exact signed refusal and expires
-/// along with it when the target, host session or foreground changes.
-struct DesktopOccupancyPopup: View {
-    let computer: String
-    let reason: PCDesktopConflict
-    let mayRelease: Bool
-    let cancel: () -> Void
-    let retry: () -> Void
-    let release: (Bool) -> Void
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.dynamicTypeSize) private var type
-    @State private var confirming = false
-    private var palette: HandyPalette { HandyPalette(scheme: scheme) }
 
-    private var explanation: String {
-        if confirming { return "原控制端将退出这个桌面，配对仍会保留。若使用者已更换，操作会取消。" }
-        switch reason {
-        case .active: return "另一台设备正在控制这台电脑。"
-        case .paused: return "另一台设备在后台保留了这个桌面。"
-        case .controller: return "另一台设备正在使用键盘和鼠标。"
-        case .approval: return "电脑正在处理另一个连接请求。"
-        case .temporary: return "电脑正在进行临时访问。"
-        case .transfer: return "正在传输文件，请稍后重试。"
-        case .transition: return "电脑正在切换连接，请稍后重试。"
-        case .unspecified: return "这台电脑目前正忙，请稍后重新连接。"
+/// Per visible directory, never stored on a device record. Across windows only
+/// one low-priority status exchange runs at a time, even during cancellation.
+@MainActor
+final class DirectoryPresence: ObservableObject {
+    struct Plan: Equatable {
+        let page: ObjectIdentifier
+        let targets: [String]
+        let direct: String?
+        let revision: UInt
+    }
+    @Published private(set) var values: [String: PCDesktopPresence] = [:]
+    private var updated: [String: TimeInterval] = [:]
+    private var last: Plan?
+    private static var probing = false
+
+    private func expire(_ plan: Plan) {
+        let cutoff = ProcessInfo.processInfo.systemUptime - 45
+        let stale = updated.keys.filter { !plan.targets.contains($0) || (values[$0] != .unknown && (updated[$0] ?? 0) < cutoff) }
+        for host in stale {
+            updated[host] = nil
+            values[host] = nil
         }
     }
 
-    private func action(_ title: String, id: String, primary: Bool = false, danger: Bool = false,
+    func refresh(_ plan: Plan, remote: Remote) async {
+        guard !Task.isCancelled else { return }
+        var manual = last?.revision != plan.revision
+        if last?.page != plan.page || last?.direct != plan.direct || plan.targets.isEmpty {
+            if !values.isEmpty { values.removeAll() }
+            updated.removeAll()
+        }
+        last = plan
+        guard !plan.targets.isEmpty else { return }
+        expire(plan)
+        do {
+            // Debounce foreground/navigation churn without delaying real connections.
+            try await Task.sleep(nanoseconds: 200_000_000)
+            while !Task.isCancelled {
+                for host in plan.targets {
+                    // Unsupported hosts should not see a failed ALPN exchange every cycle.
+                    if !manual, values[host] == .unknown, let previous = updated[host],
+                       ProcessInfo.processInfo.systemUptime - previous < 120 { continue }
+                    while Self.probing { try await Task.sleep(nanoseconds: 200_000_000) }
+                    try Task.checkCancellation()
+                    Self.probing = true
+                    let result = await remote.checkDesktopPresence(host)
+                    Self.probing = false
+                    try Task.checkCancellation()
+                    guard plan == last else { return }
+                    updated[host] = ProcessInfo.processInfo.systemUptime
+                    if values[host] != result { values[host] = result }
+                    expire(plan)
+                    try await Task.sleep(nanoseconds: 120_000_000)
+                }
+                manual = false
+                try await Task.sleep(nanoseconds: 20_000_000_000)
+            }
+        } catch { /* The owning SwiftUI task ended. */ }
+    }
+}
+
+struct DeviceStatusBadge: View {
+    let palette: HandyPalette
+    let presence: PCDesktopPresence?
+    let saved: Bool
+    let nearby: Bool
+    var connected = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var label: String {
+        if connected { return "已连接" }
+        if !saved { return nearby ? "附近发现" : "待核对" }
+        switch presence {
+        case .idle: return "空闲"
+        case .controlled: return "控制中"
+        case .busy: return "忙碌"
+        case .offline: return "离线"
+        case .unknown: return "状态未知"
+        case .locked: return "访问受限"
+        case .restricted: return "权限受限"
+        case .unpaired: return "需核对配对"
+        case .identityChanged: return "身份已变化"
+        case nil: return "检测中"
+        }
+    }
+
+    private var tint: Color {
+        if connected || (saved && presence == .controlled) || presence == .busy {
+            return palette.color(0xffbd67, 0x935200)
+        }
+        switch presence {
+        case .idle: return palette.color(0x76cda5, 0x16734f)
+        case .offline: return palette.color(0xa4a6af, 0x60636a)
+        case .locked, .restricted, .identityChanged, .unpaired: return palette.warning
+        default: return palette.color(0x9abada, 0x3f617d)
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle().fill(tint).frame(width: 8, height: 8).accessibilityHidden(true)
+            Text(verbatim: label).fontWeight(.medium).lineLimit(1).minimumScaleFactor(0.8)
+                .id(label).transition(reduced ? .identity : .opacity)
+        }
+        .foregroundStyle(tint)
+        .animation(HandyMotion.selection(reduced), value: label)
+    }
+}
+
+/// Local interface transitions never animate a video frame or a pointer.
+enum HandyMotion {
+    static func selection(_ reduced: Bool) -> Animation? { reduced ? nil : .easeOut(duration: 0.14) }
+    static func modal(_ reduced: Bool) -> Animation? { reduced ? nil : .easeOut(duration: 0.18) }
+    static func panel(_ reduced: Bool) -> Animation? { reduced ? nil : .easeOut(duration: 0.20) }
+    static func appear(_ reduced: Bool) -> AnyTransition {
+        reduced ? .identity : .opacity.combined(with: .scale(scale: 0.97))
+    }
+    static func slide(_ reduced: Bool, x: CGFloat = 0, y: CGFloat = 0) -> AnyTransition {
+        reduced ? .identity : .opacity.combined(with: .offset(x: x, y: y))
+    }
+}
+
+/// Animate opacity alone. Implicit animation on the directory HStack also
+/// interpolates window size when rotation and selection arrive together.
+struct HandyReveal: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content.opacity(shown || reduced ? 1 : 0.32)
+            .onAppear { withAnimation(HandyMotion.selection(reduced)) { shown = true } }
+    }
+}
+
+/// Shared by admission refusals and interruptions. A narrow or very short
+/// device can always scroll to both controls without changing the home layout.
+struct DesktopNoticePanel: View {
+    let title: String
+    let icon: String
+    let explanation: String
+    let primary: String?
+    let identifier: String
+    let waiting: Bool
+    let cancel: () -> Void
+    let confirm: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var type
+    private var palette: HandyPalette { HandyPalette(scheme: scheme) }
+
+    private func action(_ title: String, id: String, prominent: Bool = false,
                         perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
-            Text(title).font(.body.weight(.medium)).multilineTextAlignment(.center)
-                .foregroundStyle(primary ? palette.onAccent : danger ? palette.warning : palette.ink)
+            Text(title).font(.body.weight(.semibold)).multilineTextAlignment(.center)
+                .foregroundStyle(prominent ? palette.onAccent : palette.ink)
                 .frame(maxWidth: .infinity, minHeight: 46)
-                .background(primary ? palette.accent : palette.rail, in: RoundedRectangle(cornerRadius: 12))
+                .background(prominent ? palette.accent : palette.rail, in: RoundedRectangle(cornerRadius: 12))
                 .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityIdentifier(id)
+        }
+        .buttonStyle(.plain).accessibilityIdentifier(id)
+        .disabled(prominent && waiting).opacity(prominent && waiting ? 0.5 : 1)
+    }
+
+    @ViewBuilder private var controls: some View {
+        action("返回", id: identifier + ".back", perform: cancel)
+            .keyboardShortcut(.cancelAction)
+        if let primary {
+            action(primary, id: identifier == "connection.occupancy" ? "connection.replaceDesktop" : identifier + ".reconnect",
+                   prominent: true, perform: confirm)
+        }
     }
 
     private var card: some View {
-        VStack(spacing: 0) {
-            Image(systemName: confirming ? "exclamationmark.triangle" : "desktopcomputer")
-                .font(.system(size: 23, weight: .medium)).foregroundStyle(palette.accent)
-                .frame(width: 54, height: 54).background(palette.tint, in: Circle())
-            Text(confirming ? "断开原来的桌面连接？" : "设备使用中")
-                .font(.title3.bold()).foregroundStyle(palette.ink).padding(.top, 14)
-            Text(verbatim: computer).font(.headline).foregroundStyle(palette.ink)
-                .lineLimit(2).truncationMode(.middle).privacySensitive().padding(.top, 6)
-            Text(explanation).font(.subheadline).foregroundStyle(palette.muted)
-                .fixedSize(horizontal: false, vertical: true).padding(.top, 8).padding(.bottom, 20)
-            VStack(spacing: 10) {
-                if confirming && mayRelease {
-                    action("断开并连接", id: "connection.replaceDesktop", primary: true) { release(true) }
-                    action("仅断开", id: "connection.releaseOnly", danger: true) { release(false) }
-                } else {
-                    action("重新连接", id: "connection.retryDesktop", primary: true, perform: retry)
-                    if mayRelease {
-                        action("断开原桌面…", id: "connection.releaseDesktop", danger: true) { confirming = true }
-                    }
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            Label(title, systemImage: icon)
+                .font(.title3.bold()).foregroundStyle(palette.ink)
+                .accessibilityAddTraits(.isHeader)
+            Text(verbatim: explanation).font(.body).foregroundStyle(palette.muted).privacySensitive()
+                .fixedSize(horizontal: false, vertical: true).padding(.top, 12).padding(.bottom, 22)
+            if type > .large {
+                VStack(spacing: 10) { controls }
+            } else {
+                HStack(spacing: 10) { controls }
             }
         }
-        .multilineTextAlignment(.center).padding(24)
+        .padding(22).frame(minHeight: 208)
     }
 
     var body: some View {
         GeometryReader { area in
             ZStack {
-                Color.black.opacity(0.38).ignoresSafeArea().contentShape(Rectangle())
+                Color.black.opacity(0.40).ignoresSafeArea().contentShape(Rectangle())
                     .onTapGesture(perform: cancel).accessibilityHidden(true)
                 Group {
-                    if area.size.height < 425 || type > .xLarge {
-                        ScrollView { card }.frame(maxHeight: min(528, max(100, area.size.height - 32)))
+                    if area.size.height < 425 || type > .large {
+                        ScrollView { card }.frame(maxHeight: min(440, max(100, area.size.height - 32)))
                     } else { card }
                 }
-                .frame(maxWidth: min(372, max(240, area.size.width - 28)))
-                .background(palette.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                .overlay(alignment: .topTrailing) {
-                    Button(action: cancel) {
-                        Image(systemName: "xmark").font(.body.weight(.medium)).foregroundStyle(palette.muted)
-                            .frame(width: 44, height: 44).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).accessibilityLabel("取消").accessibilityIdentifier("connection.dismissOccupancy")
-                    .padding(6)
-                }
+                .frame(maxWidth: min(396, max(220, area.size.width - 28)))
+                .background(palette.surface, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
                 .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
                 .measuredForLayoutCheck("occupancyCard")
             }
@@ -397,8 +509,41 @@ struct DesktopOccupancyPopup: View {
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isModal)
             .accessibilityAction(.escape, cancel)
-            .accessibilityIdentifier("connection.occupancy")
+            .accessibilityIdentifier(identifier)
         }
+    }
+}
+
+struct DesktopOccupancyPopup: View {
+    let computer: String
+    let reason: PCDesktopConflict
+    let mayRelease: Bool
+    var owner: String?
+    var checkingOwner = false
+    let cancel: () -> Void
+    let release: () -> Void
+
+    var explanation: String {
+        let source = owner.map { "「\($0)」" } ?? "另一台设备"
+        let target = "「\(computer)」"
+        switch reason {
+        case .active, .paused:
+            if checkingOwner { return "正在核对控制\(target)的设备…" }
+            let action = reason == .paused ? "在后台保留了\(target)的桌面连接" : "正在控制\(target)"
+            return "\(source)\(action)。" + (mayRelease ? "继续将断开它的桌面连接。" : "请稍后重试。")
+        case .controller: return "另一台设备正在使用\(target)的键盘和鼠标。"
+        case .approval: return "\(target)正在处理另一个连接请求。"
+        case .temporary: return "\(target)正在进行临时访问。"
+        case .transfer: return "\(target)正在传输文件，请稍后重试。"
+        case .transition: return "\(target)正在切换连接，请稍后重试。"
+        case .unspecified: return "\(target)目前正忙，请稍后重新连接。"
+        }
+    }
+
+    var body: some View {
+        DesktopNoticePanel(title: "设备使用中", icon: "desktopcomputer", explanation: explanation,
+                           primary: mayRelease ? "断开并连接" : nil, identifier: "connection.occupancy",
+                           waiting: checkingOwner, cancel: cancel, confirm: release)
     }
 }
 
@@ -425,7 +570,24 @@ struct ComputerHome<Status: View>: View {
     var add: () -> Void
     var open: () -> Void
     @ViewBuilder var status: () -> Status
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
     @StateObject private var search = NearbyComputerList()
+    @StateObject private var directory = DirectoryPresence()
+    @State private var scanRevision: UInt = 0
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var presencePlan: DirectoryPresence.Plan {
+        #if HANDY_ENTRY_CHECK
+        let hosts: [String] = []  // UI snapshots never read credentials or make connections.
+        #else
+        let visible = scenePhase == .active && !browsingFiles && !remote.busy && !remote.isParked &&
+            remote.invitation == nil && remote.fileTarget == nil && !remote.devices.isEmpty &&
+            panel == nil && remote.occupancy == nil && remote.certificateChange == nil
+        let hosts = visible ? rows.filter { $0.saved && workspace?.existing($0.host, mode: .desktop) == nil }.map(\.host) : []
+        #endif
+        return .init(page: ObjectIdentifier(remote), targets: hosts,
+                     direct: remote.preferDirect ? selected : nil, revision: scanRevision)
+    }
     @ObservedObject private var book = DeviceNameBook.shared
     @State private var nameEditor: DeviceNameSelection?
     @State private var query = ""
@@ -482,12 +644,16 @@ struct ComputerHome<Status: View>: View {
         .overlay {
             if let result = remote.occupancy {
                 DesktopOccupancyPopup(computer: remote.deviceLabel(result.host), reason: result.notice.reason,
-                                      mayRelease: result.notice.mayRelease,
+                                      mayRelease: result.notice.mayRelease, owner: result.owner,
+                                      checkingOwner: result.checkingOwner,
                                       cancel: { remote.dismissOccupancy(result.id) },
-                                      retry: { remote.retryOccupancy(result.id) },
-                                      release: { remote.releaseDesktop(result.id, reconnect: $0) })
-                    .id(result.id)
+                                      release: { remote.releaseDesktop(result.id, reconnect: true) })
+                    .id(result.id).transition(HandyMotion.appear(reducedMotion))
             }
+        }
+        .animation(HandyMotion.modal(reducedMotion), value: remote.occupancy?.id)
+        .task(id: presencePlan, priority: .utility) { [presencePlan] in
+            await directory.refresh(presencePlan, remote: remote)
         }
         .onDisappear { search.stop() }
         .onChange(of: browsingFiles) { if $0 { search.stop() } }
@@ -563,7 +729,8 @@ struct ComputerHome<Status: View>: View {
             if let sample = tabletSamples.first(where: { $0.id == row.host }) { return sample }
             #endif
             return TabletComputer(row: row, profile: row.saved ? book.profile(.host(row.host)) : .empty,
-                                  look: remote.lastIllustration(row.host), lastSession: remote.lastSessions[row.host])
+                                  look: remote.lastIllustration(row.host), lastSession: remote.lastSessions[row.host],
+                                  presence: directory.values[row.host])
         })
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let shared = tabletFilter == .all ? (book.list?.discovered ?? []).filter {
@@ -583,6 +750,7 @@ struct ComputerHome<Status: View>: View {
                     sharedDevices(shared, top: {})
                 }
                 .frame(width: layout.directoryWidth)
+                .modifier(HandyReveal())
             }
             if !layout.portrait { Divider() }
             if let item = target, detail {
@@ -597,7 +765,7 @@ struct ComputerHome<Status: View>: View {
                     invitationNotice
                     statusBlock
                 }
-                .id(item.id)
+                .modifier(HandyReveal()).id(item.id)
             } else if !layout.portrait {
                 VStack(spacing: 18) {
                     DeviceIllustration(look: nil, width: layout.pictureWidth)
@@ -694,11 +862,11 @@ struct ComputerHome<Status: View>: View {
         if remote.supportsDirect {
             Toggle("为此地址优先直连", isOn: $remote.preferDirect)
                 .accessibilityIdentifier("connection.preferDirect")
-                .handyHelp("换地址或退出后清除。直连失败时系统仍可能使用代理。")
+                .handyHelp("尽量跳过系统代理，仍需保持虚拟局域网连接。换地址或退出后清除。")
                 .toggleStyle(.checkbox)
         }
         if remote.preferDirect && remote.supportsDirect {
-            Text("仅对当前地址生效，换地址或退出后清除。直连失败时系统仍可能使用代理。")
+            Text("优先跳过系统代理。通过 Tailscale 连接时仍需开启 Tailscale。换地址或退出后恢复默认。")
                 .font(.caption).foregroundStyle(palette.muted)
         }
         if !remote.diagnostics.isEmpty && remote.certificateChange == nil {
@@ -871,7 +1039,8 @@ struct ComputerHome<Status: View>: View {
         let selected = row.host == self.selected
         let look = remote.lastIllustration(row.host)
         let profile = row.saved ? book.profile(.host(row.host)) : .empty
-        let state = row.saved ? "有配对记录" : "待核对"
+        let state = DeviceStatusBadge(palette: palette, presence: directory.values[row.host], saved: row.saved,
+                                      nearby: row.nearby, connected: workspace?.existing(row.host, mode: .desktop) != nil)
         return HStack(spacing: 8) {
             Button(action: select) {
                 HStack(spacing: 10) {
@@ -893,14 +1062,12 @@ struct ComputerHome<Status: View>: View {
                             Text("改名待确认").font(.caption).foregroundStyle(palette.muted)
                         }
                         HStack(spacing: 6) {
-                            if let look { Text("上次 · " + look.kind.title) }
-                            if row.nearby { Text("局域网发现") }
-                            if !wide || look == nil && !row.nearby { Text(state) }
+                            state
+                            if wide, let look { Text("· " + look.kind.title).lineLimit(1) }
                         }
                         .font(.caption).foregroundStyle(palette.muted)
                     }
                     Spacer(minLength: 2)
-                    if wide && (look != nil || row.nearby) { Text(state).foregroundStyle(palette.muted) }
                     if selected { Image(systemName: "checkmark").foregroundStyle(palette.accent) }
                 }
                 .frame(minHeight: 48).contentShape(Rectangle())
@@ -950,6 +1117,9 @@ struct ComputerHome<Status: View>: View {
     }
 
     private func toggleSearch() {
-        if search.searching { search.stop() } else { search.start() }
+        if search.searching { search.stop() } else {
+            scanRevision &+= 1
+            search.start()
+        }
     }
 }

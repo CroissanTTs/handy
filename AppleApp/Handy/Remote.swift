@@ -14,6 +14,14 @@ protocol ClientDeviceStore {
     static func pin(_ address: String) throws -> String?
     static func remember(_ address: String, fingerprint: String) throws
     static func forget(_ address: String) throws
+    static func probeCredentials(_ address: String) throws -> (pin: String, key: Data)?
+}
+
+extension ClientDeviceStore {
+    static func probeCredentials(_ address: String) throws -> (pin: String, key: Data)? {
+        guard let pin = try pin(address), let key = try read("ed25519") else { return nil }
+        return (pin, key)
+    }
 }
 
 extension Devices: ClientDeviceStore {}
@@ -711,10 +719,36 @@ final class Remote: ObservableObject {
     }
     private(set) var fileIntent = false
     @Published private var retryPairing: (host: String, pin: String, key: Data)?
+    private func probeAllowed(_ host: String) -> Bool {
+        !busy && !backgrounded && occupancy == nil && invitation == nil && fileTarget == nil &&
+        certificateChange == nil && devices.contains(host) && PCDestination.validated(host) == host
+    }
+
+    /// Only persisted destinations may be checked. The quiet Keychain path is
+    /// read off the UI thread and a change of target or route cancels the probe.
+    func checkDesktopPresence(_ host: String) async -> PCDesktopPresence {
+        guard probeAllowed(host), !Task.isCancelled else { return .unknown }
+        let path: PCPathPreference = selectedHost == host ? preference : .system
+        do {
+            let credentials = try await Task.detached(priority: .utility) { [store] in
+                try store.probeCredentials(host)
+            }.value
+            guard let credentials else { return .unpaired }
+            let identity = try Curve25519.Signing.PrivateKey(rawRepresentation: credentials.key)
+            return await PCDesktopPresence.check(host: host, port: port, pin: credentials.pin, identity: identity,
+                                                 preference: path) { [weak self] in
+                guard let self, self.probeAllowed(host) else { return false }
+                return (self.selectedHost == host ? self.preference : .system) == path
+            }
+        } catch { return .unknown }
+    }
+
     struct Occupancy: Identifiable {
         let id = UUID()
         let host: String
         let notice: PCDesktopNotice
+        var owner: String?
+        var checkingOwner = false
         fileprivate let pin: String
         fileprivate let key: Data
         fileprivate let expires = ProcessInfo.processInfo.systemUptime + 55
@@ -734,10 +768,13 @@ final class Remote: ObservableObject {
     @Published private(set) var occupancy: Occupancy?
     private var pendingOccupancy: Occupancy?
     private var occupancyExpiry: Task<Void, Never>?
+    private var ownerLookup: Task<Void, Never>?
     private var releaseTask: Task<Void, Never>?
 
     private func clearOccupancy() {
         pendingOccupancy = nil
+        ownerLookup?.cancel()
+        ownerLookup = nil
         occupancyExpiry?.cancel()
         occupancyExpiry = nil
         if occupancy != nil {
@@ -751,18 +788,46 @@ final class Remote: ObservableObject {
         clearOccupancy()
     }
 
-    func retryOccupancy(_ id: UUID) {
-        guard !busy, !backgrounded, let result = occupancy,
-              result.id == id, result.host == selectedHost else { return }
-        clearOccupancy()
-        connect()
-    }
-
     private func displayOccupancy(_ result: Occupancy) {
         guard !busy, !backgrounded, result.host == selectedHost, mode.displays else { return }
-        occupancy = result
-        if result.notice.mayRelease { status = result.label + "，可断开原桌面或稍后重试" }
+        var state = result
+        state.checkingOwner = result.notice.mayRelease
+        occupancy = state
         let id = result.id
+        if result.notice.mayRelease {
+            status = result.label
+            ownerLookup = Task { [weak self, store, port, preference] in
+                defer {
+                    if self?.occupancy?.id == id { self?.occupancy?.checkingOwner = false }
+                }
+                do {
+                    let credentials = try await Task.detached(priority: .utility) {
+                        try store.probeCredentials(result.host)
+                    }.value
+                    guard !Task.isCancelled, self?.occupancy?.id == id,
+                          let credentials, credentials.pin == result.pin else { return }
+                    let key = try Curve25519.Signing.PrivateKey(rawRepresentation: credentials.key)
+                    guard key.publicKey.rawRepresentation == result.key else { return }
+                    let name = try await result.notice.ownerName(host: result.host, port: port, pin: result.pin,
+                                                               identity: key, preference: preference) { [weak self] in
+                        self?.occupancy?.id == id && self?.backgrounded == false
+                    }
+                    if self?.occupancy?.id == id { self?.occupancy?.owner = name }
+                } catch PCDesktopNotice.Failure.stale {
+                    guard self?.occupancy?.id == id else { return }
+                    self?.clearOccupancy()
+                    self?.status = "桌面状态已变化，请重新连接"
+                } catch let change as PCFingerprintChange {
+                    guard self?.occupancy?.id == id else { return }
+                    self?.clearOccupancy()
+                    self?.certificateChange = change
+                    self?.status = "电脑身份已变化，请先核对"
+                } catch {
+                    // The name is optional. The signed release independently
+                    // verifies the exact current owner and local identity.
+                }
+            }
+        }
         occupancyExpiry = Task { [weak self] in
             do { try await Task.sleep(nanoseconds: 55_000_000_000) } catch { return }
             guard let self, self.occupancy?.id == id else { return }

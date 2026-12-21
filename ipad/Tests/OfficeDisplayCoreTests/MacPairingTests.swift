@@ -188,6 +188,17 @@ final class MacPairingTests: XCTestCase {
             return try XCTUnwrap(notice)
         }
 
+        func presence(_ key: Key, pin: String? = nil) async throws -> PCDesktopPresence {
+            await PCDesktopPresence.check(host: "127.0.0.1", port: try XCTUnwrap(port).rawValue,
+                                          pin: pin ?? identity.fingerprint, identity: key, preference: .system)
+        }
+
+        func owner(_ notice: PCDesktopNotice, _ key: Key) async throws -> String? {
+            try await notice.ownerName(host: "127.0.0.1", port: try XCTUnwrap(port).rawValue,
+                                       pin: identity.fingerprint, identity: key, preference: .system,
+                                       current: { true })
+        }
+
         func release(_ notice: PCDesktopNotice, _ key: Key, current: @MainActor () -> Bool = { true }) async throws {
             try await notice.release(host: "127.0.0.1", port: try XCTUnwrap(port).rawValue,
                                      pin: identity.fingerprint, identity: key, preference: .system, current: current)
@@ -619,6 +630,119 @@ final class MacPairingTests: XCTestCase {
         let pending = try await host.conflict(owner)
         XCTAssertTrue(host.receiver.protectDesktop { try host.pattern.capture() })
         try await reject(pending, as: owner)
+    }
+
+    @MainActor
+    func testOnlyTrustedDesktopProbesLearnOccupancyWithoutOpeningADesktop() async throws {
+        let host = try Host(), saved = Host.Key(), unknown = Host.Key(), limited = Host.Key()
+        try await host.listen()
+        defer { host.receiver.stop() }
+        try await host.pair(saved)
+        try host.receiver.pairings?.remember(key: limited.publicKey.rawRepresentation.hex,
+                                             name: "Controls", display: false, input: true)
+        let before = host.unlinked, approvals = host.approvals
+        let idle = try await host.presence(saved)
+        let unbound = try await host.presence(unknown)
+        let denied = try await host.presence(limited)
+        let changed = try await host.presence(saved, pin: String(repeating: "12", count: 32))
+        XCTAssertEqual(idle, .idle)
+        XCTAssertEqual(unbound, .unpaired)
+        XCTAssertEqual(denied, .restricted)
+        XCTAssertEqual(changed, .identityChanged)
+        XCTAssertEqual(host.reviews, 1)
+        XCTAssertEqual(host.approvals, approvals)
+        XCTAssertEqual(host.unlinked, before)
+        XCTAssertEqual(host.captures, 0)
+        XCTAssertTrue(host.incoming.isEmpty && host.conflicts.isEmpty)
+        XCTAssertEqual(host.wakes, 0)
+        XCTAssertEqual(host.receiver.pairings?.peers.count, 2)
+        try await host.access(saved, mode: .desktop, input: true)
+    }
+
+    @MainActor
+    func testOwnerIsVisibleOnlyToCurrentClaimantAndLookupNeverConsumesRelease() async throws {
+        let host = try Host(), owner = Host.Key(), next = Host.Key(), other = Host.Key()
+        try await host.listen()
+        defer { host.receiver.stop() }
+        try await host.pair(next)
+        try await host.pair(other)
+        try await host.pair(owner)
+        try host.receiver.pairings?.remember(key: owner.publicKey.rawRepresentation.hex,
+                                             name: "Handy Windows - Study", display: true, input: true)
+        let port = try XCTUnwrap(host.port).rawValue
+        var live = false, closed = false
+        let session = PCConnection(host: "127.0.0.1", port: port, pin: host.identity.fingerprint,
+                                   identity: owner, mode: .desktop, pair: false, autoReconnect: false) {
+            if case .frame = $0 { live = true }
+            if case .closed = $0 { closed = true }
+        }
+        session.start()
+        defer { session.stop() }
+        try await host.waitUntil { live }
+        let active = try await host.presence(next)
+        XCTAssertEqual(active, .controlled)
+        XCTAssertTrue(host.conflicts.isEmpty)
+        session.enterBackground()
+        try await host.waitUntil { host.pauseChanges == [true] }
+        let paused = try await host.presence(next)
+        XCTAssertEqual(paused, .controlled)
+        let offer = try await host.conflict(next)
+        XCTAssertTrue(offer.mayRelease)
+        do {
+            _ = try await host.owner(offer, other)
+            XCTFail("Another peer should not learn the name")
+        } catch PCDesktopNotice.Failure.stale {}
+        for _ in 0..<2 {
+            let label = try await host.owner(offer, next)
+            XCTAssertEqual(label, "Study")
+        }
+        XCTAssertFalse(closed)
+        XCTAssertEqual(host.conflicts, [.paused])
+        try await host.release(offer, next)
+        try await host.waitUntil { closed }
+        do {
+            _ = try await host.owner(offer, next)
+            XCTFail("An expired offer must not resolve")
+        } catch PCDesktopNotice.Failure.stale {}
+    }
+
+    @MainActor
+    func testLegacyListenerProvidesUnknownStatusAndCannotReceiveDesktopProof() async throws {
+        let server = try Host()
+        server.receiver = try MacReceiver(identity: server.identity, loopback: true, capture: {
+            XCTFail("A status request captured a frame")
+            return try server.pattern.capture()
+        }, input: { _ in XCTFail("A status request sent input") }, event: { event in
+            if case .listening(let number) = event { server.port = NWEndpoint.Port(rawValue: number) }
+            if case .review = event { XCTFail("A status request prompted for pairing") }
+        })
+        defer { server.receiver.stop(); server.receiver = nil }
+        server.receiver.start()
+        try await server.waitUntil { server.port != nil }
+        let result = try await server.presence(Host.Key())
+        XCTAssertEqual(result, .unknown)
+    }
+
+    func testPresenceWireRequiresExplicitNegotiationAndSafeOwnerLabels() throws {
+        for codec in [PCChannel.desktopStatus, .desktopOwner] {
+            XCTAssertTrue(PCTransport.validHintChannel(codec, selected: PCDesktopPresence.alpn))
+            for alpn in [nil, DeviceNameV1.alpn, PCTransport.splitALPN, "unknown"] {
+                XCTAssertFalse(PCTransport.validHintChannel(codec, selected: alpn))
+            }
+        }
+        for codec in [PCChannel.desktopRelease, .pair, .fileBrowser, .splitDesktop, .desktop, .deviceName] {
+            XCTAssertFalse(PCTransport.validHintChannel(codec, selected: PCDesktopPresence.alpn))
+        }
+        for bad in ["", "Handy Apple", "Handy Android v2", "Handy Windows - ", "local" + "@example.invalid",
+                    "Local\nDevice", "Mac\u{202e}iPad", "127.0.0.1", "fd00::1", "machine.local",
+                    String(repeating: "f", count: 64), "/private/path", "设备」正在控制「电脑"] {
+            XCTAssertNil(PCDesktopPresence.safeName(bad))
+        }
+        XCTAssertEqual(PCDesktopPresence.safeName(" 书房平板 "), "书房平板")
+        XCTAssertEqual(PCDesktopPresence.decode(["type":"desktop_status","state":"unknown"]), .unknown)
+        XCTAssertEqual(PCDesktopPresence.decode(["type":"desktop_status","state":"idle","release":"x"]), .unknown)
+        XCTAssertEqual(PCDesktopPresence.decode(["type":"desktop_status","state":"transfer_active"]), .busy)
+        XCTAssertEqual(PCDesktopPresence.decode(["type":"desktop_status","state":"host_locked"]), .locked)
     }
 
     func testDesktopReleaseRequiresKnownConflictAndWellFormedOffer() {
@@ -1244,6 +1368,10 @@ final class MacPairingTests: XCTestCase {
         let before = server.unlinked
         let approvals = server.approvals
         server.receiver.lockForStatus()
+        let protected = try await server.presence(viewer)
+        let stranger = try await server.presence(Host.Key())
+        XCTAssertEqual(protected, .locked)
+        XCTAssertEqual(stranger, .unpaired)
         XCTAssertEqual(server.unlinked, before + 1)
         XCTAssertFalse(server.receiver.primaryAllowsInput)
         for channel in [PCChannel.desktop, .splitDesktop] {

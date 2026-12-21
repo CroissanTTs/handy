@@ -48,6 +48,7 @@ public final class MacReceiver {
     private let input: Input
     public private(set) var pairings: MacPairings?
     private var lockedKeys: Set<String>?
+    private var lockedViewers = Set<String>()
     private struct Admission {
         let key: String
         let display, input: Bool
@@ -172,6 +173,9 @@ public final class MacReceiver {
         if loopback, let name = PCTransport.regionsALPN {
             sec_protocol_options_add_tls_application_protocol(tls.securityProtocolOptions, name)
         }
+        if pairings != nil {
+            sec_protocol_options_add_tls_application_protocol(tls.securityProtocolOptions, PCDesktopPresence.alpn)
+        }
         if deviceNames != nil {
             sec_protocol_options_add_tls_application_protocol(tls.securityProtocolOptions, DeviceNameV1.alpn)
         }
@@ -274,8 +278,9 @@ public final class MacReceiver {
             }
             let fields = try JSONDecoder().decode([String: String].self, from: data)
             var required: Set<String> = ["type", "key", "signature", "codec", "name"]
-            if fields["codec"] == PCChannel.splitInput.rawValue ||
-                fields["codec"] == PCChannel.desktopRelease.rawValue { required.insert("session") }
+            if let codec = fields["codec"], PCChannel(rawValue: codec)?.needsSession == true {
+                required.insert("session")
+            }
             guard Set(fields.keys) == required else {
                 throw OfficeWire.Failure.invalidIdentity
             }
@@ -286,10 +291,11 @@ public final class MacReceiver {
                   PCTransport.validHintChannel(proof.codec, selected: PCTransport.selected(link))
             else { throw TransferError.permission }
             guard !stopped, !Task.isCancelled else { return }
+            if proof.codec.isDesktopQuery {
+                return try await answerStatus(proof, channel: channel)
+            }
             if proof.codec == .desktopRelease {
-                guard PCTransport.selected(link) == nil, !PCProof.isVisitor(proof.name),
-                      let offer = releases[proof.key], offer.token == proof.session, offer.expires > .now,
-                      let owner = releasableDesktop(for: proof.key), offer.owner == ObjectIdentifier(owner)
+                guard PCTransport.selected(link) == nil, let owner = verifiedOwner(proof)
                 else { return try await channel.message(["type": "error", "code": -4]) }
                 // No suspension between checking this exact owner and closing
                 // its admission to further input. A second claimant must fail.
@@ -482,6 +488,55 @@ public final class MacReceiver {
                   previous != nil || (key != allowed && fileSessions > 0) else { return }
             try await Task.sleep(for: .milliseconds(delay))
         }
+    }
+
+    private func verifiedOwner(_ proof: PCProof) -> NWConnection? {
+        guard !PCProof.isVisitor(proof.name), let offer = releases[proof.key],
+              offer.token == proof.session, offer.expires > .now,
+              let owner = releasableDesktop(for: proof.key), offer.owner == ObjectIdentifier(owner)
+        else { return nil }
+        return owner
+    }
+
+    /// Probes never enter admission, wake a display, issue an offer or reset a lease.
+    private func answerStatus(_ proof: PCProof, channel: PCStream) async throws {
+        if let lockedKeys {
+            guard !PCProof.isVisitor(proof.name), lockedKeys.contains(proof.key) else {
+                return try await channel.message(["type": "error", "code": -2])
+            }
+            guard proof.codec == .desktopStatus, lockedViewers.contains(proof.key) else {
+                return try await channel.message(["type": "error", "code": -6])
+            }
+            return try await channel.message(["type": "desktop_status", "state": "host_locked"])
+        }
+        guard !PCProof.isVisitor(proof.name), let saved = pairings?.peer(proof.key) else {
+            return try await channel.message(["type": "error", "code": -2])
+        }
+        guard saved.display, allowDisplay else {
+            return try await channel.message(["type": "error", "code": -6])
+        }
+        if proof.codec == .desktopOwner {
+            guard let owner = verifiedOwner(proof), let id = allowed else {
+                return try await channel.message(["type": "error", "code": -4])
+            }
+            // Use only the active peer's authenticated name, never a host-local
+            // private alias. Revalidate the entire offer after crossing actors.
+            let profile = try? await names?.snapshot().visitors[id]
+            guard !Task.isCancelled, id == allowed, verifiedOwner(proof) === owner else {
+                return try await channel.message(["type": "error", "code": -4])
+            }
+            let label = PCDesktopPresence.safeName(profile?.name) ??
+                PCDesktopPresence.safeName(pairings?.peer(id)?.name)
+            return try await channel.message(["type": "desktop_owner", "controller_name": label ?? ""])
+        }
+        let value: String
+        if let conflict = primary.conflict { value = conflict.rawValue }
+        else if temporaryAccess != nil { value = PCDesktopConflict.temporary.rawValue }
+        else if let conflict = companion?.conflict { value = conflict.rawValue }
+        else if proof.key != allowed && fileSessions > 0 { value = PCDesktopConflict.transfer.rawValue }
+        else if proof.key != allowed && !canChangePrimary { value = PCDesktopConflict.transition.rawValue }
+        else { value = "idle" }
+        try await channel.message(["type": "desktop_status", "state": value])
     }
 
     private func releasableDesktop(for claimant: String) -> NWConnection? {
@@ -831,6 +886,7 @@ public final class MacReceiver {
     public func lockForStatus() {
         guard !stopped, lockedKeys == nil else { return }
         lockedKeys = Set(pairings?.peers.map(\.id) ?? [])
+        if allowDisplay { lockedViewers = Set(pairings?.peers.filter(\.display).map(\.id) ?? []) }
         pairings = nil
         shared = nil
         closeSessions()
@@ -841,6 +897,7 @@ public final class MacReceiver {
         stopped = true
         listener.cancel()
         lockedKeys = nil
+        lockedViewers.removeAll()
         closeSessions()
     }
 

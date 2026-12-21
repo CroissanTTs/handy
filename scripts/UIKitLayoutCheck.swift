@@ -1528,7 +1528,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             let profile = PCDeviceProfile(name: names[index], alias: index == 2 ? "旅行" : nil,
                                           pending: false, denied: false, share: false, mutual: false)
             return TabletComputer(row: row, profile: profile, look: PCDeviceLook(kinds[index]),
-                                  lastSession: now.addingTimeInterval(-[30, 4200, 86400, 432000][index]))
+                                  lastSession: now.addingTimeInterval(-[30, 4200, 86400, 432000][index]),
+                                  presence: [.controlled, .idle, .offline, PCDesktopPresence.unknown][index])
         }
     }
 
@@ -1642,6 +1643,15 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         func render(_ rect: CGRect) -> [String: CGRect] {
             window.frame = rect
             root.frame = rect
+            // Check during the selection fade and after it settles. Split pages
+            // share the viewport; a one-column page must occupy the whole area.
+            let entering = controlFrames("", in: root)
+            let single = TabletHomeLayout(directory: rect.size, largeType: false).portrait
+            for name in ["tabletRail", "tabletDetail"] {
+                if let frame = entering[name], single ? frame != rect : !rect.contains(frame) {
+                    return ["outOfBoundsDuringAnimation": frame]
+                }
+            }
             return controlFrames("", in: root)
         }
         for (width, height) in [(320, 568), (390, 844), (568, 320), (507, 730)] {
@@ -1777,7 +1787,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         var body: some View {
             if sample.visible {
                 DesktopOccupancyPopup(computer: "工作室主机", reason: .active, mayRelease: true,
-                                      cancel: {}, retry: {}, release: { _ in })
+                                      owner: "书房平板", cancel: {}, release: {})
             }
         }
     }

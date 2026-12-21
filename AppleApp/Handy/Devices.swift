@@ -65,6 +65,14 @@ enum Devices {
         return fresh
     }
 
+    // Presence is passive. Neither consult the interactive identity() path nor
+    // create, replace or migrate credentials while scrolling the directory.
+    static func probeCredentials(_ address: String) throws -> (pin: String, key: Data)? {
+        guard let raw = try read("peer-" + address, quiet: true),
+              let key = try read("ed25519", quiet: true) else { return nil }
+        return (String(decoding: raw, as: UTF8.self), key)
+    }
+
     static let nameDirectoryKey = "Handy.device-names.v1"
     @MainActor static let directory = PCDeviceNames(
         kind: LocalArtwork.kind ?? .iphone,

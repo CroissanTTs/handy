@@ -132,6 +132,7 @@ struct TabletComputer: Identifiable {
 
     var id: String { row.host }
     var displayTitle: String?
+    var presence: PCDesktopPresence?
     var title: String {
         displayTitle ?? DeviceLabel.name(host: id, profile: profile, kind: look?.kind.title, saved: row.saved)
     }
@@ -146,7 +147,10 @@ struct TabletComputer: Identifiable {
             return result
         }
     }
-    var status: String { row.nearby ? "附近发现" : row.saved ? "已配对" : "待核对" }
+    func badge(_ palette: HandyPalette, connected: Bool) -> DeviceStatusBadge {
+        DeviceStatusBadge(palette: palette, presence: presence, saved: row.saved, nearby: row.nearby,
+                          connected: connected)
+    }
 
     func matches(_ query: String) -> Bool {
         query.isEmpty || [row.host, title, profile.name, profile.alias, look?.kind.title]
@@ -254,7 +258,7 @@ struct TabletDirectory<Shared: View>: View {
                     Image(systemName: search.searching ? "stop.circle" : "arrow.clockwise")
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
-                .accessibilityLabel(search.searching ? "停止搜索" : "搜索局域网")
+                .accessibilityLabel(search.searching ? "停止搜索" : "刷新设备状态并搜索局域网")
                 .accessibilityIdentifier("connection.search")
                 .measuredForLayoutCheck("tabletRefresh")
             }
@@ -358,7 +362,7 @@ struct TabletDirectory<Shared: View>: View {
     private func computer(_ item: TabletComputer) -> some View {
         let active = selected == item.id && !portrait
         let live = activity(item.id)
-        let label = live ?? (item.profile.denied ? "对方未接受改名" : item.profile.pending ? "改名待确认" : item.status)
+        let badge = item.badge(palette, connected: live != nil)
         return Button {
             editing = false
             choose(item.id)
@@ -370,13 +374,7 @@ struct TabletDirectory<Shared: View>: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(verbatim: item.title).font(.body.weight(.semibold))
                         .lineLimit(type.isAccessibilitySize ? 3 : 1).truncationMode(.middle)
-                    HStack(spacing: 5) {
-                        if item.row.nearby || live == "已连接" {
-                            Circle().fill(palette.online).frame(width: 7, height: 7)
-                        }
-                        Text(verbatim: label).lineLimit(1).minimumScaleFactor(0.8)
-                    }
-                    .font(.caption).foregroundStyle(palette.muted)
+                    badge.font(.caption)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if item.row.preferred {
                     Image(systemName: "pin.fill").font(.caption).foregroundStyle(palette.accent)
@@ -397,7 +395,7 @@ struct TabletDirectory<Shared: View>: View {
                 }
             }
         }
-        .accessibilityLabel(Text(verbatim: item.title)).accessibilityValue(Text(verbatim: label))
+        .accessibilityLabel(Text(verbatim: item.title)).accessibilityValue(Text(verbatim: badge.label))
         .accessibilityAddTraits(active ? .isSelected : [])
         .accessibilityIdentifier("connection.tabletComputer")
         .privacySensitive()
@@ -662,12 +660,10 @@ struct TabletDestination<More: View, Status: View>: View {
             .accessibilityIdentifier("connection.tabletTitle")
             .measuredForLayoutCheck("tabletTitle")
         HStack(spacing: 6) {
-            Circle().fill(desktopOpen || item.row.nearby ? palette.online : palette.muted)
-                .frame(width: 7, height: 7).accessibilityHidden(true)
-            Text(desktopOpen ? "已连接" : item.status)
+            item.badge(palette, connected: desktopOpen)
             if let kind = item.look?.kind.title, kind != item.title {
                 Text(verbatim: "· " + kind)
-            } else if item.row.nearby && item.row.saved { Text("· 已配对") }
+            }
         }
         .font(.subheadline).foregroundStyle(palette.muted).lineLimit(2)
         if item.profile.denied || item.profile.pending {
@@ -741,10 +737,10 @@ struct TabletDestination<More: View, Status: View>: View {
                 Text("局域网电脑名和内网地址可选直连，此地址使用系统网络。")
                     .font(.caption).foregroundStyle(palette.muted)
             } else if remote.preferDirect {
-                Text("仅用于当前电脑，换地址或退出后恢复系统默认。")
+                Text("优先跳过系统代理。使用 Tailscale 时仍需保持连接，换地址或退出后恢复默认。")
                     .font(.caption).foregroundStyle(palette.muted)
             } else {
-                Text("使用系统网络设置。连接内网电脑时，可优先尝试直连。")
+                Text("内网电脑受系统代理影响时可尝试开启。不会关闭 Tailscale 或更改系统设置。")
                     .font(.callout).foregroundStyle(palette.muted)
             }
         }
