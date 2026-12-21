@@ -485,3 +485,32 @@ nice -n 19 "$folder/surface" "$folder" scroll60 1663 1080
 - 场景还可以用 `drag60`、`full60`。宽 1280–1920，高 720–1080，取中心矩形原始像素。1920 × 1080 是两种输入都能使用紧密排列行的对照。先检查 `pitch` 是否大于 `width × 4`。
 - 依次输出四行 JSON，`stride` 为关、开、开、关。每行先预热 12 帧，记录随后 120 个采样点的进程 CPU 时间、指令数、能耗和性能核周期占比。P50 和 P95 只覆盖编码调用。遇到系统严重热压力时停止。
 - 预先核对未压缩画面。在计量结束后逐帧解码，连预热一起核对 `decoded`、`pixels` 和 `wire_bytes_including_warmup`。硬件视频可能仅 `stream` 不同。比较同一程序中的两种行宽路径，后续编码策略变化需要另行比较。详见[测量及局限](../../docs/collaboration/handy-frame-efficiency.md#apple-86-的采集行宽)。
+
+## 窄栏滚动与实时链路
+
+先按上一节建立私有目录，准备 `portable` 素材并构建 `surface`。固定采集行宽，只对照窄栏滚动策略。每次只执行一条命令。四行的 `ordinary_tiles` 应为真、假、假、真，`stride` 均为真。同一尺寸四次的 `decoded` 均应为 132，`pixels` 应完全相同。
+
+```sh
+nice -n 19 "$folder/surface" "$folder" scroll60 1280 720 --compare-scroll
+nice -n 19 "$folder/surface" "$folder" scroll60 1366 768 --compare-scroll
+nice -n 19 "$folder/surface" "$folder" scroll60 1663 1080 --compare-scroll
+```
+
+下面给同一组画面加上发送时钟、流量预算、TLS 与 Mac 控制端回调。每轮独立启动一对本机进程，无需屏幕录制或模拟器。比较时按 A、B、B、A 顺序交替运行同组命令。程序检查两端选择的尺寸、主机使用的路径与实际行宽。测试开关只写入临时编译副本。
+
+```sh
+py=.venv/apple/bin/python
+lab=scripts/mobile-lab
+nice -n 19 "$py" -B "$lab/build.py" trial60 "$folder"
+nice -n 19 "$py" -B "$lab/build.py" sink "$folder"
+
+# 滚动 A、B
+nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" scroll60 --controller-refresh 60 --capture 1366x768 --ordinary-tiles
+nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" scroll60 --controller-refresh 60 --capture 1366x768
+
+# 视频 A、B
+nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" full60 --controller-refresh 60 --capture 1663x1080 --composite
+nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" full60 --controller-refresh 60 --capture 1663x1080
+```
+
+`--capture` 仅用于 `full60`、`scroll60` 或 `drag60`，要求控制端指定 60。它按实际时钟选取固定帧序列，慢速接收可能跳过中间画面。图像很快重复，短增量包可以复用已传过的内容。请同时比较 `accepted_s`、`stalls_40ms`、`capture_to_callback_ms`、`first_capture_callback_ms` 和 `session_peak_down_kB_s`。控制端回调早于实际显示，且不包含用户输入时间。[结果与限制](../../docs/collaboration/handy-frame-efficiency.md#apple-86-的窄栏滚动)。
