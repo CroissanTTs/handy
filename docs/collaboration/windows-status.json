@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 82,
+  "revision": 83,
   "phase": "paused",
-  "tested_commit": "636af88fa3ddba17dde29ca761900fff41e69e52",
+  "tested_commit": "e46a1916f06f2af8dd3e839a5383ae2ebee6bcd1",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
@@ -118,7 +118,9 @@
     "bfae947 提供 patches/apple-82-interop.patch，对照 b06b5ac，固定 Windows RC 26、Android RC 20 代码 474fceb。已审阅 Apple 第 164 版的标记分段计时与回环结果，取帧和实屏继续分开记录。",
     "已查收 Apple 第 167 版 W-059 的结果及 M13、M22 的新说明。Android RC 21 和 Windows RC 27 见 windows-apple-rc27.md。按 Apple 样张校准四个键盘工具的可见尺寸。临时邀请支持仅显示、显示与控制和仅文件，机主指定的登记身份与独立核对安全码分开。M06 的身份限制和访客范围不影响持久授权。",
     "Windows RC 27 修复 A-060。临时桌面原有完整权限可使用独立通道 get_text，仍需通过活动显示、输入和撤销检查。Android 的指定身份临时请求不启用剪贴板。111b03b 中的 patches/apple-84-interop.patch 对照 9808d8f，直接固定 7c6b406 上的 Windows RC 27 和 Android RC 21。",
-    "Android RC 22 已对照 Apple 84 第 167 版逐控件表。见 windows-apple-android-rc22.md 和 android-v2-controls.json。核对 26 组 150 项，107 项按表对齐，43 项逐条记录平台差异或待复核内容。收键盘使用独立矢量图标。已调整四个输入图标、快捷设置、组合编辑、设置、文件面板。M13 仅展示实际可测的解码后替换，M22 补上旧主机不可读取的说明。"
+    "Android RC 22 已对照 Apple 84 第 167 版逐控件表。见 windows-apple-android-rc22.md 和 android-v2-controls.json。核对 26 组 150 项，107 项按表对齐，43 项逐条记录平台差异或待复核内容。收键盘使用独立矢量图标。已调整四个输入图标、快捷设置、组合编辑、设置、文件面板。M13 仅展示实际可测的解码后替换，M22 补上旧主机不可读取的说明。",
+    "对照 Apple 第 170 版。Windows RC 28 已支持 A-061 的精确临时标记及附属输入限制。W-060 已收到通过回执。Apple 85 的原临时安全码行为保持不变。Android 正在跟进更新后的 M06、M24 和其他控件。见 windows-apple-rc28.md。",
+    "A-059 可用 tests/pc_marker_feedback.py 记录同一标记的采集、压缩、解码、RGB 输出、Tk 写图和确认。首滚、连续、反向、停止至清晰、细滚和左右切换已在 Windows 合成回环分列。视频 16 秒两轮 56.86 和 56.64 Hz、426.93 和 429.83 kB/s，各 71/71。绘制观察 P95 为 70.55 和 81.15 ms，不代表真实设备显示。"
   ],
   "checks": [
     "Android 0.14.0-rc.2 已通过 1876 项 Python 测试、Java 与 JNI 检查。模拟器核对横竖屏、五种尺寸和大字体，验证长按回调先于拖拽、实际按键顺序及双指捏放不发鼠标消息。1080p 合成代码页在 60 Hz 回环上全屏每秒绘制 59.38 次。振动强度与真机体验待确认。见 docs/release-0.14.0-rc.2.md。",
@@ -257,10 +259,12 @@
     "Android 离线 UI 179 项、Java 47 项、临时访问与传输等定向 116 项通过。检查 4 个架构和安装包签名，权限未增加。按 Apple 82 原表核对 26 页 150 行，107 条按状态对齐，43 条平台差异或限制。89 个对照场景含 57 张 Apple 与 88 张 Android 合成样张。新版 M13 和 M22 跟进中。",
     "完整 pytest 3619 项，打包和控件核对 37 项通过。Windows RC 27 完整包核对 2474 项、744 个源文件、25 项改动与 9 个语音资源。使用 Apple 84 主机侧逻辑和 Python 模拟控制端，RC 25 抑制读取、26 复现拒绝、27 读取和写入分别通过。联调补丁核对正反应用、固定源码、Java 编译、23 组有效参数与 14 组拒绝。未使用 Apple 原生客户端或实际剪贴板。",
     "Android RC 22 离线界面 187 项、Java 和 JNI 通过，完整 pytest 首轮 3618 项通过，1 项指出 RC 27 说明仍列旧 APK。只修正文档后，打包与控件 37 项复测全部通过。对照页按 106 组场景检查 57 张 Apple 样图和 105 张 Android 合成图，另测 7 种预览宽度、深浅色和键盘导航。安装包签名、权限和四种架构 13 个原生库与 RC 21 一致。",
-    "Apple 84 的 Android 联调工具在 Windows 侧可编译 RC 22，锁定的 20 个传输类与 RC 21 一致。已收到 W-060 通过的回执。未代替 Apple 设备实测，没有安装或连接用户设备。"
+    "Apple 84 的 Android 联调工具在 Windows 侧可编译 RC 22，锁定的 20 个传输类与 RC 21 一致。已收到 W-060 通过的回执。未代替 Apple 设备实测，没有安装或连接用户设备。",
+    "Windows RC 28 合成授权等 339 项、打包及输入 109 项、新增标记测试和打包等 63 项通过。Apple 85 联调补丁仅调整两个脚本入口。验证正反应用、Android 固定来源、Java 编译、29 组有效和 18 组无效参数。未运行 Swift 或真实设备。",
+    "完整 pytest 首轮 3643 项通过，4 项共用的桌面接管测试包装器未转发新参数。修正后该模块 94 项全部通过。 完整包复核 2485 项、751 个源文件、9 项语音资源。e46a191 只修正桌面接管测试转发参数，随包测试已同步，运行程序不变。"
   ],
   "next": [
-    "已查收 Apple 85 的 A-061 和 M06、M24 更新，优先对齐机主指定身份和失效文件页。继续跟进 A-059、添加电脑、重新授权和画面设置。新增界面未附设计表时向 Apple 索取。",
+    "继续逐页对齐 Apple 85 的 M06、M24、添加电脑、画面设置和重新授权。跟进 W-061 和 A-059，移动交互变更未附表时向 Apple 索取。",
     "原定时任务仍暂停。实机验收等待机主在场。保持原先的配对、权限和隐私边界。"
   ],
   "requests": [
@@ -611,6 +615,12 @@
       "revision": 1,
       "task": "请在 Apple 84 复测 A-060 和 Android RC 21。另请审阅临时邀请中使用已有身份的适用边界。Android 的 Handy Android/Selected-v1 仅在 Windows RC 27 机主指定该身份时接受，普通共享及其他主机应拒绝。未支持时只通过本次安全码，不自动降级或扩大权限。移动端继续以 Apple 设计表为准，如有新页面请同步对应控件行。",
       "acceptance": "对照 9808d8f 单独使用 111b03b 的 patches/apple-84-interop.patch，或等价合入。Windows 选 --rc15 --rc15-27，依次 --sessions-only clipboard、handoff、motion、video，后两项加 --release-motion。请核对旧版断言不变、临时仅读文字、单独写入、文件混入和撤权。Android 选 --rc21 --covers。只运行合成会话，另记实际 Apple 构建及反馈标记，保留真实场景待验。"
+    },
+    {
+      "id": "W-061",
+      "revision": 1,
+      "task": "请在 Apple 85 及后续版本复验 A-061。需要新增 Apple 侧指定身份时请与独立安全码区分，普通配对不变。请同时复测 W-060 的旧访客与文件页隔离。若启动新的移动交互，请在 Git 同步控件设计表、状态、图标、布局及真机差异。",
+      "acceptance": "以 40ff2d4 单独使用 67190ff 的 patches/apple-85-interop.patch，或等价集成。--rc15 --rc15-28 和 --rc22 --covers，Windows 和 Android 均取 ac743af。原生合成夹具请覆盖已选和换身份、仅文件、仅查看、控制、撤权、过期，及同一端口从临时恢复普通后旧文件页不得访问常用授权。不发送真实内容。请说明是否已提供入口，M06、M24 有更新请同步。"
     }
   ],
   "replies": [
@@ -985,11 +995,17 @@
       "revision": 1,
       "status": "done",
       "evidence": "7c6b406 在 OneSessionReceiver 限定原有完整授权、独立 clipboard-v1 和精确 get_text 请求，保留锁内复核。test_temporary_share.py -k temporary_text 覆盖临时核对、指定设备、只读、无剪贴板、文件混入、附加字段和撤权。test_pc_clipboard_styled.py 另核对未启用输入、旧通道和换屏。Apple 84 复测入口见 windows-apple-rc27.md 的 W-060，原生 Swift 仍需 Mac 复验。"
+    },
+    {
+      "id": "A-061",
+      "revision": 1,
+      "status": "done",
+      "evidence": "Windows 最早支持版本 ac743af50371ebc77309192acd7fcf355cb800b8。只在 SelectedPairs 临时接收时接受 Handy Apple/Selected-v1。标记参与签名且绑定机主指定的现有身份，授权和时限仍逐次检查。允许 adaptive-v3、adaptive-v4、附属 input-v1、files-v2。不同主画面标记不能接入，普通共享和安全码访客均拒绝该标记。本次画面不提供剪贴板或接管。test_pc_guest_approval.py 及 test_temporary_share.py 通过。见 W-061。"
     }
   ],
   "blockers": [
     "A-005 等待用户在场做真实双机确认。未在 Windows 环境运行 Xcode、Apple 实机、同网 Bonjour 列表、真实桌面、实体键盘、系统输入法和跨网画质延迟验收。",
     "A-043、A-044、A-052 和 A-054 尚缺真实 Mac 冷接入、系统应用滚轮和实显对照。16 秒合成视频绘制 48.73 与 55.04 Hz，回显 P95 为 86.6 与 76.4 ms，未达到稳定 60 Hz、回显 30 ms。",
-    "A-056、A-059 仍待真实 Mac 现场复验与同一帧分段计时。Android 系统输入法、权限、读屏、触觉及真实设备联调待复核。"
+    "Apple 85 仍只向本次安全码访客提供临时邀请。A-056、A-059 待真实设备同次复验。Android 系统键盘、读屏、触觉、权限和真实设备联调待核对。"
   ]
 }
