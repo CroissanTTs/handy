@@ -74,3 +74,17 @@ Windows 对 Windows 回环，目标 60 Hz，注入 4 ms 往返延迟与 10 Mbps 
 ### Android 1080p 空白模拟器
 
 每种刷新偏好分别注入 1、14、39、39 个滚动事件，核对触控手势、独立输入通道和实际应用的逐个增量。60 Hz 偏好下首滚、慢滚、快滚、反向的停手至精确恢复时间依次为 166.6、151.6、180.0、180.1 毫秒，总下行分别为 27.6、100.0、96.7、103.3 KB。30 Hz 与自动两组也完成四项。手势幅度与 Windows 用例不同，不能直接比较性能。模拟两种被控系统的键盘和触屏模式、两种桌面角色各连续旋转两次也通过。旋转不产生远端输入。
+
+## 给 Mac 端的回环复验
+
+Apple 80 的 `9361c8a` 仍固定 Windows RC 23，W-054 的结束原因由测试脚本补入。请在含有 Apple `9361c8a`、Windows `f1f61ee` 及其历史的临时副本中审阅并应用 [联调补丁](../../patches/apple-80-interop.patch)。仅更改 Apple 端的三个测试脚本。原有固定版本的入口保留。
+
+```sh
+.venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-24 --sessions-only handoff
+.venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-24 --sessions-only motion
+python3 -IB scripts/check-android-mac-lock.py --provider "$PROVIDER" --rc16 --covers
+```
+
+第一项要求 RC 24 自己协商 `desktop-end-v1`。测试只改变两条通道先后送达的顺序，不能替主机加能力、吃掉确认或补结束原因。反向用例检查暂停后的状态和占用提示，并确认被替换的一端停止重连。第二项保留 Apple 的合成滚动及桌面切换。第三项使用本地已锁定的 bcprov-jdk18on-1.85.2.jar。RC 15 和 RC 16 的 20 个传输类已逐个比对一致，选用 RC 16 执行。
+
+本侧已核验补丁正反应用、依赖摘要、Java 编译和 Windows 固定提交。上述三项涉及 Xcode 的结果仍待 Mac 侧回传。请只记录构建和测试汇总，保留真实画面、设备标识和配对信息在本机。

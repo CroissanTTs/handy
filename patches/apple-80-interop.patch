@@ -1,0 +1,275 @@
+diff --git a/scripts/check-apple-windows.py b/scripts/check-apple-windows.py
+--- a/scripts/check-apple-windows.py
++++ b/scripts/check-apple-windows.py
+@@ -39,6 +39,7 @@
+ REVIEWED_015_RC20 = "f8b390f8ac9bb8c1e79a0ddda11753b5cf0d9de2"
+ REVIEWED_015_RC21 = "99c65b4a2a214eabb31aeab21d8fceafb2528fb5"
+ REVIEWED_015_RC22 = "b5f19948093b7fdc3822f2ac9132e3263938573f"
++REVIEWED_015_RC24 = "f1f61eec037daefb19b677ef24e36e950107991c"
+ REVIEWED_015_RC23 = "ef5f752d43bf745ff950a82cdfa7a6252e62c572"
+ REVIEWED_015_DISPLAY_PHASE = "cfbee367b9953d2fc1c2904776246363d657d993"
+ ROOT = Path(__file__).resolve().parents[1]
+@@ -79,8 +80,8 @@
+ 
+ def limit_interop_codecs(peer, reviewed):
+     """Only the reviewed private functional fixture can use the one-worker codecs."""
+-    if reviewed not in (REVIEWED_015_RC20, REVIEWED_015_RC21, REVIEWED_015_RC22, REVIEWED_015_RC23):
+-        raise ValueError("A single codec worker requires a reviewed RC 20–23 fixture")
++    if reviewed not in (REVIEWED_015_RC20, REVIEWED_015_RC21, REVIEWED_015_RC22, REVIEWED_015_RC23, REVIEWED_015_RC24):
++        raise ValueError("A single codec worker requires a reviewed RC 20–24 fixture")
+     for filename, old, new, expected in (
+         ("office_video.py", "self.workers = 4 if width * height >= 1280 * 720 and (os.cpu_count() or 1) >= 8 else 2",
+          "self.workers = 1", 1),
+@@ -167,6 +168,8 @@
+                            help="check Windows 0.15 RC 18 with an optional Mac IME position")
+     candidate.add_argument("--rc15-19", action="store_true",
+                            help="check Windows 0.15 RC 19 with 104 physical keys")
++    candidate.add_argument("--rc15-24", action="store_true",
++                           help="check Windows 0.15 RC 24 with native desktop-end negotiation")
+     candidate.add_argument("--rc15-23", action="store_true",
+                            help="check Windows 0.15 RC 23 with device file scopes and Mac regional keys")
+     candidate.add_argument("--rc15-22", action="store_true",
+@@ -194,24 +197,24 @@
+     parser.add_argument("--prepared-motion", action="store_true",
+                         help="use the 16-frame ping-pong source from Windows video_path_probe")
+     args = parser.parse_args()
+-    recovery_peer = args.rc15_21 or args.rc15_22 or args.rc15_23
++    recovery_peer = args.rc15_21 or args.rc15_22 or args.rc15_23 or args.rc15_24
+     handoff_peer = args.rc15_20 or recovery_peer
+     if args.low_load_interop and (not (args.rc15 or args.rc15_link) or not handoff_peer
+                                  or args.input_only or args.sessions_only):
+-        parser.error("--low-load-interop requires full --rc15 or --rc15-link checks with --rc15-20 through --rc15-23")
++        parser.error("--low-load-interop requires full --rc15 or --rc15-link checks with --rc15-20 through --rc15-24")
+     full_keys = args.rc15_19 or handoff_peer
+     caret_peer = args.rc15_17 or args.rc15_18 or full_keys
+     pause_peer = args.rc15_12 or args.rc15_14 or args.rc15_15 or args.rc15_16 or caret_peer
+     if args.sessions_only and (not args.rc15 or not pause_peer or args.input_only):
+-        parser.error("--sessions-only requires --rc15 and --rc15-12 or --rc15-14 through --rc15-23 without --input-only")
+-    if args.sessions_only == "motion" and not args.rc15_23:
+-        parser.error("--sessions-only motion requires --rc15 and --rc15-23")
++        parser.error("--sessions-only requires --rc15 and --rc15-12 or --rc15-14 through --rc15-24 without --input-only")
++    if args.sessions_only == "motion" and not (args.rc15_23 or args.rc15_24):
++        parser.error("--sessions-only motion requires --rc15 and either --rc15-23 or --rc15-24")
+     if args.sessions_only == "handoff" and not handoff_peer:
+-        parser.error("--sessions-only handoff requires --rc15 and --rc15-20 through --rc15-23")
++        parser.error("--sessions-only handoff requires --rc15 and --rc15-20 through --rc15-24")
+     if args.sessions_only == "caret" and not caret_peer:
+-        parser.error("--sessions-only caret requires --rc15 and --rc15-17 through --rc15-23")
++        parser.error("--sessions-only caret requires --rc15 and --rc15-17 through --rc15-24")
+     if args.paste_only and not (args.rc15_link and full_keys):
+-        parser.error("--paste-only requires --rc15-link and --rc15-19 through --rc15-23")
++        parser.error("--paste-only requires --rc15-link and --rc15-19 through --rc15-24")
+     if args.input_only and not args.rc15:
+         parser.error("--input-only requires --rc15")
+     film = args.rc15_video or args.rc15_video_mobile
+@@ -252,7 +255,7 @@
+                  "HANDY_GUEST_FIXTURE", "HANDY_GUEST_ROLE", "HANDY_PC_RC9_FIXTURE", "HANDY_PC_RC12_FIXTURE",
+                  "HANDY_PC_RC14_FIXTURE", "HANDY_PC_RC16_FIXTURE", "HANDY_PC_CARET_FIXTURE",
+                  "HANDY_PC_RC19_FIXTURE", "HANDY_PC_RC20_FIXTURE", "HANDY_PC_RC22_FIXTURE",
+-                 "HANDY_PC_MOTION_FIXTURE", "HANDY_MOTION_HOST", "HANDY_MOTION_GESTURE",
++                 "HANDY_PC_RC24_FIXTURE", "HANDY_PC_MOTION_FIXTURE", "HANDY_MOTION_HOST", "HANDY_MOTION_GESTURE",
+                  "HANDY_TABS_HOST", "HANDY_TABS_VIEWER", "HANDY_LOCK_HOST", "HANDY_CARET_HOST", "HANDY_CARET_MODE"):
+         os.environ.pop(flag, None)
+     if styled:
+@@ -298,11 +301,14 @@
+                     reviewed = REVIEWED_015_RC19
+                     os.environ["HANDY_PC_RC19_FIXTURE"] = "1"
+                     if handoff_peer:
+-                        reviewed = (REVIEWED_015_RC23 if args.rc15_23 else
++                        reviewed = (REVIEWED_015_RC24 if args.rc15_24 else
++                                    REVIEWED_015_RC23 if args.rc15_23 else
+                                     REVIEWED_015_RC22 if args.rc15_22 else
+                                     REVIEWED_015_RC21 if args.rc15_21 else REVIEWED_015_RC20)
+                         os.environ["HANDY_PC_RC20_FIXTURE"] = "1"
+-                        if reviewed in (REVIEWED_015_RC22, REVIEWED_015_RC23):
++                        if reviewed == REVIEWED_015_RC24:
++                            os.environ["HANDY_PC_RC24_FIXTURE"] = "1"
++                        if reviewed in (REVIEWED_015_RC22, REVIEWED_015_RC23, REVIEWED_015_RC24):
+                             os.environ["HANDY_PC_RC22_FIXTURE"] = "1"
+                 os.environ["HANDY_PC_CARET_FIXTURE"] = "1"
+             os.environ["HANDY_PC_RC12_FIXTURE"] = "1"
+@@ -341,7 +347,7 @@
+                 archive.extract(entry, peer, filter="data")
+         if args.low_load_interop or args.sessions_only == "motion":
+             limit_interop_codecs(peer, reviewed)
+-            if args.rc15_23:
++            if args.rc15_23 or args.rc15_24:
+                 os.environ["HANDY_PC_MOTION_FIXTURE"] = "1"
+         (peer / "tests/__init__.py").touch()
+         sys.path[:0] = [str(peer), str(ROOT)]
+diff --git a/scripts/check-android-mac-lock.py b/scripts/check-android-mac-lock.py
+--- a/scripts/check-android-mac-lock.py
++++ b/scripts/check-android-mac-lock.py
+@@ -25,6 +25,10 @@
+     ("7de816733394062b063cd5b4f8f32631116f9c44", "b7cdc9400bdd5c961cfc257dac624d9fe5c1dad29ba7e15c7dc312c664d78f8d"),
+ )
+ RC14 = (("ef5f752d43bf745ff950a82cdfa7a6252e62c572", "1344c5832ba564b89e4246df0090897b95434bc65294cb86aa8e3606cc6cb3ca"),)
++RC15_RC16 = (
++    ("34dd488dac8c13e81358930c0f64802e5ff660f8", "4ec19ebd5c3473792eafb7dd6dc2aa33680350f99535072f2dd570e03d58ba77"),
++    ("f1f61eec037daefb19b677ef24e36e950107991c", "2f66a8574b5f020c610b2099e9ca7819cccb3b0753131c21e7ef2305d947c2e8"),
++)
+ PROVIDER = "986b0fb92ec10e0c66b43e036ce0077e6150cfaecd1db9fb92b56672e157afe5"
+ SOURCES = """ChineseUi ConfirmedPaste DesktopRelease FileTransfer HostAddress MobileSyncLink
+ OfficeAuth OfficeChannel OfficeConnection OfficeFrame OfficeFrameOrder OfficeInputQueue
+@@ -76,7 +80,12 @@
+ 
+ 
+ def run(temporary, provider, idle, policy, patches, covers=False):
+-    if patches == RC14:
++    if patches == RC15_RC16:
++        names = [*SOURCES, "RegionalKey", "DesktopPresence"]
++        first, latest = (sources(*spec, names=names) for spec in patches)
++        if first != latest:
++            raise ValueError("The two Android transports now need separate tests")
++    elif patches == RC14:
+         latest = sources(*RC14[0], names=[*SOURCES, "RegionalKey"])
+     else:
+         first, latest = (sources(*spec) for spec in patches)
+@@ -100,7 +109,9 @@
+     subprocess.run([jdk / "javac", *("-J" + option for option in limits), "-proc:none", "-encoding", "UTF-8",
+                     "-cp", jar, "-d", temporary, *sorted(temporary.glob("*.java")),
+                     ROOT / "scripts/android-lock/LockViewer.java"], env=java_env, cwd=temporary, check=True, timeout=45)
+-    if patches == RC14:
++    if patches == RC15_RC16:
++        print(f"Verified identical RC 15/16 sources for {len(latest)} transport classes", flush=True)
++    elif patches == RC14:
+         print(f"Verified RC 14 sources for {len(latest)} transport classes", flush=True)
+     else:
+         versions = "12/13" if patches == RC12_RC13 else "10/11"
+@@ -108,7 +119,7 @@
+     session = temporary / "session"
+     session.mkdir(mode=0o700)
+     env = dict(os.environ, HANDY_ANDROID_LOCK_HOST=str(session))
+-    references = covers and patches == RC14
++    references = covers and patches in (RC14, RC15_RC16)
+     if references:
+         env["HANDY_ANDROID_REFERENCE_COVERS"] = "1"
+     else:
+@@ -148,19 +159,20 @@
+     parser = argparse.ArgumentParser(description=__doc__)
+     parser.add_argument("--provider", type=Path, required=True, help="local bcprov-jdk18on-1.85.2.jar")
+     build = parser.add_mutually_exclusive_group()
++    build.add_argument("--rc16", action="store_true", help="compare the pinned RC 15/16 transports and run RC 16")
+     build.add_argument("--rc14", action="store_true", help="test the pinned RC 14 transport")
+     build.add_argument("--rc13", action="store_true", help="test the reviewed RC 12 and RC 13 transport")
+     parser.add_argument("--idle", action="store_true", help="hold the synthetic lock beyond the Android media timeout")
+     parser.add_argument("--policy", choices=("office", "auto", "video"), default="office")
+-    parser.add_argument("--covers", action="store_true", help="Mac app lock covers and two local returns, with --rc13 or --rc14")
++    parser.add_argument("--covers", action="store_true", help="Mac app lock covers and two local returns, with --rc13, --rc14 or --rc16")
+     args = parser.parse_args()
+-    if args.covers and (not (args.rc13 or args.rc14) or args.policy != "office" or args.idle):
+-        parser.error("--covers needs --rc13 or --rc14 and the standard office test without --idle")
++    if args.covers and (not (args.rc13 or args.rc14 or args.rc16) or args.policy != "office" or args.idle):
++        parser.error("--covers needs --rc13, --rc14 or --rc16 and the standard office test without --idle")
+     if sys.platform != "darwin":
+         parser.error("Requires a Mac, Xcode and JDK 21")
+     os.nice(15)
+     with tempfile.TemporaryDirectory(prefix="handy-android-lock-") as temporary:
+-        patches = RC14 if args.rc14 else RC12_RC13 if args.rc13 else PATCHES
++        patches = RC15_RC16 if args.rc16 else RC14 if args.rc14 else RC12_RC13 if args.rc13 else PATCHES
+         run(Path(temporary), args.provider, args.idle, args.policy, patches, args.covers)
+ 
+ 
+diff --git a/scripts/test_apple_multisession.py b/scripts/test_apple_multisession.py
+--- a/scripts/test_apple_multisession.py
++++ b/scripts/test_apple_multisession.py
+@@ -12,6 +12,7 @@
+ from tests.test_office_server import service
+ from tests.test_office_session_v3 import setup
+ 
++NATIVE_END = os.environ.get("HANDY_PC_RC24_FIXTURE") == "1"
+ pytestmark = pytest.mark.skipif(os.environ.get("HANDY_PC_RC12_FIXTURE") != "1",
+                                 reason="Requires the reviewed Windows RC 12 peer")
+ 
+@@ -50,19 +51,20 @@
+ 
+ @pytest.mark.skipif(os.environ.get("HANDY_PC_RC20_FIXTURE") != "1", reason="Requires desktop-release-v1")
+ def test_swift_handoff_windows(service):
+-    run_swift_handoff(service)
++    run_swift_handoff(service, opted_in=NATIVE_END)
+ 
+ 
+ @pytest.mark.skipif(os.environ.get("HANDY_PC_RC20_FIXTURE") != "1", reason="Requires split release")
+ @pytest.mark.parametrize("first", ["desktop", "input"])
+ def test_swift_handoff_end_order(service, monkeypatch, first):
+-    """Simulate W-054 on the disposable legacy service. Never patch installed peers."""
++    """Delay one test lane. RC 24 must negotiate W-054 and produce both reasons itself."""
+     import asyncio
+ 
+     receiver = service[0]
+     original_read, original_write = receiver._read, receiver._write
+     advertised, acknowledgements, order = [], [], []
+     input_lanes = set()
++    notified = set()
+     main_readers = set()
+ 
+     async def read(reader):
+@@ -70,33 +72,47 @@
+         if value["type"] == "config" and value.get("role") == "display":
+             main_readers.add(reader)
+         if value["type"] == "desktop_end_support":
+-            assert advertised and not acknowledgements and value == {"type": "desktop_end_support"}
+-            assert reader in main_readers
++            assert len(acknowledgements) < len(advertised) and value == {"type": "desktop_end_support"}
++            assert reader in main_readers and reader not in acknowledgements
+             acknowledgements.append(reader)
++            if NATIVE_END:
++                return value
+             # The original service has no handler for this one-way notification.
+             return await original_read(reader)
+         return value
+ 
+     async def write(writer, lock, kind, value, *args, **kwargs):
+         if kind == b"J":
+-            if value["type"] == "ready" and not advertised:
++            if value["type"] == "ready" and (NATIVE_END or not advertised):
+                 advertised.append(writer)
+-                value = dict(value, capabilities=[*value["capabilities"], "desktop-end-v1"])
++                if NATIVE_END:
++                    assert value["capabilities"].count("desktop-end-v1") == 1
++                else:
++                    value = dict(value, capabilities=[*value["capabilities"], "desktop-end-v1"])
+             elif value["type"] == "input_ready":
+                 input_lanes.add(writer)
+             elif value["type"] == "disconnect":
+                 lane = "input" if writer in input_lanes else "desktop"
+-                assert len(acknowledgements) == 1
++                assert len(acknowledgements) == 1 and lane not in notified
++                if NATIVE_END:
++                    assert value == {"type": "disconnect", "reason": "desktop_replaced"}
++                notified.add(lane)
+                 if lane != first:
+                     await asyncio.sleep(.06)
+                 order.append(lane)
+-                value = dict(value, reason="desktop_replaced")
++                if not NATIVE_END:
++                    value = dict(value, reason="desktop_replaced")
+         return await original_write(writer, lock, kind, value, *args, **kwargs)
+ 
+     monkeypatch.setattr(receiver, "_read", read)
+     monkeypatch.setattr(receiver, "_write", write)
+     run_swift_handoff(service, opted_in=True)
+-    assert len(acknowledgements) == 1 and order[0] == first
++    assert order[0] == first
++    if NATIVE_END:
++        assert notified == {"desktop", "input"}
++        assert len(advertised) == len(acknowledgements) == 2  # Owner and replacement.
++    else:
++        assert len(acknowledgements) == 1
+ 
+ 
+ def run_swift_handoff(service, opted_in=False):
+@@ -215,8 +231,12 @@
+         wait("pause receipt", lambda: owner.paused)
+         offer = conflict(control=True)
+         assert offer and not first.done()
++        if NATIVE_END:
++            from windows.pc_client import DesktopReplaced
++            assert peer(1).desktop_status(offer.fingerprint) == "controlled"
++            assert peer(1).desktop_owner(offer) and not first.done()
+         peer(1).release_desktop(offer)
+-        with pytest.raises(DesktopEnded):
++        with pytest.raises(DesktopReplaced if NATIVE_END else DesktopEnded):
+             first.result(timeout=5)
+         with pytest.raises(PeerError):
+             peer(1).release_desktop(offer)
