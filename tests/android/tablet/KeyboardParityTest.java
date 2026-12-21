@@ -91,6 +91,50 @@ public class KeyboardParityTest {
         assertEquals(name,edge,plate.getChildAt(0).getHeight());
         assertEquals(badge?View.VISIBLE:View.GONE,plate.getChildAt(1).getVisibility());
         if(badge)assertNotNull(((ImageView)plate.getChildAt(1)).getDrawable());
+        // The selected V toggles the physical layout. Only the end button hides input.
+        int face=switch(name) {
+            case "快捷键设置" -> com.limelight.R.drawable.handy77_sliders;
+            case "语音输入" -> com.limelight.R.drawable.handy77_mic;
+            case "收起键盘","收起虚拟键盘" -> com.limelight.R.drawable.handy77_keyboard_hide;
+            case "打开电脑键盘","收起电脑键盘","弹出键盘" -> com.limelight.R.drawable.handy77_keyboard;
+            default -> throw new AssertionError("Missing icon reference for "+name);
+        };
+        checkIcon(name,(ImageView)plate.getChildAt(0),face);
+        if(badge)checkIcon(name,(ImageView)plate.getChildAt(1),name.equals("弹出键盘")
+                ?com.limelight.R.drawable.handy77_badge_show:com.limelight.R.drawable.handy77_badge_v);
+    }
+
+    // Compare the rendered ink against the known vector at the same size and tint.
+    // A plain arrow, a string fallback or an invisible image must fail the check.
+    private static void checkIcon(String label,ImageView icon,int expected) {
+        assertEquals(label,View.VISIBLE,icon.getVisibility());
+        assertEquals(label,1f,icon.getAlpha(),0f);
+        int w=icon.getWidth(),h=icon.getHeight();
+        ImageView sample=new ImageView(icon.getContext());
+        sample.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        sample.setImageResource(expected);
+        sample.setColorFilter(icon.getColorFilter());
+        sample.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
+        sample.layout(0,0,w,h);
+        Bitmap actual=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+        Bitmap reference=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+        try {
+            // Compare the face only. The badge plate changes fill with selection.
+            android.graphics.drawable.Drawable background=icon.getBackground();
+            try {
+                icon.setBackground(null);
+                icon.draw(new Canvas(actual));
+            } finally {
+                icon.setBackground(background);
+            }
+            assertFalse(label+" has no ink",actual.sameAs(reference));
+            sample.draw(new Canvas(reference));
+            assertTrue(label+" does not match the reference vector",actual.sameAs(reference));
+        } finally {
+            reference.recycle();
+            actual.recycle();
+        }
     }
 
     private static final class Commands implements InputDock.Host {
@@ -283,7 +327,8 @@ public class KeyboardParityTest {
         }
     }
 
-    @Test public void onlyFavoritesScrollAndHiddenToolsCannotReopenTheKeyboard() {
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void onlyFavoritesScrollAndHiddenToolsCannotReopenTheKeyboard() {
         OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
         for(String theme:new String[]{"light","dark"}) {
             HandyUi.preferences(activity).edit().putString("theme",theme).apply();
@@ -380,7 +425,8 @@ public class KeyboardParityTest {
         dock.close();
     }
 
-    @Test public void clipboardActionsAreIndependentAndDisappearForModifiersOrRevocation() {
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void clipboardActionsAreIndependentAndDisappearForModifiersOrRevocation() {
         OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
         FrameLayout host=new FrameLayout(activity);
         Commands commands=new Commands();
@@ -463,7 +509,8 @@ public class KeyboardParityTest {
         keyboard.close();
     }
 
-    @Test public void panelsReturnToTheParkedStripOnlyOnTheSameSession() {
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void panelsReturnToTheParkedStripOnlyOnTheSameSession() {
         OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
         FrameLayout root=new FrameLayout(activity);
         Commands commands=new Commands();

@@ -40,6 +40,7 @@ patches/apple-84-interop.patch
 patches/apple-85-interop.patch
 patches/apple-86-mobile.patch
 patches/apple-87-android-checks.patch
+patches/apple-87-android-rc30-checks.patch
 docs/collaboration/mobile-appearance-73.md
 docs/collaboration/windows-apple-rc20.md
 docs/collaboration/windows-apple-rc21.md
@@ -61,6 +62,7 @@ docs/collaboration/windows-apple-android-rc29.md
 docs/collaboration/windows-apple-android-rc30.md
 docs/collaboration/windows-apple-check-86.md
 docs/collaboration/windows-apple-check-87-android29.md
+docs/collaboration/windows-apple-check-87-android30.md
 docs/collaboration/android-v2-controls.json
 docs/collaboration/handy-click-check.html
 docs/collaboration/mobile-keyboard-75.md
