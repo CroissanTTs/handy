@@ -114,17 +114,21 @@ public final class LockViewer implements OfficeConnection.Listener {
     // This optional fixture renders real app-generated covers on a test-only
     // socket. Compare the synthetic title pixels in memory; never infer a
     // session state from an image in the product or persist an image here.
-    private boolean covers;
+    private boolean covers, reference;
+    private int sources;
     private final java.util.Set<java.util.BitSet> titles = new java.util.HashSet<>();
     private java.util.BitSet title;
 
     private void receiveCover(OfficeFrame frame) throws IOException {
         int next = shown + 1;
-        boolean card = next == 1 || next == 3 || next == 4;
-        int w = card ? 960 : next == 5 ? 480 : 128;
-        int h = card ? 540 : next == 5 ? 270 : 64;
-        require(next <= 6 && w == frame.width && h == frame.height, "unexpected cover geometry or extra frame");
+        boolean card = reference ? next != 4 && next != 9 : next == 1 || next == 3 || next == 4;
+        boolean login = !reference && next == 5;
+        int w = card ? 960 : login ? 480 : 128;
+        int h = card ? 540 : login ? 270 : 64;
+        require(next <= (reference ? 9 : 6) && w == frame.width && h == frame.height,
+                "unexpected cover geometry or extra frame");
         if (order.accept(frame)) {
+            sources++;
             require(frame.reset && frame.copies.isEmpty(), "source changed without an independent frame");
             title = new java.util.BitSet();
         }
@@ -153,6 +157,28 @@ public final class LockViewer implements OfficeConnection.Listener {
             }
             link.acknowledgeFrame(frame.sequence);
             shown = next;
+        }
+    }
+
+    private void verifyReferences(boolean displayOnly) throws Exception {
+        covers = reference = true;
+        link.setDisplayOnly(displayOnly);
+        String role = displayOnly ? "view" : "control";
+        waitFor(role + "-start");
+        link.start();
+        try {
+            for (int n = 1; n <= 9; n++) {
+                final int step = n;
+                await(role + "-" + step, () -> shown == step && (displayOnly || link.isInputChannelReady()));
+                require(!displayOnly || !link.isInputChannelReady(), "view-only input became ready");
+                Files.createFile(session.resolve(role + "-ack-" + step));
+            }
+            waitFor(role + "-done");
+            require(failure == null && titles.size() == 7 && shown == 9 && sources == 9,
+                    "expected seven independent protection cards and two desktop returns");
+            System.out.println("Android " + role + ": 9 frames acknowledged, 8 source changes, 7 covers, 2 desktop returns");
+        } finally {
+            link.close();
         }
     }
 
@@ -291,7 +317,12 @@ public final class LockViewer implements OfficeConnection.Listener {
         var peers = PcIdentity.saved(context);
         require(peers.size() == 1, "expected one disposable peer");
         LockViewer viewer = new LockViewer(session, context, port, peers.get(0), args[2]);
-        if (args[1].equals("covers")) viewer.verifyCovers();
+        if (args[1].equals("covers14")) {
+            viewer.verifyCovers();
+            for (boolean displayOnly : new boolean[]{true, false}) {
+                new LockViewer(session, context, port, peers.get(0), args[2]).verifyReferences(displayOnly);
+            }
+        } else if (args[1].equals("covers")) viewer.verifyCovers();
         else viewer.verify(args[1].equals("idle"));
     }
 }

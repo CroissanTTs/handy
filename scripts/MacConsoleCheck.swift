@@ -226,6 +226,49 @@ struct MacConsoleCheck {
             try mark("done")
             try await wait { disconnects == 2 }
             print("OK Android Mac covers, one pairing, same-size retry, two local returns, no stale input")
+            if ProcessInfo.processInfo.environment["HANDY_ANDROID_REFERENCE_COVERS"] == "1" {
+                // Independent of the state-machine exercise above. Use only the app's
+                // fixed artwork and the synthetic desktop, never a live login window.
+                let sequence: [MacPrivacyFrame.Action?] = [.wake, .wakeOnly, .preparing, nil,
+                    .retry, .permission, .restricted, .restoring, nil]
+                guard let receiver = session.receiver as? MacReceiver,
+                      Set(sequence.compactMap { $0 }) == Set(MacPrivacyFrame.Action.allCases)
+                else { throw Failure.fixture }
+                for role in ["view", "control"] {
+                    let initialDisconnects = disconnects
+                    var protectedCard: HostPicture?
+                    var protects = false
+                    for (index, action) in sequence.enumerated() {
+                        if let action {
+                            protectedCard = try MacPrivacyFrame.make(action)
+                            if protects {
+                                receiver.refreshDesktop()
+                            } else {
+                                guard receiver.protectDesktop(capture: {
+                                    guard let protectedCard else { throw Failure.privateSource }
+                                    return protectedCard
+                                }) else { throw Failure.unsafe }
+                                protects = true
+                            }
+                        } else {
+                            let checked = try MacPairings(host: identity.fingerprint, data: stored) { _, _ in
+                                throw Failure.unsafe
+                            }
+                            try receiver.restoreDesktop(pairings: checked)
+                            protects = false
+                        }
+                        if index == 0 { try mark(role + "-start") }
+                        try await wait { has(role + "-ack-" + String(index + 1)) && !session.resizing }
+                        guard receiver.primaryIsPairedViewer, receiver.primaryHasPairedControl == (role == "control"),
+                              events == 2, !strayInput, reviews == 1, disconnects == initialDisconnects else {
+                            throw Failure.unsafe
+                        }
+                    }
+                    try mark(role + "-done")
+                    try await wait { disconnects == initialDisconnects + 1 }
+                }
+                print("OK Android reference sequences, one saved test peer, view and control kept separate")
+            }
             return
         }
         var loginFrames = 0

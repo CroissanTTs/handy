@@ -24,6 +24,7 @@ RC12_RC13 = (
     ("810eade0e7d270222b5785a072e6bf4dfe5693c0", "3484896dec78e9fafc9e1a5ebc7b973aa4addd129489d30bda3918c604d95f67"),
     ("7de816733394062b063cd5b4f8f32631116f9c44", "b7cdc9400bdd5c961cfc257dac624d9fe5c1dad29ba7e15c7dc312c664d78f8d"),
 )
+RC14 = (("ef5f752d43bf745ff950a82cdfa7a6252e62c572", "1344c5832ba564b89e4246df0090897b95434bc65294cb86aa8e3606cc6cb3ca"),)
 PROVIDER = "986b0fb92ec10e0c66b43e036ce0077e6150cfaecd1db9fb92b56672e157afe5"
 SOURCES = """ChineseUi ConfirmedPaste DesktopRelease FileTransfer HostAddress MobileSyncLink
 OfficeAuth OfficeChannel OfficeConnection OfficeFrame OfficeFrameOrder OfficeInputQueue
@@ -60,13 +61,13 @@ STUBS = {
 }
 
 
-def sources(commit, digest):
+def sources(commit, digest, names=SOURCES):
     patch = subprocess.check_output(["git", "cat-file", "blob", commit + ":patches/android.patch"], cwd=ROOT)
     if hashlib.sha256(patch).hexdigest() != digest:
         raise ValueError("Unexpected Android patch")
     parts = patch.decode().split("diff --git ")
     files = {}
-    for name in SOURCES:
+    for name in names:
         path = f"app/src/main/java/com/limelight/control/{name}.java"
         block, = (v for v in parts if v.startswith(f"a/{path} b/{path}\nnew file mode "))
         _, added = block.split("\n@@ ", 1)
@@ -75,9 +76,12 @@ def sources(commit, digest):
 
 
 def run(temporary, provider, idle, policy, patches, covers=False):
-    first, latest = (sources(*spec) for spec in patches)
-    if first != latest:
-        raise ValueError("The two Android transports now need separate tests")
+    if patches == RC14:
+        latest = sources(*RC14[0], names=[*SOURCES, "RegionalKey"])
+    else:
+        first, latest = (sources(*spec) for spec in patches)
+        if first != latest:
+            raise ValueError("The two Android transports now need separate tests")
     jar = temporary / "provider.jar"
     data = provider.read_bytes()
     if hashlib.sha256(data).hexdigest() != PROVIDER:
@@ -96,11 +100,19 @@ def run(temporary, provider, idle, policy, patches, covers=False):
     subprocess.run([jdk / "javac", *("-J" + option for option in limits), "-proc:none", "-encoding", "UTF-8",
                     "-cp", jar, "-d", temporary, *sorted(temporary.glob("*.java")),
                     ROOT / "scripts/android-lock/LockViewer.java"], env=java_env, cwd=temporary, check=True, timeout=45)
-    versions = "12/13" if patches == RC12_RC13 else "10/11"
-    print(f"Verified identical RC {versions} sources for the {len(SOURCES)} transport classes", flush=True)
+    if patches == RC14:
+        print(f"Verified RC 14 sources for {len(latest)} transport classes", flush=True)
+    else:
+        versions = "12/13" if patches == RC12_RC13 else "10/11"
+        print(f"Verified identical RC {versions} sources for the {len(SOURCES)} transport classes", flush=True)
     session = temporary / "session"
     session.mkdir(mode=0o700)
     env = dict(os.environ, HANDY_ANDROID_LOCK_HOST=str(session))
+    references = covers and patches == RC14
+    if references:
+        env["HANDY_ANDROID_REFERENCE_COVERS"] = "1"
+    else:
+        env.pop("HANDY_ANDROID_REFERENCE_COVERS", None)
     test = "MacPairingTests/testAndroidViewerUsesFreshLockFrames"
     cmd = ["swift", "test", "-j", "1", "--no-parallel", "-Xswiftc", "-j1", "--package-path", "ipad", "--filter", test]
     if covers:
@@ -114,7 +126,8 @@ def run(temporary, provider, idle, policy, patches, covers=False):
                 time.sleep(0.08)
             subprocess.run([jdk / "java", *limits, "-Djava.awt.headless=true", "-Duser.home=" + str(temporary),
                             "-cp", os.pathsep.join([str(temporary), str(jar)]),
-                            "com.limelight.control.LockViewer", session, "covers" if covers else "idle" if idle else "quick", policy],
+                            "com.limelight.control.LockViewer", session,
+                            "covers14" if references else "covers" if covers else "idle" if idle else "quick", policy],
                            cwd=temporary, env=java_env, check=True, timeout=65)
             if host.wait(timeout=15) != 0:
                 raise RuntimeError("Mac receiver assertions failed")
@@ -134,18 +147,21 @@ def run(temporary, provider, idle, policy, patches, covers=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--provider", type=Path, required=True, help="local bcprov-jdk18on-1.85.2.jar")
-    parser.add_argument("--rc13", action="store_true", help="test the reviewed RC 12 and RC 13 transport")
+    build = parser.add_mutually_exclusive_group()
+    build.add_argument("--rc14", action="store_true", help="test the pinned RC 14 transport")
+    build.add_argument("--rc13", action="store_true", help="test the reviewed RC 12 and RC 13 transport")
     parser.add_argument("--idle", action="store_true", help="hold the synthetic lock beyond the Android media timeout")
     parser.add_argument("--policy", choices=("office", "auto", "video"), default="office")
-    parser.add_argument("--covers", action="store_true", help="Mac app lock covers and two local returns, with --rc13")
+    parser.add_argument("--covers", action="store_true", help="Mac app lock covers and two local returns, with --rc13 or --rc14")
     args = parser.parse_args()
-    if args.covers and (not args.rc13 or args.policy != "office" or args.idle):
-        parser.error("--covers needs --rc13 and the standard office test without --idle")
+    if args.covers and (not (args.rc13 or args.rc14) or args.policy != "office" or args.idle):
+        parser.error("--covers needs --rc13 or --rc14 and the standard office test without --idle")
     if sys.platform != "darwin":
         parser.error("Requires a Mac, Xcode and JDK 21")
     os.nice(15)
     with tempfile.TemporaryDirectory(prefix="handy-android-lock-") as temporary:
-        run(Path(temporary), args.provider, args.idle, args.policy, RC12_RC13 if args.rc13 else PATCHES, args.covers)
+        patches = RC14 if args.rc14 else RC12_RC13 if args.rc13 else PATCHES
+        run(Path(temporary), args.provider, args.idle, args.policy, patches, args.covers)
 
 
 if __name__ == "__main__":
