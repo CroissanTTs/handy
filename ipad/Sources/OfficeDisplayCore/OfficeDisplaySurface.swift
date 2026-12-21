@@ -14,7 +14,7 @@ public enum PCMobilePointerSize: Int, CaseIterable, Sendable {
 }
 
 /// Only the hot spot follows the video transform. All offsets are local points.
-enum DesktopPointer {
+public enum DesktopPointer {
     /// Mobile 0.14 RC 2 uses two filled paths so a rounded stroke cannot
     /// extend the pointer past the exact pixel that receives the click.
     static func mobile(at tip: CGPoint, size: PCMobilePointerSize, inset: Bool = false) -> Path {
@@ -43,6 +43,38 @@ enum DesktopPointer {
         path.closeSubpath()
         return path
     }
+
+    static let outline = Color(red: 12 / 255, green: 25 / 255, blue: 36 / 255, opacity: 0.95)
+    static let outlineWidth: CGFloat = 3.2
+
+    #if os(macOS)
+    /// The anchor is the click position. The layer's parent uses AppKit's
+    /// lower-left origin. Keep the vector in local points at every zoom.
+    @MainActor public static func makeMacLayer() -> CALayer {
+        let shape = path(at: .zero).cgPath
+        let box = shape.boundingBoxOfPath.insetBy(dx: -outlineWidth, dy: -outlineWidth).integral
+        let edge = CAShapeLayer()
+        edge.bounds = box
+        edge.anchorPoint = CGPoint(x: -box.minX / box.width, y: -box.minY / box.height)
+        edge.setAffineTransform(CGAffineTransform(scaleX: 1, y: -1))
+        edge.path = shape
+        edge.lineCap = .round
+        edge.lineJoin = .round
+        edge.lineWidth = outlineWidth
+        edge.fillColor = nil
+        edge.strokeColor = NSColor(outline).cgColor
+
+        // Fill above the stroke, just like the SwiftUI preview.
+        let fill = CAShapeLayer()
+        fill.bounds = box
+        fill.position = CGPoint(x: box.midX, y: box.midY)
+        fill.path = shape
+        fill.fillColor = NSColor.white.cgColor
+        edge.addSublayer(fill)
+        edge.isHidden = true
+        return edge
+    }
+    #endif
 
     static func path(at tip: CGPoint) -> Path {
         func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: tip.x + x, y: tip.y + y) }
@@ -103,8 +135,9 @@ public struct OfficeDisplaySurface<Desktop: View>: View {
                             DesktopPointer.mobile(at: point, size: pointerSize, inset: true).fill(.white)
                             #else
                             let pointer = DesktopPointer.path(at: point)
-                            pointer.stroke(Color(red: 12 / 255, green: 25 / 255, blue: 36 / 255, opacity: 0.95),
-                                           style: StrokeStyle(lineWidth: 3.2, lineCap: .round, lineJoin: .round))
+                            pointer.stroke(DesktopPointer.outline,
+                                           style: StrokeStyle(lineWidth: DesktopPointer.outlineWidth,
+                                                              lineCap: .round, lineJoin: .round))
                             pointer.fill(.white)
                             #endif
                         }

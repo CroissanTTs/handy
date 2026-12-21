@@ -250,11 +250,13 @@ struct MacEntryCheck {
             view.layoutSubtreeIfNeeded()
         }
         func inspect(_ canvas: DesktopBitmap.Canvas, expected image: CGImage) throws {
-            guard let layer = canvas.layer, (layer.contents as AnyObject?) === image,
+            let layer = canvas.bitmap
+            guard (layer.contents as AnyObject?) === image,
+                  canvas.layer?.masksToBounds == true,
                   layer.contentsGravity == .resize, layer.animation(forKey: "contents") == nil,
                   canvas.hitTest(.zero) == nil, !canvas.acceptsFirstResponder,
                   !canvas.isHiddenOrHasHiddenAncestor, layer.bounds.width > 0, layer.bounds.height > 0 else {
-                throw Failure("Missing or interactive desktop layer")
+                throw Failure("Desktop \(canvas.bounds) \(layer.bounds) mask \(canvas.layer?.masksToBounds == true), visible \(!canvas.isHiddenOrHasHiddenAncestor), window \(canvas.window != nil), expected \((layer.contents as AnyObject?) === image), animated \(layer.animation(forKey: "contents") != nil)")
             }
             let w = Int(layer.bounds.width), h = Int(layer.bounds.height)
             let actual = try buffer(w, h), expected = try buffer(w, h)
@@ -269,6 +271,42 @@ struct MacEntryCheck {
                         throw Failure("Rotated or stale quadrant \(x),\(y): \(Array(UnsafeBufferPointer(start: a+start, count: 4))) vs \(Array(UnsafeBufferPointer(start: b+start, count: 4)))")
                     }
                 }
+            }
+        }
+
+        func inspectPointer(_ canvas: DesktopBitmap.Canvas, remote: Remote, stretch: Bool = false,
+                            zoom: DesktopZoom = DesktopZoom()) throws {
+            guard let frame = remote.frame, let layer = canvas.layer, !canvas.isFlipped, !layer.isGeometryFlipped,
+                  let viewport = DesktopViewport(desktopWidth: frame.image.width, desktopHeight: frame.image.height,
+                                                 in: canvas.bounds, stretch: stretch, zoom: zoom),
+                  frame.visible, let tip = viewport.position(x: frame.x, y: frame.y) else {
+                throw Failure("Invalid desktop or pointer transform")
+            }
+            let cursor = canvas.pointer
+            guard !cursor.isHidden, cursor.animationKeys()?.isEmpty != false,
+                  abs(cursor.position.x - tip.x) < 0.01,
+                  abs(canvas.bounds.height - cursor.position.y - tip.y) < 0.01,
+                  cursor.contentsScale == canvas.window?.backingScaleFactor else {
+                throw Failure("Cursor at \(cursor.position) instead of \(tip), canvas \(canvas.bounds)")
+            }
+            // Check the whole composited layer. A correct model-layer position
+            // alone doesn't verify the anchor point, Y direction or outline.
+            let w = Int(canvas.bounds.width), h = Int(canvas.bounds.height)
+            let x = Int(tip.x), y = Int(tip.y)
+            guard x > 4, y > 4, x + 21 < w, y + 24 < h else { return }
+            let rendered = try buffer(w, h)
+            layer.render(in: rendered)
+            guard let pixels = rendered.data?.assumingMemoryBound(to: UInt8.self) else {
+                throw Failure("No cursor pixels")
+            }
+            func rgb(_ dx: Int, _ dy: Int) -> [UInt8] {
+                let offset = ((y + dy) * w + x + dx) * 4
+                return [pixels[offset], pixels[offset + 1], pixels[offset + 2]]
+            }
+            guard rgb(4, 8).allSatisfy({ $0 > 225 }), rgb(6, 12).allSatisfy({ $0 > 225 }),
+                  (-3...0).contains(where: { rgb($0, 6).allSatisfy({ $0 < 85 }) }),
+                  rgb(-4, -4).contains(where: { $0 < 200 }), rgb(20, 23).contains(where: { $0 < 200 }) else {
+                throw Failure("Cursor shape or outline at \(tip), observed \(rgb(4, 8)) \(rgb(6, 12))")
             }
         }
 
@@ -294,24 +332,25 @@ struct MacEntryCheck {
                   let view = identify(host), let viewport = DesktopViewport(desktopWidth: image.width,
                       desktopHeight: image.height, in: box, stretch: stretch, zoom: zoom)
             else { throw Failure("Missing hidden desktop view") }
-            let rect = view.convert(view.bounds, to: host)
+            let rect = view.convert(view.bitmap.frame, to: host)
             guard abs(rect.minX - viewport.rect.minX) <= 1, abs(rect.minY - viewport.rect.minY) <= 1,
                   abs(rect.width - viewport.rect.width) <= 1, abs(rect.height - viewport.rect.height) <= 1 else {
                 throw Failure("Mac desktop image/input mismatch \(rect) vs \(viewport.rect)")
             }
             try inspect(view, expected: image)
+            try inspectPointer(view, remote: remote, stretch: stretch, zoom: zoom)
             return view
         }
         let view = try canvas(a)
         for n: UInt32 in 2...241 {
             let image = n.isMultiple(of: 2) ? second : first
             send(a, image, n)
-            guard (view.layer?.contents as AnyObject?) === image else { throw Failure("Missed image \(n)") }
+            guard (view.bitmap.contents as AnyObject?) === image else { throw Failure("Missed image \(n)") }
         }
         send(a, second, 242)
         try inspect(view, expected: second)
         send(a, portrait, 243)
-        guard view.layer?.contents == nil else { throw Failure("New geometry in stale canvas") }
+        guard view.bitmap.contents == nil, view.pointer.isHidden else { throw Failure("New geometry in stale canvas") }
         _ = try canvas(a)
         host.rootView = root(a, stretch: true)
         _ = try canvas(a, stretch: true)
@@ -324,7 +363,7 @@ struct MacEntryCheck {
         send(a, second, 244)
         try inspect(other, expected: first)
         b.frame = nil
-        guard other.layer?.contents == nil else { throw Failure("Disconnected desktop pixels retained") }
+        guard other.bitmap.contents == nil, other.pointer.isHidden else { throw Failure("Disconnected desktop pixels retained") }
         settle(host)
         guard identify(host) == nil else { throw Failure("Disconnected desktop view retained") }
         // Same-size switch and temporary window detachment do not change
@@ -332,7 +371,7 @@ struct MacEntryCheck {
         let holder = NSView(frame: box), reusable = DesktopBitmap.Canvas(frame: box)
         window.contentView = holder
         reusable.bind(a.displayFrames, width: 320, height: 180)
-        guard reusable.layer?.contents == nil else { throw Failure("Painted a detached desktop") }
+        guard reusable.bitmap.contents == nil, reusable.pointer.isHidden else { throw Failure("Painted a detached desktop") }
         holder.addSubview(reusable)
         try inspect(reusable, expected: second)
         send(b, first, 2)
@@ -341,13 +380,35 @@ struct MacEntryCheck {
         try inspect(reusable, expected: first)
         reusable.removeFromSuperview()
         send(b, second, 3)
-        guard reusable.layer?.contents == nil else { throw Failure("Off-window pixels retained") }
+        guard reusable.bitmap.contents == nil, reusable.pointer.isHidden else { throw Failure("Off-window pixels retained") }
         holder.addSubview(reusable)
         try inspect(reusable, expected: second)
+        func move(_ x: Int, _ y: Int, visible: Bool = true) {
+            b.frame = PCFrame(sequence: 4, image: second, x: x, y: y, visible: visible)
+        }
+        move(98, 81)
+        try inspectPointer(reusable, remote: b)
+        move(111, 112, visible: false)
+        guard reusable.pointer.isHidden else { throw Failure("Hidden pointer appeared") }
+        move(320, 112)
+        guard reusable.pointer.isHidden else { throw Failure("Out-of-range pointer appeared") }
+        move(139, 105)
+        reusable.bind(b.displayFrames, width: 320, height: 180, showPointer: false)
+        guard reusable.pointer.isHidden else { throw Failure("Pointer setting did not hide cursor") }
+        reusable.bind(b.displayFrames, width: 320, height: 180, zoom: zoom)
+        try inspectPointer(reusable, remote: b, zoom: zoom)
+        reusable.setFrameSize(CGSize(width: 291, height: 433))
+        settle(holder)
+        try inspectPointer(reusable, remote: b, zoom: zoom)
+        move(311, 11)
+        try inspectPointer(reusable, remote: b, zoom: zoom)
+        reusable.bind(b.displayFrames, width: 320, height: 180, stretch: true)
+        move(163, 97)
+        try inspectPointer(reusable, remote: b, stretch: true)
         reusable.detach()
-        send(b, first, 4)
-        guard reusable.layer?.contents == nil else { throw Failure("Late frame after dismantle") }
-        print("Mac layer: 240 pixel swaps, quadrants, input, fit, stretch, zoom, resize, switches, reattach and clear passed")
+        send(b, first, 5)
+        guard reusable.bitmap.contents == nil, reusable.pointer.isHidden else { throw Failure("Late frame after dismantle") }
+        print("Mac layer: 240 pixel swaps, rendered pointer, input, fit, stretch, zoom, resize, switches, reattach and clear passed")
     }
 
     private static func checkFrameNotifications() throws {
@@ -373,7 +434,9 @@ struct MacEntryCheck {
         remote.frame = PCFrame(sequence: 246, image: small, x: 0, y: 0, visible: false)
         remote.frame = nil
         remote.frame = nil
-        guard geometry == 7, pictures == 246 else { throw Failure("Lost pointer, resize or removal update") }
+        guard geometry == 3, pictures == 246 else {
+            throw Failure("Pointer delivery invalidated geometry or lost a frame (\(geometry), \(pictures))")
+        }
     }
 
     private static func checkFrameIsolation() throws {

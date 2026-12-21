@@ -1457,24 +1457,35 @@ private struct DesktopBitmap: UIViewRepresentable {
     static func dismantleUIView(_ view: Canvas, coordinator: ()) { view.detach() }
 }
 #elseif os(macOS)
-/// Keep the desktop in a layer owned by this view. SwiftUI still lays out
-/// the viewport, pointer and input overlay, independently of pixel delivery.
+/// One viewport and one subscription keep the image and the pointer in the
+/// same transaction without rebuilding the SwiftUI layout as the mouse moves.
 struct DesktopBitmap: NSViewRepresentable {
     let frames: RemoteDisplayFrames
     let width, height: Int
+    let stretch: Bool
+    let zoom: DesktopZoom
+    let showPointer: Bool
 
     final class Canvas: NSView {
         private weak var source: RemoteDisplayFrames?
         private var width = 0, height = 0
+        private var stretch = false, showPointer = false
+        private var zoom = DesktopZoom()
         private var watch: AnyCancellable?
+        private var viewport: DesktopViewport?
+        let bitmap = CALayer()
+        let pointer = DesktopPointer.makeMacLayer()
 
         override init(frame: NSRect) {
             super.init(frame: frame)
-            let imageLayer = CALayer()
-            imageLayer.contentsGravity = .resize
-            // Install a hosted layer before opting into layer support so
-            // AppKit never redraws the bitmap over our current contents.
-            layer = imageLayer
+            let surface = CALayer()
+            clipsToBounds = true
+            surface.backgroundColor = NSColor.black.cgColor
+            bitmap.contentsGravity = .resize
+            surface.addSublayer(bitmap)
+            surface.addSublayer(pointer)
+            // Install a hosted layer before opting into layer support.
+            layer = surface
             wantsLayer = true
             setAccessibilityElement(false)
         }
@@ -1486,33 +1497,75 @@ struct DesktopBitmap: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            show(source?.frame)
+            layoutDesktop()
         }
 
-        private func show(_ frame: PCFrame?) {
-            guard let layer else { return }
-            let image: CGImage?
-            if window != nil, let frame, frame.image.width == width, frame.image.height == height {
-                image = frame.image
-            } else {
-                // Clear synchronously on resize or disconnect. Never paint
-                // a new desktop in the previous desktop's input coordinates.
-                image = nil
-            }
-            guard (layer.contents as AnyObject?) !== image else { return }
+        override func viewDidChangeBackingProperties() {
+            super.viewDidChangeBackingProperties()
+            layoutDesktop()
+        }
+
+        override func layout() {
+            super.layout()
+            layoutDesktop()
+        }
+
+        private func layoutDesktop() {
+            viewport = DesktopViewport(desktopWidth: width, desktopHeight: height,
+                                       in: bounds, stretch: stretch, zoom: zoom)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            layer.contents = image
+            if let rect = viewport?.rect {
+                bitmap.frame = CGRect(x: rect.minX, y: bounds.height - rect.maxY,
+                                      width: rect.width, height: rect.height)
+            }
+            let scale = window?.backingScaleFactor ?? 1
+            pointer.contentsScale = scale
+            pointer.sublayers?.forEach { $0.contentsScale = scale }
+            show(source?.frame)
             CATransaction.commit()
         }
 
-        func bind(_ frames: RemoteDisplayFrames, width: Int, height: Int) {
-            guard source !== frames || self.width != width || self.height != height else { return }
-            detach()
+        private func show(_ frame: PCFrame?) {
+            var image: CGImage?
+            var tip: CGPoint?
+            if window != nil, let viewport, let frame,
+               frame.image.width == width, frame.image.height == height {
+                image = frame.image
+                if showPointer, frame.visible, let point = viewport.position(x: frame.x, y: frame.y) {
+                    tip = CGPoint(x: point.x, y: bounds.height - point.y)
+                }
+            }
+            // Clear synchronously on resize or disconnect. Never paint
+            // a new desktop in the previous desktop's input coordinates.
+            let changed = (bitmap.contents as AnyObject?) !== image
+            let moved = tip != nil && pointer.position != tip
+            let hidden = tip == nil
+            guard changed || moved || pointer.isHidden != hidden else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if changed { bitmap.contents = image }
+            if moved, let tip { pointer.position = tip }
+            if pointer.isHidden != hidden { pointer.isHidden = hidden }
+            CATransaction.commit()
+        }
+
+        func bind(_ frames: RemoteDisplayFrames, width: Int, height: Int,
+                  stretch: Bool = false, zoom: DesktopZoom = DesktopZoom(), showPointer: Bool = true) {
+            let rebind = source !== frames
+            guard rebind || self.width != width || self.height != height || self.stretch != stretch ||
+                self.zoom != zoom || self.showPointer != showPointer else { return }
+            if rebind { detach() }
             source = frames
             self.width = width
             self.height = height
-            watch = frames.updates.sink { [weak self] frame in self?.show(frame) }
+            self.stretch = stretch
+            self.zoom = zoom
+            self.showPointer = showPointer
+            layoutDesktop()
+            if rebind {
+                watch = frames.updates.sink { [weak self] frame in self?.show(frame) }
+            }
         }
 
         func detach() {
@@ -1526,7 +1579,7 @@ struct DesktopBitmap: NSViewRepresentable {
     func makeNSView(context: Context) -> Canvas { Canvas(frame: .zero) }
 
     func updateNSView(_ view: Canvas, context: Context) {
-        view.bind(frames, width: width, height: height)
+        view.bind(frames, width: width, height: height, stretch: stretch, zoom: zoom, showPointer: showPointer)
     }
 
     static func dismantleNSView(_ view: Canvas, coordinator: ()) { view.detach() }
@@ -1542,11 +1595,17 @@ struct LiveDesktop: View {
 
     var body: some View {
         if let frame = frames.frame {
+            #if os(macOS)
+            DesktopBitmap(frames: frames, width: frame.image.width, height: frame.image.height,
+                          stretch: stretch, zoom: zoom, showPointer: showPointer)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            #else
             OfficeDisplaySurface(width: frame.image.width, height: frame.image.height,
                                  cursor: showPointer ? frames.pointer : nil, stretch: stretch,
                                  zoom: zoom, pointerSize: pointerSize) {
                 DesktopBitmap(frames: frames, width: frame.image.width, height: frame.image.height)
             }
+            #endif
         }
     }
 }
