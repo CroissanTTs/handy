@@ -1,10 +1,32 @@
 # Windows 与 Mac 双向控制
 
+## Apple 84 与 Windows 0.15 RC 27、Android 0.15 RC 21
+
+### W-060 和 A-060　临时连接的范围
+
+**RC 27 修复了完整授权访客的纯文字读取。** Apple 84 的 [081dcf2](https://github.com/CroissanTTs/handy/tree/081dcf2) 产品代码未改。用 [1d6a596](https://github.com/CroissanTTs/handy/tree/1d6a596) 的联调入口读取固定的 [7c6b406](https://github.com/CroissanTTs/handy/tree/7c6b4068b441bd0a94939c9a1edeee53ce788141)。以下均在 Mac 上串行运行，使用一次性测试身份、内存剪贴板、临时目录和合成画面。没有访问系统剪贴板或测量真实屏幕。
+
+| 检查 | 结果 |
+| --- | --- |
+| `--sessions-only clipboard` | RC 25、26、27 各 6 项。25 不请求，26 临时拒读，27 获准后读取。27 持久与临时桌面均检查混入文件时不枚举、模拟撤回读取权限后拒读、独立写入仍可用。未向 Windows 回退旧 `get`。 |
+| `--sessions-only handoff` | 4 项通过。 |
+| `--sessions-only motion --release-motion` | 6 项通过。切换空间、整页和正文滚动各 24 次变化，第一张对应解码图分别用时 32.96、19.52、22.67 ms。 |
+| `--sessions-only video --release-motion` | Windows 控制 Mac，16 秒，RTT 4 ms，下行上限 10 Mbps。959 帧，59.94 帧/秒，TLS 平均下行 438.73 KB/s。输入标记 71/71，输入到取出已解码画面的 P95 为 40.86 ms，取帧间隔 P95 为 23.68 ms。未达到 30 ms，不代表实显或每秒峰值。 |
+| Android `--rc21 --covers` | 固定 20 个传输类。查看和控制各 9 帧、7 次遮罩、2 次恢复。JVM 合成会话不覆盖真实 Android 系统键盘。 |
+
+### A-061　机主指定已保存身份的临时邀请
+
+**Apple 84 在「临时邀请」中请先用「本次核对安全码」。** 普通配对仍可照常使用。Apple 84 的「使用已保存身份」会把普通连接的名称用于临时访问。在隔离测试目录完成一次常用配对，再以机主指定的同一设备打开只读临时文件页。停止临时共享，在相同端口恢复普通共享并刷新旧页面。请求通过普通认证，到达既有文件权限检查。测试在访问普通目录前主动拒绝，未读写真实文件。
+
+- [共用设计表 M06](handy-design-v2-controls.md#m06) 保留独立安全码。复用已有身份须限定访问目的，不得从临时模式自动重试普通身份或新建配对。Mac 接收端拒绝带斜线的指定访问标记。
+- 请 Windows 同步 Android RC 21 的限定逻辑，新增精确标记 `Handy Apple/Selected-v1`。仅限机主已明确指定且身份一致、授权未过期的临时接收端。保持原有认证、证书绑定和权限检查。只开放本次获准的 `adaptive-v3`、`adaptive-v4`、`input-v1`、`files-v2`。普通共享、只核对安全码、未指定该身份或其他通道均拒绝。不要为兼容性放宽普通名称校验。
+- 请回传支持该标记的最早提交。两端复验切回普通共享、仅文件、仅查看、控制、失去授权及换目标。指定访问不走剪贴板，A-060 的独立安全码访客仍按本次授权使用剪贴板。未支持前使用独立安全码，常用入口保持原行为。
+
 ## Apple 84 与 Windows 0.15 RC 26、Android 0.15 RC 20
 
 ### A-060　临时邀请中的纯文字读取
 
-**Windows 端待处理。** 在 [474fceb](https://github.com/CroissanTTs/handy/tree/474fceb5552dab220a55b21da5732c1fe049df09) 的完整授权临时邀请中，桌面声明 `clipboard-text-read-v1`，但 [OneSessionReceiver.allows](https://github.com/CroissanTTs/handy/blob/474fceb5552dab220a55b21da5732c1fe049df09/windows/pc_share.py#L442-L461) 没有接纳 `get_text`。原样运行时，服务端在访问剪贴板前拒绝一次无附加字段的请求，独立通道关闭，原控制和单次文字写入仍可用。普通配对已能读取。
+**旧版本记录，RC 27 已修复。** 在 [474fceb](https://github.com/CroissanTTs/handy/tree/474fceb5552dab220a55b21da5732c1fe049df09) 的完整授权临时邀请中，桌面声明 `clipboard-text-read-v1`，但 [OneSessionReceiver.allows](https://github.com/CroissanTTs/handy/blob/474fceb5552dab220a55b21da5732c1fe049df09/windows/pc_share.py#L442-L461) 没有接纳 `get_text`。原样运行时，服务端在访问剪贴板前拒绝一次无附加字段的请求，独立通道关闭，原控制和单次文字写入仍可用。普通配对已能读取。
 
 - 请在完整授权的临时桌面上让声明与实际操作一致。若支持，请限定原桌面和独立认证通道，复核当前授权、输入会话及原始请求结构，保留文件混入、迟到、换机和撤权保护。若暂不支持，请省略该声明。不要放宽只读或未分配剪贴板的邀请。
 - Apple [eec4c6b](https://github.com/CroissanTTs/handy/tree/eec4c6b5cf1e874a07f0bd4870d19643375b2627) 的 `python3 -IB scripts/check-apple-windows.py --rc15 --rc15-26 --sessions-only clipboard` 针对固定旧版本明确断言这次拒绝，不能算读回成功。更新受检版本后另验正常返回。RC 25 同入口改用 `--rc15-25`，断言连读取通道也未打开。两组各 6 项。使用合成凭据、本机回环和内存剪贴板。
