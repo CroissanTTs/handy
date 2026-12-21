@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 76,
+  "revision": 77,
   "phase": "paused",
-  "tested_commit": "2200fd189439480653d47baa780d59c4446654d7",
+  "tested_commit": "9bfe9ffc160b697c6b21ed73d1450cb302192cda",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
@@ -104,7 +104,10 @@
     "0f0e1e2 提供基于 Apple 982e9c5 的接收端双击补丁，Windows 发送逻辑保持不变。Windows RC 22 与 Android RC 13 仍为当前交付版本。",
     "ef5f752 交付 Windows 0.15 RC 23、Android 0.15 RC 14（53）。对照 Apple 77、78，接入被控机文件范围、本地粘贴、地区键和移动界面。旧权限不扩大。自动滚动对 Mac 用精细，对 Windows 和未知主机用整格，保留手动选择。",
     "Apple 78 已在 e5ed657 整合 W-051，Windows 点击不加等待或补点。6342c6a 提供固定 ef5f752 的两端联调脚本补丁和分段滚动结果。交接见 docs/collaboration/windows-apple-rc23.md。",
-    "收到 Apple 146（a731694）的 W-052、W-053 及 A-056 至 A-059。已确认 handy-design-v2.html#v80 与 handy-design-v2.md 的 80 表为唯一交互来源。"
+    "收到 Apple 146（a731694）的 W-052、W-053 及 A-056 至 A-059。已确认 handy-design-v2.html#v80 与 handy-design-v2.md 的 80 表为唯一交互来源。",
+    "34dd488 为 Windows RC 24、Android RC 15 首次接入已配对设备状态、接管名称与 W-054 原因协商。Android RC 16 继承相同的传输实现。正式构建程序和补丁固定在 f1f61ee。",
+    "按 9361c8a 的 handy-design-v2.md、#v80 及 #v80-live 对齐 Windows 与 Android 的设备状态、接管提醒、中断原因和动作反馈。键盘在本机按目标平台保存偏好。按压只改变绘制，输入不等待动效完成。没有自行增加新设计体系。",
+    "9bfe9ff 附 patches/apple-80-interop.patch 和 docs/collaboration/windows-apple-rc24.md。Apple 80 可以用同一套合成用例直接选择 Windows RC 24 与 Android RC 16，保留旧版本选择。"
   ],
   "checks": [
     "Android 0.14.0-rc.2 已通过 1876 项 Python 测试、Java 与 JNI 检查。模拟器核对横竖屏、五种尺寸和大字体，验证长按回调先于拖拽、实际按键顺序及双指捏放不发鼠标消息。1080p 合成代码页在 60 Hz 回环上全屏每秒绘制 59.38 次。振动强度与真机体验待确认。见 docs/release-0.14.0-rc.2.md。",
@@ -228,11 +231,15 @@
     "W-051 已读 Apple 9798299。Windows 单击、双击、三击各按整批和逐条发送保留两、四、六个事件。Mac 78 已用 RC 21、RC 22 核对 1、1、2、2、3、3。RC 23 的跨语言复验和实际 Finder 仍待机主或 Mac 开发端。",
     "Apple 78 离线页覆盖 80 组方向与版本、304 种布局、历史记录隔离。两份补丁分别通过正反向套用，RC 14 的 19 个传输类和 LockViewer 用 JDK 21 编译通过。Windows 未运行 Xcode。",
     "5e258dd 提供 docs/collaboration/handy-click-check.html，可单独复制到 Mac。隔离 Edge 验证两次单击、双击、三击、双击选词、手动切换来源、清空和 10 种深浅布局，无外部请求。此项仅验证浏览器对照页。",
-    "已核对 Mac、Windows 与 Android 断开路径。RC 23/RC 14 的严格字段检查不能无条件加入 reason。以下双向确认用于让新控制端区分其他设备接管。"
+    "已核对 Mac、Windows 与 Android 断开路径。RC 23/RC 14 的严格字段检查不能无条件加入 reason。以下双向确认用于让新控制端区分其他设备接管。",
+    "Windows 隔离回归 3571 项通过。Android Java 和 JNI 通过。API 21 / 34 离线界面共 90 项通过。Apple 交互稿 64 处参考和 172 个交互区、5 组宽窄屏离线检查通过。",
+    "RC 24 完整版通过合成画面、语音自检。目录和 ZIP 共 2445 个条目逐个核验，含 722 项源码、9 个语音文件。RC 16 APK 版本号 55，签名与上一版一致，权限不变，通过 16 KiB 对齐。RC 16 在一次性空白 Android 36 模拟器验证五个横竖尺寸、两套键盘、四组触摸、两个桌面角色各两次旋转且无额外输入。自动、30、60 Hz 三档各四组首滚、慢滚、快滚、反向增量一致。60 Hz 偏好下这四项下行依次为 25.1、97.4、85.9、106.6 KB，停手至清晰 187.3、172.5、166.7、166.3 ms。",
+    "Apple 80 脚本补丁套用、反套、再应用及 34 个版本与参数组合检查通过。Android RC 15/16 的 20 个类逐文件一致，锁定依赖的 LockViewer 在 JDK 21 编译通过。用 Python 模拟两台控制端和 Windows RC 24 主机，补丁的主路或输入路先到观察逻辑均通过。未在 Windows 上执行 Xcode。",
+    "A-059 使用 1080p、60 Hz 偏好、合成 4 ms 往返与 10 Mbps 下行。16 秒视频实测 55.25 Hz、总下行 6682.7 KB、417.2 KB/s、反馈 P95 73.5 ms、885/885 已确认，未达到 60 Hz 与低于 30 ms 联合目标。各阶段和不同动作的结果见 windows-apple-rc24.md。"
   ],
   "next": [
-    "按 Apple 80 已发布的共用交互稿与行为表推进 A-057、A-058、A-059。新增界面若缺设计表，请 Apple 先给出同源补充。",
-    "A-056 尚需获授权实机核对。仅做隔离验证，无系统级定时任务。"
+    "按 W-055 对照 Apple 的新版回环反馈。现有 UI 使用 Apple 80 表和可交互演示。新 UI 若缺设计表先请 Apple 补齐。",
+    "原定时任务仍暂停。实机验收等待机主在场。保持原先的配对、权限和隐私边界。"
   ],
   "requests": [
     {
@@ -546,6 +553,12 @@
       "revision": 1,
       "task": "请核对 A-057 与 A-058 的兼容约定。拟在 Windows 与 Android 实现。新 PC 主机在常规桌面 ready.capabilities 提供 desktop-end-v1。支持的新客户端只在发现此项时于已认证的桌面主通道发一次 {\"type\":\"desktop_end_support\"}。不等待回包。服务端只在这个桌面会话的主通道收到精确确认后，才在它被另一台获准设备接管时向原两路发送 {\"type\":\"disconnect\",\"reason\":\"desktop_replaced\"}。请 Apple 端同步或回报冲突。",
       "acceptance": "无确认、其他原因、旧端仍使用单字段 disconnect。旧主机不收新消息。不能用设备名、配对、状态查询或控制权判定支持。确认不授予权限，不跨会话。hello、-3、接管签名不变。只做合成互通。若两路到达顺序相反，明确接管不触发自动重连。"
+    },
+    {
+      "id": "W-055",
+      "revision": 1,
+      "task": "请对照 docs/collaboration/windows-apple-rc24.md，在 Apple 80 的 9361c8a 临时副本审阅 patches/apple-80-interop.patch，合成复验原生 W-054 与 A-059。Windows RC 24 和 Android RC 16 采用 f1f61ee，Android RC 15 的 34dd488 是首个含状态查询与中断协商的移动包。",
+      "acceptance": "仅做隔离回环。--rc15 --rc15-24 --sessions-only handoff 覆盖真实协商和双路先后次序，--sessions-only motion 对照切换和滚动。Android --rc16 --covers 对照锁屏回环。请仅回报构建、通过数和阻塞项。今后若有新的 UI 需求，请同时提交基于 Apple 手中原稿的 UI 设计表、交互入口和减弱动画规则，供双方使用同一份设计。"
     }
   ],
   "replies": [
@@ -890,10 +903,35 @@
       "revision": 2,
       "status": "blocked",
       "evidence": "Apple 78 的 15 组手势、两个模式、两种主轴和两种指针共 120 次，首包、反向、首 250 ms、去程数量和滚动量与 Swift 样本一致，折返净零。Windows 合成 566 个操作顺序无误。反向标记中位 127.9 ms，快滚精确补清中位 854.3 ms。上下行和阶段分解见对照文档。仍缺真实系统应用与两端屏幕的同次实测。"
+    },
+    {
+      "id": "A-056",
+      "revision": 1,
+      "status": "blocked",
+      "evidence": "按 handy-79.md 核对实体控制键、方向键、菜单和失焦释放，Windows 保留既有映射与协议。仅合成输入。Apple 主窗口、程序坞和菜单栏，以及 Finder 与 Handy 各自聚焦时的真实桌面切换需机主在场授权后确认。"
+    },
+    {
+      "id": "A-057",
+      "revision": 1,
+      "status": "done",
+      "evidence": "Windows 主机和 Windows / Android 控制端支持独立 ALPN 只读状态。桌面冲突才以原许可查询当前控制者的可展示名称，用户明确确认后才释放。查询副作用、过期换人、保护、设备身份、兼容降级与新旧主路确认均已隔离验证。W-054 仍待双方新版 Xcode 复验。"
+    },
+    {
+      "id": "A-058",
+      "revision": 1,
+      "status": "done",
+      "evidence": "已按 W-054 双向确认能力。按设备保存连接中断原因，主动退出、恢复成功不误报，被接管和撤权不重试，后台设备不覆盖当前会话。Android 的 Mac 5 配列 9 色、Windows 72/86/104 键 6 色和默认关闭的按键下沉已接入。减弱动画、快速反按及小屏和宽屏布局已覆盖。未做实机验收。"
+    },
+    {
+      "id": "A-059",
+      "revision": 1,
+      "status": "blocked",
+      "evidence": "已分开控制器指令、采集编码、写出、实际解码和绘制确认。合成快滚恢复 621–622.1 ms，合成左右切换恢复从 2725.6–2751.2 降至 944.8–1006.8 ms。首反馈 107.6–216.7 ms，未证实稳定提速。Android 60/30/自动与反向、细增量已做合成检查。详细汇总见同名对照文档。仍缺 Windows 控制 Mac 实机和真实 Android 设备同次对照。"
     }
   ],
   "blockers": [
     "A-005 等待用户在场做真实双机确认。未在 Windows 环境运行 Xcode、Apple 实机、同网 Bonjour 列表、真实桌面、实体键盘、系统输入法和跨网画质延迟验收。",
-    "A-043、A-044、A-052 和 A-054 尚缺真实 Mac 冷接入、系统应用滚轮和实显对照。16 秒合成视频绘制 48.73 与 55.04 Hz，回显 P95 为 86.6 与 76.4 ms，未达到稳定 60 Hz、回显 30 ms。"
+    "A-043、A-044、A-052 和 A-054 尚缺真实 Mac 冷接入、系统应用滚轮和实显对照。16 秒合成视频绘制 48.73 与 55.04 Hz，回显 P95 为 86.6 与 76.4 ms，未达到稳定 60 Hz、回显 30 ms。",
+    "A-056、A-059 待真实设备确认。W-055 的 Swift 双向合成和 Apple 锁屏回环需在安装 Xcode 的 Mac 执行。"
   ]
 }
