@@ -12,6 +12,19 @@
 
 在 Mac 上运行 `nice -n 19 python3 -IB scripts/check-mobile-layout.py --zoom-only` 复查这四种尺寸与 320 × 568 窄屏。加 `--home-samples .tmp/zoom-samples` 可在尚不存在的目录中重建图稿。另查光标消失、恢复时点按区域随高度变化，以及完成、还原后是否回到正确的输入方式。
 
+### Android RC 27 与 A-062
+
+核对 [Android RC 27](https://github.com/CroissanTTs/handy/blob/da68f392eb52966526745f9a6032f4494b4f4573/docs/collaboration/windows-apple-android-rc27.md) 时按其指定的 [Apple 86 控件表](https://github.com/CroissanTTs/handy/blob/74bde8f506e01db64f75cbdb724748fa1465d479/docs/collaboration/handy-design-v2-controls.md)比较。原 150 行中 115 项已对齐，35 项保留平台或能力差异。下列四项从旧差异表转为已对齐。此处仅记录源码与合成测试。新增控件另核对，尚无真机结果。
+
+| 行号 | Android RC 27 源码复核 |
+| --- | --- |
+| M09.2 | 普通连接[展示核对信息](https://github.com/CroissanTTs/handy/blob/da68f392eb52966526745f9a6032f4494b4f4573/patches/android.patch#L30860-L30914)后由被控端核对通过。[等待、取消、保存](https://github.com/CroissanTTs/handy/blob/da68f392eb52966526745f9a6032f4494b4f4573/patches/android.patch#L31235-L31275)保留时限和原身份检查，临时及重新授权仍按其各自范围确认。 |
+| M11.3 | [桌面内的行](https://github.com/CroissanTTs/handy/blob/da68f392eb52966526745f9a6032f4494b4f4573/patches/android.patch#L27530-L27589)只切换。[仅获确认暂停的普通会话](https://github.com/CroissanTTs/handy/blob/da68f392eb52966526745f9a6032f4494b4f4573/patches/android.patch#L25003-L25010)可[放到后台](https://github.com/CroissanTTs/handy/blob/da68f392eb52966526745f9a6032f4494b4f4573/patches/android.patch#L27783-L27804)。[首页会话标签](https://github.com/CroissanTTs/handy/blob/da68f392eb52966526745f9a6032f4494b4f4573/patches/android.patch#L14410-L14492)保留独立断开。 |
+| M12.4 | [右上角电源键](https://github.com/CroissanTTs/handy/blob/da68f392eb52966526745f9a6032f4494b4f4573/patches/android.patch#L37789-L37807)可直接结束当前连接，收起、点击过期或弹层覆盖时不响应。 |
+| M14.1 | [画面标题](https://github.com/CroissanTTs/handy/blob/da68f392eb52966526745f9a6032f4494b4f4573/patches/android.patch#L37994-L38031)只留关闭。[长按画面](https://github.com/CroissanTTs/handy/blob/da68f392eb52966526745f9a6032f4494b4f4573/patches/android.patch#L37644-L37657)可进入 Android 本机选项。 |
+
+`scripts/check-handy-mobile-controls.py --android-rc27` 校验旧表及四项变更。Mac 侧对 RC 26 与 RC 27 比较了 20 个传输类，只有 OfficeConnection、PcPairing 有变化。使用 `scripts/check-android-mac-lock.py --rc27 --covers` 加本地测试依赖，JVM 查看与控制各确认 9 帧，含 7 次保护画面和 2 次返回。保护画面测试不能证明实际登录画面可采集。
+
 ### Android RC 26 的本机查看
 
 [RC 26 的对照表](https://github.com/CroissanTTs/handy/blob/5aa03714e04ace635cbad59a791c07be6c03791e/docs/collaboration/android-v2-controls.json)仍引用 Apple 86 的 150 行。原有 111 行对齐、39 行差异的分类见下文。下表按当前 [M26](handy-design-v2-controls.md#m26) 补核 Android 实现，不把新增行计入旧统计。以下为代码核对，未实测 Android 触摸和上屏。

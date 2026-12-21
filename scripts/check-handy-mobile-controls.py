@@ -158,6 +158,8 @@ ANDROID_REFERENCES = {
          '287ff96642a760dabea0a217924d50365f91e60d63cc65020dc48faa914bb93b'),
     26: ('5aa03714e04ace635cbad59a791c07be6c03791e', '94a0c6c8c56d08d26e48f4fb9046a147b133342b', 86,
          '287ff96642a760dabea0a217924d50365f91e60d63cc65020dc48faa914bb93b'),
+    27: ('da68f392eb52966526745f9a6032f4494b4f4573', '74bde8f506e01db64f75cbdb724748fa1465d479', 86,
+         '287ff96642a760dabea0a217924d50365f91e60d63cc65020dc48faa914bb93b'),
 }
 
 
@@ -196,14 +198,19 @@ def android_comparison(pages, rc):
     states = Counter(r['state'] for r in rows)
     check(all(r['evidence'].strip() for r in rows) and states == Counter(audit['summary']),
           'Missing Android evidence or inconsistent totals')
-    if rc in (25, 26):
-        # The cross-platform decisions live in V2 alongside the original
-        # matrix. Both Android versions cite the same Apple source revision.
+    if rc in (25, 26, 27):
+        # The Apple 86 control rows are identical across these revisions.
+        # Compare exact row sets. RC 27 resolved the four A-062 differences.
         design = (DOCS / 'handy-design-v2.md').read_text(encoding='utf-8')
         section = design.partition('## Android RC 25 与 Apple 86\n')[2].split('\n## ', 1)[0]
         decisions = re.findall(r'\bM\d{2}\.\d+\b', section)
         expected = [f"{r['page']}.{r['row']}" for r in rows if r['state'] == 'platform']
-        check(Counter(decisions) == Counter(expected), 'Missing, duplicate or unexpected RC 25 platform row')
+        resolved = ['M09.2', 'M11.3', 'M12.4', 'M14.1'] if rc == 27 else []
+        check(Counter(decisions) == Counter(expected + resolved),
+              f'Missing, duplicate or unexpected RC {rc} platform row')
+        if resolved:
+            aligned = {f"{r['page']}.{r['row']}" for r in rows if r['state'] == 'aligned'}
+            check(set(resolved) <= aligned, 'Android A-062 alignment incomplete')
     changed = [f'{code}.{i}' for code, i in sorted(old.keys() | current.keys())
                if old.get((code, i)) != current.get((code, i))]
     return dict(android=audit['android'], reference=revision, states=audit['summary'], changed=changed)
