@@ -1,0 +1,45 @@
+diff --git a/scripts/check-android-mac-lock.py b/scripts/check-android-mac-lock.py
+--- a/scripts/check-android-mac-lock.py
++++ b/scripts/check-android-mac-lock.py
+@@ -43,2 +43,4 @@
+ RC28_RC29 = (RC27_RC28[-1], ("7f90ae076db2f7177b2016c8c3fa5b7dbf03ed15", "1067a59bea686adbf5a5d6b5bba884c241fe875c3f4592542a7fd8773b0cb017"))
++RC29_RC30 = (RC28_RC29[-1], ("5ea5277e1c7d3981dcb88f75b6c04cdbbd6d62d0", "fc72b87c65a7ae38945b63fd4ca1c89692095891fabb66d4ad6b3bb951db2739"))
++RC30_RC31 = (RC29_RC30[-1], ("0c58822ff230f7abf88cf43321f309b584fca410", "dad9da1779851826b86365d9c02eec014c44a87a4cf650734efa588156d306ba"))
+ REVIEWED = {
+@@ -47,2 +49,3 @@
+     25: RC24_RC25, 26: RC25_RC26, 27: RC26_RC27, 28: RC27_RC28, 29: RC28_RC29,
++    30: RC29_RC30, 31: RC30_RC31,
+ }
+diff --git a/scripts/check-handy-mobile-controls.py b/scripts/check-handy-mobile-controls.py
+--- a/scripts/check-handy-mobile-controls.py
++++ b/scripts/check-handy-mobile-controls.py
+@@ -166,2 +166,6 @@
+          'c572050697550024c4f0b12f1b159817ac6eba6c59f9f0a414688f9c9eac0d61'),
++    30: ('5ea5277e1c7d3981dcb88f75b6c04cdbbd6d62d0', '579e2a42ed20c9e385811aec2092431b134737ec', 87,
++         '9a3c2ae91a1537c72cc3163ee3141e2fbcdd89d5e8d313bed8e249fb11a63746'),
++    31: ('0c58822ff230f7abf88cf43321f309b584fca410', 'fc868cbeb76e58c1590709485a71428c83f2935c', 87,
++         '79ad8df2b20a212bd5abed608b1fb8bc417ddef02be3b666e81b4273f87dae29'),
+ }
+@@ -204,4 +208,4 @@
+           'Missing Android evidence or inconsistent totals')
+-    if rc in (25, 26, 27, 28, 29):
+-        # RC 29 adds seven local zoom controls to the earlier snapshot.
++    if 25 <= rc <= 31:
++        # RC 29 adds zoom controls. RC 30 adds the switcher, compact toolbar and session tabs.
+         # Compare exact row sets. RC 27 resolved the four A-062 differences.
+@@ -212,2 +216,5 @@
+         resolved = ['M09.2', 'M11.3', 'M12.4', 'M14.1'] if rc >= 27 else []
++        if rc >= 30:
++            # Android keeps calibrated motion, decoder metrics and the older host's pause policy.
++            decisions.extend(('M26.17', 'M26.19', 'M27.4'))
+         check(Counter(decisions) == Counter(expected + resolved),
+@@ -217,5 +224,7 @@
+             check(set(resolved) <= aligned, 'Android A-062 alignment incomplete')
+-            check(states == Counter(aligned=122 if rc == 29 else 115, platform=35),
++            totals = {29: (122, 35), 30: (137, 38), 31: (137, 38)}
++            matched, platform = totals.get(rc, (115, 35))
++            check(states == Counter(aligned=matched, platform=platform),
+                   'Unexpected Android alignment totals')
+-            if rc == 29:
++            if rc >= 29:
+                 check({f'M26.{n}' for n in range(6, 13)} <= aligned, 'Missing local zoom alignment')

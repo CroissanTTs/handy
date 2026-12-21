@@ -59,6 +59,15 @@
 
 ## 复核方法
 
-在已抓取 Apple 分支的 Windows 源码目录执行 `python -X utf8 -IB scripts/check_mobile_design.py --apple fc868cbeb76e58c1590709485a71428c83f2935c`。Android 测试路径见 [tests/android](../../tests/android/README.md)。[RC 30 检查补丁](windows-apple-check-87-android30.md) 只适用于注明的 Apple 分支，RC 31 需另外登记代码、设计表与补丁摘要。
+在已抓取 Apple 分支的 Windows 源码目录执行 `python -X utf8 -IB scripts/check_mobile_design.py --apple fc868cbeb76e58c1590709485a71428c83f2935c`。Android 测试路径见 [tests/android](../../tests/android/README.md)。在 Apple 87 的 `fc868cb` 上可直接使用 [RC 30 及 RC 31 核对补丁](../../patches/apple-87-android-rc31-checks.patch)。该补丁的 Git 内容 SHA-256 为 `1839328ecb73c101d203812d18a6fec244a87b5e0c85a8be9c02b038ff0cd58e`。请任选本补丁或[只核对 RC 30 的版本](windows-apple-check-87-android30.md)，勿叠加。Apple 分支已具备这两个开关时可直接运行。
+
+Mac 上的检查目录需能读取 RC 31 代码 `0c58822ff230f7abf88cf43321f309b584fca410` 和前一版提交。按上述文档准备好合成回环用的 `PROVIDER_JAR` 后可运行以下命令。
+
+```sh
+python3 -B scripts/check-handy-mobile-controls.py --android-rc31
+python3 -B scripts/check-android-mac-lock.py --rc31 --covers --provider "$PROVIDER_JAR"
+```
+
+Windows 已核对 RC 22 至 RC 31 的控件表、脚本参数选择和传输类变化。RC 31 与 RC 30 的 20 个传输类内容相同。Mac 原生合成回环留给 Apple 端验证。
 
 本轮 Windows 未更换运行中的程序，未连接真实设备。Mac 控制端的图层和帧时钟改动仍按 Apple 端独立记录。
