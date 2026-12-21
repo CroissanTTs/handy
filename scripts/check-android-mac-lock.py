@@ -25,6 +25,10 @@ RC12_RC13 = (
     ("7de816733394062b063cd5b4f8f32631116f9c44", "b7cdc9400bdd5c961cfc257dac624d9fe5c1dad29ba7e15c7dc312c664d78f8d"),
 )
 RC14 = (("ef5f752d43bf745ff950a82cdfa7a6252e62c572", "1344c5832ba564b89e4246df0090897b95434bc65294cb86aa8e3606cc6cb3ca"),)
+RC15_RC16 = (
+    ("34dd488dac8c13e81358930c0f64802e5ff660f8", "4ec19ebd5c3473792eafb7dd6dc2aa33680350f99535072f2dd570e03d58ba77"),
+    ("f1f61eec037daefb19b677ef24e36e950107991c", "2f66a8574b5f020c610b2099e9ca7819cccb3b0753131c21e7ef2305d947c2e8"),
+)
 PROVIDER = "986b0fb92ec10e0c66b43e036ce0077e6150cfaecd1db9fb92b56672e157afe5"
 SOURCES = """ChineseUi ConfirmedPaste DesktopRelease FileTransfer HostAddress MobileSyncLink
 OfficeAuth OfficeChannel OfficeConnection OfficeFrame OfficeFrameOrder OfficeInputQueue
@@ -76,7 +80,12 @@ def sources(commit, digest, names=SOURCES):
 
 
 def run(temporary, provider, idle, policy, patches, covers=False):
-    if patches == RC14:
+    if patches == RC15_RC16:
+        names = [*SOURCES, "RegionalKey", "DesktopPresence"]
+        first, latest = (sources(*spec, names=names) for spec in patches)
+        if first != latest:
+            raise ValueError("The two Android transports now need separate tests")
+    elif patches == RC14:
         latest = sources(*RC14[0], names=[*SOURCES, "RegionalKey"])
     else:
         first, latest = (sources(*spec) for spec in patches)
@@ -100,7 +109,9 @@ def run(temporary, provider, idle, policy, patches, covers=False):
     subprocess.run([jdk / "javac", *("-J" + option for option in limits), "-proc:none", "-encoding", "UTF-8",
                     "-cp", jar, "-d", temporary, *sorted(temporary.glob("*.java")),
                     ROOT / "scripts/android-lock/LockViewer.java"], env=java_env, cwd=temporary, check=True, timeout=45)
-    if patches == RC14:
+    if patches == RC15_RC16:
+        print(f"Verified identical RC 15/16 sources for {len(latest)} transport classes", flush=True)
+    elif patches == RC14:
         print(f"Verified RC 14 sources for {len(latest)} transport classes", flush=True)
     else:
         versions = "12/13" if patches == RC12_RC13 else "10/11"
@@ -108,7 +119,7 @@ def run(temporary, provider, idle, policy, patches, covers=False):
     session = temporary / "session"
     session.mkdir(mode=0o700)
     env = dict(os.environ, HANDY_ANDROID_LOCK_HOST=str(session))
-    references = covers and patches == RC14
+    references = covers and patches in (RC14, RC15_RC16)
     if references:
         env["HANDY_ANDROID_REFERENCE_COVERS"] = "1"
     else:
@@ -148,19 +159,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--provider", type=Path, required=True, help="local bcprov-jdk18on-1.85.2.jar")
     build = parser.add_mutually_exclusive_group()
+    build.add_argument("--rc16", action="store_true", help="compare the pinned RC 15/16 transports and run RC 16")
     build.add_argument("--rc14", action="store_true", help="test the pinned RC 14 transport")
     build.add_argument("--rc13", action="store_true", help="test the reviewed RC 12 and RC 13 transport")
     parser.add_argument("--idle", action="store_true", help="hold the synthetic lock beyond the Android media timeout")
     parser.add_argument("--policy", choices=("office", "auto", "video"), default="office")
-    parser.add_argument("--covers", action="store_true", help="Mac app lock covers and two local returns, with --rc13 or --rc14")
+    parser.add_argument("--covers", action="store_true", help="Mac app lock covers and two local returns, with --rc13, --rc14 or --rc16")
     args = parser.parse_args()
-    if args.covers and (not (args.rc13 or args.rc14) or args.policy != "office" or args.idle):
-        parser.error("--covers needs --rc13 or --rc14 and the standard office test without --idle")
+    if args.covers and (not (args.rc13 or args.rc14 or args.rc16) or args.policy != "office" or args.idle):
+        parser.error("--covers needs --rc13, --rc14 or --rc16 and the standard office test without --idle")
     if sys.platform != "darwin":
         parser.error("Requires a Mac, Xcode and JDK 21")
     os.nice(15)
     with tempfile.TemporaryDirectory(prefix="handy-android-lock-") as temporary:
-        patches = RC14 if args.rc14 else RC12_RC13 if args.rc13 else PATCHES
+        patches = RC15_RC16 if args.rc16 else RC14 if args.rc14 else RC12_RC13 if args.rc13 else PATCHES
         run(Path(temporary), args.provider, args.idle, args.policy, patches, args.covers)
 
 

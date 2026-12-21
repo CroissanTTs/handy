@@ -12,6 +12,7 @@ from scripts.test_apple_loopback import ROOT, mac_test_command
 from tests.test_office_server import service
 from tests.test_office_session_v3 import setup
 
+NATIVE_END = os.environ.get("HANDY_PC_RC24_FIXTURE") == "1"
 pytestmark = pytest.mark.skipif(os.environ.get("HANDY_PC_RC12_FIXTURE") != "1",
                                 reason="Requires the reviewed Windows RC 12 peer")
 
@@ -50,19 +51,20 @@ def verified_child(case, **environment):
 
 @pytest.mark.skipif(os.environ.get("HANDY_PC_RC20_FIXTURE") != "1", reason="Requires desktop-release-v1")
 def test_swift_handoff_windows(service):
-    run_swift_handoff(service)
+    run_swift_handoff(service, opted_in=NATIVE_END)
 
 
 @pytest.mark.skipif(os.environ.get("HANDY_PC_RC20_FIXTURE") != "1", reason="Requires split release")
 @pytest.mark.parametrize("first", ["desktop", "input"])
 def test_swift_handoff_end_order(service, monkeypatch, first):
-    """Simulate W-054 on the disposable legacy service. Never patch installed peers."""
+    """Delay one test lane. RC 24 must negotiate W-054 and produce both reasons itself."""
     import asyncio
 
     receiver = service[0]
     original_read, original_write = receiver._read, receiver._write
     advertised, acknowledgements, order = [], [], []
     input_lanes = set()
+    notified = set()
     main_readers = set()
 
     async def read(reader):
@@ -70,33 +72,47 @@ def test_swift_handoff_end_order(service, monkeypatch, first):
         if value["type"] == "config" and value.get("role") == "display":
             main_readers.add(reader)
         if value["type"] == "desktop_end_support":
-            assert advertised and not acknowledgements and value == {"type": "desktop_end_support"}
-            assert reader in main_readers
+            assert len(acknowledgements) < len(advertised) and value == {"type": "desktop_end_support"}
+            assert reader in main_readers and reader not in acknowledgements
             acknowledgements.append(reader)
+            if NATIVE_END:
+                return value
             # The original service has no handler for this one-way notification.
             return await original_read(reader)
         return value
 
     async def write(writer, lock, kind, value, *args, **kwargs):
         if kind == b"J":
-            if value["type"] == "ready" and not advertised:
+            if value["type"] == "ready" and (NATIVE_END or not advertised):
                 advertised.append(writer)
-                value = dict(value, capabilities=[*value["capabilities"], "desktop-end-v1"])
+                if NATIVE_END:
+                    assert value["capabilities"].count("desktop-end-v1") == 1
+                else:
+                    value = dict(value, capabilities=[*value["capabilities"], "desktop-end-v1"])
             elif value["type"] == "input_ready":
                 input_lanes.add(writer)
             elif value["type"] == "disconnect":
                 lane = "input" if writer in input_lanes else "desktop"
-                assert len(acknowledgements) == 1
+                assert len(acknowledgements) == 1 and lane not in notified
+                if NATIVE_END:
+                    assert value == {"type": "disconnect", "reason": "desktop_replaced"}
+                notified.add(lane)
                 if lane != first:
                     await asyncio.sleep(.06)
                 order.append(lane)
-                value = dict(value, reason="desktop_replaced")
+                if not NATIVE_END:
+                    value = dict(value, reason="desktop_replaced")
         return await original_write(writer, lock, kind, value, *args, **kwargs)
 
     monkeypatch.setattr(receiver, "_read", read)
     monkeypatch.setattr(receiver, "_write", write)
     run_swift_handoff(service, opted_in=True)
-    assert len(acknowledgements) == 1 and order[0] == first
+    assert order[0] == first
+    if NATIVE_END:
+        assert notified == {"desktop", "input"}
+        assert len(advertised) == len(acknowledgements) == 2  # Owner and replacement.
+    else:
+        assert len(acknowledgements) == 1
 
 
 def run_swift_handoff(service, opted_in=False):
@@ -215,8 +231,12 @@ def test_windows_handoff_mac(tmp_path, monkeypatch):
         wait("pause receipt", lambda: owner.paused)
         offer = conflict(control=True)
         assert offer and not first.done()
+        if NATIVE_END:
+            from windows.pc_client import DesktopReplaced
+            assert peer(1).desktop_status(offer.fingerprint) == "controlled"
+            assert peer(1).desktop_owner(offer) and not first.done()
         peer(1).release_desktop(offer)
-        with pytest.raises(DesktopEnded):
+        with pytest.raises(DesktopReplaced if NATIVE_END else DesktopEnded):
             first.result(timeout=5)
         with pytest.raises(PeerError):
             peer(1).release_desktop(offer)
