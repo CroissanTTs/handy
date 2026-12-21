@@ -449,6 +449,14 @@ public class WorkspaceParityTest {
         }
     }
 
+    private static android.widget.Switch findSwitch(View view,String label) {
+        if (view instanceof android.widget.Switch toggle && label.contentEquals(toggle.getText())) return toggle;
+        if (view instanceof ViewGroup group) for (int i=0;i<group.getChildCount();i++) {
+            android.widget.Switch match=findSwitch(group.getChildAt(i),label);
+            if (match!=null) return match;
+        }
+        return null;
+    }
     private static EditText findInput(View view,String label) {
         if (view instanceof EditText field && label.equals(field.getContentDescription())) return field;
         if (view instanceof ViewGroup group) for (int i=0;i<group.getChildCount();i++) {
@@ -456,6 +464,95 @@ public class WorkspaceParityTest {
             if (field!=null) return field;
         }
         return null;
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void deviceNamesKeepTopActionsVisibleAndDiscardStaleEdits()throws Exception {
+        var lifecycle=Robolectric.buildActivity(Activity.class).setup();
+        try {
+            Activity activity=lifecycle.get();
+            HandyUi ui=HandyUi.of(activity);
+            var prefs=HandyUi.preferences(activity);
+            String slot=HandyDevices.key(computer(7).serverCert);
+            List<String> sent=new ArrayList<>();
+            for (String mode:List.of("local","rename","alias","share")) {
+                boolean local=mode.equals("local"),sharing=mode.equals("share"),alias=mode.equals("alias");
+                String key=local?DeviceNameBook.LOCAL:slot;
+                String before=DeviceNameBook.name(prefs,key);
+                AlertDialog editor=DeviceNameEditor.edit(ui,key,alias,sharing,"测试电脑","192.0.2.15",
+                        ()->sent.add("saved"),()->false);
+                View root=dialog();
+                ViewGroup container=editor.findViewById(android.R.id.custom);
+                View surface=container.getChildAt(0);
+                EditText field=findInput(root,local?"本机名称":"设备名称");
+                assertNotNull(field);
+                assertFalse(button(root,"保存").isEnabled());
+                if (local) assertNull(find(root,"共享发现"));
+                else {
+                    assertNotNull(findInput(root,"本机代号"));
+                    assertNotNull(findSwitch(root,"共享发现"));
+                }
+                field.setText("测试名称");
+                assertTrue(button(root,"保存").isEnabled());
+                click(root,"保存");
+                ShadowLooper.idleMainLooper();
+                assertFalse(editor.isShowing());
+                assertTrue(sent.isEmpty());
+                assertEquals(before,DeviceNameBook.name(prefs,key));
+                assertFalse(surface.isAttachedToWindow());
+                layout(surface,390,local?300:800);
+                assertTrue(field.getHeight()>=46);
+                assertEquals(button(surface,"保存").getTop(),button(surface,"取消").getTop());
+                if (alias)assertTrue(findInput(surface,"本机代号").getParent() instanceof View);
+                render(surface,"name-"+mode);
+                layout(surface,520,300);
+                assertTrue(button(surface,"保存").getHeight()>=44);
+                if (sharing)render(surface,"name-share-short");
+            }
+        } finally {lifecycle.pause().stop().destroy();}
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void sharedDiscoveryIsUnpairedAndExplicitAboutWhetherItCanReceive()throws Exception {
+        var lifecycle=Robolectric.buildActivity(Activity.class).setup();
+        try {
+            Activity activity=lifecycle.get();
+            HandyWorkspace home=new HandyWorkspace(activity,(action,pc,anchor)->fail(action));
+            Method open=HandyWorkspace.class.getDeclaredMethod("sharedEditor",
+                    DeviceNameSync.Card.class,String.class,String.class,String.class);
+            open.setAccessible(true);
+            for (boolean accepts:List.of(true,false)) {
+                String id="a".repeat(64);
+                var device=new DeviceNameSync.Card(id,"192.0.2.12",accepts?"tower":"phone",accepts,1,0,null);
+                open.invoke(home,device,"shared/"+id,accepts?"工作室电脑":"移动设备",accepts?"Windows":"Android");
+                View root=dialog();
+                AlertDialog current=ShadowAlertDialog.getLatestAlertDialog();
+                ViewGroup container=current.findViewById(android.R.id.custom);
+                View surface=container.getChildAt(0);
+                assertFalse(button(root,"保存").isEnabled());
+                assertNull(findInput(root,"设备名称"));
+                if (accepts) {
+                    assertFalse(button(root,"填入地址").isEnabled());
+                    android.widget.Switch checked=findSwitch(root,"已核对地址");
+                    assertNotNull(checked);
+                    assertTrue(checked.isClickable() && checked.isEnabled() && !checked.isChecked());
+                    checked.performClick();
+                    assertTrue(checked.isChecked());
+                    assertTrue(button(root,"填入地址").isEnabled());
+                    findInput(root,"本机代号").setText("测试备注");
+                    assertTrue(button(root,"保存代号并填入地址").isEnabled());
+                } else {
+                    assertNull(find(root,"已核对地址"));
+                    assertNull(find(root,"填入地址"));
+                }
+                click(root,"取消");
+                ShadowLooper.idleMainLooper();
+                layout(surface,390,540);
+                render(surface,accepts?"unpaired-host":"unpaired-controller");
+                org.robolectric.shadows.ShadowActivity shadow=org.robolectric.shadow.api.Shadow.extract(activity);
+                assertNull(shadow.getNextStartedActivity());
+            }
+        } finally {lifecycle.pause().stop().destroy();}
     }
 
     @Test public void editDraftAndRemovalCanBeCancelledWithoutChangingIdentity() {
@@ -472,7 +569,7 @@ public class WorkspaceParityTest {
             AlertDialog edit=DeviceNameEditor.edit(ui,slot,true,false,"测试设备","192.0.2.1",
                     ()->sent.add("saved"),()->true);
             View view=dialog();
-            assertFalse(edit.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
+            assertFalse(button(view,"保存").isEnabled());
             EditText field=findInput(view,"本机代号");
             assertNotNull(field);
             field.setText("新备注");
@@ -482,7 +579,7 @@ public class WorkspaceParityTest {
             toggle.performClick();
             assertEquals(!sharing,toggle.isChecked());
             assertEquals(sharing,DeviceNameBook.sharing(prefs,slot));
-            assertTrue(edit.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
+            assertTrue(button(view,"保存").isEnabled());
             click(view,"取消");
             ShadowLooper.idleMainLooper();
             assertEquals(alias,DeviceNameBook.alias(prefs,slot));
@@ -524,11 +621,22 @@ public class WorkspaceParityTest {
                 View page=container.getChildAt(0);
                 dialog.dismiss();ShadowLooper.idleMainLooper();
                 assertFalse(page.isAttachedToWindow());
-                page.setBackgroundColor(HandyUi.of(activity).panel);
                 for(int width:new int[]{320,390,500}) {
                     layout(page,width,740);
+                    assertTrue(required(page,"电脑名称或 IP 地址").getHeight()>=46);
+                    assertTrue(button(page,"继续").getHeight()>=46);
+                    assertTrue(button(page,"取消").getHeight()>=44);
+                    assertTrue(button(page,"取消").getWidth()>=44);
+                    if (expanded) {
+                        assertTrue(required(page,"粘贴 Handy 二维码中的链接").getHeight()>=46);
+                        assertTrue(button(page,"核对链接").getHeight()>=46);
+                    }
                     render(page,(expanded?"invite-":"add-")+width);
                 }
+                layout(page,500,310);
+                assertEquals(6,button(page,"取消").getTop());
+                assertEquals(44,button(page,"取消").getHeight());
+                render(page,expanded?"invite-short":"add-short");
             }
         } finally {controller.pause().stop().destroy();}
     }
@@ -710,24 +818,66 @@ public class WorkspaceParityTest {
                 boolean authorization=action.equals("重新授权");
                 click(home,action);
                 View form=dialog();
-                required(form,authorization?"重新核对配对":"画面策略");
+                required(form,authorization?"桌面控制":"画面策略");
+                if(authorization)required(form,"文件传输");
                 if(!authorization)required(form,"桌面分辨率");
                 AlertDialog current=ShadowAlertDialog.getLatestAlertDialog();
                 ViewGroup container=current.findViewById(android.R.id.custom);
                 View page=container.getChildAt(0);
-                current.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick();
+                if (!authorization) {
+                    click(form,"更多设置");
+                    click(form,"30 帧/秒");
+                    assertTrue(button(form,"30 帧/秒").isSelected());
+                    required(form,"保存");
+                }
+                click(form,authorization?"返回":"取消");
                 ShadowLooper.idleMainLooper();
                 assertFalse(current.isShowing());
                 assertFalse(page.isAttachedToWindow());
-                page.setBackgroundColor(HandyUi.of(activity).panel);
-                layout(page,390,authorization?360:660);
+                layout(page,390,authorization?360:720);
+                if (authorization) {
+                    View desktop=button(page,"桌面控制"),files=button(page,"文件传输");
+                    assertEquals(112,desktop.getHeight());
+                    assertEquals(12,files.getLeft()-desktop.getRight());
+                    assertEquals(desktop.getTop(),files.getTop());
+                } else {
+                    assertEquals(button(page,"取消").getTop(),button(page,"保存").getTop());
+                    assertTrue(button(page,"保存").getHeight()>=44);
+                    assertTrue(button(page,"保存").getWidth()>=44);
+                }
                 render(page,authorization?"renew":"display");
+                layout(page,520,610);
+                render(page,authorization?"renew-tablet":"display-tablet");
+                layout(page,520,310);
+                render(page,authorization?"renew-short":"display-short");
                 org.robolectric.shadows.ShadowActivity shadow=org.robolectric.shadow.api.Shadow.extract(activity);
                 assertNull(shadow.getNextStartedActivity());
             }
+            var saved=new PcIdentity.Entry(peer);
+            for (PcIdentity.Purpose purpose:List.of(PcIdentity.Purpose.CONTROL,PcIdentity.Purpose.FILES)) {
+                click(home,"重新授权");
+                View tile=button(dialog(),purpose==PcIdentity.Purpose.CONTROL?"桌面控制":"文件传输");
+                tile.performClick();
+                tile.performClick();
+                org.robolectric.shadows.ShadowActivity shadow=org.robolectric.shadow.api.Shadow.extract(activity);
+                android.content.Intent request=shadow.getNextStartedActivity();
+                assertNotNull(request);
+                assertEquals(PcPairActivity.class.getName(),request.getComponent().getClassName());
+                assertEquals(purpose,PcPairActivity.takeRenewal(request,saved));
+                assertNull(PcPairActivity.takeRenewal(request,saved));
+                assertNull(shadow.getNextStartedActivity());
+                android.content.Intent stale=PcPairActivity.renewal(activity,saved,purpose);
+                stale.putExtra(PcPairActivity.REVIEW_RENEW,"other");
+                assertNull(PcPairActivity.takeRenewal(stale,saved));
+                // No record was enrolled. Reject the stale action before opening a socket.
+                PcPairing attempt=new PcPairing(activity,address,0,false,purpose,saved);
+                assertThrows(java.security.GeneralSecurityException.class,()->attempt.run(code->fail("unexpected pairing")));
+            }
+            assertThrows(IllegalArgumentException.class,()->PcPairActivity.renewal(activity,saved,PcIdentity.Purpose.VIEW));
         } finally {controller.pause().stop().destroy();}
     }
-    @Test public void inviteNeedsCompleteFingerprintAndExplicitReviewBeforeAnyDispatch() {
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void inviteNeedsCompleteFingerprintAndExplicitReviewBeforeAnyDispatch()throws Exception {
         String prefix="lanremote://add?host=192.0.2.9&port=47989";
         String fingerprint="a".repeat(64);
         for (String value:List.of(prefix,prefix+"&fp=a",prefix+"&fp="+fingerprint+"&host=other",
@@ -761,9 +911,16 @@ public class WorkspaceParityTest {
             assertTrue(sent.isEmpty());
             assertEquals("",input.getText().toString());
             assertNotNull(find(content,"192.0.2.9:47989"));
+            assertNull(find(content,"电脑名称或 IP 地址"));
+            required(content,"重新选择");
+            ViewGroup holder=ShadowAlertDialog.getLatestAlertDialog().findViewById(android.R.id.custom);
+            View proposed=holder.getChildAt(0);
             View send=button(content,"使用此地址");
             send.performClick();send.performClick();
             assertEquals(1,sent.size());
+            ShadowLooper.idleMainLooper();
+            layout(proposed,390,480);
+            render(proposed,"invite-review");
             assertEquals(fingerprint,sent.get(0).fingerprint);
             assertEquals("192.0.2.9:47989",sent.get(0).authority());
         } finally {controller.pause().stop().destroy();}
@@ -916,6 +1073,20 @@ public class WorkspaceParityTest {
 
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
     public void invitationFileRevocationClearsActionsAndDoesNotSuggestPermanentRights()throws Exception {
+        revokedFilePage(new FileTransfer.Problem("authorization"),false);
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void invitationFileIdentityChangeRetiresChooserAndOldViewsAcrossRotation()throws Exception {
+        javax.net.ssl.SSLHandshakeException handshake=new javax.net.ssl.SSLHandshakeException("fixture");
+        handshake.initCause(new OfficeAuth.PinMismatch());
+        assertTrue(FileTransferActivity.invalidatesLocation(new java.io.IOException(handshake)));
+        assertFalse(FileTransferActivity.identityLost(new javax.net.ssl.SSLException("lost connection")));
+        assertFalse(FileTransferActivity.identityLost(new java.net.SocketTimeoutException()));
+        revokedFilePage(handshake,true);
+    }
+
+    private void revokedFilePage(Exception denied,boolean identityChange)throws Exception {
         FileTransferActivity files=Robolectric.buildActivity(FileTransferActivity.class).get();
         var pin=new TabletUiTest.Token(90);
         var identity=PcIdentity.beginPair(files,"192.0.2.88",true);
@@ -938,13 +1109,27 @@ public class WorkspaceParityTest {
             fileCall(files,"busy",new Class<?>[]{boolean.class},false);
             fileLayout(root,390,844);
             assertNotNull(find(root,"样本.txt"));
-            Exception denied=new FileTransfer.Problem("authorization");
+            int request=fileField("PICK_UPLOAD").getInt(null);
+            fileField("picking").setInt(files,request);
+            fileField("checkingPicker").setBoolean(files,true);
+            fileField("selecting").setBoolean(files,true);
+            fileField("unconfirmed").set(files,"本次目录 / 样本.txt");
+            fileField("uploads").set(files,new java.util.ArrayList<>(List.of(android.net.Uri.parse("content://example/fixture"))));
             fileCall(files,"resetLocations",new Class<?>[]{Exception.class},denied);
             String reason=(String)fileCall(files,"failure",new Class<?>[]{Exception.class},denied);
             assertTrue(reason.contains("临时共享"));
+            if(identityChange)assertTrue(reason.contains("身份"));
             assertFalse(reason.contains("设备与权限"));
             fileCall(files,"showStatus",new Class<?>[]{String.class,boolean.class},reason,true);
-            for(int[] size:new int[][]{{844,344},{390,844}}) {
+            assertEquals(0,fileField("picking").getInt(files));
+            files.onActivityResult(request,android.app.Activity.RESULT_OK,
+                    new android.content.Intent().setData(android.net.Uri.parse("content://example/late")));
+            assertNull(fileField("uploads").get(files));
+            assertNull(fileField("unconfirmed").get(files));
+            assertFalse(fileField("checkingPicker").getBoolean(files));
+            assertFalse(fileField("selecting").getBoolean(files));
+            assertNull(fileField("active").get(files));
+            for(int[] size:new int[][]{{844,344},{1180,820},{390,844}}) {
                 fileSurface(root,size[0],size[1]);
                 assertNull(find(root,"多选"));
                 assertNull(find(root,"样本.txt"));
@@ -953,8 +1138,14 @@ public class WorkspaceParityTest {
                 required(root,"本次文件访问未获准或已结束");
                 assertNull(find(root,"刷新状态"));
                 assertFalse(((View)fileField("refresh").get(files)).isEnabled());
+                assertEquals(View.GONE,((View)fileField("controls").get(files)).getVisibility());
+                assertEquals(View.GONE,((View)fileField("rail").get(files)).getVisibility());
+                required(root,"关闭");
+                required(root,reason);
+                assertFalse(((View)fileField("retry").get(files)).isEnabled());
+                if(identityChange && size[0]==1180)render(root,"invitation-files-identity-ended");
             }
-            render(root,"invitation-files-ended");
+            if(!identityChange)render(root,"invitation-files-ended");
         } finally {one.close();}
     }
 

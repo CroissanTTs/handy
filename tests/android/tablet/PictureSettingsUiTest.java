@@ -3,7 +3,6 @@ package com.limelight.control;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Application;
-import android.content.DialogInterface;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.view.View;
@@ -80,8 +79,8 @@ public class PictureSettingsUiTest {
         assertTrue(menu.getListView().performItemClick(null,index,index));idle();
     }
     private static void done(AlertDialog editor,boolean save) {
-        assertTrue(editor.getButton(save?DialogInterface.BUTTON_POSITIVE:DialogInterface.BUTTON_NEGATIVE).performClick());
-        idle();
+        click(content(editor),save?"保存":"取消");
+        assertFalse(editor.isShowing());
     }
     @Test public void savedWindowsOverridesOnlyChangeAfterConfirmation() {
         PictureSettings.viewport(activity,win,true);

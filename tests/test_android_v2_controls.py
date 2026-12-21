@@ -13,8 +13,8 @@ PAGES = (5, 5, 8, 6, 4, 5, 5, 8, 4, 4, 4, 9, 4, 5, 5, 8, 7, 8, 9, 6, 4, 5, 4, 8,
 
 def test_each_apple_control_has_a_review_and_a_stable_address():
     audit = json.loads((ROOT / "docs/collaboration/android-v2-controls.json").read_text("utf-8"))
-    assert audit["reference"]["sha256"] == "067f247cce9400a763b52e53e93079aedbfad7d8a43ee574af0beae4c7864dca"
-    assert audit["reference"]["build"] == 84
+    assert audit["reference"]["sha256"] == "dfa3c2ee9b0498ce76815bf6cf703cea984a9e62c37a9e48c6d2d2a0d8d5f015"
+    assert audit["reference"]["build"] == 85
     assert len(audit["reference"]["revision"]) == 40
     assert f'versionName "{audit["android"]}"' in PATCH
     pages = [(f"M{i:02}", count) for i, count in enumerate(PAGES, start=1)]
@@ -27,6 +27,10 @@ def test_each_apple_control_has_a_review_and_a_stable_address():
     assert Counter(r["state"] for r in rows) == Counter(audit["summary"])
     assert set(audit["summary"]) == set(audit["states"])
     assert not audit["summary"]["pending"]
+    by_id = {(row["page"], row["row"]): row for row in rows}
+    assert by_id["M06", 3]["control"] == "本次核对安全码"
+    assert by_id["M07", 4]["state"] == "aligned"
+    assert "临时授权" in by_id["M24", 1]["evidence"]
     assert next(r for r in rows if (r["page"], r["row"]) == ("M16", 6))["control"] == "收起键盘、弹出键盘"
 
 

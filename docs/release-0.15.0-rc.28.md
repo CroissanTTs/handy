@@ -1,6 +1,6 @@
-# Handy Windows RC 28 与 Android RC 22
+# Handy Windows RC 28 与 Android RC 23
 
-Windows 解压 `Handy-Windows-0.15.0-rc.28.zip`，在完整目录中打开 `Handy.exe`。Android 安装 `Handy-Android-0.15.0-rc.22.apk`。这次更新 Windows 的临时接收功能。Android 的 [键盘、设置与文件面板](release-android-0.15.0-rc.22.md) 可以单独更新。
+Windows 解压 `Handy-Windows-0.15.0-rc.28.zip`，在完整目录中打开 `Handy.exe`。Android 安装 `Handy-Android-0.15.0-rc.23.apk`。这次更新 Windows 的临时接收功能。Android 的 [设备设置、重新授权与文件面板](release-android-0.15.0-rc.23.md) 可以单独更新。
 
 ## 临时共享一台电脑
 

@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..a4bca3df2ef260c37732c0d68a5aeb7671d9ad68 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..099b53a4ca671326a184632a07fe3cb2271163a5 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,47 @@
@@ -58,8 +58,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..a4bca3df2ef260c37732c0d68a5aeb76
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.15.0-rc.22"
-+        versionCode = 61
++        versionName "0.15.0-rc.23"
++        versionCode = 62
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -9167,10 +9167,10 @@ index 0000000000000000000000000000000000000000..cc9b196948c310881bd31aa05eb316ee
 +}
 diff --git a/app/src/main/java/com/limelight/control/DeviceNameEditor.java b/app/src/main/java/com/limelight/control/DeviceNameEditor.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..eef4c8c828ed4ad6518b124ad9d249dc2e736da6
+index 0000000000000000000000000000000000000000..9eda5cc8d86077e402606c4c8917f3abe9445646
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/DeviceNameEditor.java
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,199 @@
 +package com.limelight.control;
 +
 +import android.app.AlertDialog;
@@ -9212,13 +9212,14 @@ index 0000000000000000000000000000000000000000..eef4c8c828ed4ad6518b124ad9d249dc
 +        String prior=DeviceNameBook.alias(prefs,slot);
 +        boolean offered=registered && DeviceNameBook.sharing(prefs,slot);
 +        LinearLayout body=ui.column();
-+        ui.pad(body,20,12);
++        ui.pad(body,20,20);
 +
 +        EditText alias=aliasField(ui,prior);
 +        EditText name=field(ui,local?"本机名称":"设备名称",initial,
 +                fallback.isEmpty()?"输入 1 至 32 个字符":fallback);
 +        Switch share=new Switch(ui.context);
 +        share.setText("共享发现");
++        MobileIcons.leading(share,"person.2",18);
 +        share.setTextSize(16);
 +        share.setTextColor(ui.ink);
 +        share.setSwitchPadding(ui.dp(12));
@@ -9227,7 +9228,7 @@ index 0000000000000000000000000000000000000000..eef4c8c828ed4ad6518b124ad9d249dc
 +        share.setChecked(offered);
 +        share.setEnabled(offered || Build.VERSION.SDK_INT>=29);
 +        tint(ui,share);
-+        if (!local && aliasFirst) addAlias(ui,body,alias);
++        if (!local && aliasFirst) addAlias(ui,section(ui,body),alias);
 +        if (registered) {
 +            HandyDevices devices=new HandyDevices(ui.context);
 +            LinearLayout identity=ui.row();
@@ -9236,34 +9237,39 @@ index 0000000000000000000000000000000000000000..eef4c8c828ed4ad6518b124ad9d249dc
 +            identity.addView(preview,ui.box(54,32));
 +            ui.gap(identity,12);
 +            identity.addView(ui.label(address.isEmpty()?fallback:address,15,ui.ink,false),ui.weight(1,WRAP));
++            if (aliasFirst) ui.gap(body,16);
 +            body.addView(identity,ui.box(FILL,WRAP));
-+            ui.gap(body,14);
-+            if (sharingFirst) addSharing(ui,body,share);
++            if (sharingFirst) {
++                addSharing(ui,section(ui,body),share);
++                ui.gap(body,8);
++                body.addView(ui.line());
++            }
 +            if (DeviceNameBook.pending(prefs,slot)) {
 +                TextView waiting=ui.label("等待对方确认",14,ui.muted,false);
 +                MobileIcons.leading(waiting,"clock",16);
-+                body.addView(waiting);
 +                ui.gap(body,8);
++                body.addView(waiting);
 +            }
 +        }
 +        if (local || registered) {
++            LinearLayout fieldGroup=section(ui,body);
 +            TextView caption=ui.label(local?"本机名称":"设备名称",15,ui.ink,true);
-+            MobileIcons.leading(caption,"pencil",17);
-+            body.addView(caption);
-+            body.addView(name,ui.box(FILL,WRAP));
-+            note(ui,body,Build.VERSION.SDK_INT<29?"当前系统仅支持本地保存。跨设备同步需要 Android 10 或更高版本。":
++            fieldGroup.addView(caption);
++            ui.gap(fieldGroup,6);
++            fieldGroup.addView(name,ui.box(FILL,WRAP));
++            note(ui,fieldGroup,Build.VERSION.SDK_INT<29?"当前系统仅支持本地保存。跨设备同步需要 Android 10 或更高版本。":
 +                    "仅修改 Handy 内的名称。先保存在本机，成功连接支持此功能的设备后同步。");
 +        }
-+        if (!local && !aliasFirst) addAlias(ui,body,alias);
-+        if (registered && !sharingFirst) addSharing(ui,body,share);
++        if (!local && !aliasFirst) addAlias(ui,section(ui,body),alias);
++        if (registered && !sharingFirst) {
++            ui.gap(body,8);
++            body.addView(ui.line());
++            addSharing(ui,section(ui,body),share);
++        }
 +
-+        AlertDialog dialog=ui.dialog().setTitle(heading).setView(ui.scroll(body))
-+                .setNegativeButton("取消",null).setPositiveButton("保存",null).show();
-+        ui.styleDialog(dialog);
-+        if (dialog.getWindow()!=null) dialog.getWindow().setLayout(ui.dp(Math.min(540,Math.max(1,ui.width()-24))),WRAP);
-+        Button save=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-+        save.setMinHeight(ui.dp(44));
++        Button save=ui.formAction("保存");
 +        save.setEnabled(false);
++        AlertDialog dialog=ui.editableForm(heading,body,540,save);
 +        Runnable update=()->save.setEnabled(!initial.contentEquals(name.getText())
 +                || !prior.contentEquals(alias.getText()) || share.isChecked()!=offered);
 +        TextWatcher watcher=new TextWatcher() {
@@ -9305,7 +9311,14 @@ index 0000000000000000000000000000000000000000..eef4c8c828ed4ad6518b124ad9d249dc
 +        return dialog;
 +    }
 +
-+    private static void tint(HandyUi ui,Switch share) {
++    private static LinearLayout section(HandyUi ui,LinearLayout body) {
++        if (body.getChildCount()>0) ui.gap(body,16);
++        LinearLayout group=ui.column();
++        body.addView(group,ui.box(FILL,WRAP));
++        return group;
++    }
++
++    static void tint(HandyUi ui,Switch share) {
 +        if (Build.VERSION.SDK_INT<23) return;
 +        share.setThumbTintList(android.content.res.ColorStateList.valueOf(share.isChecked()?ui.accent:ui.second));
 +        share.setTrackTintList(android.content.res.ColorStateList.valueOf(share.isChecked()?ui.accentLine:ui.control));
@@ -9329,6 +9342,7 @@ index 0000000000000000000000000000000000000000..eef4c8c828ed4ad6518b124ad9d249dc
 +        TextView label=ui.label("本机代号",15,ui.ink,true);
 +        MobileIcons.leading(label,"tag",17);
 +        body.addView(label);
++        ui.gap(body,6);
 +        body.addView(alias,ui.box(FILL,WRAP));
 +        note(ui,body,"只在这台设备上显示和搜索，清空可移除。不会发给对方。");
 +    }
@@ -11577,10 +11591,10 @@ index 0000000000000000000000000000000000000000..b79bc52260c64e8b8018bb7d68ad41b2
 +}
 diff --git a/app/src/main/java/com/limelight/control/FileTransferActivity.java b/app/src/main/java/com/limelight/control/FileTransferActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..198806a0ff5b4004b86be9212697d7e0337392ee
+index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c9a016f73
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/FileTransferActivity.java
-@@ -0,0 +1,1562 @@
+@@ -0,0 +1,1587 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -12295,6 +12309,7 @@ index 0000000000000000000000000000000000000000..198806a0ff5b4004b86be9212697d7e0
 +
 +    @Override protected void onActivityResult(int request,int result,Intent intent) {
 +        super.onActivityResult(request,result,intent);
++        if (visitEnded() || isFinishing() || isDestroyed()) return;
 +        if (picking!=request || (request!=PICK_UPLOAD && request!=DOWNLOAD_TREE)) return;
 +        picking=0;
 +        // A system picker can cover the page for an arbitrary time. Keep old names and
@@ -12725,7 +12740,7 @@ index 0000000000000000000000000000000000000000..198806a0ff5b4004b86be9212697d7e0
 +    }
 +
 +    private void runJob(Kind kind,String message,String notice,Task task) {
-+        if (active!=null || picking!=0 || isFinishing() || (invitation!=null && denied)) return;
++        if (active!=null || picking!=0 || isFinishing() || visitEnded()) return;
 +        FileJob job=new FileJob(kind);
 +        active=job;
 +        if (kind==Kind.BATCH) clearReceipts();
@@ -12765,7 +12780,7 @@ index 0000000000000000000000000000000000000000..198806a0ff5b4004b86be9212697d7e0
 +
 +    static boolean invalidatesLocation(Exception error) {
 +        error=FileDocuments.transferError(error);
-+        if (error instanceof GeneralSecurityException || error instanceof SSLException) return true;
++        if (identityLost(error) || error instanceof SSLException) return true;
 +        if (error instanceof FileTransfer.Problem) {
 +            switch (error.getMessage()) {
 +                case "grant_changed": case "authorization": case "read_only": case "root_unavailable": return true;
@@ -12779,6 +12794,21 @@ index 0000000000000000000000000000000000000000..198806a0ff5b4004b86be9212697d7e0
 +        return error instanceof FileTransfer.Problem && "authorization".equals(error.getMessage());
 +    }
 +
++    // A TLS alert by itself can be transient. Only an identity failure or
++    // an explicit denial permanently retires an invitation on this page.
++    static boolean identityLost(Exception error) {
++        Throwable cause=FileDocuments.transferError(error);
++        for (int depth=0;cause!=null && depth<10;depth++,cause=cause.getCause()) {
++            if (cause instanceof GeneralSecurityException ||
++                    cause instanceof javax.net.ssl.SSLPeerUnverifiedException) return true;
++        }
++        return false;
++    }
++
++    private boolean visitEnded() {
++        return invitation!=null && denied;
++    }
++
 +    private void endNames() {
 +        if (names!=null) { names.close(); names=null; }
 +    }
@@ -12787,8 +12817,13 @@ index 0000000000000000000000000000000000000000..198806a0ff5b4004b86be9212697d7e0
 +        endNames();
 +        if (uploadReview!=null) uploadReview.dismiss();
 +        // A rejected identity or revoked grant must not leave file names or old paths on screen.
-+        denied=deniedAccess(error);
-+        if (invitation!=null && denied) invitation.close();
++        denied=visitEnded() || deniedAccess(error) || (invitation!=null && identityLost(error));
++        if (visitEnded()) {
++            invitation.close();
++            picking=0;
++            checkingPicker=false;
++            awaitingReceipt=false;
++        }
 +        clearReceipts();unconfirmed=null;selecting=false;
 +        folder=null;
 +        page=roots=new FileTransfer.Page();
@@ -12873,8 +12908,10 @@ index 0000000000000000000000000000000000000000..198806a0ff5b4004b86be9212697d7e0
 +    }
 +
 +    private String failure(Exception error) {
-+        if (invitation!=null && deniedAccess(error)) {
-+            String hint="请机主确认本次临时共享已开启文件权限，返回后重新核对安全码。";
++        if (invitation!=null && (deniedAccess(error) || identityLost(error))) {
++            String hint=identityLost(error)?
++                    "无法核对设备身份，临时共享已结束。请关闭此页并向机主核对身份。":
++                    "临时文件授权已失效。请关闭此页，向机主确认临时共享的文件权限后重新接受邀请。";
 +            return FileDocuments.transferError(error)==error?hint:hint+"\n请检查本机目录并移除不完整的文件。";
 +        }
 +        return failure(error,computer);
@@ -12968,7 +13005,8 @@ index 0000000000000000000000000000000000000000..198806a0ff5b4004b86be9212697d7e0
 +        for (FileTransfer.Entry file:page.files) if (!file.directory) {hasFiles=true;break;}
 +        boolean canWrite=canUpload();
 +        title.setText(choosing?"选择上传目录":"文件传输");
-+        peer.setEnabled(!working);
++        controls.setVisibility(visitEnded()?View.GONE:View.VISIBLE);
++        peer.setEnabled(!working && !visitEnded());
 +        rail.setVisibility(granted && layout.railWidth>0?View.VISIBLE:View.GONE);
 +        for (int i=0;i<places.getChildCount();i++) {
 +            View child=places.getChildAt(i);
@@ -13016,7 +13054,7 @@ index 0000000000000000000000000000000000000000..198806a0ff5b4004b86be9212697d7e0
 +        refresh.setVisibility(selecting?View.GONE:View.VISIBLE);
 +        refresh.setText(reviewing?"刷新核对":folder==null?"刷新位置":"刷新目录");
 +        refresh.setContentDescription(reviewing?"刷新核对，重新读取当前目录":folder==null?"刷新位置和权限":"刷新当前文件夹及权限");
-+        boolean canRefresh=!working && !(invitation!=null && denied);
++        boolean canRefresh=!working && !visitEnded();
 +        refresh.setEnabled(canRefresh);
 +        refreshLocations.setVisibility(!selecting && !reviewing && folder!=null && !choosing
 +                && protocol!=FileTransfer.Protocol.V1?View.VISIBLE:View.GONE);
@@ -13063,8 +13101,9 @@ index 0000000000000000000000000000000000000000..198806a0ff5b4004b86be9212697d7e0
 +                denied?(invitation==null?"未开启文件访问":"本次文件访问未获准或已结束"):"暂时无法访问电脑文件");
 +        empty.setText(granted && offset>0?"可返回上一页继续浏览":"");
 +        empty.setVisibility(!granted || offset>0?View.VISIBLE:View.GONE);
-+        boolean ended=invitation!=null && denied;
++        boolean ended=visitEnded();
 +        retry.setVisibility(!granted&&!ended?View.VISIBLE:View.GONE);
++        retry.setEnabled(!working && !granted && !ended);
 +        message.setVisibility(!working && page.files.isEmpty()?View.VISIBLE:View.GONE);
 +        list.setEnabled(!working);
 +        progress.setVisibility(working?View.VISIBLE:View.GONE);
@@ -13656,10 +13695,10 @@ index 0000000000000000000000000000000000000000..3d8853a03981d12a926640eed0b431c0
 +}
 diff --git a/app/src/main/java/com/limelight/control/HandyWorkspace.java b/app/src/main/java/com/limelight/control/HandyWorkspace.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..d9e74a87b220a72a489b771c0c2804069c04487d
+index 0000000000000000000000000000000000000000..a2671939124e6ed09a05b6fd75c06e251fea760d
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/HandyWorkspace.java
-@@ -0,0 +1,1722 @@
+@@ -0,0 +1,1802 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -14560,28 +14599,39 @@ index 0000000000000000000000000000000000000000..d9e74a87b220a72a489b771c0c280406
 +    }
 +
 +    private void sharedEditor(DeviceNameSync.Card card,String slot,String title,String model) {
-+        Sheet sheet=new Sheet("共享发现 · 未配对");
++        Sheet sheet=new Sheet("共享发现 · 未配对",true);
 +        LinearLayout identity=ui.row();
 +        ImageView art=new ImageView(getContext());
 +        devices.show(art,card.kind,null,true);
-+        identity.addView(art,ui.box(56,33));
++        identity.addView(art,ui.box(54,32));
 +        ui.gap(identity,12);
-+        identity.addView(ui.label(title+"\n"+model+" · "+card.ip,15,ui.ink,true),ui.weight(1,WRAP));
++        LinearLayout description=ui.column();
++        description.addView(ui.label(title,16,ui.ink,true));
++        ui.gap(description,4);
++        TextView address=ui.label(card.ip,15,ui.ink,false);
++        address.setTypeface(Typeface.MONOSPACE);
++        description.addView(address);
++        ui.gap(description,4);
++        description.addView(ui.label(model+(card.host?" · 可接收连接 · 未授权":" · 仅控制端"),14,ui.muted,false));
++        identity.addView(description,ui.weight(1,WRAP));
 +        sheet.page.addView(identity,ui.box(FILL,WRAP));
 +        ui.gap(sheet.page,12);
 +        String prior=DeviceNameBook.alias(preferences(getContext()),slot);
 +        EditText alias=DeviceNameEditor.aliasField(ui,prior);
 +        DeviceNameEditor.addAlias(ui,sheet.page,alias);
 +        sheet.note(card.host?"请向设备所有者核对地址，再填入连接页。连接时仍需核对安全码。":"仅控制端，不能接收连接。");
-+        android.widget.Button save=ui.button("保存代号",HandyUi.NORMAL,
-+                ()->useShared(sheet,card,slot,alias,prior,false));
++        android.widget.Button save=ui.formAction("保存");
++        save.setOnClickListener(v->{
++            if (save.isEnabled()) useShared(sheet,card,slot,alias,prior,false);
++        });
 +        save.setEnabled(false);
 +        if (card.host) {
-+            android.widget.CheckBox checked=new android.widget.CheckBox(getContext());
++            android.widget.Switch checked=new android.widget.Switch(getContext());
 +            checked.setText("已核对地址");
 +            checked.setTextColor(ui.ink);
 +            checked.setTextSize(16);
-+            checked.setButtonTintList(android.content.res.ColorStateList.valueOf(ui.accent));
++            checked.setSwitchPadding(ui.dp(12));
++            DeviceNameEditor.tint(ui,checked);
 +            checked.setMinHeight(ui.dp(44));
 +            checked.setSaveEnabled(false);
 +            sheet.page.addView(checked,ui.box(FILL,WRAP));
@@ -14592,6 +14642,7 @@ index 0000000000000000000000000000000000000000..d9e74a87b220a72a489b771c0c280406
 +            use.setAlpha(.52f);
 +            sheet.page.addView(use,ui.box(FILL,WRAP));
 +            checked.setOnCheckedChangeListener((box,confirmed)->{
++                DeviceNameEditor.tint(ui,checked);
 +                use.setEnabled(confirmed);
 +                use.setAlpha(confirmed?1f:.52f);
 +            });
@@ -14611,8 +14662,7 @@ index 0000000000000000000000000000000000000000..d9e74a87b220a72a489b771c0c280406
 +                save.setEnabled(!prior.contentEquals(text));
 +            }
 +        });
-+        sheet.page.addView(save,ui.box(FILL,WRAP));
-+        sheet.show();
++        sheet.dialog=ui.editableForm("共享发现 · 未配对",sheet.page,540,save);
 +    }
 +
 +    private void useShared(Sheet sheet,DeviceNameSync.Card card,String slot,EditText alias,String prior,boolean use) {
@@ -14879,26 +14929,30 @@ index 0000000000000000000000000000000000000000..d9e74a87b220a72a489b771c0c280406
 +                band.setMargins(-ui.dp(6),0,-ui.dp(6),0);
 +                content.addView(line,band);
 +            }
-+            boolean danger="trash".equals(icon);
-+            LinearLayout cell=ui.column();
-+            cell.setGravity(Gravity.CENTER);
-+            cell.setBackground(ui.touch(ui.panel,17,ui.border));
-+            ui.pad(cell,4,14);
-+            cell.setMinimumHeight(ui.dp(112));
-+            ImageView mark=symbol(icon,20,danger?ui.red:ui.accent);
-+            mark.setBackground(ui.shape(danger?(ui.red&0xffffff)|0x1a000000:ui.tint,13,0));
-+            ui.pad(mark,12,12);
-+            cell.addView(mark,ui.box(44,44));
-+            ui.gap(cell,10);
-+            TextView caption=ui.label(text,14,danger?ui.red:ui.ink,true);
-+            caption.setGravity(Gravity.CENTER);
-+            cell.addView(caption,ui.box(FILL,WRAP));
-+            ui.click(cell,text,()->{if (optionsOpen && isCurrent(target)) action.run();});
-+            HandyMotion.press(cell);
-+            LinearLayout.LayoutParams params=ui.weight(1,WRAP);
-+            params.setMargins(ui.dp(6),0,ui.dp(6),0);
-+            line.addView(cell,params);
++            optionCell(line,icon,text,()->{if (optionsOpen && isCurrent(target)) action.run();});
 +        }
++    }
++
++    private void optionCell(LinearLayout line,String icon,String text,Runnable action) {
++        boolean danger="trash".equals(icon);
++        LinearLayout cell=ui.column();
++        cell.setGravity(Gravity.CENTER);
++        cell.setBackground(ui.touch(ui.panel,17,ui.border));
++        ui.pad(cell,4,14);
++        cell.setMinimumHeight(ui.dp(112));
++        ImageView mark=symbol(icon,20,danger?ui.red:ui.accent);
++        mark.setBackground(ui.shape(danger?(ui.red&0xffffff)|0x1a000000:ui.tint,13,0));
++        ui.pad(mark,12,12);
++        cell.addView(mark,ui.box(44,44));
++        ui.gap(cell,10);
++        TextView caption=ui.label(text,14,danger?ui.red:ui.ink,true);
++        caption.setGravity(Gravity.CENTER);
++        cell.addView(caption,ui.box(FILL,WRAP));
++        ui.click(cell,text,action);
++        HandyMotion.press(cell);
++        LinearLayout.LayoutParams params=ui.weight(1,WRAP);
++        params.setMargins(ui.dp(6),0,ui.dp(6),0);
++        line.addView(cell,params);
 +    }
 +
 +    private void options(LinearLayout content,Target target,int width) {
@@ -15025,19 +15079,56 @@ index 0000000000000000000000000000000000000000..d9e74a87b220a72a489b771c0c280406
 +            Toast.makeText(getContext(),"请先结束这台电脑的桌面会话。",Toast.LENGTH_SHORT).show();
 +            return;
 +        }
-+        Sheet sheet=new Sheet("重新授权");
-+        sheet.note(item.title);
-+        sheet.note("仅在原配对失效或需要增加权限时使用。正常连接无需重复授权。");
-+        sheet.note("请与电脑核对安全码。桌面控制和文件范围由电脑端分别授权。");
-+        sheet.option("checkmark.shield","重新核对配对",()->{
-+            Target latest=latest(target);
-+            if (latest==null || latest.peer==null || !(page==FILES || isCurrent(target))
-+                    || OfficeSessions.held(latest.pin,latest.peer.client)) return;
-+            getContext().startActivity(new Intent(getContext(),PcPairActivity.class)
-+                    .putExtra(PcPairActivity.REVIEW_RENEW,latest.peer.client));
-+        });
-+        sheet.option("folder","文件权限",this::explainFiles);
-+        sheet.show();
++        LinearLayout shell=ui.column(), header=ui.row(), body=ui.column();
++        shell.setBackground(ui.shape(ui.base,18,0));
++        ui.pad(header,12,8);
++        ui.pad(body,20,16);
++        shell.addView(header,ui.box(FILL,WRAP));
++        shell.addView(ui.scroll(body),ui.box(FILL,WRAP));
++        AlertDialog dialog=ui.dialog().setView(shell).create();
++        TextView back=ui.label("返回",16,ui.accent,true);
++        MobileIcons.leading(back,"chevron.left",17);
++        back.setMinHeight(ui.dp(44));
++        back.setGravity(Gravity.CENTER);
++        ui.pad(back,8,0);
++        back.setBackground(ui.touch(0,10,0));
++        ui.click(back,"返回",dialog::cancel);
++        header.addView(back,ui.box(WRAP,WRAP));
++        ui.gap(header,12);
++        TextView name=ui.single(item.title,15,ui.muted,true);
++        name.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);
++        ui.pad(name,8,0);
++        header.addView(name,ui.weight(1,WRAP));
++        body.addView(ui.label("重新授权",22,ui.ink,true));
++        ui.gap(body,12);
++        body.addView(ui.label("仅在原配对失效或需要增加权限时使用。正常连接无需重复授权。",15,ui.muted,false));
++        boolean stacked=largeType || ui.width()<300;
++        LinearLayout band=null;
++        for (PcIdentity.Purpose purpose:new PcIdentity.Purpose[]{PcIdentity.Purpose.CONTROL,PcIdentity.Purpose.FILES}) {
++            if (band==null || stacked) {
++                band=ui.row();
++                LinearLayout.LayoutParams params=ui.box(FILL,WRAP);
++                params.setMargins(-ui.dp(6),ui.dp(12),-ui.dp(6),0);
++                body.addView(band,params);
++            }
++            boolean files=purpose==PcIdentity.Purpose.FILES;
++            optionCell(band,files?"folder":"display",files?"文件传输":"桌面控制",()->{
++                if (!dialog.isShowing()) return;
++                dialog.dismiss();
++                Target live=latest(target);
++                if (live==null || live.peer==null || !(page==FILES || isCurrent(target))
++                        || !item.peer.client.equals(live.peer.client) || OfficeSessions.held(live.pin,live.peer.client)) {
++                    Toast.makeText(getContext(),"配对或会话状态已变化，请重新选择。",Toast.LENGTH_SHORT).show();
++                    return;
++                }
++                getContext().startActivity(PcPairActivity.renewal(getContext(),live.peer,purpose));
++            });
++        }
++        dialog.show();
++        if (dialog.getWindow()!=null) {
++            dialog.getWindow().setBackgroundDrawable(ui.shape(ui.base,18,ui.border));
++            dialog.getWindow().setLayout(ui.dp(Math.min(560,Math.max(1,ui.width()-24))),WRAP);
++        }
 +    }
 +
 +    private void modes(Target target) {
@@ -15068,6 +15159,8 @@ index 0000000000000000000000000000000000000000..d9e74a87b220a72a489b771c0c280406
 +
 +    private Sheet nearbySheet() {
 +        Sheet sheet=nearby=new Sheet("添加电脑",true);
++        LinearLayout address=ui.formGroup(18,18,20);
++        sheet.page.addView(address,ui.box(FILL,WRAP));
 +        if (addressAction!=null) {
 +            LinearLayout heading=ui.row();
 +            ImageView mark=symbol("desktopcomputer",20,ui.accent);
@@ -15077,26 +15170,38 @@ index 0000000000000000000000000000000000000000..d9e74a87b220a72a489b771c0c280406
 +            ui.gap(heading,12);
 +            heading.addView(ui.label("输入电脑地址",16,ui.ink,true),ui.weight(1,WRAP));
 +            heading.setMinimumHeight(ui.dp(44));
-+            sheet.page.addView(heading,ui.box(FILL,WRAP));
++            address.addView(heading,ui.box(FILL,WRAP));
++            ui.gap(address,12);
 +            EditText input=sheet.manual=entry("电脑名称或 IP 地址",false);
-+            sheet.page.addView(input,ui.box(FILL,WRAP));
-+            TextView error=formError(sheet.page);
-+            ui.gap(sheet.page,8);
++            address.addView(input,ui.box(FILL,WRAP));
++            TextView error=formError(address);
++            ui.gap(address,12);
 +            android.widget.Button next=ui.button("继续",PRIMARY,()->{
-+                if (input.getParent()!=sheet.page) return;
++                if (address.getParent()!=sheet.page) return;
 +                try {useAddress(sheet,HostAddress.parseManual(input.getText().toString(),null));}
 +                catch (IllegalArgumentException invalid) {setFormError(error,invalid.getMessage());}
 +            });
-+            sheet.page.addView(next,ui.box(FILL,48));
++            next.setMinHeight(ui.dp(46));
++            address.addView(next,ui.box(FILL,WRAP));
 +            submit(input,next,error,false);
-+            sheet.note("普通桌面可附加端口。Mac 或 Handy PC 请使用下方的专用配对入口。");
-+        } else sheet.option("desktopcomputer","输入电脑地址",()->actions.run("manual",null,null));
-+        sheet.option("qrcode.viewfinder","扫描电脑上的二维码",()->actions.run("scan",null,null));
++        } else sheet.option(address,"desktopcomputer","输入电脑地址",()->actions.run("manual",null,null),true);
++        ui.gap(sheet.page,16);
++        LinearLayout methods=ui.formGroup(18,6,20);
++        sheet.page.addView(methods,ui.box(FILL,WRAP));
++        sheet.option(methods,"qrcode.viewfinder","扫描电脑上的二维码",()->actions.run("scan",null,null),true);
++        methods.addView(ui.line());
 +        sheet.results=ui.column();
-+        sheet.page.addView(sheet.results,ui.box(FILL,WRAP));
++        methods.addView(sheet.results,ui.box(FILL,WRAP));
 +        refreshNearby();
-+        if (addressAction!=null) invitation(sheet);
-+        sheet.option("checkmark.shield","添加 Mac / Handy PC",()->actions.run("pc",null,null));
++        if (addressAction!=null) {
++            methods.addView(ui.line());
++            invitation(sheet,methods);
++        }
++        ui.gap(sheet.page,16);
++        LinearLayout pc=ui.formGroup(18,6,20);
++        sheet.page.addView(pc,ui.box(FILL,WRAP));
++        sheet.option(pc,"checkmark.shield","添加 Mac / Handy PC",()->actions.run("pc",null,null),true);
++        if (addressAction!=null) sheet.note("普通桌面地址可附加端口。Mac 或 Handy PC 请从专用入口配对。");
 +        return sheet;
 +    }
 +
@@ -15118,13 +15223,15 @@ index 0000000000000000000000000000000000000000..d9e74a87b220a72a489b771c0c280406
 +    private EditText entry(String hint,boolean secure) {
 +        EditText input=new EditText(getContext());
 +        ui.styleField(input);
-+        input.setMinHeight(ui.dp(46));
-+        input.setSingleLine();
 +        input.setSaveEnabled(false);
 +        input.setHint(hint);
 +        input.setContentDescription(hint);
 +        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
 +                |(secure?android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD:android.text.InputType.TYPE_TEXT_VARIATION_URI));
++        // setSingleLine calls setLines(1), which resets TextView's minimum-height mode.
++        input.setSingleLine();
++        input.setMinHeight(ui.dp(46));
++        input.setBackground(ui.shape(ui.well,12,ui.control));
 +        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE
 +                |android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
 +                |android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN);
@@ -15134,7 +15241,7 @@ index 0000000000000000000000000000000000000000..d9e74a87b220a72a489b771c0c280406
 +
 +    private void submit(EditText input,android.widget.Button button,TextView error,boolean link) {
 +        button.setEnabled(false);
-+        button.setAlpha(.52f);
++        button.setAlpha(.28f);
 +        input.addTextChangedListener(new android.text.TextWatcher() {
 +            @Override public void beforeTextChanged(CharSequence text,int start,int count,int after) {}
 +            @Override public void afterTextChanged(android.text.Editable text) {}
@@ -15147,7 +15254,7 @@ index 0000000000000000000000000000000000000000..d9e74a87b220a72a489b771c0c280406
 +                }
 +                setFormError(error,reason);
 +                button.setEnabled(valid);
-+                button.setAlpha(valid?1f:.52f);
++                button.setAlpha(valid?1f:.28f);
 +            }
 +        });
 +        input.setOnEditorActionListener((v,action,event)->action==android.view.inputmethod.EditorInfo.IME_ACTION_DONE
@@ -15160,7 +15267,7 @@ index 0000000000000000000000000000000000000000..d9e74a87b220a72a489b771c0c280406
 +        return HostAddress.imported(parsed.authority(),parsed.fingerprint);
 +    }
 +
-+    private void invitation(Sheet sheet) {
++    private void invitation(Sheet sheet,LinearLayout methods) {
 +        LinearLayout form=ui.column();
 +        EditText field=entry("粘贴 Handy 二维码中的链接",true);
 +        form.addView(field,ui.box(FILL,WRAP));
@@ -15172,25 +15279,52 @@ index 0000000000000000000000000000000000000000..d9e74a87b220a72a489b771c0c280406
 +                HostAddress candidate=checkedInvitation(field.getText().toString().trim());
 +                field.setText("");
 +                sheet.results=null;
++                sheet.manual.setText("");
 +                sheet.page.removeAllViews();
-+                TextView heading=ui.label("核对被控电脑",18,ui.ink,true);
-+                MobileIcons.leading(heading,"checkmark.shield",21);
-+                sheet.page.addView(heading,ui.box(FILL,48));
++                LinearLayout card=ui.formGroup(18,18,20);
++                sheet.page.addView(card,ui.box(FILL,WRAP));
++                LinearLayout heading=ui.row();
++                heading.setMinimumHeight(ui.dp(44));
++                ImageView badge=symbol("checkmark.shield",20,ui.accent);
++                badge.setBackground(ui.shape(ui.tint,11,0));
++                ui.pad(badge,8,8);
++                heading.addView(badge,ui.box(36,36));
++                ui.gap(heading,12);
++                heading.addView(ui.label("核对被控电脑",16,ui.ink,true),ui.weight(1,WRAP));
++                card.addView(heading,ui.box(FILL,WRAP));
++                ui.gap(card,12);
 +                TextView host=ui.label(candidate.authority(),18,ui.ink,true);
 +                host.setTypeface(Typeface.MONOSPACE);
-+                sheet.page.addView(host);
-+                sheet.note("连接时会核对二维码中的证书。首次配对请在电脑上核对安全码并允许。");
-+                sheet.page.addView(ui.button("使用此地址",PRIMARY,()->useAddress(sheet,candidate)),ui.box(FILL,48));
-+                sheet.option("arrow.clockwise","重新选择",this::addDialog);
++                card.addView(host,ui.box(FILL,WRAP));
++                ui.gap(card,12);
++                card.addView(ui.label("连接时会核对二维码中的证书。首次配对请在电脑上核对安全码并允许。",14,ui.muted,false));
++                ui.gap(card,12);
++                android.widget.Button use=ui.button("使用此地址",PRIMARY,()->useAddress(sheet,candidate));
++                use.setMinHeight(ui.dp(46));
++                card.addView(use,ui.box(FILL,WRAP));
++                ui.gap(card,8);
++                android.widget.Button again=ui.button("重新选择",HandyUi.QUIET,()->{
++                    if (nearby!=sheet || !sheet.dialog.isShowing()) return;
++                    nearby=null;
++                    sheet.dialog.dismiss();
++                    addDialog();
++                });
++                again.setTextColor(ui.accent);
++                card.addView(again,ui.box(WRAP,WRAP));
++                // The previous form may have been scrolled all the way down to the link field.
++                card.setFocusableInTouchMode(true);
++                card.requestFocus();
++                if (sheet.page.getParent() instanceof android.widget.ScrollView scroll) scroll.scrollTo(0,0);
 +            } catch (IllegalArgumentException invalid) {
 +                setFormError(error,invalid.getMessage());
 +            }
 +        });
-+        form.addView(review,ui.box(FILL,48));
++        review.setMinHeight(ui.dp(46));
++        form.addView(review,ui.box(FILL,WRAP));
 +        submit(field,review,error,true);
 +        form.addView(info("使用电脑端生成的 Handy 连接二维码链接。这里只核对链接，确认地址后才会连接。"));
 +        form.setVisibility(GONE);
-+        LinearLayout toggle=sheet.option(sheet.page,"link","使用邀请链接",()->{},false);
++        LinearLayout toggle=sheet.option(methods,"link","使用邀请链接",()->{},false);
 +        ImageView arrow=(ImageView)toggle.getChildAt(toggle.getChildCount()-1);
 +        arrow.setImageDrawable(MobileIcons.drawable(getContext(),"chevron.down",15,ui.muted));
 +        ui.click(toggle,"使用邀请链接",()->{
@@ -15205,7 +15339,7 @@ index 0000000000000000000000000000000000000000..d9e74a87b220a72a489b771c0c280406
 +            toggle.setSelected(show);
 +            arrow.setImageDrawable(MobileIcons.drawable(getContext(),show?"chevron.up":"chevron.down",15,ui.muted));
 +        });
-+        sheet.page.addView(form,ui.box(FILL,WRAP));
++        methods.addView(form,ui.box(FILL,WRAP));
 +        sheet.link=field;
 +    }
 +
@@ -15323,7 +15457,7 @@ index 0000000000000000000000000000000000000000..d9e74a87b220a72a489b771c0c280406
 +        }
 +        Sheet(String title,boolean setup) {
 +            this.setup=setup;
-+            ui.pad(page,setup?20:18,16);
++            ui.pad(page,setup?20:18,setup?20:16);
 +            if (setup) return;
 +            TextView label=ui.label(title,19,ui.ink,true);
 +            label.setMinHeight(ui.dp(44));
@@ -15337,7 +15471,7 @@ index 0000000000000000000000000000000000000000..d9e74a87b220a72a489b771c0c280406
 +        }
 +        LinearLayout option(LinearLayout destination,String icon,String text,Runnable run,boolean close) {
 +            LinearLayout row=ui.row();
-+            ui.pad(row,6,7);
++            ui.pad(row,setup?0:6,setup?16:7);
 +            ImageView mark=symbol(icon,20,ui.accent);
 +            ui.pad(mark,8,8);
 +            mark.setBackground(ui.shape(ui.tint,11,0));
@@ -15359,26 +15493,11 @@ index 0000000000000000000000000000000000000000..d9e74a87b220a72a489b771c0c280406
 +        }
 +        void show() {
 +            if (setup) {
-+                LinearLayout body=ui.column();
-+                LinearLayout header=ui.row();
-+                ui.pad(header,12,6);
-+                TextView cancel=ui.label("取消",16,ui.accent,true);
-+                cancel.setMinHeight(ui.dp(44));
-+                cancel.setGravity(Gravity.CENTER);
-+                ui.click(cancel,"取消",()->{if(dialog!=null)dialog.dismiss();});
-+                header.addView(cancel,ui.box(56,WRAP));
-+                TextView heading=ui.single("添加电脑",17,ui.ink,true);
-+                heading.setGravity(Gravity.CENTER);
-+                header.addView(heading,ui.weight(1,WRAP));
-+                header.addView(new View(getContext()),ui.box(56,1));
-+                body.addView(header,ui.box(FILL,WRAP));
-+                body.addView(ui.line());
-+                body.addView(ui.scroll(page),ui.box(FILL,WRAP));
-+                dialog=ui.dialog().setView(body).show();
-+            } else dialog=ui.dialog().setView(ui.scroll(page)).setNegativeButton("取消",null).show();
++                dialog=ui.form("添加电脑",page,500,null);
++                return;
++            }
++            dialog=ui.dialog().setView(ui.scroll(page)).setNegativeButton("取消",null).show();
 +            ui.styleDialog(dialog);
-+            if (setup && dialog.getWindow()!=null)
-+                dialog.getWindow().setLayout(ui.dp(Math.min(500,Math.max(1,ui.width()-24))),WRAP);
 +        }
 +    }
 +}
@@ -29673,10 +29792,10 @@ index 0000000000000000000000000000000000000000..ee1bf7c71ee8fd7df56735c4293784dd
 +}
 diff --git a/app/src/main/java/com/limelight/control/PcPairActivity.java b/app/src/main/java/com/limelight/control/PcPairActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..a34590cee56c3ea6b8e5b03359143b568c9607b1
+index 0000000000000000000000000000000000000000..e862799b1936f953270e09039c494f74a1676369
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/PcPairActivity.java
-@@ -0,0 +1,700 @@
+@@ -0,0 +1,758 @@
 +package com.limelight.control;
 +
 +import com.limelight.ui.HandyUi;
@@ -29717,6 +29836,9 @@ index 0000000000000000000000000000000000000000..a34590cee56c3ea6b8e5b03359143b56
 +    static final String DISCOVERED_ADDRESS="com.limelight.control.DiscoveredAddress";
 +    static final String REVIEW_GUEST="com.limelight.control.ReviewGuest";
 +    static final String REVIEW_RENEW="com.limelight.control.ReviewRenew";
++    private static final String RENEW_PURPOSE="com.limelight.control.RenewPurpose";
++    private static final String RENEW_HOST="com.limelight.control.RenewHost";
++    private static final String RENEW_PIN="com.limelight.control.RenewPin";
 +    static final String REVIEW_REMOVE="com.limelight.control.ReviewRemove";
 +    private HandyUi theme;
 +    private HandyDevices appearance;
@@ -29742,8 +29864,34 @@ index 0000000000000000000000000000000000000000..a34590cee56c3ea6b8e5b03359143b56
 +    private PcPairing pending;
 +    private AlertDialog prompt;
 +
++    static Intent renewal(android.content.Context context,PcIdentity.Entry peer,PcIdentity.Purpose purpose) {
++        if (purpose!=PcIdentity.Purpose.FILES && purpose!=PcIdentity.Purpose.CONTROL)
++            throw new IllegalArgumentException("Invalid renewal");
++        return new Intent(context,PcPairActivity.class).putExtra(REVIEW_RENEW,peer.client)
++                .putExtra(RENEW_HOST,peer.host).putExtra(RENEW_PIN,HandyDevices.key(peer.pin))
++                .putExtra(RENEW_PURPOSE,purpose.name());
++    }
++
++    /** The desktop and file tiles express a single choice for one exact saved record. */
++    static PcIdentity.Purpose takeRenewal(Intent request,PcIdentity.Entry peer) {
++        String purpose=request.getStringExtra(RENEW_PURPOSE);
++        request.removeExtra(RENEW_PURPOSE);
++        String pin=HandyDevices.key(peer.pin);
++        if (pin==null || !pin.equals(request.getStringExtra(RENEW_PIN))
++                || !peer.host.equals(request.getStringExtra(RENEW_HOST))
++                || !peer.client.equals(request.getStringExtra(REVIEW_RENEW))
++                || request.hasExtra(REVIEW_GUEST) || request.hasExtra(REVIEW_REMOVE)
++                || request.hasExtra(DISCOVERED_ADDRESS)) return null;
++        if (PcIdentity.Purpose.FILES.name().equals(purpose)) return PcIdentity.Purpose.FILES;
++        if (PcIdentity.Purpose.CONTROL.name().equals(purpose)) return PcIdentity.Purpose.CONTROL;
++        return null;
++    }
++
 +    @Override protected void onCreate(Bundle state) {
 +        super.onCreate(state);
++        // Never repeat the tile action when Android reconstructs a stopped Activity.
++        if (state!=null || getIntent().hasExtra(REVIEW_GUEST) || getIntent().hasExtra(REVIEW_REMOVE)
++                || getIntent().hasExtra(DISCOVERED_ADDRESS)) getIntent().removeExtra(RENEW_PURPOSE);
 +        theme=HandyUi.of(this);
 +        appearance=new HandyDevices(this);
 +        theme.systemBars(this);
@@ -29939,6 +30087,7 @@ index 0000000000000000000000000000000000000000..a34590cee56c3ea6b8e5b03359143b56
 +    @Override protected void onResume() {super.onResume();active=true;loadDevices();}
 +    @Override protected void onPause() {
 +        active=false;generation++;
++        getIntent().removeExtra(RENEW_PURPOSE);
 +        presence.clear();
 +        if(pending!=null)cancelPair();
 +        resetInvitation();
@@ -29963,7 +30112,8 @@ index 0000000000000000000000000000000000000000..a34590cee56c3ea6b8e5b03359143b56
 +    }
 +    private void showConnecting(PcPairing attempt) {
 +        if(pending!=attempt||connecting!=null)return;
-+        String mode=!attempt.guest?"电脑":attempt.purpose==PcIdentity.Purpose.FILES?"文件":"远程桌面";
++        String mode=!attempt.guest && attempt.renewal==null?"电脑":
++                attempt.purpose==PcIdentity.Purpose.FILES?"文件":"远程桌面";
 +        form.setVisibility(View.INVISIBLE);
 +        connecting=new ConnectionScreen(this,"",mode,()->{},()->{
 +            if(pending==attempt)cancelPair();
@@ -29994,7 +30144,7 @@ index 0000000000000000000000000000000000000000..a34590cee56c3ea6b8e5b03359143b56
 +                    for (int i=0;i<peers.size();i++) addCard(peers.get(i),labels.get(i));
 +                    setBusy(false);
 +                    if(peers.isEmpty())devices.addView(label("还没有配对的电脑",15,theme.muted,false),space(10));
-+                    // Use a saved client identifier to prefill the current address. Never re-pair on launch.
++                    // A client identifier alone only fills the form. Invitations always need a new choice.
 +                    String guestId=getIntent().getStringExtra(REVIEW_GUEST);
 +                    if (guestId!=null) {
 +                        getIntent().removeExtra(REVIEW_GUEST);
@@ -30011,13 +30161,21 @@ index 0000000000000000000000000000000000000000..a34590cee56c3ea6b8e5b03359143b56
 +                    }
 +                    String renew=getIntent().getStringExtra(REVIEW_RENEW);
 +                    if (renew!=null) {
-+                        getIntent().removeExtra(REVIEW_RENEW);
 +                        status.setText("配对记录已变化，请返回我的电脑重新选择。");
 +                        for (int i=0;i<peers.size();i++) if (peers.get(i).client.equals(renew)) {
-+                            address.setText(peers.get(i).host);
++                            PcIdentity.Entry peer=peers.get(i);
++                            if (getIntent().hasExtra(RENEW_PURPOSE)) {
++                                PcIdentity.Purpose choice=takeRenewal(getIntent(),peer);
++                                getIntent().removeExtra(REVIEW_RENEW);
++                                if (choice!=null) startPair(peer.host,false,choice,peer);
++                                return;
++                            }
++                            address.setText(peer.host);
 +                            status.setText("重新授权 · "+labels.get(i)+"。确认电脑地址后，点「添加并核对」。");
 +                            break;
 +                        }
++                        getIntent().removeExtra(REVIEW_RENEW);
++                        getIntent().removeExtra(RENEW_PURPOSE);
 +                    }
 +                    String review=getIntent().getStringExtra(REVIEW_REMOVE);
 +                    if(review!=null) {
@@ -30075,7 +30233,13 @@ index 0000000000000000000000000000000000000000..a34590cee56c3ea6b8e5b03359143b56
 +    }
 +    private void startPair(String entry) {startPair(entry,false,PcIdentity.Purpose.CONTROL);}
 +    private void startPair(String entry,boolean once,PcIdentity.Purpose purpose) {
++        startPair(entry,once,purpose,null);
++    }
++    private void startPair(String entry,boolean once,PcIdentity.Purpose purpose,PcIdentity.Entry renewal) {
 +        if(!active||busy)return;
++        if (renewal!=null && OfficeSessions.held(renewal.pin,renewal.client)) {
++            status.setText("请先结束这台电脑的桌面会话。");return;
++        }
 +        final String host;
 +        try {host=PcIdentity.addressOf(entry);}
 +        catch(IOException|IllegalArgumentException error) {
@@ -30086,7 +30250,7 @@ index 0000000000000000000000000000000000000000..a34590cee56c3ea6b8e5b03359143b56
 +        int id=++generation;
 +        timing=new ConnectionCheck.Timeline();
 +        timing.mark("开始连接");
-+        PcPairing attempt=new PcPairing(getApplicationContext(),host,OfficeChannel.PORT,once,purpose);
++        PcPairing attempt=new PcPairing(getApplicationContext(),host,OfficeChannel.PORT,once,purpose,renewal);
 +        pending=attempt;setBusy(true);status.setText("正在连接电脑…");
 +        showConnecting(attempt);
 +        work(()->{
@@ -30100,6 +30264,16 @@ index 0000000000000000000000000000000000000000..a34590cee56c3ea6b8e5b03359143b56
 +                    timing.mark("核对完成");
 +                    pending=null;dismissPrompt();address.setText("");
 +                    if(temporary!=null) {openTemporary(temporary);return;}
++                    if (renewal!=null) {
++                        setBusy(false);
++                        if (OfficeSessions.held(renewal.pin,renewal.client)) {
++                            status.setText("会话状态已变化，请返回我的电脑重新选择。");return;
++                        }
++                        status.setText("已完成核对。可用功能以机主授权为准。");
++                        launch(renewal,OfficeTitles.name(this,renewal.pin,renewal.host,null),
++                                purpose==PcIdentity.Purpose.FILES?Action.FILES:Action.DESKTOP);
++                        return;
++                    }
 +                    status.setText("已配对，请选择要使用的功能。");loadDevices();
 +                });
 +            } catch(IOException|GeneralSecurityException|RuntimeException|LinkageError failure) {
@@ -30164,6 +30338,9 @@ index 0000000000000000000000000000000000000000..a34590cee56c3ea6b8e5b03359143b56
 +        content.addView(challenge,space(12));
 +        content.addView(label("请与电脑上的安全码逐组比较。完全一致时在两端确认，其他情况请取消。",15,theme.ink,false),space(12));
 +        TextView scope=label(attempt.guest?"临时邀请 · "+attempt.purpose.title+"。请确认机主开启了临时共享，本机不保存配对。":
++                attempt.renewal!=null && attempt.purpose==PcIdentity.Purpose.FILES?
++                "重新授权 · 文件传输。核对成功后打开文件页。请机主确认文件范围和读写权限，其他权限由机主选择。":
++                attempt.renewal!=null?"重新授权 · 桌面控制。核对成功后打开桌面。请机主确认画面和键鼠权限，其他权限由机主选择。":
 +                "请在电脑上确认键鼠与文字权限。若机主仅允许本次，将打开临时桌面，不保存配对。",14,theme.muted,false);
 +        if (attempt.guest) MobileIcons.leading(scope,"hourglass",16);
 +        content.addView(scope,space(10));
@@ -30379,10 +30556,10 @@ index 0000000000000000000000000000000000000000..a34590cee56c3ea6b8e5b03359143b56
 +}
 diff --git a/app/src/main/java/com/limelight/control/PcPairing.java b/app/src/main/java/com/limelight/control/PcPairing.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..7749feff548e8e0dd03b323053dba433866265ee
+index 0000000000000000000000000000000000000000..8eeb4b22eb3d5604b3364b949bd0ee71ab954c46
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/PcPairing.java
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,130 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -30411,6 +30588,7 @@ index 0000000000000000000000000000000000000000..7749feff548e8e0dd03b323053dba433
 +    private final int port;
 +    final boolean guest;
 +    final PcIdentity.Purpose purpose;
++    final PcIdentity.Entry renewal;
 +    private final CountDownLatch decision=new CountDownLatch(1);
 +    private volatile Socket connecting;
 +    private volatile boolean cancelled,displayed,approved;
@@ -30420,8 +30598,15 @@ index 0000000000000000000000000000000000000000..7749feff548e8e0dd03b323053dba433
 +        this(context,host,port,guest,PcIdentity.Purpose.CONTROL);
 +    }
 +    PcPairing(Context context,String host,int port,boolean guest,PcIdentity.Purpose purpose) {
++        this(context,host,port,guest,purpose,null);
++    }
++    PcPairing(Context context,String host,int port,boolean guest,PcIdentity.Purpose purpose,PcIdentity.Entry renewal) {
++        if (renewal!=null && (guest || !renewal.host.equals(host) ||
++                (purpose!=PcIdentity.Purpose.CONTROL && purpose!=PcIdentity.Purpose.FILES)))
++            throw new IllegalArgumentException("Invalid saved pairing target");
 +        this.context=context;this.host=host;this.port=port;this.guest=guest;
 +        this.purpose=purpose;
++        this.renewal=renewal;
 +    }
 +    void approve() {if(displayed&&!cancelled) {approved=true;decision.countDown();}}
 +    void cancel() {
@@ -30442,7 +30627,9 @@ index 0000000000000000000000000000000000000000..7749feff548e8e0dd03b323053dba433
 +    /** Null indicates an ordinary saved pairing. A visit belongs only to this attempt. */
 +    PcIdentity.Temporary run(ShowCode ui) throws IOException,GeneralSecurityException {
 +        checkActive();
-+        PcIdentity peer=PcIdentity.beginPair(context,host,guest);
++        // A renewal cannot turn into first contact if its saved record changed after the tap.
++        PcIdentity peer=renewal==null?PcIdentity.beginPair(context,host,guest):
++                PcIdentity.open(context,host,renewal.pin,renewal.client);
 +        try(Socket raw=new Socket(Proxy.NO_PROXY)) {
 +            connecting=raw;checkActive();
 +            raw.connect(new InetSocketAddress(host,port),8000);raw.setSoTimeout(8000);
@@ -30935,10 +31122,10 @@ index 0000000000000000000000000000000000000000..4e40d008a6936b8a42de05012885bbf4
 +}
 diff --git a/app/src/main/java/com/limelight/control/PictureSettings.java b/app/src/main/java/com/limelight/control/PictureSettings.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..fde10c2dc20654dbdcdae0f6842545b498ca4077
+index 0000000000000000000000000000000000000000..1cb28eced13d2ecad44287e18417a2077538d85d
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/PictureSettings.java
-@@ -0,0 +1,236 @@
+@@ -0,0 +1,240 @@
 +package com.limelight.control;
 +
 +import android.app.AlertDialog;
@@ -31038,7 +31225,7 @@ index 0000000000000000000000000000000000000000..fde10c2dc20654dbdcdae0f6842545b4
 +        String original=draft.encode(pc);
 +        boolean sizes=!pc||windows(context,identity,key);
 +        LinearLayout body=ui.column();
-+        ui.pad(body,20,16);
++        ui.pad(body,20,20);
 +        LinearLayout heading=ui.row();
 +        android.widget.ImageView icon=new android.widget.ImageView(context);
 +        icon.setImageDrawable(MobileIcons.drawable(context,"display",22,ui.accent));
@@ -31057,9 +31244,11 @@ index 0000000000000000000000000000000000000000..fde10c2dc20654dbdcdae0f6842545b4
 +        }
 +        identityText.addView(ui.label("保存在本机，下次连接这台电脑时生效。",13,ui.muted,false));
 +        heading.addView(identityText,ui.weight(1,HandyUi.WRAP));
-+        body.addView(heading);
-+        ui.gap(body,10);
-+        choice(ui,body,"画面策略",new String[]{"跟随默认设置","自动均衡","办公优先","视频优先"},
++        body.addView(heading,ui.box(HandyUi.FILL,HandyUi.WRAP));
++        ui.gap(body,18);
++        LinearLayout settings=ui.formGroup(16,8,16);
++        body.addView(settings,ui.box(HandyUi.FILL,HandyUi.WRAP));
++        choice(ui,settings,"画面策略",new String[]{"跟随默认设置","自动均衡","办公优先","视频优先"},
 +                OfficePicture.index(draft.strategy),index->draft.strategy=OfficePicture.STRATEGIES[index]);
 +        if(sizes) {
 +            int[] options=pc?new int[]{0,1,2,3,4}:new int[]{-1,0,4};
@@ -31069,31 +31258,34 @@ index 0000000000000000000000000000000000000000..fde10c2dc20654dbdcdae0f6842545b4
 +                labels[n]=options[n]<0?"跟随普通桌面设置":options[n]==0?"原始分辨率":OfficePicture.size(options[n]);
 +                if(draft.resolution==options[n])selected=n;
 +            }
-+            choice(ui,body,"桌面分辨率",labels,selected,index->draft.resolution=options[index]);
-+            body.addView(ui.label((pc?"":"普通桌面支持原始尺寸和 1080p。")+
++            settings.addView(ui.line());
++            choice(ui,settings,"桌面分辨率",labels,selected,index->draft.resolution=options[index]);
++            settings.addView(ui.label((pc?"":"普通桌面支持原始尺寸和 1080p。")+
 +                    "获准控制后临时切换，断开时由电脑恢复。选择原始分辨率可取消记忆。",13,ui.muted,false));
++            ui.gap(settings,4);
 +        }
-+        ui.gap(body,10);
++        ui.gap(body,16);
++        LinearLayout advanced=ui.formGroup(16,4,16);
++        body.addView(advanced,ui.box(HandyUi.FILL,HandyUi.WRAP));
 +        LinearLayout more=ui.column();
 +        more.setVisibility(View.GONE);
-+        TextView expand=ui.label("更多设置",15,ui.accent,true);
-+        expand.setCompoundDrawablesRelative(null,null,MobileIcons.drawable(context,"chevron.down",16,ui.accent),null);
++        TextView expand=ui.label("更多设置",16,ui.ink,true);
++        expand.setCompoundDrawablesRelative(null,null,MobileIcons.drawable(context,"chevron.right",16,ui.ink),null);
 +        expand.setMinHeight(ui.dp(48));
 +        expand.setGravity(android.view.Gravity.CENTER_VERTICAL);
 +        expand.setBackground(ui.touch(0,10,0));
 +        ui.click(expand,"更多设置",()->{
 +            boolean open=more.getVisibility()!=View.VISIBLE;
 +            more.setVisibility(open?View.VISIBLE:View.GONE);
-+            String label=open?"收起设置":"更多设置";
-+            expand.setText(label);
++            String label=open?"收起更多设置":"展开更多设置";
 +            expand.setContentDescription(label);
 +            expand.setSelected(open);
 +            expand.setCompoundDrawablesRelative(null,null,MobileIcons.drawable(context,
-+                    open?"chevron.up":"chevron.down",16,ui.accent),null);
++                    open?"chevron.down":"chevron.right",16,ui.ink),null);
 +            if (android.os.Build.VERSION.SDK_INT>=26) expand.setTooltipText(label);
 +        });
-+        body.addView(expand);
-+        body.addView(more);
++        advanced.addView(expand,ui.box(HandyUi.FILL,HandyUi.WRAP));
++        advanced.addView(more,ui.box(HandyUi.FILL,HandyUi.WRAP));
 +        more.addView(ui.label("远程画面刷新率",15,ui.ink,true));
 +        ui.gap(more,8);
 +        boolean stack=ui.width()<330 || context.getResources().getConfiguration().fontScale>1.25f;
@@ -31105,7 +31297,7 @@ index 0000000000000000000000000000000000000000..fde10c2dc20654dbdcdae0f6842545b4
 +                android.widget.Button button=limits[i];
 +                button.setSelected(selected);
 +                button.setTextColor(selected?ui.onAccent:ui.ink);
-+                button.setBackground(ui.touch(selected?ui.accent:ui.rail,11,0));
++                button.setBackground(ui.touch(selected?ui.accent:ui.well,11,0));
 +            }
 +        };
 +        for (int i=0;i<limits.length;i++) {
@@ -31122,7 +31314,9 @@ index 0000000000000000000000000000000000000000..fde10c2dc20654dbdcdae0f6842545b4
 +        update.run();
 +        more.addView(ratesRow);
 +        ui.gap(more,8);
-+        more.addView(ui.label("仅限制本机每秒显示的远程画面数，不改变电脑显示器刷新率。实际帧率取决于画面变化、设备和网络。",13,ui.muted,false));
++        more.addView(ui.label("限制本机每秒显示的远程画面数。实际帧率取决于画面变化和网络。",13,ui.muted,false));
++        ui.gap(more,12);
++        more.addView(ui.line());
 +        int[] rates=pc?new int[]{-1,256,512,1024,2048,4096}:new int[]{-1,0,256,512,1024,2048,4096};
 +        String[] ratesText=new String[rates.length];
 +        int selectedRate=0;
@@ -31132,33 +31326,30 @@ index 0000000000000000000000000000000000000000..fde10c2dc20654dbdcdae0f6842545b4
 +        }
 +        choice(ui,more,"码率上限",ratesText,selectedRate,index->draft.rate=rates[index]);
 +        if(pc)more.addView(ui.label("码率低于 1024 kbps 时使用兼容画面。",13,ui.muted,false));
-+        AlertDialog dialog=ui.dialog().setTitle("画面").setView(ui.scroll(body)).setNegativeButton("取消",null)
-+                .setPositiveButton("保存",(d,which)->{
-+                    if(!current.valid()||!save(context,identity,key,pc,original,draft,sizes)) {
-+                        AlertDialog warning=ui.dialog().setTitle("电脑配对或画面设置已变化")
-+                                .setMessage("没有保存更改。请重新选择电脑。")
-+                                .setPositiveButton("知道了",null).show();
-+                        ui.styleDialog(warning);
-+                        warning.setOnDismissListener(ignored->stale.run());
-+                        return;
-+                    }
-+                    changed.run();
-+                    Toast.makeText(context,"已保存，下次连接这台电脑时生效。",Toast.LENGTH_SHORT).show();
-+                }).show();
-+        ui.styleDialog(dialog);
-+        if (dialog.getWindow()!=null)
-+            dialog.getWindow().setLayout(ui.dp(Math.min(560,Math.max(1,ui.width()-24))),HandyUi.WRAP);
++        ui.gap(more,12);
++        ui.form("画面",body,560,()->{
++            if (!current.valid() || !save(context,identity,key,pc,original,draft,sizes)) {
++                AlertDialog warning=ui.dialog().setTitle("电脑配对或画面设置已变化")
++                        .setMessage("没有保存更改。请重新选择电脑。")
++                        .setPositiveButton("知道了",null).show();
++                ui.styleDialog(warning);
++                warning.setOnDismissListener(ignored->stale.run());
++                return;
++            }
++            changed.run();
++            Toast.makeText(context,"已保存，下次连接这台电脑时生效。",Toast.LENGTH_SHORT).show();
++        });
 +    }
 +    private static void choice(HandyUi ui,LinearLayout body,String label,String[] items,int initial,Choice picked) {
 +        LinearLayout row=ui.row();
-+        row.setMinimumHeight(ui.dp(48));
++        row.setMinimumHeight(ui.dp(56));
 +        row.setBackground(ui.touch(0,10,0));
-+        TextView value=ui.label(items[initial],14,ui.accent,true);
++        TextView value=ui.label(items[initial],16,ui.accent,true);
 +        value.setGravity(android.view.Gravity.END);
-+        row.addView(ui.label(label,15,ui.ink,false),ui.weight(1,HandyUi.WRAP));
++        row.addView(ui.label(label,15,ui.ink,true),ui.weight(1,HandyUi.WRAP));
 +        row.addView(value,ui.weight(1,HandyUi.WRAP));
 +        android.widget.ImageView menu=new android.widget.ImageView(ui.context);
-+        menu.setImageDrawable(MobileIcons.drawable(ui.context,"chevron.up.chevron.down",15,ui.muted));
++        menu.setImageDrawable(MobileIcons.drawable(ui.context,"chevron.up.chevron.down",15,ui.accent));
 +        menu.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
 +        row.addView(menu,ui.box(20,20));
 +        int[] selected={initial};
@@ -41416,10 +41607,10 @@ index 70701041686337c7d2370d85d3b6505581aa7d9e..3e286d1de6d51bc222a0a0d9a4105052
  
 diff --git a/app/src/main/java/com/limelight/ui/HandyUi.java b/app/src/main/java/com/limelight/ui/HandyUi.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..f59565ed431f616b78e23de3a63ca763f733284c
+index 0000000000000000000000000000000000000000..9441bcabe17b490cbd1c9a5ffc2a5634ba704b95
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/ui/HandyUi.java
-@@ -0,0 +1,427 @@
+@@ -0,0 +1,483 @@
 +package com.limelight.ui;
 +
 +import android.app.Activity;
@@ -41679,6 +41870,62 @@ index 0000000000000000000000000000000000000000..f59565ed431f616b78e23de3a63ca763
 +    public AlertDialog.Builder dialog() {
 +        return new AlertDialog.Builder(context, dark ? android.R.style.Theme_Material_Dialog_Alert
 +                : android.R.style.Theme_Material_Light_Dialog_Alert);
++    }
++
++    /** Mobile forms keep their top actions visible when content or the keyboard fills a short window. */
++    public AlertDialog form(String title, View content, int maxWidth, Runnable save) {
++        Button accept=save==null?null:formAction("保存");
++        AlertDialog dialog=editableForm(title,content,maxWidth,accept);
++        if (accept!=null) accept.setOnClickListener(v->{
++            if (!accept.isEnabled() || !dialog.isShowing()) return;
++            accept.setEnabled(false);
++            dialog.dismiss();
++            save.run();
++        });
++        return dialog;
++    }
++
++    public Button formAction(String title) {
++        Button action=button(title,QUIET,()->{});
++        action.setTextSize(16);
++        action.setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled},{}},
++                new int[]{muted,accent}));
++        pad(action,4,0);
++        return action;
++    }
++
++    public AlertDialog editableForm(String title, View content, int maxWidth, Button accept) {
++        LinearLayout shell=column(), header=row();
++        shell.setBackground(shape(base,18,0));
++        pad(header,10,6);
++        Button cancel=formAction("取消");
++        int side=Math.max(dp(56),(int)Math.ceil(cancel.getPaint().measureText("取消"))+dp(16));
++        header.addView(cancel,new LinearLayout.LayoutParams(side,WRAP));
++        TextView heading=label(title,17,ink,true);
++        heading.setGravity(Gravity.CENTER);
++        if (Build.VERSION.SDK_INT>=28) heading.setAccessibilityHeading(true);
++        header.addView(heading,weight(1,WRAP));
++        shell.addView(header,box(FILL,WRAP));
++        shell.addView(line());
++        shell.addView(scroll(content),box(FILL,WRAP));
++        AlertDialog dialog=dialog().setView(shell).create();
++        cancel.setOnClickListener(v->dialog.cancel());
++        if (accept==null) header.addView(new View(context),new LinearLayout.LayoutParams(side,1));
++        else header.addView(accept,new LinearLayout.LayoutParams(side,WRAP));
++        dialog.show();
++        if (dialog.getWindow()!=null) {
++            dialog.getWindow().setBackgroundDrawable(shape(base,18,border));
++            dialog.getWindow().setLayout(dp(Math.min(maxWidth,Math.max(1,width()-24))),WRAP);
++            dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
++        }
++        return dialog;
++    }
++
++    public LinearLayout formGroup(int horizontal,int vertical,int radius) {
++        LinearLayout group=column();
++        group.setBackground(shape(panel,radius,border));
++        pad(group,horizontal,vertical);
++        return group;
 +    }
 +
 +    public void styleDialog(AlertDialog dialog) {

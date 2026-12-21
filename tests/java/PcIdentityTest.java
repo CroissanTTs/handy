@@ -100,6 +100,21 @@ public final class PcIdentityTest {
         public void onFrame(OfficeFrame value) {channel.acknowledgeFrame(value.sequence);frame.countDown();}
         public void onError(String stage,int code,String message) {error=code;}
         public void onClosed() {closed.countDown();}
+        void verifyRenewal(Context context,int port,PcIdentity.Entry peer) throws Exception {
+            channel=new OfficeConnection(context,peer.host,peer.pin,this,
+                    (raw,host,pin,notify)->OfficeChannel.connect(raw,host,pin,notify,port));
+            channel.setPcPeer((fp,n,codec,session)->PcIdentity.open(context,peer.host,peer.pin,peer.client)
+                    .auth(fp,n,codec,session));
+            channel.start();
+            try {
+                check(frame.await(5,TimeUnit.SECONDS));
+                check(input.await(3,TimeUnit.SECONDS));
+                check(error==0&&channel.isVersion4()&&channel.canUseInput()&&!channel.canUseFiles());
+            } finally {
+                channel.close();
+                check(closed.await(3,TimeUnit.SECONDS));
+            }
+        }
         void verify(Context context,int port,PcIdentity.Temporary peer,boolean control) throws Exception {
             channel=new OfficeConnection(context,peer.host,peer.pin,this,
                     (raw,host,pin,notify)->OfficeChannel.connect(raw,host,pin,notify,port));
@@ -225,6 +240,25 @@ public final class PcIdentityTest {
         File store=new File(dir,"handy-pc-v1");
         byte[] before=java.nio.file.Files.readAllBytes(store.toPath());
         PcIdentity.Entry entry=PcIdentity.saved(context).get(0);
+        if (mode.startsWith("renew")) {
+            boolean files=mode.equals("renewFiles");
+            PcPairing renewal=new PcPairing(context,host,port,false,
+                    files?PcIdentity.Purpose.FILES:PcIdentity.Purpose.CONTROL,entry);
+            PcPairing.ShowCode confirm=code->{System.out.println(code);renewal.approve();};
+            if (mode.equals("renewDenied")) reject(()->renewal.run(confirm));
+            else {
+                check(renewal.run(confirm)==null);
+                if (files) {
+                    PcIdentity saved=PcIdentity.open(context,host,entry.pin,entry.client);
+                    try(FileTransfer channel=new FileTransfer()) {
+                        channel.connectPc(host,port,entry.pin,saved::auth,FileTransfer.Protocol.V2);
+                        check(channel.roots().files.size()==1);
+                    }
+                } else new Once().verifyRenewal(context,port,entry);
+            }
+            check(java.util.Arrays.equals(before,java.nio.file.Files.readAllBytes(store.toPath())));
+            return;
+        }
         PcIdentity.Purpose purpose=mode.equals("selectedView")?PcIdentity.Purpose.VIEW:
                 mode.equals("selectedControl")?PcIdentity.Purpose.CONTROL:PcIdentity.Purpose.FILES;
         PcIdentity.Temporary visit=PcIdentity.selectedVisit(context,entry,purpose);
@@ -308,7 +342,7 @@ public final class PcIdentityTest {
         if(mode.equals("temporaryLifecycle")) {
             temporaryLifecycle(context,address,nonce,cert,other);return;
         }
-        if(mode.startsWith("selected")||mode.equals("saveSelection")) {
+        if(mode.startsWith("selected")||mode.startsWith("renew")||mode.equals("saveSelection")) {
             selectedVisit(context,dir,port,mode);return;
         }
         if(mode.startsWith("guest")||mode.startsWith("host")||mode.startsWith("malformed")) {

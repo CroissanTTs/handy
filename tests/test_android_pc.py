@@ -329,7 +329,7 @@ def test_android_to_temporary_windows(java, service, monkeypatch, control):
         receiver.stop()
 
 
-def _visit_android(java, server, mode, *, name=None):
+def _visit_android(java, server, mode, *, name=None, access=None, allow=True):
     from tests.test_pc_remote import wait_for
     assert server.host == '127.0.0.1'
     with ThreadPoolExecutor(1) as pool:
@@ -344,10 +344,32 @@ def _visit_android(java, server, mode, *, name=None):
                 task.result()
             row, = server.pc_pairs.reviews()
             assert row['name'] == name
-            assert server.pc_pairs.decide(row['id'], True, access=pc_pairing.Access())
+            assert server.pc_pairs.decide(row['id'], allow, access=access or pc_pairing.Access())
             expected.append(row['check'])
         assert task.result().stdout.splitlines() == expected
     assert not server.pc_pairs.reviews()
+
+
+@pytest.mark.parametrize('mode', ['renewControl', 'renewFiles', 'renewDenied'])
+def test_saved_android_renewal_preserves_device_and_opens_only_approved_destination(java, service, monkeypatch, mode):
+    from tests.test_office_session_v2 import setup_display
+    from tests.test_pc_split_client import record_requests
+    server, _, _, displays, inputs, _, data = service
+    host(data, 'other')
+    setup_display(server)
+    _visit_android(java, server, 'saveSelection', name='Handy Android v2')
+    selected, = server.pc_pairs.devices()
+    requests = record_requests(server, monkeypatch)
+    grant = pc_pairing.Access(view=False, files=True) if mode == 'renewFiles' else pc_pairing.Access(control=True)
+    _visit_android(java, server, mode, name='Handy Android v2', access=grant, allow=mode != 'renewDenied')
+    proofs = [p for _, p in requests if p.get('type') == 'pc_auth']
+    after = {'renewDenied': [], 'renewFiles': ['files-v2'], 'renewControl': ['adaptive-v4', 'input-v1']}
+    assert [p['codec'] for p in proofs] == ['pair', *after[mode]]
+    assert all(p['key'] == selected for p in proofs)
+    assert list(server.pc_pairs.devices()) == [selected]
+    assert server.pc_pairs.require(bytes.fromhex(selected)) == (pc_pairing.Access() if mode == 'renewDenied' else grant)
+    if mode != 'renewControl':
+        assert not displays and not inputs
 
 
 @pytest.mark.parametrize('mode', ['guestViewWin', 'guestFilesWin', 'selectedView', 'selectedControl', 'selectedFiles'])
