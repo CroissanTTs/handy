@@ -30,7 +30,7 @@ async function run() {
       assert.ok(ids.includes(link), 'Unknown link ' + id + ' > ' + link);
       visited.add(link);
     }
-    assert.equal(ids.length, 64);
+    assert.equal(ids.length, 68);
     async function landing(file) {
       await page.goto(pathToFileURL(file).href);
       await page.waitForSelector('#v80 [data-state="idle"]');
@@ -284,6 +284,15 @@ async function run() {
     await page.click('#browse');await shot('search');await page.click('#exitAll');
     await visit('home');
     assert.equal(total,172);
+    await visit('video');
+    await click('flow','zoomphone');
+    for(const [id,w,h] of [['zoomphone',390,844],['zoomside',844,390],['zoomtall',820,1180],['zoompad',1180,820]]) {
+      if(id!=='zoomphone')await click('variants',id);
+      await geometry();
+      const size=await page.locator('#picture').evaluate(i=>[i.naturalWidth,i.naturalHeight]);
+      assert.deepEqual(size,[w,h],id+' sample size');
+    }
+    await click('flow','video');
     await page.evaluate(()=>{location.hash='unknown-slug'});
     await ready('home');
     process.stdout.write(ids.length + ' offline references checked, ' + total + ' labelled regions, four toolbar pairs at five viewports\n');

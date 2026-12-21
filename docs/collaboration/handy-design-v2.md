@@ -1,8 +1,16 @@
 # Handy 交互设计 V2
 
-[**移动端逐控件表与原稿索引**](handy-design-v2-controls.md) · Apple 80–86 修订、入口、图形语义、热区、横竖屏与深浅主题。Android 共用本表，旧图中的状态和操作以新版控件表为准。
+[**移动端逐控件表与原稿索引**](handy-design-v2-controls.md) · Apple 80–87 修订、入口、图形语义、热区、横竖屏与深浅主题。Android 共用本表，旧图中的状态和操作以新版控件表为准。
 
 [**80 交互稿**](handy-design-v2.html#v80) · [接管](handy-design-v2.html#v80-busy) · [中断](handy-design-v2.html#v80-end) · [桌面动效](handy-design-v2.html#v80-live) · [键盘](handy-design-v2.html#v80-keys) · [协议与实施顺序](apple-windows-controls.md)
+
+## 87 兼容桌面的本机查看
+
+[M26 第 6 至 12 行](handy-design-v2-controls.md#m26)补齐了原有兼容工具栏的放大入口。常规桌面沿用 [M14](handy-design-v2-controls.md#m14) 的捏合与还原画面。两者都只改变控制端显示。兼容面板上的点击、拖动不应穿透到桌面。收起后按原会话的控制权限继续。
+
+从[手机竖屏](handy-design-v2.html#zoomphone)、[手机横屏](handy-design-v2.html#zoomside)、[平板竖屏](handy-design-v2.html#zoomtall)、[平板横屏](handy-design-v2.html#zoompad)对照有无光标时的两行工具。原稿使用隐藏的 Catalyst 窗口、应用实际控件和 1920 × 1080 合成图。字号取系统的特大号再上一级，用来触发兼容布局。图中的横竖屏分别选深浅色便于比较，主题与方向相互独立。
+
+在 Mac 上运行 `nice -n 19 python3 -IB scripts/check-mobile-layout.py --zoom-only` 复查这四种尺寸与 320 × 568 窄屏。加 `--home-samples .tmp/zoom-samples` 可在尚不存在的目录中重建图稿。另查光标消失、恢复时点按区域随高度变化，以及完成、还原后是否回到正确的输入方式。
 
 ## 86 临时访问与滚动
 
@@ -86,7 +94,7 @@
 ## 怎样阅读
 
 - 下载仓库后，在浏览器打开 `handy-design-v2.html`。保留旁边的 `handy-design-v2/` 图片目录和仓库内的 `AppleApp/DeviceArt/`。也可以在仓库根目录执行 `python3 -B scripts/package-handy-design-v2.py`，只复制生成的 `build/Handy-Design-V2.html`。
-- 共有 64 个界面，按「我的电脑」「远程桌面」「输入与操作」「虚拟键盘」「Mac 共享」分组。用「点按提示」查看 172 个热区。可直接点按、选择同名文字按钮、按左右方向键、放大看原图或搜索。链接中的井号后面是界面编号。
+- 共有 68 个界面，按「我的电脑」「远程桌面」「输入与操作」「虚拟键盘」「Mac 共享」分组。用「点按提示」查看 172 个热区。可直接点按、选择同名文字按钮、按左右方向键、放大看原图或搜索。链接中的井号后面是界面编号。
 - 中间的图由 76 的 SwiftUI、UIKit 和 AppKit 视图在隐藏测试窗口中生成。输入均为合成样例。外围导航、提示框和跨端说明属于评审工具。图中的信号、带宽、设备、授权、快捷键和目录仅为示例。查看原型不会连接、授予权限、发送文本或写入设置。
 - 画面按状态独立取样。对照门类可跨设备、尺寸、平台和主题，尤其是带有“对照”“示例”“模拟”的入口。按键按下、系统输入法、运行时数据流、视频与惯性等动态行为由实现和验收表约束。标注的尺寸为 PNG 像素数，Mac 窗口使用双倍采样，不能直接用作点数。
 - 取证版本为 [Apple 76 源码](https://github.com/CroissanTTs/handy/tree/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d)，对照 [Windows RC22 与 Android RC13](https://github.com/CroissanTTs/handy/tree/7d6cdae2ef3c12c44957196794f677bf345ecdb0)。本文的 Android、Windows 列是复用位置和待验收项。对端没有因此自动升级。
@@ -177,7 +185,7 @@ Android 以补丁内的 Java 类为定位点，行号均相对于固定版本的
 2. 从 [功能栏](handy-design-v2.html#padbar) 开始。依次选择平板横、平板竖、手机竖、手机横，折叠并恢复。比对合成白底标尺、画面四角和箭头。输入名称后收起输入法，保留界面继续编辑。以 Windows 和 Mac 各测一次真实系统剪贴板与目标快捷键。
 3. 分别用 [常用授权](handy-design-v2.html#approve) 和 [临时访问](handy-design-v2.html#guest) 对照主机展示范围。测试目录只使用合成文件。核对先文件、先桌面、只读、拒绝与撤权。隐私替代画面不能作为已经支持系统登录界面的证据。
 4. Apple 端基线保留 iOS 与 iPadOS 15。回传平台、版本、界面编号、尺寸、是否通过和差异原因。测试材料不得带真实桌面、凭据、设备资料或剪贴板内容。功能和性能另按[联合验收口径](handy-reference-study.md)记录。
-5. 本次离线验证覆盖 64 张图与可达入口、172 个热区的重叠与边界、四组功能栏的五种窗口宽高、目录、搜索、放大和自包含文件。Apple 实现测试还会核对实际图像矩形和触控层。[移动端回归 · UIKitLayoutCheck.swift:2830–2893](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/scripts/UIKitLayoutCheck.swift#L2830-L2893) · [桌面端回归 · MacEntryCheck.swift:3012–3164](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/scripts/MacEntryCheck.swift#L3012-L3164)。仍须单独检验 iPadOS 15 实机输入法和系统权限，不能由离屏结果代替。
+5. 本次离线验证覆盖 68 张图与可达入口、172 个热区的重叠与边界、四组功能栏的五种窗口宽高、目录、搜索、放大和自包含文件。Apple 实现测试还会核对实际图像矩形和触控层。[移动端回归 · UIKitLayoutCheck.swift:2830–2893](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/scripts/UIKitLayoutCheck.swift#L2830-L2893) · [桌面端回归 · MacEntryCheck.swift:3012–3164](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/scripts/MacEntryCheck.swift#L3012-L3164)。仍须单独检验 iPadOS 15 实机输入法和系统权限，不能由离屏结果代替。
 6. 在[桌面动效](handy-design-v2.html#v80-live)快速展开、收起、再展开工具栏，点「画面」再换「鼠标」，关闭后点信号。展开和收起期间，不能把点击发到按钮背后的远端。面板关完应立即能操作原位置。放大后重复，检查新视频帧能直接替换，缩放和光标不跟随控件动画移动。最后在两台合成设备间切换，旧页面的输入回调应失效。普通和减弱动态效果分别验证。
 
 Mac 可单独运行 `nice -n 19 python3 -IB scripts/check-mobile-layout.py --motion-only`。这个[移动端检查](../../scripts/touch-ui/MotionFixture.swift)通过隐藏的 Catalyst 窗口调用实际工具栏动作，以合成画面检查四种横竖屏尺寸的布局、命中区域、图层和动画开关。测试内注入两种动效偏好，不修改系统设置。它不测量真机屏幕上的动画帧率。

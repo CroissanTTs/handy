@@ -159,7 +159,7 @@ ANDROID_REFERENCES = {
 }
 
 
-def android_comparison(pages, html, rc):
+def android_comparison(pages, rc):
     """Check the cited Apple snapshot against the Android audit, not device rendering."""
     peer, revision, build, digest = ANDROID_REFERENCES[rc]
     name = PAGE.relative_to(ROOT).as_posix()
@@ -177,7 +177,10 @@ def android_comparison(pages, html, rc):
     check(hashlib.sha256(source).hexdigest() == digest
           and hashlib.sha256(source.replace(b'\n', b'\r\n')).hexdigest() == ref['sha256'],
           'Android did not use the cited control table')
-    baseline = read_matrix(source.decode('utf-8'), html)['pages']
+    # Check the illustration index that accompanied this table. Future V2
+    # sheets must not be counted against a previous Android control audit.
+    original = blob(revision, 'docs/collaboration/handy-design-v2.html')
+    baseline = read_matrix(source.decode('utf-8'), original.decode('utf-8'))['pages']
     index = [{'page': p['id'], 'title': p['title'], 'items': len(p['controls'])} for p in baseline]
     check(audit['pages'] == index, 'Android page index changed')
 
@@ -216,7 +219,7 @@ def main():
     html = (DOCS / 'handy-design-v2.html').read_text(encoding='utf-8')
     report = read_matrix(PAGE.read_text(encoding='utf-8'), html)
     if args.android:
-        report['comparison'] = android_comparison(report['pages'], html, args.android)
+        report['comparison'] = android_comparison(report['pages'], args.android)
     if args.page:
         report['pages'] = [p for p in report['pages'] if p['id'] == args.page.upper()]
         if not report['pages']:
