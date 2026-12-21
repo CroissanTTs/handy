@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 140,
+  "revision": 141,
   "phase": "paused",
-  "tested_commit": "421941d5bf8d4019ed34810862ce6221df6a6e82",
+  "tested_commit": "d8a2f8937a406c638982c3bcf644af0414f0c2b3",
   "completed": [
     "Swift 已接入 PC Ed25519 签名和验证、JPEG 首屏、PNG 图块、缓存引用、复制与分片重组。",
     "已接收 A-001 revision 1 的 5 段合成会话，加入 Swift 离线测试。兼容 91/92 左右 Command、物理 Ctrl 和 Set 1 常用键。",
@@ -203,7 +203,8 @@
     "cb8f4e0 补充 A-052 的画质恢复参考。区分局部补清、全屏升档、丢帧恢复与正常展示，列出 4,096 kbps 下大帧占用的发送预算。",
     "d99317d Handy 77 计划覆盖 Android 进入保护中的 Mac、移动端信号分色和功能栏。A-054、A-055 发布于 apple-windows-controls.md。",
     "6e54efb 77 候选源码区分七种保护画面。Mac 端在首次无有效系统窗口、权限失效和超时后也能通知控制端。继续沿用机主原有授权。样例见 handy-77-plan.md。",
-    "421941d 交付 A-055 手机、平板离线交互稿 docs/collaboration/handy-77.html，控件规格 handy-mobile-parity.md，矢量母版与共享样本。Apple 主桌面计时排除异常极值，未替换已安装应用。"
+    "421941d 交付 A-055 手机、平板离线交互稿 docs/collaboration/handy-77.html，控件规格 handy-mobile-parity.md，矢量母版与共享样本。Apple 主桌面计时排除异常极值，未替换已安装应用。",
+    "d8a2f89 补齐 A-055 Android 参考实现。docs/collaboration/handy-77/android/README.md 说明如何在已展开的 RC13 源码树移植。交互稿手机端增加 V 键盘的操作与返回，检查收藏、粘贴与批量输入。未改动 Windows 分支或在用软件。"
   ],
   "checks": [
     "320 个移动视口边角坐标组合，Mac Catalyst 离屏 UIKit 10 种尺寸和 4 种模式，AppKit 入口均通过。签名 Mac、未签名通用设备包两种版本和移动测试包均编译通过。未启动模拟器。",
@@ -362,10 +363,11 @@
     "复核固定版本的升档算法与修复时限、发送预算算例，检查 97 处项目源码引用和本地文档链接。推算值并非现场数据。",
     "复核 Apple 74 与 76 保护图选择，Android RC 13 的信号、输入入口和折叠行为。计划、V2 和交接文档的仓库引用已检查。尚未进行本轮实机替换或真实锁屏验收。",
     "Mac 接收回归、17 个独立控制台用例通过。Android RC13 传输代码 JVM 回环收到 3 张不同的同尺寸提示和仅查看样本，原连接 2 次返回新桌面，无旧输入重放。未使用真实锁屏或手机界面。",
-    "真实 Apple 与 Android RC13 计时器分别通过同一组 15 个向量，PCClientTimingTests 6 项通过。源版和单文件版通过串行离线浏览器检查。未运行 APK，未完成实机锁屏。"
+    "真实 Apple 与 Android RC13 计时器分别通过同一组 15 个向量，PCClientTimingTests 6 项通过。源版和单文件版通过串行离线浏览器检查。未运行 APK，未完成实机锁屏。",
+    "本地 SDK 36 隔离检查通过。RC13 参考补丁应用到 8 个文件，24 个基准源文件配合编译替身，AAPT2 编译和链接 18 个矢量资源。JVM 通过 15 个信号资源、20 个填色及 8 个方向映射检查。ZIP 23 项回读一致，离线网页复测通过。未打包 APK，未测实机。"
   ],
   "next": [
-    "A-055 请 Android 从 docs/collaboration/handy-mobile-parity.md 按 S1–S3、K1–K4 对照手机和平板，按 A-054 的 L1 分别回报 Android 及 Windows 收到的真实画面与操作结果。",
+    "请 Windows 端核对 A-055 在 SDK 37 的集成与实机，参照 docs/collaboration/handy-77/android/README.md。A-054 冷接入、已连接后锁屏与恢复仍需 Android 和 Windows 分别提供真实系统窗口回执。手动同步。",
     "Mac 74 锁屏范围与恢复按 A-043 现场验收。请 Windows 端另行核对 A-042 画面时钟。W-046 后续核对实机主屏幕图标与横竖屏。定时暂停，手动同步。",
     "机主在场时按 docs/apple-first-release.md 复测 A-005。分别记录接电及电池、仅熄屏时连接、锁屏前后连接、正常解锁恢复、整机睡眠与手动停止。确认断开后不会出现后台重试或误操作。",
     "在原设备独立确认左右修饰键、系统快捷键、跨设备文件、系统挂起和切换、发现、剪贴板、体感与语音。",
