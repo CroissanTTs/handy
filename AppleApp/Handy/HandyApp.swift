@@ -272,7 +272,6 @@ private struct WorkspacePage: View {
     @Environment(\.scenePhase) private var phase
     let controllerOnly: Bool
     @State private var guestScope = Remote.GuestScope.view
-    @State private var selectedGuest = false
     @State private var trial: Remote.Trial?
 
     var body: some View {
@@ -305,7 +304,6 @@ private struct WorkspacePage: View {
             ComputerPanelContent(page: page, remote: workspace.settingsRemote, close: { workspace.panel = nil })
         }
         .onChange(of: workspace.current.id) { _ in
-            selectedGuest = false
             guestScope = .view
             trial = nil
         }
@@ -448,14 +446,13 @@ private struct WorkspacePage: View {
                     }
                 }.pickerStyle(.menu)
                 if remote.isListed {
-                    Toggle("机主已指定这台设备，使用已保存身份", isOn: $selectedGuest)
+                    Text("临时访问使用本次安全码，不沿用常用配对的权限。平时仍可从「我的电脑」直接连接。")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                Button(selectedGuest && remote.isListed ? "使用已保存身份连接" : "本次核对安全码") {
+                Button("本次核对安全码") {
                     let role = guestScope
-                    let saved = remote.isListed && selectedGuest
                     guestScope = .view
-                    selectedGuest = false
-                    remote.connectGuest(role, savedIdentity: saved)
+                    remote.connectGuest(role)
                 }
                 .disabled(remote.selectedHost == nil)
                 .accessibilityIdentifier("connection.guest")
@@ -463,7 +460,6 @@ private struct WorkspacePage: View {
             .padding(.vertical, 6)
         }
         .onChange(of: remote.selectedHost) { _ in
-            selectedGuest = false
             guestScope = .view
         }
     }

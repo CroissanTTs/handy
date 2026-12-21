@@ -1689,6 +1689,36 @@ struct MacEntryCheck {
             throw Failure("Explicit refresh did not recover the transfer location")
         }
 
+        // A visitor never turns an authorization failure into a new grant,
+        // including the first listing, and cannot reuse an old picker token.
+        for hadListing in [false, true] {
+            let peer = BrowserProbe()
+            peer.device = false
+            let visit = FileBrowserModel(peer, temporary: true)
+            if hadListing {
+                visit.load(0)
+                try waitUntil { !visit.busy }
+                visit.beginSelection()
+                visit.togglePage()
+                guard visit.selection.items.count == 1 else { throw Failure("Guest listing setup") }
+            }
+            let token = visit.pickerToken
+            peer.revoked = true
+            visit.load(0)
+            try waitUntil { !visit.busy }
+            guard visit.hasError, visit.visitEnded, visit.entries.isEmpty, visit.location == nil,
+                  !visit.offerLegacy, !visit.canUpload, visit.selection.items.isEmpty, !visit.selecting,
+                  visit.pickerToken != token else { throw Failure("Visitor left a reusable file location") }
+            let probes = peer.probes
+            peer.revoked = false
+            visit.refreshPermissions()
+            visit.openLegacyFolder()
+            visit.transfer(selected: selection, download: nil)
+            guard !visit.busy, peer.probes == probes, peer.writes.isEmpty, peer.legacyRequests == 0 else {
+                throw Failure("An expired invitation can still access files")
+            }
+        }
+
         let probe = BrowserProbe()
         let browser = FileBrowserModel(probe)
         browser.load(0)

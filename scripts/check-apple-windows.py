@@ -518,7 +518,7 @@ def main():
                 cases.extend(["scripts/test_apple_keyboard.py", "scripts/test_apple_resolution.py"])
             if not args.input_only:
                 cases.extend(["scripts/test_apple_diagnostics.py::test_two_way_saved_apple_pairing",
-                              "scripts/test_apple_diagnostics.py::test_guest_selected_key",
+                              "scripts/test_apple_diagnostics.py::test_guest_saved_host_isolation",
                               "scripts/test_apple_diagnostics.py::test_guest_entry[clipboard]"])
         if pause_peer and mobile is None and not args.input_only:
             sessions = ["scripts/test_apple_multisession.py"]
@@ -538,7 +538,7 @@ def main():
                     "test_stages_and_temporary_identity[permanent]",
                     "test_stages_and_temporary_identity[success]",
                     "test_guest_entry[view]", "test_guest_entry[control]",
-                    "test_guest_entry[clipboard]", "test_guest_selected_key")]
+                    "test_guest_entry[clipboard]", "test_guest_saved_host_isolation")]
             elif args.sessions_only == "handoff":
                 sessions += ["-k", "handoff"]
             cases = sessions if args.sessions_only else cases + sessions

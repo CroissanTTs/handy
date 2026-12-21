@@ -21,9 +21,9 @@ struct FileTarget: Identifiable {
     let address: String
     let model: FileBrowserModel
 
-    @MainActor init(address: String, client: any FileBrowserClient) {
+    @MainActor init(address: String, client: any FileBrowserClient, temporary: Bool = false) {
         self.address = address
-        model = FileBrowserModel(client)
+        model = FileBrowserModel(client, temporary: temporary)
     }
 }
 
@@ -54,10 +54,13 @@ final class FileBrowserModel: ObservableObject {
     private var operation: Task<Void, Never>?
     private var token = UUID()
     private var closed = false
+    private let temporary: Bool
+    @Published private(set) var visitEnded = false
     private var deviceWritable = false
     private var usedBrowser = false
 
-    init(_ client: any FileBrowserClient) {
+    init(_ client: any FileBrowserClient, temporary: Bool = false) {
+        self.temporary = temporary
         self.client = client
         browser = client as? any DeviceFileBrowserClient
         legacy = browser?.browser != true
@@ -128,6 +131,19 @@ final class FileBrowserModel: ObservableObject {
         offerLegacy = false
     }
 
+    /// Permissions are checked on each new file connection. A rejected
+    /// visit cannot be retried as a legacy listing or as an ordinary peer.
+    private func endVisitIfNeeded(_ error: Error) -> Bool {
+        let transfer = error as? TransferError
+        guard temporary, transfer == .permission || transfer == .identity || error is PCFingerprintChange else {
+            return false
+        }
+        discardLocations()
+        visitEnded = true
+        token = UUID()
+        return true
+    }
+
     /// Reload only the locations the host already grants. An unconfirmed
     /// upload stays in its current folder so a refresh cannot change its target.
     func refreshPermissions() {
@@ -167,7 +183,8 @@ final class FileBrowserModel: ObservableObject {
             } catch TransferError.permission {
                 // Old Mac receivers also use -2 for unknown codecs. Never infer a
                 // protocol downgrade from that ambiguous response or repeat an operation.
-                model.offerLegacy = !model.legacy && !model.usedBrowser && target == nil && model.location == nil && model.entries.isEmpty
+                model.offerLegacy = !model.temporary && !model.legacy && !model.usedBrowser
+                    && target == nil && model.location == nil && model.entries.isEmpty
                 model.writable = false
                 throw TransferError.permission
             }
@@ -299,6 +316,10 @@ final class FileBrowserModel: ObservableObject {
                 try Task.checkCancellation()
                 try await model.update(first.location, offset: 0)
             } catch {
+                if model.endVisitIfNeeded(error) {
+                    model.hasError = true
+                    return receipt + "。临时文件授权已失效，请关闭此页并重新接受邀请。"
+                }
                 let failure = error as? TransferError
                 if failure == .permission || failure == .identity || error is PCFingerprintChange {
                     model.discardLocations()
@@ -315,7 +336,7 @@ final class FileBrowserModel: ObservableObject {
 
     private func run(_ phase: Phase, _ title: String,
                      action: @escaping @MainActor (FileBrowserModel, @escaping ProgressForFile) async throws -> String) {
-        guard !busy, !closed else { return }
+        guard !busy, !closed, !visitEnded else { return }
         currentFile = 0
         self.phase = phase
         certificateChange = nil
@@ -365,6 +386,10 @@ final class FileBrowserModel: ObservableObject {
                 }
             } catch {
                 self.hasError = true
+                if !self.closed, !Task.isCancelled, self.endVisitIfNeeded(error) {
+                    self.status = "临时文件授权已失效，请关闭此页并重新接受邀请"
+                    return
+                }
                 if !self.closed && !Task.isCancelled { self.certificateChange = error as? PCFingerprintChange }
                 let transfer = error as? TransferError
                 if (self.usedBrowser && transfer == .permission) || self.certificateChange != nil || transfer == .identity {
@@ -383,6 +408,7 @@ final class FileBrowserModel: ObservableObject {
 
     func close() {
         closed = true
+        if temporary { discardLocations() }
         token = UUID()
         clearSelection()
         unconfirmedName = nil

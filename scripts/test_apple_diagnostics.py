@@ -77,8 +77,8 @@ def drive(program, case, folder, port, receiver=None, seen=None, closed=None, cl
                 child.terminate()
 
 
-def test_guest_selected_key(app_probe, service, monkeypatch):
-    """Issue a temporary session to the just-paired synthetic Apple key."""
+def test_guest_saved_host_isolation(app_probe, service, monkeypatch):
+    """A temporary file page must not inherit the key when normal sharing returns."""
     if os.environ.get("HANDY_PC_RC9_FIXTURE") != "1":
         pytest.skip("Requires Windows RC 9")
     from windows import pc_share
@@ -87,44 +87,82 @@ def test_guest_selected_key(app_probe, service, monkeypatch):
     previous, _, _, _, inputs, _, folder = service
     assert previous.host == "127.0.0.1" and not previous.pc_pairs.devices()
     setup(previous)
-    selected = None
-    seen = []
+    guest = ordinary = None
+    seen, ordinary_requests, bindings = [], [], []
 
-    def switch():
-        nonlocal selected
-        if not (folder / "select").exists():
-            return False
-        previous.stop()
-        key, = previous.pc_pairs.devices()
-        selected = pc_share.OneSessionReceiver(
-            folder, previous.host, previous.host, selected=key, scope=Access(control=True),
-            seconds=420, file_scope="off", port=0, capture_factory=previous.capture_factory,
-            input_factory=previous.input_factory)
-        setup(selected)
-        original = selected._read
+    def observe(server, received, saved):
+        original = server._read
 
         async def read(reader):
             message = await original(reader)
             if message.get("type") == "pc_auth":
-                seen.append((message["codec"], message["name"] == "Handy Apple", message["key"] == key))
+                received.append((message["codec"], message["name"], message["key"] == saved))
             return message
 
-        monkeypatch.setattr(selected, "_read", read)
-        selected.start()
-        (folder / "next-port").write_text(str(selected.port))
+        monkeypatch.setattr(server, "_read", read)
+
+    def switch():
+        nonlocal guest
+        if not (folder / "select").exists():
+            return False
+        previous.stop()
+        key, = previous.pc_pairs.devices()
+        guest = pc_share.OneSessionReceiver(
+            folder, previous.host, previous.host, selected=None, scope=Access(view=False, files=True),
+            seconds=420, file_scope="folder-read", port=0, capture_factory=previous.capture_factory,
+            input_factory=previous.input_factory)
+        (folder / "Transfers").mkdir(exist_ok=True)
+        (folder / "Transfers" / "visit.txt").write_bytes(b"synthetic")
+        observe(guest, seen, key)
+        guest.start()
+        (folder / "next-port").write_text(str(guest.port))
         (folder / "next-port").rename(folder / "selected-port")
         return True
 
+    def review_and_restart():
+        nonlocal ordinary
+        if guest is None:
+            return False
+        marker = folder / "guest-check"
+        if marker.exists():
+            for item in guest.pc_pairs.reviews():
+                if item["address"] == "127.0.0.1" and item["check"] == marker.read_text():
+                    assert guest.pc_pairs.decide(item["id"], True)
+                    marker.unlink()
+                    break
+        if not (folder / "switch-regular").exists():
+            return False
+        port = guest.port
+        guest.stop()
+        # Keep the fixture's ephemeral loopback bind policy for the same
+        # OS-assigned port. A just-closed TLS connection can be in TIME_WAIT.
+        ordinary = type(previous)(folder, host=previous.host, port=0, capture_factory=previous.capture_factory,
+                                  input_factory=previous.input_factory)
+        ordinary.port = port
+        key, = previous.pc_pairs.devices()
+        observe(ordinary, ordinary_requests, key)
+
+        def refuse(cert, codec):
+            bindings.append((codec, cert == bytes.fromhex(key)))
+            raise PermissionError("Test stops before opening a regular file grant")
+
+        monkeypatch.setattr(ordinary.file_grants, "bind", refuse)
+        ordinary.start()
+        return True
+
     try:
-        drive(app_probe, "guest_selected", folder, previous.port, previous, seen=switch)
-        assert selected and selected.ended.wait(5) and selected.reason == "disconnected"
-        assert seen == [("adaptive-v4", True, True), ("input-v1", True, True)]
+        drive(app_probe, "guest_saved_host", folder, previous.port, previous, seen=switch, closed=review_and_restart)
+        assert guest and guest.pc_pairs.closed and ordinary
+        assert seen == [("pair", "Handy Apple Guest", False), ("files-v2", "Handy Apple Guest", False)]
+        assert ordinary_requests == [("files-v2", "Handy Apple Guest", False)]
+        assert not bindings and not ordinary.pc_pairs.reviews()
         assert not any(item.events for item in inputs)
-        assert selected.rule is None and not selected.pc_pairs.reviews()
         assert len(previous.pc_pairs.devices()) == 1
     finally:
-        if selected is not None:
-            selected.stop()
+        if guest is not None:
+            guest.stop()
+        if ordinary is not None:
+            ordinary.stop()
 
 
 @pytest.mark.parametrize("role", ["view", "control", "files", "clipboard"])

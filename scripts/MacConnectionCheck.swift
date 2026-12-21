@@ -223,27 +223,20 @@ struct MacConnectionCheck {
         try require(remaining.address == "fd00:1234::a" && !remaining.busy && launch().address.isEmpty &&
                     MemoryStore.reads == reads + 2, "Selecting discovery result read identity or started a connection")
         remaining.useInvitation(invite)
-        remaining.connectGuest(.view, savedIdentity: false)
+        remaining.connectGuest(.view)
         try require(!remaining.busy && !remaining.isGuest && remaining.status.contains("二维码") &&
                     remaining.invitation?.host == invite.host && MemoryStore.writes == writes,
                     "A temporary invitation bypassed a QR binding")
         remaining.disconnect()
-        remaining.connectGuest(.files, savedIdentity: true)
-        try require(!remaining.busy && !remaining.isGuest && remaining.fileTarget == nil && MemoryStore.writes == writes,
-                    "Missing selected identity silently created a new guest")
         MemoryStore.saved = nil
         MemoryStore.hasKey = true
-        remaining.connectGuest(.control, savedIdentity: true)
-        try require(!remaining.busy && !remaining.isGuest && remaining.mode == .desktop && MemoryStore.writes == writes,
-                    "Unknown guest host started an automatic pairing")
-        remaining.disconnect()
         try require(remaining.invitation == nil, "Cancelled invite stayed active")
         print("Verified shortcuts, invitations, migration, removal and missing credentials")
     }
 
-    // An invitation that names a previously paired key uses the existing
-    // binding directly. No guest re-pair, pin overwrite or device sync.
-    private static func checkSelectedGuest(_ remote: Remote, preferences: UserDefaults) async throws {
+    // Use the existing pin for continuity, never the permanent key to
+    // visit an invitation. Refreshing the page after a restart must fail.
+    private static func checkSavedHostVisit(_ remote: Remote, preferences: UserDefaults) async throws {
         let address = "127.0.0.1"
         MemoryStore.saved = nil
         remote.address = address
@@ -268,17 +261,37 @@ struct MacConnectionCheck {
         defer { invited.disconnect() }
         invited.controllerWindow = remote.controllerWindow
         invited.address = address
-        invited.connectGuest(.control, savedIdentity: true)
-        try await waitFor { invited.ready && invited.frame != nil || !invited.busy || invited.code != nil }
-        try require(invited.ready && invited.frame != nil && invited.code == nil && invited.isGuest &&
-                    !invited.savesBinding && invited.canInput && invited.features?.splitInput == true,
-                    "Selected guest did not reuse the original key")
-        try require(invited.sessionDevice == nil && !invited.canOpenFiles && !invited.canExchangeClipboard,
-                    "Selected permission scope changed")
-        try await Task.sleep(nanoseconds: 120_000_000)
+        let keyReads = MemoryStore.reads - MemoryStore.pinReads
+        let pinReads = MemoryStore.pinReads
+        invited.connectGuest(.files)
+        try await waitFor { invited.code != nil || !invited.busy }
+        guard let review = invited.code, invited.isGuest, !invited.savesBinding, invited.fileTarget == nil else {
+            throw Failure(reason: "A visit to a saved host used an ordinary file grant")
+        }
+        try review.write(to: URL(fileURLWithPath: "guest-check"), atomically: true, encoding: .utf8)
+        try await waitFor { !invited.busy }
+        guard let model = invited.fileTarget?.model else { throw Failure(reason: "Missing guest file page") }
+        model.load(0)
+        try await waitFor { !model.busy }
+        try require(!model.hasError && !model.writable && !model.canUpload &&
+                    model.entries.map(\.name) == ["visit.txt"], "No isolated read-only file listing")
+        model.beginSelection()
+        model.togglePage()
+        try Data().write(to: URL(fileURLWithPath: "switch-regular"))
+        try await waitFor { FileManager.default.fileExists(atPath: "session-closed") }
+        model.load(0)
+        try await waitFor { !model.busy }
+        try require(model.hasError && model.entries.isEmpty && model.location == nil && !model.selecting &&
+                    !model.offerLegacy && !model.canUpload && model.status.contains("临时"),
+                    "Expired visit retained its folder or offered an ordinary retry")
+        model.load(0)
+        try require(!model.busy && model.visitEnded, "Expired page requested a new grant")
+        try require(MemoryStore.pinReads > pinReads && MemoryStore.reads - MemoryStore.pinReads == keyReads,
+                    "A temporary file operation used the ordinary identity or skipped the saved certificate")
+        invited.fileTarget = nil
         invited.disconnect()
         try require(MemoryStore.writes == 1 && MemoryStore.saved == pin && prior == preferences.stringArray(forKey: "devices"),
-                    "Selected invitation changed a saved device")
+                    "Invitation changed a saved device")
     }
 
     private static func checkRead(_ channel: PCClipboard, remote: Remote, permanent: Bool) async throws {
@@ -342,7 +355,7 @@ struct MacConnectionCheck {
         switch test {
         case "guest_view": role = .view
         case "guest_control", "guest_clipboard": role = .control
-        case "guest_selected": return try await checkSelectedGuest(remote, preferences: preferences)
+        case "guest_saved_host": return try await checkSavedHostVisit(remote, preferences: preferences)
         case "guest_files": role = .files
         default: throw Failure(reason: "Unknown guest case")
         }
@@ -350,7 +363,7 @@ struct MacConnectionCheck {
         MemoryStore.saved = nil
         remote.address = "127.0.0.1"
         remote.autoReconnect = true
-        remote.connectGuest(role, savedIdentity: false)
+        remote.connectGuest(role)
         try await waitFor { !remote.busy || remote.code != nil }
         guard let code = remote.code, remote.isGuest, !remote.isTemporary,
               !remote.ready, remote.fileTarget == nil, !remote.canInput else {
@@ -491,7 +504,7 @@ struct MacConnectionCheck {
         for requestGuest in [false, true] {
             let guest = Remote(store: MemoryStore.self, preferences: preferences, port: guestPort)
             guest.address = host
-            if requestGuest { guest.connectGuest(.view, savedIdentity: false) } else { guest.connect() }
+            if requestGuest { guest.connectGuest(.view) } else { guest.connect() }
             try await waitFor(seconds: 3) { pending != nil && guest.code != nil }
             guard let (ticket, check) = pending, check == guest.code else { throw Failure(reason: "Guest review") }
             if requestGuest {

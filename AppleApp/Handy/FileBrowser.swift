@@ -44,7 +44,7 @@ struct FileBrowser: View {
                 HStack(spacing: 0) {
                     #if os(iOS)
                     let layout = TabletHomeLayout(viewport.size, largeType: typeSize > .xLarge)
-                    if let layout { locationRail(width: layout.railWidth) }
+                    if let layout, !model.visitEnded { locationRail(width: layout.railWidth) }
                     listing(scrolling: scrolling)
                         .controlSize(layout == nil ? .regular : .large)
                     #else
@@ -217,8 +217,10 @@ struct FileBrowser: View {
                     .measuredForLayoutCheck("fileSelect")
                 }
             }.disabled(model.busy)
-            pathBar
-            actionRows.disabled(model.busy)
+            if !model.visitEnded {
+                pathBar
+                actionRows.disabled(model.busy)
+            }
             if let name = model.unconfirmedName {
                 HStack {
                     Label("待核对 · \(model.unconfirmedFolder) / \(name)", systemImage: "exclamationmark.triangle")
