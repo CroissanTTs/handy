@@ -92,6 +92,7 @@ struct MobileConnectionTransition: View {
             }
         }
         .foregroundStyle(palette.ink).background(palette.canvas.ignoresSafeArea())
+        .modifier(HandyReveal())
         .accessibilityIdentifier("connection.progress")
     }
 }
@@ -215,6 +216,7 @@ struct TabletDirectory<Shared: View>: View {
     let activity: (String) -> String?
     @ViewBuilder let shared: () -> Shared
     @FocusState private var editing: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
@@ -387,12 +389,15 @@ struct TabletDirectory<Shared: View>: View {
             .padding(.horizontal, 12).padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: portrait ? 84 : 72, alignment: .leading)
             .contentShape(Rectangle())
-            .background(active ? palette.tint : portrait ? palette.surface : .clear,
-                        in: RoundedRectangle(cornerRadius: 12))
+            .background {
+                RoundedRectangle(cornerRadius: 12).fill(active ? palette.tint : portrait ? palette.surface : .clear)
+                    .animation(HandyMotion.selection(reduced), value: active)
+            }
             .overlay(alignment: .leading) {
-                if active {
-                    Capsule().fill(palette.accent).frame(width: 3, height: 26)
-                }
+                Capsule().fill(palette.accent).frame(width: 3, height: 26)
+                    .opacity(active ? 1 : 0)
+                    .animation(HandyMotion.selection(reduced), value: active)
+                    .allowsHitTesting(false)
             }
         }
         .accessibilityLabel(Text(verbatim: item.title)).accessibilityValue(Text(verbatim: badge.label))
@@ -434,7 +439,7 @@ struct TabletDeviceAction: View {
             .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(palette.border))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).accessibilityIdentifier(id).measuredForLayoutCheck(id)
+        .buttonStyle(HandyActionPress()).accessibilityIdentifier(id).measuredForLayoutCheck(id)
     }
 }
 
@@ -692,7 +697,7 @@ struct TabletDestination<More: View, Status: View>: View {
                 HStack(spacing: 12) { secondary }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HandyActionPress())
         .frame(maxWidth: 440)
     }
 

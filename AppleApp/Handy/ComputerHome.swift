@@ -418,10 +418,24 @@ enum HandyMotion {
     static func modal(_ reduced: Bool) -> Animation? { reduced ? nil : .easeOut(duration: 0.18) }
     static func panel(_ reduced: Bool) -> Animation? { reduced ? nil : .easeOut(duration: 0.20) }
     static func appear(_ reduced: Bool) -> AnyTransition {
-        reduced ? .identity : .opacity.combined(with: .scale(scale: 0.97))
+        reduced ? .identity : .opacity
     }
     static func slide(_ reduced: Bool, x: CGFloat = 0, y: CGFloat = 0) -> AnyTransition {
         reduced ? .identity : .opacity.combined(with: .offset(x: x, y: y))
+    }
+}
+
+/// Local buttons can acknowledge a press without moving their layout
+/// or delaying its action. Never apply this to the remote canvas or keycaps.
+struct HandyActionPress: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(enabled ? (configuration.isPressed ? 0.78 : 1) : 0.5)
+            .scaleEffect(!reduced && configuration.isPressed ? 0.975 : 1)
+            .animation(reduced ? nil : .easeOut(duration: 0.10), value: configuration.isPressed)
     }
 }
 
@@ -448,6 +462,8 @@ struct DesktopNoticePanel: View {
     let waiting: Bool
     let cancel: () -> Void
     let confirm: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var visible = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var type
     private var palette: HandyPalette { HandyPalette(scheme: scheme) }
@@ -461,8 +477,8 @@ struct DesktopNoticePanel: View {
                 .background(prominent ? palette.accent : palette.rail, in: RoundedRectangle(cornerRadius: 12))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).accessibilityIdentifier(id)
-        .disabled(prominent && waiting).opacity(prominent && waiting ? 0.5 : 1)
+        .buttonStyle(HandyActionPress()).accessibilityIdentifier(id)
+        .disabled(prominent && waiting)
     }
 
     @ViewBuilder private var controls: some View {
@@ -504,6 +520,9 @@ struct DesktopNoticePanel: View {
                 .background(palette.surface, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
                 .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
                 .measuredForLayoutCheck("occupancyCard")
+                // The scrim must continue to cover the entire input surface.
+                .scaleEffect(visible || reduced ? 1 : 0.97)
+                .onAppear { withAnimation(HandyMotion.modal(reduced)) { visible = true } }
             }
             .frame(width: area.size.width, height: area.size.height)
             .accessibilityElement(children: .contain)
@@ -661,7 +680,7 @@ struct ComputerHome<Status: View>: View {
                         .id(item.id).transition(HandyMotion.appear(reducedMotion))
                 }
             }
-            .animation(HandyMotion.modal(reducedMotion), value: remote.occupancy?.id ?? workspace?.interruption?.id)
+            .animation(HandyMotion.selection(reducedMotion), value: remote.occupancy?.id ?? workspace?.interruption?.id)
         }
         .task(id: presencePlan, priority: .utility) { [presencePlan] in
             await directory.refresh(presencePlan, remote: remote)
@@ -776,7 +795,9 @@ struct ComputerHome<Status: View>: View {
                     invitationNotice
                     statusBlock
                 }
-                .modifier(HandyReveal()).id(item.id)
+                // The destination owns its fade. Two nested reveals would
+                // briefly darken every device change to almost black.
+                .id(item.id)
             } else if !layout.portrait {
                 VStack(spacing: 18) {
                     DeviceIllustration(look: nil, width: layout.pictureWidth)

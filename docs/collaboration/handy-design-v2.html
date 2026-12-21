@@ -232,16 +232,58 @@ footer .footnote b:before{background:currentColor;border-radius:100%;content:"";
 #v80 .choices80 button{flex:1;padding-inline:5px}
 #v80 .choices80 button:last-child{flex:1.5}
 #v80 .panel80{padding:clamp(15px,3vw,32px)}
-#live80{min-height:330px;display:grid;place-content:center;text-align:center;gap:12px}
-#live80 button{margin:0 auto}
+#v80 #live80 .bar80{padding:10px 18px}
+#v80 #live80 h2{font-size:16px}
+#v80 #live80 a{font-size:14px}
+#desktop80{height:clamp(408px,60svh,640px);min-height:408px;position:relative;isolation:isolate;overflow:hidden;overflow:clip;color:#fff;background:#182631;user-select:none}
+#canvas80{position:absolute;inset:0;display:grid;place-content:center;gap:6px;text-align:center;pointer-events:none;background-image:linear-gradient(#bddef019 1px,transparent 1px),linear-gradient(90deg,#bddef019 1px,transparent 1px);background-size:56px 56px;background-position:center}
+#canvas80 b{font-size:clamp(17px,2.1vw,27px);font-weight:550}
+#canvas80 span{color:#b5c8d7;font-size:14px;font-variant-numeric:tabular-nums}
+#v80 #desktop80 button{padding:0;min-width:44px;background:transparent;color:inherit}
+#v80 #desktop80 button svg{width:21px;height:21px}
+#desktop80 .float80{position:absolute;border-radius:19px;background:rgba(26,27,30,.95);box-shadow:inset 0 0 0 1px #fff3,0 8px 19px #03081230}
+#v80 #desktop80 .move80{transition:opacity .2s ease-out,transform .2s ease-out,visibility 0s}
+#v80 #desktop80 .move80[aria-hidden=true]{pointer-events:none;visibility:hidden;opacity:0;transform:translate(var(--x,8px),var(--y,0px));transition-delay:0s,0s,.2s}
+#desktop80 #radio80{top:12px;left:12px;display:flex;align-items:center;background:#07090b6b;border-radius:25px;width:106px;justify-content:center}
+#desktop80 #radio80:after{content:"";height:18px;width:1px;background:#ffffff2b;position:absolute;left:48px}
+#v80 #radio80 #strength80{color:#7cedbb;width:48px}
+#v80 #radio80 #switch80{width:56px;gap:3px;font-size:12px}
+#v80 #desktop80 #exit80{right:12px;top:12px;color:#ff9084;border-radius:50%;width:46px;height:46px;background:#17181bf2;--x:0px;--y:-8px}
+#v80 #desktop80 #handle80{right:0;top:calc(50% - 30px);width:44px;height:60px;border-radius:22px 0 0 22px;background:#191a1dee;touch-action:none;cursor:ns-resize}
+#rail80,#fly80{top:0;bottom:0;margin:auto;display:flex;flex-direction:column;justify-content:center}
+#rail80{right:8px;width:60px;height:236px;padding:6px}
+#v80 #rail80 button{height:56px;flex-direction:column;gap:2px;font-size:12px}
+#v80 #rail80 button[aria-pressed=true],#v80 #fly80 button[aria-pressed=true]{color:var(--control);background:#ffb45f21}
+#desktop80 #fly80{right:76px;width:min(266px,calc(100% - 84px));padding:12px 14px;height:264px;background:#1c1d20fb}
+#desktop80 #fly80 .bar80,#desktop80 #stats80 .bar80{font-size:16px;padding:0 0 0 6px}
+#v80 #fly80 button,#v80 #stats80 button{background:#ffffff11;font-size:14px}
+#v80 #fly80 .bar80 button,#v80 #stats80 .bar80 button{background:none}
+#fly80 .rows80{display:grid;gap:6px;animation:fade80 .14s ease-out}
+#fly80 .row80{display:flex;gap:6px}
+#fly80 .row80 button{flex:1}
+#fly80 .subtle80{font-size:13px;padding:6px;color:#c4c6ce}
+#v80 #desktop80 #hover80{padding:0 8px;justify-content:space-between}
+#hover80 i{width:36px;height:22px;background:#56585d;border-radius:25px;display:flex;align-items:center;padding:2px;transition:background .14s}
+#hover80 i:after{content:"";width:18px;height:18px;border-radius:50%;background:white;transition:transform .14s ease-out}
+#hover80[aria-pressed=true] i{background:var(--control)}
+#hover80[aria-pressed=true] i:after{transform:translateX(14px)}
+#stats80{top:64px;left:12px;--x:0px;--y:-8px;padding:10px 14px 18px;width:min(298px,calc(100% - 24px))}
+#v80 #stats80 p{color:#d2d8df;font-variant-numeric:tabular-nums;padding:2px 6px}
+#inputTray80{left:0;right:0;bottom:0;--x:0px;--y:8px;border-radius:13px 13px 0 0!important;padding:10px 12px}
+#inputTray80 .row80{display:flex;align-items:center;justify-content:flex-end;gap:4px}
+#inputTray80 #styles80{margin-right:auto;font-size:14px}
+#inputTray80 #keySample80{display:grid;grid-template-columns:repeat(6,1fr);padding:6px 0 4px;gap:5px}
+#v80 #keySample80 button{border-radius:6px}
+@media(prefers-reduced-motion:reduce){#desktop80 *:after{transition:none!important}}
 #v80 .keys80{max-width:830px;margin:auto}
 #v80 .tabs80{display:flex;gap:4px;padding:4px;border-radius:13px;background:var(--muted)}
 #v80 .tabs80 button{font-size:14px;flex:1}
 #v80 .tabs80 [aria-pressed=true]{background:var(--paper);box-shadow:0 1px 4px #1112}
 #caps80{padding:clamp(8px,1.7vw,17px);margin:20px 0;display:grid;gap:clamp(4px,.75vw,8px);grid-template-columns:repeat(7,minmax(0,1fr));border:1px solid #89898938;border-radius:14px;background:var(--plate)}
-#v80 #caps80 button{font-size:clamp(12px,2vw,20px);min-height:clamp(44px,6vw,66px);color:var(--letter);padding:0;border-radius:8px;background:var(--cap);box-shadow:0 var(--travel,1px) 0 #09090a5c;transition:transform .08s ease-out,box-shadow .08s ease-out}
+#v80 #caps80 button{font-size:clamp(12px,2vw,20px);min-height:clamp(44px,6vw,66px);border-radius:8px}
+#v80 #caps80 button,#v80 #keySample80 button{color:var(--letter);padding:0;background:var(--cap);box-shadow:0 var(--travel,0) 0 #09090a5c;transition:transform .095s ease-out,box-shadow .095s ease-out}
 #v80 #caps80 button:last-child{grid-column:span 2;background:var(--special,var(--alt));color:var(--specialInk)}
-#v80 #caps80 button:active{transform:translateY(var(--travel,0));box-shadow:none;filter:brightness(.83)}
+#v80 #caps80 button:active,#v80 #keySample80 button:active{transform:translateY(var(--travel,0));transition-duration:.045s;box-shadow:none;filter:brightness(.83)}
 #v80 #finishes80{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(136px,100%),1fr));gap:6px;margin:12px 0 15px}
 #v80 #finishes80 button{background:var(--page);padding:8px 9px;text-align:start;justify-content:flex-start;border:2px solid transparent;font-size:13px}
 #v80 #finishes80 button[aria-pressed=true]{border-color:var(--accent);background:var(--wash)}
@@ -251,7 +293,8 @@ footer .footnote b:before{background:currentColor;border-radius:100%;content:"";
 @keyframes enter80{from{opacity:0;transform:translateY(8px)}}
 @keyframes fade80{from{opacity:0}}
 @media(max-width:650px){
- #routes80{display:grid;grid-template-columns:repeat(4,1fr);gap:0}
+ #routes80{display:grid;grid-template-columns:repeat(5,1fr);gap:0}
+ #routes80 a span{display:none}
  #routes80 a{padding:0 1px;font-size:13px}
  #v80 .directory80{grid-template-columns:1fr}
  #v80 .devices80{border-right:none}
@@ -282,7 +325,7 @@ footer .footnote b:before{background:currentColor;border-radius:100%;content:"";
   <div class="bar80"><span class="tag">Handy　交互 V2 · 80</span><a href="#home">查看 76 实现基线 <svg class="symbol" aria-hidden="true"><use href="#go"/></svg></a></div>
   <h1>从选择电脑到恢复连接</h1>
   <div id="routes80" aria-label="跨端交互示例">
-    <a href="#v80">设备状态</a><a href="#v80-busy">设备占用</a><a href="#v80-end">连接中断</a><a href="#v80-keys">键盘外观</a>
+    <a href="#v80">设备<span>状态</span></a><a href="#v80-busy"><span>设备</span>占用</a><a href="#v80-end"><span>连接</span>中断</a><a href="#v80-live"><span>桌面</span>动效</a><a href="#v80-keys">键盘<span>外观</span></a>
   </div>
   <section id="computers80" class="scene80 directory80">
     <div class="devices80">
@@ -309,10 +352,46 @@ footer .footnote b:before{background:currentColor;border-radius:100%;content:"";
     <p id="endReason80">与「工作电脑」的网络连接中断，自动重连未成功。</p>
     <div class="choices80"><button id="dismiss80" autofocus>返回</button><button class="primary80" id="reconnect80">重新连接</button></div>
   </dialog>
-  <section id="live80" class="scene80 panel80" hidden>
-    <h2 id="connected80">已连接到工作电脑</h2><p>Handy 虚拟键盘</p>
-    <button id="edit80"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c3 0-.8-5 3-5 4 0 6-1 6-5 0-5-4-8-9-8Z"/><circle cx="7" cy="12" r=".8"/><circle cx="10" cy="8" r=".8"/><circle cx="15" cy="8" r=".8"/></svg>配列与配色</button>
-    <a href="#v80-end">演示网络中断</a>
+  <section id="live80" class="scene80" hidden>
+    <div class="bar80"><h2 id="connected80">已连接</h2><a href="#v80-end">演示网络中断</a></div>
+    <div id="desktop80" aria-label="远程桌面动效演示">
+      <div id="canvas80"><b>合成桌面</b><span>1920 × 1080</span></div>
+      <div id="radio80" class="float80">
+        <button id="strength80" aria-label="连接状态" aria-controls="stats80" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-width="3.6" d="M3 19v-2m6 2v-6m6 6V9"/><path stroke-width="3.6" stroke="#ffffff59" d="M21 19V5"/></svg></button>
+        <button id="switch80" aria-label="切换电脑"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 15H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v2"/><rect x="7" y="8" width="15" height="12" rx="2"/></svg>1</button>
+      </div>
+      <button id="exit80" class="float80 move80" aria-label="断开连接" aria-hidden="true" inert><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10m5-6a8.5 8.5 0 1 1-10 0"/></svg></button>
+      <button id="handle80" class="float80 move80" aria-label="展开工具栏" aria-controls="rail80" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+      <div id="rail80" class="float80 move80" role="group" aria-label="桌面工具栏" aria-hidden="true" inert>
+        <button id="picture80" aria-controls="fly80" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4m-5 0h10"/></svg>画面</button>
+        <button id="mouse80" aria-controls="fly80" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></svg>鼠标</button>
+        <button id="typing80" aria-controls="inputTray80"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1.5" y="5" width="21" height="14" rx="3"/><path d="M6 9h.1m4 0h.1m4 0h.1m4 0h.1m-12.3 3h.1m4 0h.1m4 0h.1m4 0h.1M8 15h8"/></svg>输入</button>
+        <button id="fold80"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>收起</button>
+      </div>
+      <div id="fly80" class="float80 move80" aria-hidden="true" inert>
+        <div class="bar80"><strong id="flyTitle80">画面</strong><button id="closeFly80" aria-label="关闭选项"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+        <div id="quality80" class="rows80">
+          <button aria-pressed="false">办公优先</button><button aria-pressed="true">自动均衡</button><button aria-pressed="false">视频优先</button>
+          <span class="subtle80">接收画面　1920 × 1080</span>
+        </div>
+        <div id="modes80" class="rows80" hidden>
+          <div id="pointer80" class="row80"><button aria-pressed="true">使用鼠标</button><button aria-pressed="false">使用触控</button></div>
+          <button id="hover80" aria-pressed="true"><span id="hoverLabel80">悬停</span><i aria-hidden="true"></i></button>
+          <span class="subtle80">光标大小</span>
+          <div id="cursor80" class="row80"><button aria-pressed="false">小</button><button aria-pressed="true">中</button><button aria-pressed="false">大</button></div>
+        </div>
+      </div>
+      <div id="stats80" class="float80 move80" aria-hidden="true" inert>
+        <div class="bar80"><strong>连接状态</strong><button id="details80" aria-expanded="false" aria-controls="metrics80">详细诊断</button></div>
+        <p>信号良好　·　示例数据</p>
+        <p id="metrics80" hidden>网络往返 18 ms<br>接收画面 1920 × 1080<br>编码 H.264</p>
+      </div>
+      <div id="inputTray80" class="float80 move80" aria-hidden="true" inert>
+        <div class="row80"><button id="styles80"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c3 0-.8-5 3-5 4 0 6-1 6-5 0-5-4-8-9-8Z"/><circle cx="7" cy="12" r=".8"/><circle cx="10" cy="8" r=".8"/><circle cx="15" cy="8" r=".8"/></svg>配列与配色</button><button id="minimize80" aria-label="收起键盘"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg></button></div>
+        <div id="keySample80" aria-label="键帽示例"></div>
+      </div>
+    </div>
+    <div class="bar80"><button id="edit80"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c3 0-.8-5 3-5 4 0 6-1 6-5 0-5-4-8-9-8Z"/><circle cx="7" cy="12" r=".8"/><circle cx="10" cy="8" r=".8"/><circle cx="15" cy="8" r=".8"/></svg>配列与配色</button><a href="#v80">回到设备</a></div>
   </section>
   <section id="keys80" class="scene80 panel80 keys80" hidden>
     <div class="bar80"><h2>配列与配色</h2><div class="tabs80"><button id="mac80">Mac</button><button id="win80">Windows</button></div></div>
@@ -603,12 +682,12 @@ const finishes80={
        ['雾蓝','8798aa','e9eff5','25374f','b7c9df','355b87'],['松绿','768d84','e9efeb','203e36','b8d1c7','31634c'],
        ['灰紫','9692a6','f0eef7','453b58','d1c9e4','665188'],['炭灰橙','202124','363638','f6f5f3','4e4e53','af4718']]
 };
-let target80='win',selected80=0,rescan80;
+let target80='mac',selected80=0,rescan80;
 const choices80={mac:0,win:0};
 const path80=name=>embedded['art-'+name]||'../../AppleApp/DeviceArt/'+name+'.png';
 const move80=route=>{location.hash='v80'+(route?'-'+route:'')};
 function pick80(n) {
-  selected80=n;
+  selected80=n;target80=n===0||n===2?'mac':'win';
   const [label,icon,state,status]=devices80[n];
   $('device80').src=path80(icon);
   set('name80',label);set('status80',status);$('status80').className='mark80 '+state;
@@ -637,12 +716,98 @@ $('scan80').onclick=()=>{
 $('connect80').onclick=()=>{
   if(selected80===1)return move80('busy');
   if(selected80===2)return set('tip80','仍然离线，请检查设备和网络');
-  target80=selected80===0?'mac':'win';move80('live');
+  move80('live');
 };
 for(const id of ['takeover80','ended80'])$(id).oncancel=e=>{e.preventDefault();move80('')};
 $('back80').onclick=$('dismiss80').onclick=()=>move80('');
-$('take80').onclick=$('reconnect80').onclick=()=>{target80='win';move80('live')};
+$('take80').onclick=$('reconnect80').onclick=()=>move80('live');
 $('edit80').onclick=()=>move80('keys');
+// The same gestures are available via buttons and keyboard focus. Only
+// the closed handle moves vertically. The rail always owns a fixed centre.
+let opened80=false,pop80='',pan80,dragged80=false;
+const motion80=(node,open)=>{
+  node.setAttribute('aria-hidden',String(!open));
+  node.toggleAttribute('inert',!open);
+};
+function rail80(open,pop='') {
+  opened80=open;pop80=pop;
+  const tool=pop==='picture'||pop==='mouse';
+  const handle=$('handle80');
+  handle.setAttribute('aria-expanded',String(open));
+  motion80(handle,!open&&pop!=='input');
+  motion80($('exit80'),open);motion80($('rail80'),open);
+  motion80($('fly80'),tool);motion80($('stats80'),pop==='signal');
+  motion80($('inputTray80'),pop==='input');
+  $('strength80').setAttribute('aria-expanded',String(pop==='signal'));
+  for(const name of ['picture','mouse'])toggle($(name+'80'),pop===name);
+  if(tool){
+    set('flyTitle80',pop==='picture'?'画面':'鼠标与触控');
+    $('quality80').hidden=pop!=='picture';$('modes80').hidden=pop!=='mouse';
+  }
+  if(pop!=='signal'){$('metrics80').hidden=true;$('details80').setAttribute('aria-expanded','false')}
+}
+function keyboardFocus80(event,id){
+  if(!event.detail)$(id).focus({preventScroll:true});
+}
+const handle80=$('handle80');
+handle80.onpointerdown=e=>{
+  if(!e.isPrimary||e.button!==0)return;
+  dragged80=false;
+  handle80.setPointerCapture(e.pointerId);
+  pan80={id:e.pointerId,x:e.clientX,y:e.clientY,start:handle80.offsetTop,drag:false};
+};
+handle80.onpointermove=e=>{
+  if(pan80?.id!==e.pointerId)return;
+  if(Math.hypot(e.clientY-pan80.y,e.clientX-pan80.x)<5&&!pan80.drag)return;
+  pan80.drag=true;
+  const h=$('desktop80').clientHeight;
+  const y=Math.min(h-60,Math.max(0,pan80.start+e.clientY-pan80.y));
+  const handleRatio80=y/(h-60);
+  handle80.style.top=(handleRatio80*100)+'%';
+  handle80.style.marginTop=(-60*handleRatio80)+'px';
+};
+handle80.onpointerup=e=>{
+  if(e.pointerId===pan80?.id){dragged80=pan80.drag;pan80=null}
+};
+handle80.onlostpointercapture=handle80.onpointercancel=()=>{pan80=null};
+handle80.onclick=e=>{
+  if(e.detail&&dragged80){dragged80=false;return}
+  rail80(true);keyboardFocus80(e,'picture80');
+};
+$('fold80').onclick=e=>{rail80(false);keyboardFocus80(e,'handle80')};
+$('exit80').onclick=$('switch80').onclick=()=>{rail80(false);$('computers80').classList.remove('detail80');move80('')};
+for(const name of ['picture','mouse']){
+  $(name+'80').onclick=()=>rail80(true,pop80===name?'':name);
+}
+$('closeFly80').onclick=e=>{const id=pop80+'80';rail80(true);keyboardFocus80(e,id)};
+$('strength80').onclick=()=>rail80(false,pop80==='signal'?'':'signal');
+$('details80').onclick=()=>{
+  $('metrics80').hidden=!$('metrics80').hidden;
+  $('details80').setAttribute('aria-expanded',String(!$('metrics80').hidden));
+};
+$('typing80').onclick=e=>{rail80(false,'input');keyboardFocus80(e,'styles80')};
+$('minimize80').onclick=e=>{rail80(false);keyboardFocus80(e,'handle80')};
+$('styles80').onclick=()=>move80('keys');
+for(const letter of 'QWERTY')$('keySample80').append(button(letter,()=>{}));
+$('desktop80').onclick=e=>{if(e.target===$('desktop80'))rail80(opened80)};
+$('desktop80').addEventListener('keydown',e=>{
+  if(e.key!=='Escape')return;
+  const next=pop80&&opened80;
+  rail80(Boolean(next));keyboardFocus80(e,next?'picture80':'handle80');
+});
+const pointerPrefs80=[true,true];let pointerMode80=0;
+function cursorChoice80(){
+  set('hoverLabel80',pointerMode80?'显示鼠标':'悬停');
+  toggle($('hover80'),pointerPrefs80[pointerMode80]);
+}
+$('hover80').onclick=()=>{pointerPrefs80[pointerMode80]=!pointerPrefs80[pointerMode80];cursorChoice80()};
+for(const group of ['quality80','pointer80','cursor80']){
+  const buttons=[...$(group).querySelectorAll('button')];
+  buttons.forEach((b,i)=>b.onclick=()=>{
+    buttons.forEach((it,j)=>toggle(it,i===j));
+    if(group==='pointer80'){pointerMode80=i;cursorChoice80()}
+  });
+}
 function palette80(platform){
   target80=platform;
   const mac=target80==='mac';
@@ -656,9 +821,11 @@ function palette80(platform){
       [plate,cap,ink,special]=['202327','36393e','f8f8f9','494e55'];
     }
     set('choice80',name);
-    caps.style.setProperty('--travel',$('depth80').getAttribute('aria-pressed')==='true'?(mac?'1.5px':'4px'):'0px');
+    const travel=$('depth80').getAttribute('aria-pressed')==='true'&&!matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const shared=$('v80').style;
+    shared.setProperty('--travel',travel?(mac?'1.5px':'3.5px'):'0px');
     const specialInk=(!mac&&n)?'ffffff':ink;
-    for(const [prop,tone] of Object.entries({plate,cap,letter:ink,alt,special,specialInk}))caps.style.setProperty('--'+prop,'#'+tone);
+    for(const [prop,tone] of Object.entries({plate,cap,letter:ink,alt,special,specialInk}))shared.setProperty('--'+prop,'#'+tone);
     [...$('finishes80').children].forEach((b,i)=>toggle(b,i===n));
   }
   const capsText=mac?['Q','W','E','R','T','Y','U','A','S','D','F','G','return']:['Q','W','E','R','T','Y','U','A','S','D','F','G','Enter'];
@@ -681,18 +848,23 @@ function edition80(fragment) {
     if(!home.hidden){root.hidden=false;home.hidden=true;current=null}
     return false;
   }
+  const backToKeys=fragment==='v80-live'&&!home.hidden&&!$('keys80').hidden;
+  if(fragment==='v80'&&$('computers80').hidden)$('computers80').classList.remove('detail80');
   home.hidden=false;root.hidden=true;
   document.title='Handy 交互 V2 · 设备、连接与键盘';
   for(const id of ['computers','live','keys'])$(id+'80').hidden=id==='computers'?!['v80','v80-busy','v80-end'].includes(fragment):fragment!=='v80-'+id;
   for(const a of $('routes80').children)active(a,a.hash==='#'+fragment);
-  if(busy||end)pick80(1);else pick80(selected80);
+  if(busy||end)pick80(1);
+  else if(backToKeys)pick80(target80==='mac'?0:selected80===3?3:1);
+  else pick80(fragment==='v80-live'&&selected80===2?0:selected80);
   set('connected80','已连接到'+devices80[selected80][0]);
-  if(fragment==='v80-keys')palette80(target80);
+  if(fragment==='v80-live'||fragment==='v80-keys')palette80(target80);
+  if(fragment==='v80-live')rail80(false,backToKeys?'input':'');
   set('scenario80',({
     'v80':'选择「工作电脑」并点按「连接桌面」查看接管弹窗。配对属于筛选条件，状态来自最近一次验证。点刷新可查看检测过程。',
     'v80-busy':'只有通过身份核验并取得接管许可后才能断开原桌面。返回不影响原连接。',
     'v80-end':'自动恢复失败后保留具体原因。主动退出时不提示。其他设备接管后不自动抢回。',
-    'v80-live':'点按「配列与配色」可直接调整当前系统的虚拟键盘。',
+    'v80-live':'上下拖动右侧把手，点按后从固定位置展开。试着切换画面、鼠标和输入，或点左上角查看连接状态。',
     'v80-keys':'轻按色卡更换配色。开启按键特效后试按键帽。Mac 键程较短，Windows 较深。'
   })[fragment]);
   if(busy||end)$(busy?'takeover80':'ended80').showModal();

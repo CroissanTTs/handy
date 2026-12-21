@@ -137,6 +137,7 @@ struct TabletRailOptions: View {
     let resolutionStatus: String
     let resolutionLabel: (PCDisplayResolution) -> String
     let select: (TabletRailPage?) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
     private let accent = TabletRailPage.amber
     private let quiet = Color.white.opacity(0.68)
     private var mouse: Bool { remote.mobilePointing == .mouse }
@@ -193,6 +194,7 @@ struct TabletRailOptions: View {
             .frame(maxWidth: .infinity, minHeight: 46)
             .foregroundStyle(selected ? Color(red: 0.18, green: 0.1, blue: 0.035) : Color.white)
             .background(selected ? accent : .white.opacity(0.09), in: RoundedRectangle(cornerRadius: 11))
+            .animation(HandyMotion.selection(reduced), value: selected)
             .contentShape(Rectangle())
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -223,9 +225,10 @@ struct TabletRailOptions: View {
                     Spacer()
                     Capsule().fill(on ? accent : Color.white.opacity(0.23))
                         .frame(width: 44, height: 26)
-                        .overlay(alignment: on ? .trailing : .leading) {
-                            Circle().fill(Color.white).frame(width: 22, height: 22).padding(2)
+                        .overlay {
+                            Circle().fill(Color.white).frame(width: 22, height: 22).offset(x: on ? 9 : -9)
                         }
+                        .animation(HandyMotion.selection(reduced), value: on)
                 }
                 .frame(minHeight: 58).contentShape(Rectangle())
             }
@@ -264,6 +267,7 @@ struct TabletRailOptions: View {
             .foregroundStyle(checked == true ? accent : .white)
             .background(checked == true ? accent.opacity(0.13) : .white.opacity(0.07),
                         in: RoundedRectangle(cornerRadius: 11))
+            .animation(HandyMotion.selection(reduced), value: checked)
             .contentShape(Rectangle())
         }
         .accessibilityAddTraits(checked == true ? .isSelected : [])
