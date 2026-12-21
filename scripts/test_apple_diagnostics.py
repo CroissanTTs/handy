@@ -137,7 +137,7 @@ def test_guest_entry(app_probe, service, monkeypatch, role):
         receiver, *_, folder = active
         drive(app_probe, "guest_" + role, folder, receiver.port, receiver)
 
-    exercise_guest(service, monkeypatch, role, run, explicit=True)
+    exercise_guest(service, monkeypatch, role, run, explicit=True, mixed=mixed_selection)
 
 
 def test_two_way_saved_apple_pairing(app_probe, tmp_path):

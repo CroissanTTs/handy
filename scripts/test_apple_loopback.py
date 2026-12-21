@@ -109,7 +109,7 @@ def test_apple_guest(service, monkeypatch, role):
     exercise_guest(service, monkeypatch, role, run)
 
 
-def exercise_guest(service, monkeypatch, role, run, *, explicit=False):
+def exercise_guest(service, monkeypatch, role, run, *, explicit=False, mixed=None):
     """Exercise the guest listener without the Windows UI, firewall or a real desktop."""
     if os.environ.get("HANDY_GUEST_FIXTURE") != "1":
         pytest.skip("Requires a reviewed Windows temporary sharing fixture")
@@ -123,13 +123,24 @@ def exercise_guest(service, monkeypatch, role, run, *, explicit=False):
     previous.stop()
     clip = role == "clipboard"
     rc26_guest = clip and os.environ.get("HANDY_PC_RC26_FIXTURE") == "1"
-    guest_writes, requests = [], []
+    guest_read = rc26_guest and os.environ.get("HANDY_PC_RC27_FIXTURE") == "1"
+    guest_reads, guest_writes, requests = [], [], []
     if clip:
         from windows import pc_clipboard
+        original_clipboard = pc_clipboard.clipboard
 
         def guest_board(value=None, *, text_guard=None):
-            # RC 26's temporary scope rejects get_text before accessing the
-            # board. The separately authorized write must still work.
+            if value is None:
+                assert guest_read and text_guard is not None
+                guest_reads.append(True)
+                if len(guest_reads) == 2:
+                    assert mixed is not None
+                    return mixed(original_clipboard, text_guard)
+                text_guard()
+                if len(guest_reads) == 3:
+                    raise PermissionError("synthetic editor read grant withdrawn")
+                return "LOOPBACK"
+            # Old and new hosts must still accept a separately authorized write.
             assert value == "GUEST-WRITE"
             guest_writes.append(value)
 
@@ -171,11 +182,15 @@ def exercise_guest(service, monkeypatch, role, run, *, explicit=False):
             assert receiver.ended.wait(5)
             assert receiver.reason == "disconnected"
             assert "ack" in reads and captures
+            # RC 25 opens no editor channel, RC 26 rejects the one request up
+            # front. RC 27 checks success, mixed files, and a denied read.
+            attempts = 3 if guest_read else int(rc26_guest)
             assert seen == (["pair", "adaptive-v4"] + (["input-v1"] if access.control else [])
-                            + (["clipboard-v1"] * 2 if rc26_guest else []))
-            assert requests == ([({"type": "get_text"}, False)] if rc26_guest else [])
+                            + ["clipboard-v1"] * (attempts + int(rc26_guest)))
+            assert requests == [({"type": "get_text"}, guest_read)] * attempts
+            assert guest_reads == ([True] * 3 if guest_read else [])
             assert guest_writes == (["GUEST-WRITE"] if rc26_guest else [])
-            assert "get" not in reads and "get_text" not in reads
+            assert "get" not in reads and reads.count("get_text") == len(guest_reads)
         else:
             assert not receiver.ended.is_set() and not receiver.done
             assert seen == ["pair", "files-v2", "files-v2"]

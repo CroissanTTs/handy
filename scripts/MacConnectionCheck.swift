@@ -293,7 +293,7 @@ struct MacConnectionCheck {
         }
         // RC 26 advertises get_text but its temporary receiver refuses it.
         // Verify the refusal, no get fallback, and a still-usable desktop.
-        if !permanent && ProcessInfo.processInfo.environment["HANDY_PC_RC26_FIXTURE"] == "1" {
+        if !permanent && ProcessInfo.processInfo.environment["HANDY_PC_RC27_FIXTURE"] != "1" {
             do {
                 _ = try await channel.fetchText()
                 throw Failure(reason: "Recheck the pinned RC 26 guest limitation")
@@ -304,15 +304,17 @@ struct MacConnectionCheck {
         }
         let received = try await channel.fetchText()
         try require(received == "LOOPBACK", "Did not read the in-memory Windows clipboard")
-        if permanent {
-            do {
-                _ = try await channel.fetchText()
-                throw Failure(reason: "Accepted text mixed with a file selection")
-            } catch PCClipboardError.content {}
-            do {
-                _ = try await channel.fetchText()
-                throw Failure(reason: "Read survived authorization withdrawal")
-            } catch PCClipboardError.denied {}
+        do {
+            _ = try await channel.fetchText()
+            throw Failure(reason: "Accepted text mixed with a file selection")
+        } catch PCClipboardError.content {}
+        do {
+            _ = try await channel.fetchText()
+            throw Failure(reason: "Read survived authorization withdrawal")
+        } catch PCClipboardError.denied {}
+        if !permanent {
+            try require(remote.ready && remote.canInput, "Editor read closed the temporary desktop")
+            try await channel.send(PCClipboardValue(text: "GUEST-WRITE"))
         }
     }
 

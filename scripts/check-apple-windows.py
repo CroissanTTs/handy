@@ -42,6 +42,7 @@ REVIEWED_015_RC22 = "b5f19948093b7fdc3822f2ac9132e3263938573f"
 REVIEWED_015_RC24 = "f1f61eec037daefb19b677ef24e36e950107991c"
 REVIEWED_015_RC25 = "58759630387dbbf4e7481a8314850c8ac1781264"
 REVIEWED_015_RC26 = "474fceb5552dab220a55b21da5732c1fe049df09"
+REVIEWED_015_RC27 = "7c6b4068b441bd0a94939c9a1edeee53ce788141"
 REVIEWED_015_RC23 = "ef5f752d43bf745ff950a82cdfa7a6252e62c572"
 REVIEWED_015_DISPLAY_PHASE = "cfbee367b9953d2fc1c2904776246363d657d993"
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,8 +83,8 @@ def mobile_peer(folder):
 
 def limit_interop_codecs(peer, reviewed):
     """Only the reviewed private functional fixture can use the one-worker codecs."""
-    if reviewed not in (REVIEWED_015_RC20, REVIEWED_015_RC21, REVIEWED_015_RC22, REVIEWED_015_RC23, REVIEWED_015_RC24, REVIEWED_015_RC25, REVIEWED_015_RC26):
-        raise ValueError("A single codec worker requires a reviewed RC 20–26 fixture")
+    if reviewed not in (REVIEWED_015_RC20, REVIEWED_015_RC21, REVIEWED_015_RC22, REVIEWED_015_RC23, REVIEWED_015_RC24, REVIEWED_015_RC25, REVIEWED_015_RC26, REVIEWED_015_RC27):
+        raise ValueError("A single codec worker requires a reviewed RC 20–27 fixture")
     for filename, old, new, expected in (
         ("office_video.py", "self.workers = 4 if width * height >= 1280 * 720 and (os.cpu_count() or 1) >= 8 else 2",
          "self.workers = 1", 1),
@@ -170,6 +171,8 @@ def main():
                            help="check Windows 0.15 RC 18 with an optional Mac IME position")
     candidate.add_argument("--rc15-19", action="store_true",
                            help="check Windows 0.15 RC 19 with 104 physical keys")
+    candidate.add_argument("--rc15-27", action="store_true",
+                           help="check Windows 0.15 RC 27 with scoped invitation support")
     candidate.add_argument("--rc15-26", action="store_true",
                            help="check Windows 0.15 RC 26 with explicit text clipboard reads")
     candidate.add_argument("--rc15-25", action="store_true",
@@ -205,31 +208,31 @@ def main():
     parser.add_argument("--prepared-motion", action="store_true",
                         help="use the 16-frame ping-pong source from Windows video_path_probe")
     args = parser.parse_args()
-    native_end = args.rc15_24 or args.rc15_25 or args.rc15_26
+    native_end = args.rc15_24 or args.rc15_25 or args.rc15_26 or args.rc15_27
     recovery_peer = args.rc15_21 or args.rc15_22 or args.rc15_23 or native_end
     handoff_peer = args.rc15_20 or recovery_peer
     if args.low_load_interop and (not (args.rc15 or args.rc15_link) or not handoff_peer
                                  or args.input_only or args.sessions_only):
-        parser.error("--low-load-interop requires full --rc15 or --rc15-link checks with --rc15-20 through --rc15-26")
+        parser.error("--low-load-interop requires full --rc15 or --rc15-link checks with --rc15-20 through --rc15-27")
     full_keys = args.rc15_19 or handoff_peer
     caret_peer = args.rc15_17 or args.rc15_18 or full_keys
     pause_peer = args.rc15_12 or args.rc15_14 or args.rc15_15 or args.rc15_16 or caret_peer
     if args.sessions_only and (not args.rc15 or not pause_peer or args.input_only):
-        parser.error("--sessions-only requires --rc15 and --rc15-12 or --rc15-14 through --rc15-26 without --input-only")
+        parser.error("--sessions-only requires --rc15 and --rc15-12 or --rc15-14 through --rc15-27 without --input-only")
     if args.release_motion and args.sessions_only not in ("motion", "video"):
         parser.error("--release-motion requires --sessions-only motion or video")
     if args.sessions_only == "video" and not (args.release_motion and native_end):
-        parser.error("--sessions-only video requires --rc15 --release-motion and --rc15-24 through --rc15-26")
+        parser.error("--sessions-only video requires --rc15 --release-motion and --rc15-24 through --rc15-27")
     if args.sessions_only == "motion" and not (args.rc15_23 or native_end):
-        parser.error("--sessions-only motion requires --rc15 and --rc15-23 through --rc15-26")
-    if args.sessions_only == "clipboard" and not (args.rc15_25 or args.rc15_26):
-        parser.error("--sessions-only clipboard requires --rc15 and --rc15-25 or --rc15-26")
+        parser.error("--sessions-only motion requires --rc15 and --rc15-23 through --rc15-27")
+    if args.sessions_only == "clipboard" and not (args.rc15_25 or args.rc15_26 or args.rc15_27):
+        parser.error("--sessions-only clipboard requires --rc15 and --rc15-25 through --rc15-27")
     if args.sessions_only == "handoff" and not handoff_peer:
-        parser.error("--sessions-only handoff requires --rc15 and --rc15-20 through --rc15-26")
+        parser.error("--sessions-only handoff requires --rc15 and --rc15-20 through --rc15-27")
     if args.sessions_only == "caret" and not caret_peer:
-        parser.error("--sessions-only caret requires --rc15 and --rc15-17 through --rc15-26")
+        parser.error("--sessions-only caret requires --rc15 and --rc15-17 through --rc15-27")
     if args.paste_only and not (args.rc15_link and full_keys):
-        parser.error("--paste-only requires --rc15-link and --rc15-19 through --rc15-26")
+        parser.error("--paste-only requires --rc15-link and --rc15-19 through --rc15-27")
     if args.input_only and not args.rc15:
         parser.error("--input-only requires --rc15")
     film = args.rc15_video or args.rc15_video_mobile
@@ -270,11 +273,13 @@ def main():
                  "HANDY_GUEST_FIXTURE", "HANDY_GUEST_ROLE", "HANDY_PC_RC9_FIXTURE", "HANDY_PC_RC12_FIXTURE",
                  "HANDY_PC_RC14_FIXTURE", "HANDY_PC_RC16_FIXTURE", "HANDY_PC_CARET_FIXTURE",
                  "HANDY_PC_RC19_FIXTURE", "HANDY_PC_RC20_FIXTURE", "HANDY_PC_RC22_FIXTURE",
-                 "HANDY_PC_RC24_FIXTURE", "HANDY_PC_RC26_FIXTURE", "HANDY_PC_MOTION_FIXTURE", "HANDY_RELEASE_MOTION",
+                 "HANDY_PC_RC24_FIXTURE", "HANDY_PC_RC26_FIXTURE", "HANDY_PC_RC27_FIXTURE", "HANDY_PC_MOTION_FIXTURE", "HANDY_RELEASE_MOTION",
                  "HANDY_MOTION_HOST", "HANDY_MOTION_GESTURE", "HANDY_PC_VIDEO16_FIXTURE",
                  "HANDY_TABS_HOST", "HANDY_TABS_VIEWER", "HANDY_LOCK_HOST", "HANDY_CARET_HOST", "HANDY_CARET_MODE"):
         os.environ.pop(flag, None)
-    if args.rc15_26:
+    if args.rc15_27:
+        os.environ["HANDY_PC_RC27_FIXTURE"] = "1"
+    if args.rc15_26 or args.rc15_27:
         os.environ["HANDY_PC_RC26_FIXTURE"] = "1"
     if styled:
         reviewed = REVIEWED_013_RC2 if args.rc2 else REVIEWED_013
@@ -319,16 +324,17 @@ def main():
                     reviewed = REVIEWED_015_RC19
                     os.environ["HANDY_PC_RC19_FIXTURE"] = "1"
                     if handoff_peer:
-                        reviewed = (REVIEWED_015_RC26 if args.rc15_26 else
+                        reviewed = (REVIEWED_015_RC27 if args.rc15_27 else
+                                    REVIEWED_015_RC26 if args.rc15_26 else
                                     REVIEWED_015_RC25 if args.rc15_25 else
                                     REVIEWED_015_RC24 if args.rc15_24 else
                                     REVIEWED_015_RC23 if args.rc15_23 else
                                     REVIEWED_015_RC22 if args.rc15_22 else
                                     REVIEWED_015_RC21 if args.rc15_21 else REVIEWED_015_RC20)
                         os.environ["HANDY_PC_RC20_FIXTURE"] = "1"
-                        if reviewed in (REVIEWED_015_RC24, REVIEWED_015_RC25, REVIEWED_015_RC26):
+                        if reviewed in (REVIEWED_015_RC24, REVIEWED_015_RC25, REVIEWED_015_RC26, REVIEWED_015_RC27):
                             os.environ["HANDY_PC_RC24_FIXTURE"] = "1"
-                        if reviewed in (REVIEWED_015_RC22, REVIEWED_015_RC23, REVIEWED_015_RC24, REVIEWED_015_RC25, REVIEWED_015_RC26):
+                        if reviewed in (REVIEWED_015_RC22, REVIEWED_015_RC23, REVIEWED_015_RC24, REVIEWED_015_RC25, REVIEWED_015_RC26, REVIEWED_015_RC27):
                             os.environ["HANDY_PC_RC22_FIXTURE"] = "1"
                 os.environ["HANDY_PC_CARET_FIXTURE"] = "1"
             os.environ["HANDY_PC_RC12_FIXTURE"] = "1"
