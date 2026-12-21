@@ -62,45 +62,66 @@ struct TabletSessionPicker: View {
     private var palette: HandyPalette { HandyPalette(scheme: scheme) }
 
     var body: some View {
+        // In compact height the system can offer less than the ideal
+        // popover size. Both actions stay reachable while just the rows scroll.
+        let listHeight = min(260, CGFloat(max(1, workspace.tabs.count)) * 54)
         VStack(spacing: 10) {
             HStack {
                 Text("切换电脑").font(.headline)
                 Spacer()
-                Button("完成", action: close).frame(minHeight: 44)
+                Button(action: close) {
+                    Text("完成").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .measuredForLayoutCheck("pickerDone")
             }
-            ScrollView {
-                VStack(spacing: 6) {
-                    ForEach(workspace.tabs) { page in
-                        let active = page.id == workspace.current.id
-                        Button {
-                            close()
-                            if !active { workspace.select(page.id) }
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "desktopcomputer")
-                                Text(verbatim: workspace.name(page)).lineLimit(1).truncationMode(.middle)
-                                Spacer(minLength: 4)
-                                if active { Image(systemName: "checkmark") }
-                                else {
-                                    Text(workspace.usesLegacyDisplay(page) ? "兼容模式" : "后台").font(.caption)
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(spacing: 6) {
+                        ForEach(workspace.tabs) { page in
+                            let active = page.id == workspace.current.id
+                            Button {
+                                close()
+                                if !active { workspace.select(page.id) }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "desktopcomputer")
+                                    Text(verbatim: workspace.name(page)).lineLimit(1).truncationMode(.middle)
+                                    Spacer(minLength: 4)
+                                    if page.grantedMode == .view {
+                                        Text("仅显示").font(.caption).lineLimit(1).layoutPriority(1)
+                                    }
+                                    if active { Image(systemName: "checkmark") }
+                                    else {
+                                        Text(workspace.usesLegacyDisplay(page) ? "兼容模式" : "后台").font(.caption)
+                                    }
                                 }
+                                .padding(.horizontal, 12).frame(minHeight: 48)
+                                .foregroundStyle(active ? palette.accent : palette.ink)
+                                .background(active ? palette.tint : palette.rail, in: RoundedRectangle(cornerRadius: 12))
                             }
-                            .padding(.horizontal, 12).frame(minHeight: 48)
-                            .foregroundStyle(active ? palette.accent : palette.ink)
-                            .background(active ? palette.tint : palette.rail, in: RoundedRectangle(cornerRadius: 12))
-                        }.accessibilityIdentifier("sessions.switch")
+                            .id(page.id)
+                            .accessibilityAddTraits(active ? .isSelected : [])
+                            .accessibilityIdentifier("sessions.switch")
+                            #if HANDY_ENTRY_CHECK && targetEnvironment(macCatalyst)
+                            .measuredForLayoutCheck("pickerRow." + page.id.uuidString)
+                            #endif
+                        }
                     }
                 }
+                .onAppear { reader.scrollTo(workspace.current.id, anchor: .center) }
             }
-            .frame(height: min(260, CGFloat(max(1, workspace.tabs.count)) * 54))
+            .frame(minHeight: 48, idealHeight: listHeight, maxHeight: listHeight)
+            .clipped()
+            .measuredForLayoutCheck("pickerScroll")
             Button {
                 close()
                 workspace.showDevices()
             } label: {
                 Label("连接另一台电脑", systemImage: "plus").frame(maxWidth: .infinity, minHeight: 44)
             }.accessibilityIdentifier("sessions.add")
+            .measuredForLayoutCheck("pickerAdd")
         }
-        .padding(16).frame(width: 318).foregroundStyle(palette.ink)
+        .padding(16).frame(minWidth: 0, idealWidth: 318, maxWidth: 318).foregroundStyle(palette.ink)
         .background(palette.surface).tint(palette.accent)
     }
 }

@@ -369,11 +369,11 @@ struct DeviceStatusBadge: View {
     let presence: PCDesktopPresence?
     let saved: Bool
     let nearby: Bool
-    var connected = false
+    var connectedMode: PCMode?
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var label: String {
-        if connected { return "已连接" }
+        if let connectedMode { return connectedMode == .view ? "仅显示" : "已连接" }
         if !saved { return nearby ? "附近发现" : "待核对" }
         switch presence {
         case .idle: return "空闲"
@@ -390,7 +390,7 @@ struct DeviceStatusBadge: View {
     }
 
     private var tint: Color {
-        if connected || (saved && presence == .controlled) || presence == .busy {
+        if connectedMode != nil || (saved && presence == .controlled) || presence == .busy {
             return palette.color(0xffbd67, 0x935200)
         }
         switch presence {
@@ -602,7 +602,7 @@ struct ComputerHome<Status: View>: View {
         let visible = scenePhase == .active && !browsingFiles && !remote.busy && !remote.isParked &&
             remote.invitation == nil && remote.fileTarget == nil && !remote.devices.isEmpty &&
             panel == nil && remote.occupancy == nil && remote.certificateChange == nil
-        let hosts = visible ? rows.filter { $0.saved && workspace?.existing($0.host, mode: .desktop) == nil }.map(\.host) : []
+        let hosts = visible ? rows.filter { $0.saved && workspace?.savedDisplay($0.host) == nil }.map(\.host) : []
         #endif
         return .init(page: ObjectIdentifier(remote), targets: hosts,
                      direct: remote.preferDirect ? selected : nil, revision: scanRevision)
@@ -775,7 +775,7 @@ struct ComputerHome<Status: View>: View {
                                 hasShared: !shared.isEmpty,
                                 toggleSearch: toggleSearch, choose: remote.selectComputer,
                                 settings: { panel = .settings }, add: add, activity: { host in
-                    workspace?.existing(host, mode: .desktop) == nil ? nil : "已连接"
+                    workspace?.savedDisplay(host)?.grantedMode
                 }) {
                     sharedDevices(shared, top: {})
                 }
@@ -784,9 +784,16 @@ struct ComputerHome<Status: View>: View {
             }
             if !layout.portrait { Divider() }
             if let item = target, detail {
+                let saved = remote.invitation == nil ? workspace?.savedDisplay(item.id) : nil
                 TabletDestination(layout: layout, palette: palette, remote: remote, item: item,
-                                  desktopOpen: remote.invitation == nil && workspace?.existing(item.id, mode: .desktop) != nil,
-                                  open: open, control: {
+                                  desktopMode: saved?.grantedMode, open: {
+                    if let saved {
+                        workspace?.resumeDisplay(saved.id, host: item.id)
+                        return
+                    }
+                    remote.mode = .desktop
+                    open()
+                }, control: {
                     if remote.invitation == nil, workspace?.openExisting(item.id, mode: .control) == true { return }
                     remote.connectMouse()
                 }) {
@@ -1072,7 +1079,7 @@ struct ComputerHome<Status: View>: View {
         let look = remote.lastIllustration(row.host)
         let profile = row.saved ? book.profile(.host(row.host)) : .empty
         let state = DeviceStatusBadge(palette: palette, presence: directory.values[row.host], saved: row.saved,
-                                      nearby: row.nearby, connected: workspace?.existing(row.host, mode: .desktop) != nil)
+                                      nearby: row.nearby, connectedMode: workspace?.savedDisplay(row.host)?.grantedMode)
         return HStack(spacing: 8) {
             Button(action: select) {
                 HStack(spacing: 10) {

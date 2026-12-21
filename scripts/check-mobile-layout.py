@@ -17,6 +17,7 @@ def main():
     suite.add_argument("--motion-only", action="store_true", help="reverse local controls on a synthetic desktop")
     suite.add_argument("--home-only", action="store_true", help="run the connection layouts only")
     suite.add_argument("--tablet-only", action="store_true", help="run the tablet session layouts only")
+    suite.add_argument("--sessions-only", action="store_true", help="check device tabs and the desktop picker")
     suite.add_argument("--zoom-only", action="store_true", help="verify the local zoom panel in compatibility mode")
     suite.add_argument("--keys-only", action="store_true", help="measure the live shortcut keyboard only")
     suite.add_argument("--appearance-only", action="store_true", help="check theme updates and relaunch with a synthetic session")
@@ -27,7 +28,7 @@ def main():
     args = parser.parse_args()
     if args.paste_only and not args.link:
         parser.error("--paste-only requires --link")
-    if args.link and (args.motion_only or args.zoom_only or args.home_only or args.tablet_only or args.keys_only
+    if args.link and (args.motion_only or args.sessions_only or args.zoom_only or args.home_only or args.tablet_only or args.keys_only
                       or args.names_only or args.appearance_only or args.home_samples):
         parser.error("run network and layout fixtures separately")
     if (args.motion_only or args.names_only or args.appearance_only) and args.home_samples:
@@ -51,6 +52,9 @@ def main():
             from hidden import run_suite
             run_suite(binary, paste_only=args.paste_only)
             return
+        if args.sessions_only:
+            subprocess.run([binary, "--sessions-only", *command], check=True, timeout=40)
+            return
         if args.zoom_only:
             subprocess.run([binary, "--zoom-only", *command], check=True, timeout=25)
             return
@@ -72,6 +76,7 @@ def main():
         if args.keys_only or not (args.home_only or args.tablet_only or args.home_samples):
             if not args.keys_only:
                 subprocess.run([binary, "--zoom-only"], check=True, timeout=25)
+                subprocess.run([binary, "--sessions-only"], check=True, timeout=40)
             # The actual test iPad uses the iOS 15 paste button. Keep the
             # default check on the modern system control as well.
             legacy = ["--ios15-layout"] if args.home_samples else []

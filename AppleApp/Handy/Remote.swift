@@ -997,6 +997,13 @@ final class Remote: ObservableObject {
         #endif
     }
 
+    /// Only for the isolated home fixture. No credentials or retry path.
+    func fixtureInterruption(_ reason: PCInterruptionReason) {
+        precondition(preferences !== UserDefaults.standard && address.hasSuffix(".invalid") && session != nil)
+        onInterruption?(Interruption(host: address, name: deviceLabel(address), reason: reason,
+                                    mode: mode, pin: nil, publicKey: nil, path: .system))
+    }
+
     func fixtureEvent(_ event: PCEvent) {
         precondition((target == "simulator.invalid" || (preferences !== UserDefaults.standard &&
             address.hasPrefix("192.0.2."))) && address == target && session != nil)

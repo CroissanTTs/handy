@@ -264,6 +264,10 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             try pairedNames(args[2], id: id)
             return
         }
+        if args.contains("--sessions-only") {
+            try checkSessionNavigation()
+            return
+        }
         if args.contains("--zoom-only") {
             // Force the real compatibility toolbar by using a larger Dynamic Type category.
             for (w, h, mode) in [(390, 844, PCMode.desktop), (844, 390, .view),
@@ -271,6 +275,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 try measure(CGSize(width: w, height: h), mode, production: true,
                             category: .extraExtraLarge, floating: true, zoomSample: true)
             }
+            try measure(CGSize(width: 390, height: 844), .desktop, production: true,
+                        category: .extraExtraLarge, floating: true, zoomSample: true, statisticsSample: true)
             return
         }
         if args.contains("--motion-only") {
@@ -1319,7 +1325,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             throw Failure(detail: "No tablet layout")
         }
         let options = TabletDestination(layout: layout, palette: HandyPalette(scheme: .light), remote: idle,
-                                        item: item, desktopOpen: false, open: {}, control: {},
+                                        item: item, desktopMode: nil, open: {}, control: {},
                                         more: { home.tabletOptions(item) }, status: { EmptyView() }, page: .options)
         let panels = try sample("options", size, options)
         guard panels["tabletOptionsGrid"] != nil, panels["connection.reauthorize"] != nil,
@@ -1327,7 +1333,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             throw Failure(detail: "Device management must be scoped to a computer")
         }
         let renew = TabletDestination(layout: layout, palette: HandyPalette(scheme: .light), remote: idle,
-                                      item: item, desktopOpen: false, open: {}, control: {},
+                                      item: item, desktopMode: nil, open: {}, control: {},
                                       more: { EmptyView() }, status: { EmptyView() }, page: .reauthorize)
         let choices = try sample("reauthorize", size, renew)
         guard let desktop = choices["connection.renewDesktop"], let files = choices["connection.renewFiles"],
@@ -1622,6 +1628,158 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                                   lastSession: now.addingTimeInterval(-[30, 4200, 86400, 432000][index]),
                                   presence: [.controlled, .idle, .offline, PCDesktopPresence.unknown][index])
         }
+    }
+
+    /// Synthetic parked connections only. The actual strip, home and in-session
+    /// picker use their normal SwiftUI hierarchy and agree on the same page IDs.
+    private static func checkSessionNavigation() throws {
+        let suite = "HandyTabs." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No tab domain") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let names = ["studio.invalid", "laptop.invalid", "office.invalid",
+                     "computer-with-a-long-name.invalid", "study.invalid", "mini.invalid"]
+        defaults.set(names, forKey: "devices")
+        defaults.set(names[0], forKey: "preferredHost")
+        let desk = ControllerWorkspace(initial: Remote(preferences: defaults))
+        let links = names.map { _ in LayoutInput() }
+        func insert(_ index: Int, _ sink: LayoutInput) throws {
+            let page = desk.current.remote
+            page.attachFixture(sink, host: names[index])
+            page.mode = index == 1 ? .view : .desktop
+            let grants = index == 2 ? ["input"] : index == 5 ? ["display-pause-v1"] : ["input", "display-pause-v1"]
+            page.features = try PCFeatures(platform: "windows", capabilities: grants)
+            page.busy = true
+            page.ready = true
+            desk.showDevices()
+        }
+        for (index, link) in links.enumerated() { try insert(index, link) }
+        let pages = desk.tabs
+        guard pages.count == names.count, pages.map({ $0.remote.selectedHost }) == names,
+              pages.allSatisfy({ $0.remote.isParked }),
+              desk.usesLegacyDisplay(pages[2]), !desk.usesLegacyDisplay(pages[0]),
+              pages[5].remote.mode == .desktop, pages[5].grantedMode == .view,
+              desk.existing(names[1], mode: .view)?.id == pages[1].id,
+              !desk.openExisting(names[1], mode: .desktop)
+        else { throw Failure(detail: "Missing, reordered or upgraded parked tab") }
+
+        func render<Body: View>(_ page: Body, size: CGSize, dark: Bool, name: String,
+                                check: ([String: CGRect], CGRect) throws -> Void) throws {
+            let bounds = CGRect(origin: .zero, size: size)
+            let window = UIWindow(frame: bounds)
+            let view = page.defaultAppStorage(defaults)
+                .environment(\.scenePhase, .active)
+                .environment(\.horizontalSizeClass, size.width < 600 ? .compact : .regular)
+                .environment(\.verticalSizeClass, size.height < 430 ? .compact : .regular)
+                .environment(\.locale, Locale(identifier: "zh-Hans"))
+                .environment(\.colorScheme, dark ? .dark : .light)
+                .frame(width: size.width, height: size.height).ignoresSafeArea()
+            let host = UIHostingController(rootView: view)
+            guard let root = host.view else { throw Failure(detail: "No session view") }
+            root.frame = bounds
+            window.rootViewController = host
+            if root.superview == nil { window.addSubview(root) }
+            host.beginAppearanceTransition(true, animated: false)
+            host.endAppearanceTransition()
+            defer {
+                host.beginAppearanceTransition(false, animated: false)
+                host.endAppearanceTransition()
+                root.removeFromSuperview()
+                window.rootViewController = nil
+            }
+            let frames = controlFrames("", in: root)
+            try check(frames, bounds.insetBy(dx: -0.51, dy: -0.51))
+            try saveSample(name + (dark ? "dark" : "light"), size: size, root: root, container: window)
+        }
+
+        for dark in [false, true] {
+            for (w, h) in [(390, 844), (844, 390), (820, 1180), (1180, 820), (320, 568), (568, 320)] {
+                let size = CGSize(width: w, height: h)
+                let viewing = w == 820 || w == 320
+                desk.current.remote.selectComputer(names[viewing ? 1 : 0])
+                try render(Home(rendering: desk), size: size, dark: dark, name: "sessionhome") { frames, bounds in
+                    guard let strip = frames["sessionsStrip"], let home = frames["sessionsHome"],
+                          let more = frames["sessionsAdd"], let scroll = frames["sessionsScroll"],
+                          [strip, home, more, scroll].allSatisfy({ bounds.contains($0) && $0.height >= 43 }),
+                          home.maxX <= scroll.minX, more.minX >= scroll.maxX,
+                          more.width >= 43, scroll.width >= 87 else {
+                        throw Failure(detail: "Device tab bounds \(size) \(frames)")
+                    }
+                    if viewing && frames["sessionsViewOnly"] == nil {
+                        throw Failure(detail: "Read-only tab is missing its resume action at \(size)")
+                    }
+                    var left = scroll.minX
+                    for page in pages {
+                        guard let resume = frames["sessionsResume." + page.id.uuidString],
+                              let end = frames["sessionsClose." + page.id.uuidString],
+                              [resume, end].allSatisfy({ min($0.height, $0.width) >= 43 }),
+                              resume.minX >= left - 1, resume.maxX <= end.minX + 0.5,
+                              abs(resume.midY - end.midY) <= 0.5 else {
+                            throw Failure(detail: "Tab order or close target \(size) \(frames)")
+                        }
+                        left = end.maxX + 6
+                    }
+                    guard left > scroll.maxX || w >= 820 else { throw Failure(detail: "Need horizontal overflow") }
+                }
+            }
+        }
+        desk.current.remote.selectComputer(names[1])
+        desk.resumeDisplay(pages[0].id, host: names[0])
+        guard !desk.current.remote.busy, desk.savedDisplay(names[1])?.grantedMode == .view,
+              desk.savedDisplay(names[0])?.grantedMode == .desktop else { throw Failure(detail: "Stale device selection") }
+        desk.resumeDisplay(pages[1].id, host: names[1])
+        guard desk.current.id == pages[1].id,
+              desk.current.remote.mode == .view, !desk.current.remote.canInput,
+              desk.tabs.map(\.id) == pages.map(\.id) else { throw Failure(detail: "View-only resume changed mode or order") }
+        for dark in [false, true] {
+            for (w, h) in [(318, 400), (318, 240), (280, 220)] {
+                let size = CGSize(width: w, height: h)
+                let picker = TabletSessionPicker(workspace: desk) {}
+                try render(picker, size: size, dark: dark, name: "sessionpicker") { frames, bounds in
+                    guard let done = frames["pickerDone"], let add = frames["pickerAdd"],
+                          let list = frames["pickerScroll"], done.maxY <= list.minY, list.maxY <= add.minY,
+                          [done, add, list].allSatisfy({ min($0.width, $0.height) >= 43 && bounds.contains($0) }),
+                          let selected = frames["pickerRow." + desk.current.id.uuidString],
+                          list.insetBy(dx: -1, dy: -1).contains(selected),
+                          frames["sessionsStrip"] == nil, !frames.keys.contains(where: { $0.hasPrefix("sessionsClose.") }),
+                          pages.allSatisfy({ (frames["pickerRow." + $0.id.uuidString]?.height ?? 0) >= 47 }) else {
+                        throw Failure(detail: "Clipped session picker \(size) \(frames)")
+                    }
+                }
+            }
+        }
+        desk.showDevices()
+        let stale = pages[2].id
+        desk.close(stale)
+        let replacement = LayoutInput()
+        try insert(2, replacement)
+        desk.current.remote.selectComputer(names[2])
+        desk.close(stale)
+        desk.resumeDisplay(stale, host: names[2])
+        desk.select(stale)
+        guard desk.tabs.count == pages.count, desk.tabs.last?.id != stale, !desk.current.remote.busy,
+              links[2].stops == 1, replacement.stops == 0, desk.interruption == nil,
+              desk.tabs.dropLast().map(\.id) == pages.filter({ $0.id != stale }).map(\.id)
+        else { throw Failure(detail: "Old actions reached a replacement session") }
+        pages[0].remote.fixtureInterruption(.retryFailed)
+        pages[0].remote.disconnect()
+        desk.synchronize(pages[0].id)
+        guard let notice = desk.interruption, !notice.canRetry, notice.reason == .retryFailed,
+              desk.savedDisplay(names[0]) == nil else { throw Failure(detail: "Missing failed restore notice") }
+        desk.current.remote.selectComputer(names[1])
+        desk.resumeDisplay(pages[1].id, host: names[1])
+        guard !desk.current.remote.busy else { throw Failure(detail: "Navigated behind a modal") }
+        try render(Home(rendering: desk), size: CGSize(width: 390, height: 844), dark: true,
+                   name: "sessionfailure") { frames, bounds in
+            guard let panel = frames["occupancyCard"], bounds.contains(panel) else {
+                throw Failure(detail: "Missing recovery failure card")
+            }
+        }
+        desk.respondToInterruption(notice.id, retry: false)
+        desk.closeAll()
+        guard replacement.stops == 1, links.allSatisfy({ $0.stops == 1 }), desk.tabs.isEmpty else {
+            throw Failure(detail: "Session cleanup failed")
+        }
+        print("Device tabs: 12 home sizes/themes, 6 picker variants, read-only resume, single close and stale IDs passed")
     }
 
     private static func checkPageSwitching() throws {
@@ -3323,7 +3481,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                                 category: ContentSizeCategory = .large, collapsed: Bool = false,
                                 floating: Bool = false, placement: PCFloatingPlacement = PCFloatingPlacement(),
                                 options: TabletRailPage? = nil, motion: RailMotionFixture? = nil,
-                                zoomSample: Bool = false) throws {
+                                zoomSample: Bool = false, statisticsSample: Bool = false) throws {
         let bounds = CGRect(origin: .zero, size: size)
         let container = UIWindow(frame: bounds)
         let suite = "HandyLayoutCheck." + UUID().uuidString
@@ -3385,9 +3543,12 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
         // Exercise the hardware-key opt-in on the non-production toolbar matrix.
         if !production { prefs.set(true, forKey: "handy.mobile.showHardware") }
-        let overlay = Desktop(remote: remote, floatingExpanded: !collapsed,
+        var desktop = Desktop(remote: remote, floatingExpanded: !collapsed,
                               expanded: !collapsed, floatingPlacement: placement, checkMobileLayout: !production)
+        if statisticsSample { desktop.showLayoutStatistics() }
+        let overlay = desktop
             .environment(\.railSample, options)
+            .environment(\.tabletWindow, zoomSample && min(size.width, size.height) >= 736)
             .environment(\.motionFixture, motion)
             .defaultAppStorage(prefs)
             .environment(\.handySessions, workspace)
@@ -3452,6 +3613,23 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             }
         }
         if zoomSample {
+            guard let status = frames["statusButton"], bounds.contains(status),
+                  status.height >= 43, let disconnect = frames["disconnect"], bounds.contains(disconnect),
+                  let collapse = frames["collapse"], bounds.contains(collapse), !disconnect.intersects(collapse),
+                  frames["portraitPad"] == nil, frames["floatingRail"] == nil else {
+                throw Failure(detail: "Compatibility tool bounds \(size) \(frames)")
+            }
+            if statisticsSample {
+                guard let info = frames["compatibilityStatistics"], info.minY > status.maxY,
+                      info.maxX <= bounds.maxX, info.minX >= 0, info.height >= 44 else {
+                    throw Failure(detail: "Missing compatibility statistics: \(frames)")
+                }
+                try saveSample("compatstats", size: size, root: root, container: container)
+                print("Compatibility statistics \(info)")
+                return
+            }
+            try saveSample("compat", size: size, root: root, container: container)
+            print("Compatibility \(size) \(mode) statistics \(status)")
             guard let button = frames["zoom"], button.width >= 43, button.height >= 43,
                   bounds.insetBy(dx: -1, dy: -1).contains(button),
                   !(root.hitTest(CGPoint(x: button.midX, y: button.midY), with: nil) is TouchCanvas),

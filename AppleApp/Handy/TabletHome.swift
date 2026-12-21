@@ -148,9 +148,9 @@ struct TabletComputer: Identifiable {
             return result
         }
     }
-    func badge(_ palette: HandyPalette, connected: Bool) -> DeviceStatusBadge {
+    func badge(_ palette: HandyPalette, connection: PCMode?) -> DeviceStatusBadge {
         DeviceStatusBadge(palette: palette, presence: presence, saved: row.saved, nearby: row.nearby,
-                          connected: connected)
+                          connectedMode: connection)
     }
 
     func matches(_ query: String) -> Bool {
@@ -213,7 +213,7 @@ struct TabletDirectory<Shared: View>: View {
     let choose: (String) -> Void
     let settings: () -> Void
     let add: () -> Void
-    let activity: (String) -> String?
+    let activity: (String) -> PCMode?
     @ViewBuilder let shared: () -> Shared
     @FocusState private var editing: Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -364,7 +364,7 @@ struct TabletDirectory<Shared: View>: View {
     private func computer(_ item: TabletComputer) -> some View {
         let active = selected == item.id && !portrait
         let live = activity(item.id)
-        let badge = item.badge(palette, connected: live != nil)
+        let badge = item.badge(palette, connection: live)
         return Button {
             editing = false
             choose(item.id)
@@ -450,7 +450,7 @@ struct TabletDestination<More: View, Status: View>: View {
     let palette: HandyPalette
     @ObservedObject var remote: Remote
     let item: TabletComputer
-    let desktopOpen: Bool
+    let desktopMode: PCMode?
     let open: () -> Void
     let control: () -> Void
     @ViewBuilder let more: () -> More
@@ -665,7 +665,7 @@ struct TabletDestination<More: View, Status: View>: View {
             .accessibilityIdentifier("connection.tabletTitle")
             .measuredForLayoutCheck("tabletTitle")
         HStack(spacing: 6) {
-            item.badge(palette, connected: desktopOpen)
+            item.badge(palette, connection: desktopMode)
             if let kind = item.look?.kind.title, kind != item.title {
                 Text(verbatim: "· " + kind)
             }
@@ -681,16 +681,18 @@ struct TabletDestination<More: View, Status: View>: View {
         VStack(spacing: 12) {
             Button {
                 guard remote.selectedHost == item.id else { return }
-                remote.mode = .desktop
                 open()
             } label: {
-                Label(desktopOpen ? "切回桌面" : "连接桌面", systemImage: "display")
+                Label(desktopMode != nil ? "切回桌面" : "连接桌面", systemImage: "display")
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 56)
                     .foregroundStyle(palette.onAccent)
                     .background(palette.accent, in: RoundedRectangle(cornerRadius: 14))
                     .contentShape(Rectangle())
             }.accessibilityIdentifier("connection.connect").measuredForLayoutCheck("homeConnect")
+            #if HANDY_ENTRY_CHECK && targetEnvironment(macCatalyst)
+            .measuredForLayoutCheck(desktopMode == .view ? "sessionsViewOnly" : "sessionsDisplay")
+            #endif
             if type.isAccessibilitySize || layout.window.width < 365 {
                 VStack(spacing: 10) { secondary }
             } else {

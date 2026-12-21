@@ -9,6 +9,12 @@ final class ControllerWorkspace: ObservableObject {
     struct Page: Identifiable {
         let id = UUID()
         let remote: Remote
+
+        /// A desktop request can be granted display access alone. Do not
+        /// infer the grant from canInput, which is false for every parked page.
+        @MainActor var grantedMode: PCMode {
+            remote.mode == .desktop && remote.features?.input == false ? .view : remote.mode
+        }
     }
 
     @Published private(set) var current: Page
@@ -153,6 +159,19 @@ final class ControllerWorkspace: ObservableObject {
             $0.remote.busy && $0.remote.savesBinding && $0.remote.selectedHost == host &&
             $0.remote.mode == mode
         }
+    }
+
+    // A saved device's primary display action may return to a read-only
+    // session. Keep the original mode and identity, even if the row changes.
+    func savedDisplay(_ host: String) -> Page? {
+        existing(host, mode: .desktop) ?? existing(host, mode: .view)
+    }
+
+    func resumeDisplay(_ id: UUID, host: String) {
+        let form = current.remote
+        guard !form.busy, form.selectedHost == host, form.invitation == nil,
+              form.occupancy == nil, interruption == nil, savedDisplay(host)?.id == id else { return }
+        select(id)
     }
 
     @discardableResult

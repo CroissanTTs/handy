@@ -441,7 +441,10 @@ private struct WorkspacePage: View {
             }
             #else
             if !remote.busy && !remote.ready && !workspace.tabs.isEmpty && !workspace.showingFiles {
-                SessionStrip(workspace: workspace).disabled(!workspace.canSwitch)
+                let covered = remote.occupancy != nil || workspace.interruption != nil
+                SessionStrip(workspace: workspace)
+                    .disabled(!workspace.canSwitch || covered)
+                    .accessibilityHidden(covered)
             }
             #endif
             clientPage.id(workspace.current.id)
@@ -1562,6 +1565,9 @@ struct Desktop: View {
 
     #if HANDY_ENTRY_CHECK && (os(macOS) || targetEnvironment(macCatalyst))
     var checkMobileLayout = false
+    #if targetEnvironment(macCatalyst)
+    mutating func showLayoutStatistics() { _stats = State(initialValue: true) }
+    #endif
     #endif
 
     var body: some View {

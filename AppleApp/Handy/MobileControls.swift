@@ -482,7 +482,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
                     }
                 }
             }
-            if showStatistics { statistics() }
+            if showStatistics { statistics().measuredForLayoutCheck("compatibilityStatistics") }
         }
         .buttonStyle(.bordered)
         .frame(maxWidth: .infinity, alignment: .trailing)

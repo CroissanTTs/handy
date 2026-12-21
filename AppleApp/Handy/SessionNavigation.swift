@@ -68,6 +68,9 @@ struct SessionStrip: View {
                     .background(home ? palette.tint : .clear, in: RoundedRectangle(cornerRadius: 8))
                     .contentShape(Rectangle())
             }
+            #if HANDY_ENTRY_CHECK && targetEnvironment(macCatalyst)
+            .measuredForLayoutCheck("sessionsHome")
+            #endif
             .accessibilityIdentifier("sessions.home")
             .accessibilityAddTraits(home ? .isSelected : [])
             Divider().frame(height: 22)
@@ -79,6 +82,9 @@ struct SessionStrip: View {
                         }
                     }
                 }
+                #if HANDY_ENTRY_CHECK && targetEnvironment(macCatalyst)
+                .measuredForLayoutCheck("sessionsScroll")
+                #endif
                 .onChange(of: workspace.current.id) { id in reader.scrollTo(id, anchor: .center) }
                 .onChange(of: workspace.tabs.count) { _ in reader.scrollTo(workspace.current.id, anchor: .center) }
             }
@@ -86,6 +92,9 @@ struct SessionStrip: View {
                 Image(systemName: "plus").font(.body.weight(.medium))
                     .frame(width: height, height: height).contentShape(Rectangle())
             }
+            #if HANDY_ENTRY_CHECK && targetEnvironment(macCatalyst)
+            .measuredForLayoutCheck("sessionsAdd")
+            #endif
             .accessibilityLabel(home ? "添加电脑" : "连接另一台电脑")
             .accessibilityIdentifier("sessions.add")
             .handyHelp(home ? "添加电脑" : "选择另一台电脑，保留现有连接")
@@ -113,8 +122,9 @@ struct SessionStrip: View {
         let title = workspace.name(page)
         let remote = page.remote
         let legacy = workspace.usesLegacyDisplay(page)
-        let mode = !remote.ready ? "连接中" :
+        let state = !remote.ready ? "连接中" :
             (active ? "前台" : legacy ? "兼容模式，切回时可能需要重连" : "后台")
+        let mode = page.grantedMode == .desktop ? state : page.grantedMode.rawValue + "，" + state
         return HStack(spacing: 0) {
             Button { workspace.select(page.id) } label: {
                 HStack(spacing: 7) {
@@ -130,12 +140,18 @@ struct SessionStrip: View {
             .accessibilityValue(Text(mode)).handyHelp(title + " · " + mode)
             .accessibilityAddTraits(active ? .isSelected : [])
             .accessibilityIdentifier("sessions.tab")
+            #if HANDY_ENTRY_CHECK && targetEnvironment(macCatalyst)
+            .measuredForLayoutCheck("sessionsResume." + page.id.uuidString)
+            #endif
             Button { workspace.close(page.id) } label: {
                 Image(systemName: "xmark").font(.caption.weight(.medium))
                     .frame(width: height, height: height).contentShape(Rectangle())
             }
             .handyHelp("断开 " + title).accessibilityLabel("断开 " + title)
             .accessibilityIdentifier("sessions.close")
+            #if HANDY_ENTRY_CHECK && targetEnvironment(macCatalyst)
+            .measuredForLayoutCheck("sessionsClose." + page.id.uuidString)
+            #endif
         }
         .foregroundStyle(active ? palette.accent : palette.muted)
         .background(active ? palette.surface : Color.clear, in: RoundedRectangle(cornerRadius: 8))
