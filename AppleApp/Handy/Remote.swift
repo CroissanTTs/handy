@@ -220,7 +220,9 @@ final class Remote: ObservableObject {
             }
         }
     }
-    @Published private(set) var invitation: PCInvitation?
+    @Published private(set) var invitation: PCInvitation? {
+        didSet { updatePrivatePresentation() }
+    }
 
     /// Selecting an address only edits the form. Connecting and approving are separate user actions.
     func selectComputer(_ address: String) {
@@ -641,7 +643,9 @@ final class Remote: ObservableObject {
     private var publication: MacCheckSummary.Publication?
     private var publicationExpiry: Task<Void, Never>?
     #endif
-    @Published private(set) var certificateChange: PCFingerprintChange?
+    @Published private(set) var certificateChange: PCFingerprintChange? {
+        didSet { updatePrivatePresentation() }
+    }
     @Published private(set) var endMS: Int?
     @Published private(set) var devices: [String]
     @Published private(set) var preferredHost: String?
@@ -654,7 +658,15 @@ final class Remote: ObservableObject {
         guard status == Self.initialNotice, !busy, isListed, invitation == nil else { return status }
         return "已保存这台电脑。连接时会再次核验身份。"
     }
-    @Published var code: String?
+    @Published var code: String? {
+        didSet { updatePrivatePresentation() }
+    }
+
+    private func updatePrivatePresentation() {
+        #if os(macOS)
+        MacPrivatePresentation.shared.update(self, sensitive: code != nil || invitation != nil || certificateChange != nil)
+        #endif
+    }
     @Published private(set) var pending: String?
     private var pendingAsGuest = false
     @Published var busy = false

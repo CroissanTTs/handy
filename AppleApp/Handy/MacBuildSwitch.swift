@@ -83,6 +83,36 @@ enum MacBuildSwitch {
         return live.isEqual(other) && !other.isTerminated
     }
 
+    private static func reopen(_ other: NSRunningApplication, requirement: SecRequirement?) {
+        // Activating a process alone cannot restore a window hidden by
+        // orderOut. Target its exact running copy, never a bundle-ID lookup.
+        guard verified(other, against: requirement) else { return }
+        if other.isHidden { _ = other.unhide() }
+        guard let url = other.bundleURL, let requirement else { return }
+        var disk: SecStaticCode?
+        let flags = SecCSFlags(rawValue: 0)
+        guard SecStaticCodeCreateWithPath(url as CFURL, flags, &disk) == errSecSuccess,
+              let disk, SecStaticCodeCheckValidity(disk, flags, requirement) == errSecSuccess,
+              !other.isTerminated else { return }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = false
+        configuration.allowsRunningApplicationSubstitution = false
+        configuration.addsToRecentItems = false
+        // This short-lived copy exits as soon as the handoff returns. Wait
+        // for Launch Services to accept the request on its completion queue.
+        let submitted = DispatchSemaphore(value: 0)
+        #if HANDY_LAUNCH_CHECK
+        let pid = other.processIdentifier
+        #endif
+        NSWorkspace.shared.openApplication(at: url, configuration: configuration) { application, _ in
+            #if HANDY_LAUNCH_CHECK
+            FileHandle.standardOutput.write(Data((application?.processIdentifier == pid ? "targeted\n" : "missed\n").utf8))
+            #endif
+            submitted.signal()
+        }
+        _ = submitted.wait(timeout: .now() + 2)
+    }
+
     private static func show(_ message: String, _ detail: String, choose: Bool = false) -> Bool {
         _ = NSApplication.shared
         let alert = NSAlert()
@@ -134,11 +164,7 @@ enum MacBuildSwitch {
                 guard let url = other.bundleURL, !version.isEmpty else { return false }
                 return (Bundle(url: url)?.object(forInfoDictionaryKey: "CFBundleVersion") as? String) == version
             },
-            restore: { other in
-                if other.isHidden { _ = other.unhide() }
-                if #available(macOS 14, *) { _ = other.activate(options: [.activateAllWindows]) }
-                else { _ = other.activate(options: [.activateAllWindows, .activateIgnoringOtherApps]) }
-            },
+            restore: { other in reopen(other, requirement: requirement) },
             confirm: { count in
                 show("切换 Handy 版本",
                      "当前有 \(count) 个 Handy 在运行。切换到 Mac 构建 \(version) 会中断现有连接和文件传输。请先保存工作。", choose: true)

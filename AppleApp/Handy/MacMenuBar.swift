@@ -87,7 +87,12 @@ struct MacLoginToggle: View {
 final class MacReopenDelegate: NSObject, NSApplicationDelegate {
     weak var menu: MacMenuBar?
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        guard let menu, menu.tucked || !hasVisibleWindows else { return true }
+        // AppKit can count the menu or another controller as visible even
+        // after the home window itself was ordered out or minimized.
+        guard let menu, let window = menu.window else { return true }
+        guard menu.tucked || !hasVisibleWindows || !window.isVisible || window.isMiniaturized else {
+            return true
+        }
         return !menu.restore()
     }
 }

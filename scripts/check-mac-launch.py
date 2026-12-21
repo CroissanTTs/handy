@@ -90,6 +90,11 @@ def run(root):
             other = App(program, mode, "stopped")
             assert other.seen("confirm") == confirmed and not other.seen("unverified")
             assert not first.seen("quit") and first.proc.poll() is None
+            if program == copy:
+                assert other.seen("targeted"), [s for s in other.path.read_text(errors="replace").splitlines()
+                                                 if re.fullmatch("[a-z]+", s)]
+                first.wait("reopen")
+        assert first.path.read_text(errors="replace").splitlines().count("reopen") == 1
         first.finish()
         print("Concurrent launch, same build, cancel and Esc passed", flush=True)
 

@@ -31,4 +31,4 @@ while IFS= read -r file; do core+=("$file"); done <<< "$objects"
 nice -n 15 xcrun swiftc -j 1 -num-threads 1 -target "$(uname -m)-apple-macosx$minimum" -parse-as-library -whole-module-optimization \
     -D HANDY_ENTRY_CHECK -I "$bin/Modules" "${core[@]}" \
     "$@" AppleApp/Handy/*.swift "$entry" -o "$probe"
-if [[ "$check" == --receiver || "$check" == --android-covers || "$check" == --login || "$check" == --observe-console ]]; then "$probe" "$check"; else "$probe"; fi
+if [[ "$check" == --receiver || "$check" == --tray || "$check" == --android-covers || "$check" == --login || "$check" == --observe-console ]]; then "$probe" "$check"; else "$probe"; fi

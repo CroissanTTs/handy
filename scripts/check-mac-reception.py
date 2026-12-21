@@ -6,9 +6,12 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import time
+
+inspect_version = runpy.run_path(str(Path(__file__).resolve().with_name("install-mac-local.py")))["inspect_version"]
 
 COMMANDS = {
     "process": ["/bin/ps", "-axo", "pid=,comm="],
@@ -48,9 +51,15 @@ def running(root, processes):
         raise ValueError
     app = re.fullmatch(r"(\d+)\s+" + re.escape(str(root / "build")) +
                        r"/Apple-(\d{3,})(-Voice)?/HandyMac\.app/Contents/MacOS/HandyMac", copies[0])
-    if not app:
+    if app:
+        return app[1], str(int(app[2])) + (app[3] or "")
+    # The stable installation does not encode the version in its path.
+    # Do not trust a similarly named binary in any other location.
+    fixed = Path.home() / "Applications/HandyMac.app"
+    pid, path = copies[0].split(None, 1)
+    if not re.fullmatch(r"[1-9]\d*", pid) or path != str(fixed / "Contents/MacOS/HandyMac"):
         raise ValueError
-    return app[1], str(int(app[2])) + (app[3] or "")
+    return pid, str(inspect_version(fixed))
 
 
 def endpoint(value):

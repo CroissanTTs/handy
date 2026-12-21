@@ -90,6 +90,24 @@ def test_windows_keys_to_apple(tmp_path, monkeypatch, split):
         for vk, scan in ((49, 0x02), (97, 0x4f), (163, 0x11d), (107, 0x4e)):
             controls.key(vk, scan << 16, True)
         controls.release()
+        # Two menu actions, physical Left/Right Control, an arrow missing
+        # its E0 bit, and the optional Left Control -> Command compatibility mode.
+        from windows.pc_viewer import MAC_SHORTCUTS
+        for label in ("左侧桌面", "右侧桌面"):
+            controls.chord(*next(keys for name, keys in MAC_SHORTCUTS if name.startswith(label)))
+
+        def physical_space(control, arrow, scan):
+            for down, group in ((True, (control, arrow)), (False, (arrow, control))):
+                for key in group:
+                    params = ((0x1d if control == 162 else 0x11d) if key == control else scan) << 16
+                    controls.key(key, params, down)
+
+        physical_space(162, 37, 0x14b)
+        physical_space(163, 39, 0x14d)
+        physical_space(162, 37, 0x4b)
+        controls.set_mac_shortcuts(True)
+        physical_space(162, 39, 0x14d)
+        physical_space(163, 37, 0x14b)
         expect("done")
         assert not desk._held and not controls.keys and not controls.buttons and not worker.done()
         desk.cancel()

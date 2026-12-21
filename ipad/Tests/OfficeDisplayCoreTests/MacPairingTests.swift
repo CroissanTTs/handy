@@ -1582,10 +1582,28 @@ final class MacPairingTests: XCTestCase {
             }
             if (index + 1) % 8 == 0 { try mark("keys-\(index + 1)") }
         }
+        let shortcuts = [[17, 37], [17, 39], [0x11d, 0x1cb], [0x19d, 0x1cd],
+                         [0x11d, 0x1cb], [91, 0x1cd], [0x19d, 0x1cb]].flatMap(PCKeys.chord)
         let tail: [PCInput] = [.click(37, 12, 3, true), .click(37, 12, 3, false)]
-            + PCKeys.chord([0x102, 0x14f, 0x19d, 0x14e])
+            + PCKeys.chord([0x102, 0x14f, 0x19d, 0x14e]) + shortcuts
         try await host.waitUntil { host.incoming.count >= positions.count * 2 + tail.count }
         XCTAssertEqual(Array(host.incoming.dropFirst(positions.count * 2)), tail)
+        XCTAssertTrue(host.receiver.primaryHasPairedControl)
+        XCTAssertTrue(host.receiver.primaryAllowsInput)
+        var state = MacKeyState(), keys = [UInt16]()
+        for input in host.incoming.suffix(shortcuts.count) {
+            guard case let .key(code, down) = input else { return XCTFail("Expected keyboard shortcut") }
+            let edge = try XCTUnwrap(state.apply(code: code, down: down))
+            keys.append(edge.key)
+            if keys.count.isMultiple(of: 4) {
+                XCTAssertTrue(state.modifiers.isEmpty)
+                XCTAssertTrue(state.release().isEmpty)
+            }
+        }
+        // The sixth chord deliberately maps the left Control to Command.
+        XCTAssertEqual(keys, [59, 123, 123, 59, 59, 124, 124, 59,
+                              59, 123, 123, 59, 62, 124, 124, 62,
+                              59, 123, 123, 59, 55, 124, 124, 55, 62, 123, 123, 62])
         try mark("done")
         try await host.waitUntil { host.unlinked == 2 }
         XCTAssertEqual(host.reviews, 1)

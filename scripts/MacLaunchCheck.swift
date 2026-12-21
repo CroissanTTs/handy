@@ -84,6 +84,12 @@ enum MacLaunchCheck {
             DispatchQueue.main.async { mark("menu") }
         }
 
+        func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+            precondition(window?.isVisible == false)
+            mark("reopen")
+            return false
+        }
+
         func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
             mark("quit")
             switch mode {

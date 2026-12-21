@@ -44,32 +44,87 @@ protocol MacListener: AnyObject {
 
 extension MacReceiver: MacListener {}
 
-/// Keep the host app and both approval prompts local. A click on a different
-/// application can still move focus away from Handy after approval.
+/// The same session policy controls the picture and hit testing. Never
+/// forward input into a window hidden from the current viewer.
 struct MacInputBoundary {
     var primaryReview = false
     var companion: MacCompanionState = .closed
     var keyWindow = false
+    var allowsHandy = false
+
     var blocksPointer: Bool {
         if case .review = companion { return true }
         return primaryReview
     }
-    var blocksKeyboard: Bool { blocksPointer || keyWindow }
+    var blocksKeyboard: Bool { blocksTarget(isHandyWindow: keyWindow) }
+
+    func blocksTarget(isHandyWindow: Bool) -> Bool {
+        blocksPointer || (isHandyWindow && !allowsHandy)
+    }
 }
 
-/// A screen filter belongs to one approved viewer and one display mode.
-/// It excludes every window of the selected applications, including new windows.
+/// A local pairing sheet can belong to another Handy window. Track its
+/// lifetime without retaining the window, a device identity or a code.
+@MainActor
+final class MacPrivatePresentation {
+    static let shared = MacPrivatePresentation()
+    private struct Owner { weak var value: AnyObject? }
+    private var owners = [ObjectIdentifier: Owner]()
+    private let now: () -> TimeInterval
+    private var revision: UInt64 = 0
+    private var showing = false
+    private var hiddenUntil: TimeInterval = 0
+
+    init(now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.now = now
+    }
+
+    func update(_ owner: AnyObject, sensitive: Bool) {
+        owners[ObjectIdentifier(owner)] = sensitive ? Owner(value: owner) : nil
+        refresh()
+    }
+
+    private func refresh() {
+        if !owners.isEmpty { owners = owners.filter { $0.value.value != nil } }
+        let active = !owners.isEmpty
+        guard showing != active else { return }
+        showing = active
+        revision &+= 1
+        // A dismissed sheet may still be animating in WindowServer.
+        if !showing { hiddenUntil = now() + 1 }
+    }
+
+    var visibleRevision: UInt64? {
+        refresh()
+        return !showing && now() >= hiddenUntil ? revision : nil
+    }
+}
+
+/// A feed cannot outlive a change of viewer, display, application or
+/// authorization UI, even if a sheet opens and closes between two frames.
 struct MacCaptureScope: Equatable {
     let session: UUID
     let geometry: MacCaptureGeometry
     let processes: Set<pid_t>
+    var sharedProcess: pid_t?
+    var privacyRevision: UInt64 = 0
+
+    var exposesHandy: Bool {
+        guard let sharedProcess else { return false }
+        return processes == [sharedProcess]
+    }
+
+    func keepsPrivate(_ pid: pid_t) -> Bool {
+        !exposesHandy || pid != sharedProcess
+    }
 
     func canExclude(_ excluded: Set<pid_t>) -> Bool {
-        !processes.isEmpty && processes.isSubset(of: excluded)
+        if exposesHandy { return excluded.isEmpty }
+        return !processes.isEmpty && processes.isSubset(of: excluded)
     }
 
     func canStream(excluding excluded: Set<pid_t>) -> Bool {
-        processes.count == 1 && processes == excluded
+        processes.count == 1 && (exposesHandy ? excluded.isEmpty : processes == excluded)
     }
 }
 
@@ -192,15 +247,25 @@ final class MacSharingSession: ObservableObject {
 
     func dismissRefusal() { lastRefusal = nil }
     @Published private(set) var systemAccess = MacSharingPermissions()
-    @Published var showInvitation = false
+    @Published var showInvitation = false {
+        didSet { updatePrivatePresentation() }
+    }
     let announcement = NearbyAnnouncement()
     @Published var review: (UUID, String, String)? {
         didSet {
+            updatePrivatePresentation()
             if oldValue?.0 != review?.0 && excludesFiles { excludesFiles = false }
         }
     }
     @Published private(set) var excludesFiles = false
-    @Published private(set) var companion: MacCompanionState = .closed
+    @Published private(set) var companion: MacCompanionState = .closed {
+        didSet { updatePrivatePresentation() }
+    }
+
+    private func updatePrivatePresentation() {
+        let approval = MacInputBoundary(primaryReview: review != nil, companion: companion)
+        MacPrivatePresentation.shared.update(self, sensitive: showInvitation || approval.blocksPointer)
+    }
     @Published private(set) var primaryDevice: SessionDevice?
     @Published private(set) var secondDevice: SessionDevice?
     private let preferences: UserDefaults
@@ -251,6 +316,7 @@ final class MacSharingSession: ObservableObject {
     private var wakeRetry: Task<Void, Never>?
     private var sleepingPicture: HostPicture?
     private static let loginKey = "Handy.receiver.loginScreen.v1"
+    var canEditLoginAccess: Bool { !protected && !(streaming && canReceiveInput) }
     @Published var loginAccess: MacLoginAccess {
         didSet {
             guard appOwned, oldValue != loginAccess else { return }
@@ -329,6 +395,7 @@ final class MacSharingSession: ObservableObject {
     @Published var cadence = MacStreamCadence.smooth
     private var activeFeed: (id: UUID, scope: MacCaptureScope, source: MacDisplayFeed)?
     private var captureSession: UUID? { didSet { stopFeed() } }
+    private var shownHandyRevision: UInt64?
     private var displayID: CGDirectDisplayID?
     private var controllerOnly = false
     private var keys = MacKeyState()
@@ -575,6 +642,17 @@ final class MacSharingSession: ObservableObject {
     private var pairedControlDesktop: Bool {
         appOwned && !synthetic && listening && streaming && approved && display && control &&
             !controllerOnly && temporaryAccess == nil && receiver?.primaryHasPairedControl == true
+    }
+
+    /// Only a remembered full desktop may see or interact with this app.
+    /// A companion shares the input channel, so keep Handy private while
+    /// a second controller is approved or attached.
+    var handyWindowRevision: UInt64? {
+        guard pairedControlDesktop, canReceiveInput, !protected, !console.protected,
+              !displayAsleep, !displayPaused, !resizing, pauses.isEmpty, !captureNeedsAttention,
+              !showInvitation, review == nil, companion == .closed || companion == .waiting
+        else { return nil }
+        return MacPrivatePresentation.shared.visibleRevision
     }
 
     private func requestDisplay(tapped: Bool = false) {
@@ -1338,10 +1416,14 @@ final class MacSharingSession: ObservableObject {
         var processes = Set(NSRunningApplication.runningApplications(withBundleIdentifier: bundle)
             .map(\.processIdentifier))
         processes.insert(ProcessInfo.processInfo.processIdentifier)
-        return MacCaptureScope(session: session, geometry: geometry, processes: processes)
+        let revision = handyWindowRevision
+        return MacCaptureScope(session: session, geometry: geometry, processes: processes,
+                               sharedProcess: revision == nil ? nil : ProcessInfo.processInfo.processIdentifier,
+                               privacyRevision: revision ?? 0)
     }
 
     private func stopFeed() {
+        shownHandyRevision = nil
         let old = activeFeed
         activeFeed = nil
         old?.source.stop()
@@ -1439,12 +1521,14 @@ final class MacSharingSession: ObservableObject {
                     throw CancellationError()
                 }
                 let handy = content.applications.filter {
-                    scope.processes.contains($0.processID) ||
-                        ($0.bundleIdentifier == Bundle.main.bundleIdentifier && !$0.bundleIdentifier.isEmpty)
+                    scope.keepsPrivate($0.processID) && (scope.processes.contains($0.processID) ||
+                        ($0.bundleIdentifier == Bundle.main.bundleIdentifier && !$0.bundleIdentifier.isEmpty))
                 }
-                let filter = SCContentFilter(display: screen, excludingApplications: handy, exceptingWindows: [])
                 let excluded = Set(handy.map(\.processID))
                 guard scope.canExclude(excluded) else { continue }
+                let filter = scope.exposesHandy
+                    ? SCContentFilter(display: screen, excludingWindows: [])
+                    : SCContentFilter(display: screen, excludingApplications: handy, exceptingWindows: [])
                 if scope.canStream(excluding: excluded) {
                     let id = UUID()
                     let source = try MacDisplayFeed(filter: filter, width: width, height: height,
@@ -1487,6 +1571,7 @@ final class MacSharingSession: ObservableObject {
                 continue
             }
             guard image.width == width, image.height == height else { throw PCDecoder.Failure.header }
+            shownHandyRevision = scope.exposesHandy ? scope.privacyRevision : nil
             if captured != geometry { captured = geometry }
             dimensions = geometry.output
             let cursor = CGEvent(source: nil).map { geometry.imagePoint($0.location) }
@@ -1524,7 +1609,8 @@ final class MacSharingSession: ObservableObject {
         }
         guard AXIsProcessTrusted() else { return }
         let boundary = MacInputBoundary(primaryReview: review != nil, companion: companion,
-                                        keyWindow: NSApp.isActive && NSApp.keyWindow != nil)
+                                        keyWindow: NSApp.isActive && NSApp.keyWindow != nil,
+                                        allowsHandy: shownHandyRevision != nil && shownHandyRevision == handyWindowRevision)
         guard !boundary.blocksPointer else { return releaseHeldInputs() }
         let current = CGMainDisplayID()
         guard displayID == current, dimensions.width > 0, dimensions.height > 0 else { return releaseHeldInputs() }
@@ -1556,7 +1642,9 @@ final class MacSharingSession: ObservableObject {
             buttonPoint = cursor
         default: break
         }
-        if let top = target, top > 0, NSApp.window(withWindowNumber: top) != nil { return releaseHeldInputs() }
+        if let top = target, top > 0, boundary.blocksTarget(isHandyWindow: NSApp.window(withWindowNumber: top) != nil) {
+            return releaseHeldInputs()
+        }
         switch input {
         case .key, .text, .scroll, .scrollAt: buttons.cancelClicks()
         default: break
@@ -1984,13 +2072,20 @@ private struct MacTrustedDevices: View {
                      ? "跟随系统时不保持亮屏。仅在连接或返回远程桌面、点按休眠画面时请求唤醒。"
                      : "仅限已配对且获准控制的桌面。切到后台仍生效，断开即释放。保持当前亮度，使用电池时会增加耗电。")
                     .font(.caption).foregroundStyle(.secondary)
-                Picker("Mac 锁屏时", selection: $sharing.loginAccess) {
+                Picker("Mac 锁屏时", selection: Binding(
+                    get: { sharing.loginAccess },
+                    set: { if sharing.canEditLoginAccess { sharing.loginAccess = $0 } }
+                )) {
                     ForEach(MacLoginAccess.allCases, id: \.self) { access in
                         Text(access.label).tag(access)
                     }
                 }
                 .accessibilityIdentifier("share.loginScreen")
-                .disabled(sharing.protected)
+                .disabled(!sharing.canEditLoginAccess)
+                if !sharing.canEditLoginAccess && !sharing.protected {
+                    Text("更改锁屏访问权限前，请先断开远程控制。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Text("仅限已配对且获准控制的设备。系统锁屏可能显示账户和通知。macOS 决定能否显示和操作，解锁仍需系统验证。合盖睡眠或切换用户时暂停接收。")
                     .font(.caption).foregroundStyle(.secondary)
                 if let notice = sharing.pairingNotice, sharing.review == nil {

@@ -24,7 +24,15 @@ class WindowContracts(unittest.TestCase):
         inputs = (core / 'PCSession.swift').read_text(encoding='utf-8')
         # Compile the real message encoder and size validation as well as
         # routing. No Network, CryptoKit or UI calls are needed in this test.
-        inputs = inputs[inputs.index('public enum PCStrategy:'):inputs.index('public struct PCMetrics')]
+        def declaration(source, head, indent=''):
+            """Include the matching top-level declaration, not the next class."""
+            start = source.index(indent + head)
+            end = source.index('\n' + indent + '}', start) + len(indent) + 2
+            return source[start:end]
+
+        message = declaration(inputs, 'extension OfficeWire {')
+        inputs = '\n'.join(declaration(inputs, 'public enum ' + name + ':') for name in
+                           ('PCStrategy', 'PCDisplayRate', 'PCDisplayResolution', 'PCMode', 'PCInput'))
         wire = (core / 'OfficeWire.swift').read_text(encoding='utf-8')
         # OfficeWire writes the negotiated codec name. Take its actual constants
         # without pulling zlib and the Apple image decoder into this portable test.
@@ -33,9 +41,11 @@ class WindowContracts(unittest.TestCase):
         recipes = (core / 'ActionRecipe.swift').read_text(encoding='utf-8')
         keys = (core / 'PCKeys.swift').read_text(encoding='utf-8')
         device = (core / 'PCDeviceKind.swift').read_text(encoding='utf-8')
-        routing = MODEL[MODEL.index('enum RemoteActionPage'):MODEL.index('@MainActor\nfinal class Remote')]
-        method = ENTRY[ENTRY.index('    private static func checkActionOwnership()'):
-                       ENTRY.index('    private static func checkWindowIsolation()')]
+        device = device[:device.index('\n}', device.index('public enum PCDeviceKind:')) + 2]
+        keyboard = (core / 'PCKeyboard.swift').read_text(encoding='utf-8')
+        keys += '\n' + declaration(keyboard, 'public struct PCKeyLayout:')
+        routing = MODEL[MODEL.index('enum RemoteActionPage'):MODEL.index('@MainActor\nfinal class RemoteDisplayFrames')]
+        method = declaration(ENTRY, 'private static func checkActionOwnership()', '    ') + '\n'
         wrapper = '''@main struct Check {
     struct Failure: Error { let message: String; init(_ value: String) { message = value } }
     static func main() throws { try checkActionOwnership() }
@@ -43,7 +53,7 @@ class WindowContracts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / 'InputContextTests.swift'
             binary = Path(tmp) / ('check.exe' if shutil.which('swiftc').endswith('.exe') else 'check')
-            contents = ['import Foundation', constants, device, wire, inputs, keys, recipes, routing, wrapper]
+            contents = ['import Foundation', constants, device, wire, message, inputs, keys, recipes, routing, wrapper]
             source.write_text('\n'.join(contents), encoding='utf-8')
             subprocess.run(['swiftc', '-j', '1', '-parse-as-library', str(source), '-o', str(binary)], check=True, timeout=90)
             subprocess.run([str(binary)], check=True, timeout=15)
@@ -52,8 +62,12 @@ class WindowContracts(unittest.TestCase):
         scenes, home = UI.split('struct Home: View', 1)
         self.assertTrue('Window("Handy · Mac", id: "desktop")' in scenes)
         self.assertTrue('WindowGroup("连接电脑"' in scenes and 'Home(controllerOnly: true)' in scenes)
-        self.assertIn('@StateObject private var remote: Remote', home)
-        self.assertIn('_remote = StateObject(wrappedValue: Remote(preferences: preferences))', home)
+        self.assertIn('@StateObject private var workspace: ControllerWorkspace', home)
+        self.assertIn('_workspace = StateObject(wrappedValue: ControllerWorkspace(initial: Remote(preferences: preferences)))', home)
+        self.assertIn('remote: workspace.current.remote', home)
+        self.assertIn('filePage: workspace.filePage', home)
+        workspace = (APP / 'ControllerWorkspace.swift').read_text(encoding='utf-8')
+        self.assertIn('filePage = initial.newPage()', workspace)
         self.assertIn('ComputerHome(remote: remote', home)
         self.assertIn('openWindow(id: "controller", value: UUID())', HOME)
         self.assertTrue('if controllerOnly' in home and home.count('MacHome(connected:') == 1)
@@ -85,7 +99,11 @@ class WindowContracts(unittest.TestCase):
 
     def test_file_identity_and_recent_hosts_are_not_replaced_by_another_window(self):
         self.assertTrue('refreshSavedHosts()' in MODEL)
-        self.assertTrue('pin == activePin' in MODEL and 'identity.publicKey.rawRepresentation == activePublicKey' in MODEL)
+        credentials = MODEL.split('private func validatedCredentials()', 1)[1].split('func clipboard(', 1)[0]
+        self.assertIn('let pin = activePin', credentials)
+        self.assertIn('try store.pin(address) == pin', credentials)
+        self.assertEqual(credentials.count('identity.publicKey.rawRepresentation == activePublicKey'), 2)
+        self.assertIn('guard let (pin, identity) = try validatedCredentials()', MODEL)
         self.assertTrue('generation == ' in MODEL and 'routedInput' in UI)
 
 

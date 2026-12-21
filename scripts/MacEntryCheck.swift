@@ -168,6 +168,13 @@ struct MacEntryCheck {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         app.finishLaunching()
+        try checkHandyWindowAccess()
+        if CommandLine.arguments.dropFirst() == ["--tray"] {
+            try checkTrayAndHostIdentity()
+            try checkCaptureFilters()
+            try checkRemoteArrowEvents()
+            return
+        }
         try checkLoginItem()
         try checkPausedDesktop()
         try checkMobileControls()
@@ -318,6 +325,64 @@ struct MacEntryCheck {
               candidate.selectedHost == "other.invalid" else { throw Failure("Stale menu used a removed pairing") }
     }
 
+    @available(macOS 14, *)
+    private static func checkHandyWindowAccess() throws {
+        let suite = "HandyWindowAccess." + UUID().uuidString
+        guard let prefs = UserDefaults(suiteName: suite) else { throw Failure("No window preferences") }
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let listener = TestListener()
+        let host = MacSharingSession(preferences: prefs, checkPermissions: {
+            MacSharingPermissions(screen: true, input: true)
+        }) { setup in listener.setup = setup; return listener }
+        let menu = MacMenuBar()
+        host.launch(in: menu)
+        defer { host.stop() }
+        host.consoleChanged(.initial, snapshot: .init(active: true, displayAsleep: false, lockReported: false))
+        guard let setup = listener.setup, host.handyWindowRevision == nil, host.canEditLoginAccess else {
+            throw Failure("Unconnected desktop unexpectedly shared Handy")
+        }
+        setup.event(.authorized)
+        setup.event(.sharing)
+        guard host.handyWindowRevision == nil else { throw Failure("Unsaved approval shared Handy") }
+        listener.primaryIsPairedViewer = true
+        listener.primaryAllowsInput = false
+        guard host.handyWindowRevision == nil else { throw Failure("View-only desktop shared Handy") }
+        listener.primaryAllowsInput = true
+        guard let visible = host.handyWindowRevision, !host.canEditLoginAccess else {
+            throw Failure("A paired controller needs the ordinary window without changing lock permissions")
+        }
+        setup.onDisplayPause(true)
+        guard host.handyWindowRevision == nil else { throw Failure("Suspended desktop shared Handy") }
+        setup.onDisplayPause(false)
+        setup.event(.companion(.waiting))
+        guard host.handyWindowRevision == visible else { throw Failure("A waiting slot excluded the main viewer") }
+        for state in [MacCompanionState.approved, .connected] {
+            setup.event(.companion(state))
+            guard host.handyWindowRevision == nil else { throw Failure("Additional input source gained Handy") }
+        }
+        setup.event(.companion(.closed))
+        setup.event(.disconnected)
+        setup.event(.controlling(width: 640, height: 480))
+        guard host.handyWindowRevision == nil else { throw Failure("An input-only connection exposed Handy") }
+        setup.event(.disconnected)
+        listener.temporaryAccess = .control
+        setup.event(.authorized)
+        setup.event(.sharing)
+        guard host.handyWindowRevision == nil else { throw Failure("A temporary desktop shared Handy") }
+        listener.temporaryAccess = nil
+        setup.event(.disconnected)
+        setup.event(.authorized)
+        setup.event(.sharing)
+        guard host.handyWindowRevision == visible else { throw Failure("Reconnected desktop lost Handy") }
+        let outbound = Remote(preferences: prefs)
+        outbound.code = "fixture"
+        guard host.handyWindowRevision == nil else { throw Failure("A different window exposed its pairing code") }
+        outbound.code = nil
+        guard host.handyWindowRevision == nil else { throw Failure("A dismissing authentication view leaked") }
+        print("Paired full desktop, temporary, input-only, view-only, pause, secondary and cross-window privacy passed")
+    }
+
+    @available(macOS 14, *)
     private static func checkCaptureFilters() throws {
         let session = UUID()
         func key(_ session: UUID, _ processes: Set<pid_t>, id: CGDirectDisplayID = 1) throws -> MacCaptureScope {
@@ -337,7 +402,46 @@ struct MacEntryCheck {
         for changed in [try key(UUID(), [7]), try key(session, [7], id: 2), try key(session, [8]), more] {
             guard one != changed else { throw Failure("Feed survived a session, display or process change") }
         }
-        print("Synthetic capture stream ownership, display changes and exclusions passed")
+        var visible = one
+        visible.sharedProcess = 7
+        var competing = more
+        competing.sharedProcess = 7
+        var wrongOwner = one
+        wrongOwner.sharedProcess = 8
+        guard visible != one, visible.exposesHandy, !visible.keepsPrivate(7), visible.keepsPrivate(8),
+              visible.canStream(excluding: []), visible.canExclude([]),
+              !visible.canExclude([7]), !visible.canStream(excluding: [9]),
+              !one.exposesHandy, one.keepsPrivate(7), !one.canExclude([]),
+              !wrongOwner.exposesHandy, !competing.exposesHandy, competing.keepsPrivate(7),
+              competing.canExclude([7, 9]), !competing.canStream(excluding: []) else {
+            throw Failure("Only the intended Handy instance may be in an approved desktop")
+        }
+        var time: TimeInterval = 100
+        let privacy = MacPrivatePresentation(now: { time })
+        let home = NSObject()
+        var other: NSObject? = NSObject()
+        guard let original = privacy.visibleRevision else { throw Failure("Unexpected private UI") }
+        privacy.update(home, sensitive: true)
+        privacy.update(other!, sensitive: true)
+        privacy.update(home, sensitive: false)
+        time += 5
+        guard privacy.visibleRevision == nil else { throw Failure("Other local approval was no longer protected") }
+        other = nil
+        guard privacy.visibleRevision == nil else { throw Failure("The dismissing sheet must stay private") }
+        time += 2
+        guard let restored = privacy.visibleRevision, restored != original else {
+            throw Failure("A dismissed approval reused the capture generation")
+        }
+        privacy.update(home, sensitive: true)
+        privacy.update(home, sensitive: false)
+        time += 2
+        guard let current = privacy.visibleRevision, current != restored else {
+            throw Failure("Approval shown and dismissed during capture did not invalidate its frame")
+        }
+        var renewed = visible
+        renewed.privacyRevision = current
+        guard renewed != visible else { throw Failure("Capture filter crossed a privacy transition") }
+        print("Synthetic capture stream ownership, display changes, Handy access and local sheets passed")
     }
 
     private static func checkControllerAccess() throws {
@@ -1906,6 +2010,17 @@ struct MacEntryCheck {
               reopen.applicationShouldHandleReopen(NSApp, hasVisibleWindows: true), window.shows == 2 else {
             throw Failure("Reopening a tucked same-version window disrupted its receiver")
         }
+        // A status window may be counted by AppKit while the actual main
+        // window was ordered out without going through the tuck command.
+        window.orderOut(nil)
+        guard !tray.tucked, !window.isVisible,
+              !reopen.applicationShouldHandleReopen(NSApp, hasVisibleWindows: true),
+              window.shows == 3, window.isVisible, listener.stops == 0,
+              tray.state == .sharing else {
+            throw Failure("A visible auxiliary window masked the hidden desktop")
+        }
+        guard reopen.applicationShouldHandleReopen(NSApp, hasVisibleWindows: true),
+              window.shows == 3 else { throw Failure("Stole focus from an existing visible window") }
         first.event(.disconnected)
         guard tray.state == .waiting else { throw Failure("Menu did not return to waiting") }
         stop()
@@ -1918,15 +2033,21 @@ struct MacEntryCheck {
         guard tray.state == .synthetic, listener.stops == 1 else { throw Failure("Stale menu stopped the next listener") }
         tray.stop?()
         guard tray.state == .off, listener.stops == 2 else { throw Failure("Synthetic stop") }
+        window.orderOut(nil)
         window.contentView = nil
-        guard tray.window == nil, !window.isVisible else { throw Failure("Menu retained a closed window") }
+        guard tray.window == nil, !window.isVisible,
+              reopen.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false) else {
+            throw Failure("Menu retained a closed window or suppressed scene recreation")
+        }
         print("Local status menu, approval guard, stale stop, host identity reuse and lock boundaries passed")
     }
 
     private final class TrayWindow: NSWindow {
         var hides = 0, shows = 0
-        override func orderOut(_ sender: Any?) { hides += 1 }
-        override func makeKeyAndOrderFront(_ sender: Any?) { shows += 1 }
+        private var presented = false
+        override var isVisible: Bool { presented }
+        override func orderOut(_ sender: Any?) { hides += 1; presented = false }
+        override func makeKeyAndOrderFront(_ sender: Any?) { shows += 1; presented = true }
     }
 
     private final class Document: NSView {
@@ -2574,7 +2695,23 @@ struct MacEntryCheck {
                 throw Failure("Focus loss left a held arrow or modifier")
             }
         }
-        print("Control + four arrows preserved side and key flags without changing pointer events")
+        let ordinary = MacInputBoundary(keyWindow: true, allowsHandy: true)
+        let hidden = MacInputBoundary(keyWindow: true)
+        guard !ordinary.blocksKeyboard, !ordinary.blocksPointer,
+              !ordinary.blocksTarget(isHandyWindow: true),
+              hidden.blocksKeyboard, hidden.blocksTarget(isHandyWindow: true),
+              !hidden.blocksTarget(isHandyWindow: false),
+              !MacInputBoundary().blocksKeyboard else {
+            throw Failure("Handy keyboard, mouse and scroll access must follow the shared window")
+        }
+        for prompt in [MacInputBoundary(primaryReview: true, allowsHandy: true),
+                       MacInputBoundary(companion: .review(UUID(), "Local", "Test"), allowsHandy: true)] {
+            guard prompt.blocksKeyboard, prompt.blocksTarget(isHandyWindow: true),
+                  prompt.blocksTarget(isHandyWindow: false) else {
+                throw Failure("Pairing review cannot be operated through a shared desktop")
+            }
+        }
+        print("Control + four arrows, full Handy input and local-only approval passed")
     }
 
     private static func checkShortcutEvents() throws {

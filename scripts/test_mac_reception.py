@@ -1,5 +1,6 @@
 """No live devices or system requests. Only synthetic process tables."""
 import importlib.util
+import plistlib
 from pathlib import Path
 
 import pytest
@@ -40,6 +41,32 @@ def test_counts_only_this_receiver_and_never_prints_identifiers():
     assert stats["idle_seconds"] == 655 and stats["display_timeout_seconds"] == 600
     assert stats["past_timeout"] is True
     assert not any(data in repr(stats) for data in ("117", "private", "Example", "other", "host.", "HandyMac"))
+
+
+def test_fixed_install_uses_its_metadata_and_still_counts_accepted_sockets(tmp_path, monkeypatch):
+    home = tmp_path.resolve() / "Test Home"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    bundle = home / "Applications/HandyMac.app"
+    exe = bundle / "Contents/MacOS/HandyMac"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"fixture")
+    metadata = bundle / "Contents/Info.plist"
+    info = dict(CFBundleVersion="78", CFBundlePackageType="APPL", CFBundleExecutable="HandyMac",
+                CFBundleIdentifier="org.lanremote.handy.mac")
+    metadata.write_bytes(plistlib.dumps(info))
+    process = "117 " + str(exe)
+    stats = sample(process=process)
+    assert (stats["build"], stats["listeners"], stats["incoming"], stats["outgoing"]) == ("78", 1, 2, 1)
+    assert all(s not in repr(stats) for s in ("Test Home", "117", "Applications", "HandyMac"))
+    for invalid in (process + "\n" + PROC, process.replace("Applications", "Downloads")):
+        with pytest.raises(ValueError):
+            sample(process=invalid)
+    metadata.write_bytes(plistlib.dumps(dict(info, CFBundleIdentifier="other")))
+    with pytest.raises(ValueError):
+        sample(process=process)
+    metadata.write_bytes(b"broken")
+    with pytest.raises(ValueError):
+        sample(process=process)
 
 
 def test_no_idle_claim_when_input_just_resumed_or_a_file_connection_remains():
