@@ -8,12 +8,12 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 PATCH = (ROOT / "patches" / "android.patch").read_text("utf-8")
-PAGES = (5, 5, 8, 6, 4, 5, 5, 8, 4, 4, 4, 9, 4, 5, 5, 8, 7, 8, 9, 6, 4, 5, 4, 8, 5, 12)
+PAGES = (5, 5, 8, 6, 4, 5, 5, 8, 4, 4, 5, 9, 4, 5, 5, 8, 7, 8, 9, 6, 4, 5, 4, 8, 5, 20, 9)
 
 
 def test_each_apple_control_has_a_review_and_a_stable_address():
     audit = json.loads((ROOT / "docs/collaboration/android-v2-controls.json").read_text("utf-8"))
-    assert audit["reference"]["sha256"] == "c4d47f28b907207d20eec8387deebfbd5f6152495ff9e66e5a55d01e0a309edc"
+    assert audit["reference"]["sha256"] == "946ca2513e1ff8fe3cfda03353d57a896d748ae798e9e923ed7d6d0eca2e4f65"
     assert audit["reference"]["build"] == 87
     assert len(audit["reference"]["revision"]) == 40
     assert f'versionName "{audit["android"]}"' in PATCH
@@ -40,13 +40,21 @@ def test_each_apple_control_has_a_review_and_a_stable_address():
     assert by_id["M26", 8]["control"] == "定位光标"
     assert by_id["M26", 12]["control"] == "本机平移与捏合"
     assert all(by_id["M26", row]["state"] == "aligned" for row in range(6, 13))
+    assert by_id["M11", 5]["control"] == "受限空间、仅显示"
+    assert by_id["M26", 20]["control"] == "旧平板竖屏操作区"
+    assert by_id["M27", 9]["control"] == "恢复失败、返回"
+    for page, first, last, exceptions in [("M26", 13, 20, {17, 19}), ("M27", 1, 9, {4})]:
+        for row in range(first, last + 1):
+            assert by_id[page, row]["state"] == ("platform" if row in exceptions else "aligned")
+    for token in ("final class OfficeCompactTools", "sendCompactDraft(", "OfficeSessions.Ended"):
+        assert token in PATCH
     assert next(r for r in rows if (r["page"], r["row"]) == ("M16", 6))["control"] == "收起键盘、弹出键盘"
 
 
 def test_every_action_points_to_real_vector_artwork():
     icons = re.findall(r'^\+\s+case "([^"]+)": return R\.drawable\.(handy(?:77|_ui)_\w+);$', PATCH, re.M)
     assert len(icons) == len(dict(icons)) == 99
-    for name in ("chart.bar", "chart.bar.fill", "gyroscope", "pause.circle", "scope",
+    for name in ("hand.draw", "desktopcomputer", "chart.bar", "chart.bar.fill", "gyroscope", "pause.circle", "scope",
                  "minus.magnifyingglass", "plus.magnifyingglass", "magnifyingglass.circle.fill"):
         assert dict(icons)[name] == "handy_ui_" + name.replace(".", "_")
     assert dict(icons)["keyboard.chevron.compact.down"] == "handy77_keyboard_hide"

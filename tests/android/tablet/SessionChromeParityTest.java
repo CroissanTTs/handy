@@ -682,6 +682,304 @@ public class SessionChromeParityTest {
         } finally {overlay.close();session.close();}
     }
 
+    @Test public void oldChoiceCannotOperateAfterTheControlGrantIsReplaced()throws Exception {
+        OfficeActivity a=Robolectric.buildActivity(OfficeActivity.class).get();
+        OfficeActivity.Session current=new OfficeActivity.Session(a,"test.invalid",new TabletUiTest.Token(60));
+        field(a,"session",current);
+        field(a,"resumed",true);
+        current.firstRendered=true;
+        current.controlsEnabled=true;
+        var method=OfficeActivity.class.getDeclaredMethod("showActions",String.class,String[].class,Runnable[].class,int.class);
+        method.setAccessible(true);
+        int[] presses={0};
+        try {
+            for(boolean expired:new boolean[]{true,false}) {
+                method.invoke(a,"操作方式",new String[]{"使用触控"},new Runnable[]{()->presses[0]++},0);
+                AlertDialog choice=ShadowAlertDialog.getLatestAlertDialog();
+                assertTrue(choice.isShowing());
+                if(expired)current.inputGeneration+=2; // suspended and then granted to the same transport
+                choice.getListView().performItemClick(null,0,0);
+                ShadowLooper.idleMainLooper();
+                assertEquals(expired?0:1,presses[0]);
+            }
+        } finally {current.close();}
+    }
+
+    @Test public void compatibilityPhoneAndStatsAreSeparateFromPermissionAndKeyboardState()throws Exception {
+        compactSample(390,844,"compactphone",true,false,true);
+        compactSample(844,390,"compactside",false,true,false);
+    }
+    @Test @Config(qualifiers="sw820dp-w1180dp-h820dp-land-mdpi")
+    public void compatibilityTabletUsesOnlyTheCurrentToolsInBothDirections()throws Exception {
+        compactSample(1180,820,"compactpad",true,true,true);
+        compactSample(820,1180,"compacttall",true,false,true);
+    }
+    @Test public void compatibilityBoundsSurviveExtraLargeTypeAndSmallWindows()throws Exception {
+        try {
+            org.robolectric.RuntimeEnvironment.setFontScale(1.65f);
+            compactSample(390,844,"large-type",true,true,true);
+            compactSample(280,220,"small-window",true,false,true);
+            compactSample(240,210,"very-small",false,true,true);
+        } finally {org.robolectric.RuntimeEnvironment.setFontScale(1f);}
+    }
+    private static void compactSample(int w,int h,String name,boolean control,boolean dark,boolean permanent)throws Exception {
+        OfficeActivity a=Robolectric.buildActivity(OfficeActivity.class).get();
+        HandyUi.preferences(a).edit().putString("theme",dark?"dark":"light").apply();
+        a.getWindow().getDecorView();
+        field(a,"displayOnly",!control);
+        OfficeActivity.Session session=new OfficeActivity.Session(a,"test.invalid",new TabletUiTest.Token(68));
+        session.firstRendered=true;session.controlsEnabled=control;
+        FrameLayout parent=new FrameLayout(a),chrome=new FrameLayout(a);
+        parent.setBackgroundColor(0xff000000);
+        OfficeDesktopView desktop=new OfficeDesktopView(a);
+        parent.addView(desktop);parent.addView(chrome);
+        field(a,"desktop",desktop);field(a,"chrome",chrome);field(a,"session",session);
+        field(a,"temporaryRoute",!permanent);field(a,"resumed",true);field(a,"windowFocused",true);
+        SessionOverlay overlay=new SessionOverlay(a,chrome,session.connection,NONE);
+        ControlPanel input=control?new ControlPanel(a,chrome,session.connection,editing->{},session.connection,null):null;
+        field(a,"panel",input);field(a,"overlay",overlay);
+        if(input!=null){input.setReady(true);input.tabletRail(true);}
+        overlay.setReady(control);overlay.setStatsVisible(false);
+        OfficeCompactTools compat=new OfficeCompactTools(a,chrome,overlay,input);
+        try {
+            applyZoomReference(desktop);
+            layout(parent,w,h);
+            compat.render(true,control,"鼠标");
+            compat.rate("999.8 KB/s","20.0 帧/秒","下行 999.8 KB/s · 上行 120 B/s\n解码 24.0 帧/秒\n通道往返 35 ms\n请求画面上限 2048 kbps");
+            layout(parent,w,h);
+            assertNull(find(chrome,"切换电脑或添加连接"));
+            if(control) {
+                assertTrue(required(chrome,"输入").getWidth()>=44);
+                if(permanent)required(chrome,"快捷键");
+            } else {
+                required(chrome,"仅查看");
+                for(String label:new String[]{"操作方式，鼠标","输入","键盘","快捷键","触控板","组合与语音"})
+                    assertNull(label,find(chrome,label));
+            }
+            if(a.tablet())assertNull(find(chrome,"触控板"));
+            View stop=required(chrome,"断开");
+            assertEquals(44,stop.getWidth());assertEquals(44,stop.getHeight());
+            ViewGroup top=(ViewGroup)stop.getParent();
+            ViewGroup card=(ViewGroup)top.getParent();
+            assertEquals(w-8,card.getRight());
+            assertEquals(8,card.getTop());
+            int edge=0;
+            for(int i=0;i<top.getChildCount();i++) {
+                View button=top.getChildAt(i);
+                assertTrue(name+" overlapped "+i,button.getLeft()>=edge);
+                assertTrue(name+" outside "+i,button.getRight()<=card.getWidth());
+                edge=button.getRight();
+            }
+            render(parent,name+"87");
+            click(chrome,"展开统计详情");
+            layout(parent,w,h);
+            assertTrue(card.getBottom()<=h-8);
+            if("compactphone".equals(name))render(parent,"compactstats87");
+            assertNotNull(find(chrome,"收起统计详情"));
+            compat.rate("—","—","");
+            layout(parent,w,h);
+            required(chrome,"等待本次连接的统计数据");
+            MobileActionChecks.verify(parent,"compat waiting "+name);
+            click(chrome,"收起统计详情");
+            if("compactphone".equals(name)) {
+                for(int width:new int[]{148,152,175,176,190,192,209,223,224,235,236,240,250,264,270,
+                        278,280,282,298,303,310,319,320,330,338,355,360,390,580,595,596,601,650,667,732,844,1024}) {
+                    for(int height:new int[]{208,390,840}) {
+                        String tag="compact "+width+"x"+height;
+                        layout(parent,width,height);
+                        compat.render(true,true,"鼠标");
+                        layout(parent,width,height);
+                        MobileActionChecks.verify(chrome,tag);
+                        ViewGroup line=(ViewGroup)required(chrome,"断开").getParent();
+                        int end=0;
+                        for(int i=0;i<line.getChildCount();i++) {
+                            View child=line.getChildAt(i);
+                            assertTrue(tag+" outside at "+i,child.getLeft()>=end&&child.getRight()<=line.getWidth());
+                            end=child.getRight();
+                        }
+                    }
+                }
+                layout(parent,w,h);compat.render(true,true,"鼠标");layout(parent,w,h);
+                click(chrome,"触控板");
+                layout(parent,w,h);
+                required(chrome,"收起触控板");
+                click(chrome,"收起触控板");
+                android.widget.EditText editor=(android.widget.EditText)required(chrome,"批量输出");
+                assertFalse(editor.isSaveEnabled());
+                assertFalse(required(chrome,"发送").isEnabled());
+                editor.setText("一段本地草稿 / A");
+                var inputs=OfficeConnection.class.getDeclaredField("inputs");
+                inputs.setAccessible(true);
+                OfficeInputQueue queue=(OfficeInputQueue)inputs.get(session.connection);
+                assertEquals(0,queue.size());
+                View old=required(chrome,"发送");
+                click(chrome,"发送");
+                assertEquals("一段本地草稿 / A",editor.getText().toString());
+                assertEquals(0,queue.size()); // channel not ready
+                compat.render(false,true,"鼠标");
+                compat.render(true,true,"鼠标");
+                editor=(android.widget.EditText)required(chrome,"批量输出");
+                assertEquals("一段本地草稿 / A",editor.getText().toString());
+                var ready=OfficeConnection.class.getDeclaredField("inputReady");
+                ready.setAccessible(true);ready.setBoolean(session.connection,true);
+                old.performClick();
+                assertEquals(0,queue.size()); // the original toolbar generation has ended
+                click(chrome,"发送");
+                assertEquals("",editor.getText().toString());
+                assertEquals(1,queue.size());
+                assertEquals(OfficeAuth.textMessage("一段本地草稿 / A"),
+                        new String(queue.poll(),java.nio.charset.StandardCharsets.UTF_8));
+                editor.setText("不要重新发送");
+                View stale=required(chrome,"发送");
+                session.controlsEnabled=false;
+                compat.render(true,false,"鼠标");
+                stale.performClick();
+                session.controlsEnabled=true;
+                compat.render(true,true,"鼠标");
+                assertEquals("",((android.widget.EditText)required(chrome,"批量输出")).getText().toString());
+                assertEquals(0,queue.size());
+            }
+            compat.render(false,control,"鼠标");
+            assertNull(find(chrome,"断开"));assertNull(find(chrome,"输入"));
+            compat.render(true,false,"鼠标");
+            layout(parent,w,h);
+            required(chrome,"仅查看");
+            assertNull(find(chrome,"快捷键"));
+            assertNull(find(chrome,"输入"));
+        } finally {compat.close();if(input!=null)input.close();overlay.close();desktop.close();session.close();}
+    }
+
+    @Test public void stretchedBitmapVideoAndTouchAgreeAtEveryZoomInBothDirections()throws Exception {
+        for(int[] dims:new int[][]{{390,844,1920,1080},{844,390,1920,1080},{820,1180,1661,1080},
+                {1180,820,1080,1920},{240,320,2880,1800},{960,540,1920,1080}}) {
+            int w=dims[0],h=dims[1],dw=dims[2],dh=dims[3];
+            float fit=Math.min((float)w/dw,(float)h/dh);
+            DesktopViewport view=new DesktopViewport();
+            view.resize(w,h,dw,dh);
+            assertTrue(view.stretch(true));
+            assertFalse(view.stretch(true));
+            for(float magnify:new float[]{1,1.25f,2,4}) {
+                view.adjustZoom(magnify);
+                for(float px:new float[]{.2f,w*.25f,w*.5f,w-.2f})for(float py:new float[]{.2f,h*.25f,h*.5f,h-.2f}) {
+                    int pixel=view.pixelAt(px,py);
+                    assertTrue(pixel>=0);
+                    float sourceX=(px-view.left())/view.scale(),sourceY=(py-view.top())/view.scaleY();
+                    assertEquals((int)sourceX,pixel&65535);
+                    assertEquals((int)sourceY,pixel>>>16);
+                    assertEquals(px,view.screenX(sourceX),.002f);
+                    assertEquals(py,view.screenY(sourceY),.002f);
+                    assertEquals(px,view.videoX()+((w-fit*dw)*.5f+sourceX*fit)*view.videoScaleX(),.003f);
+                    assertEquals(py,view.videoY()+((h-fit*dh)*.5f+sourceY*fit)*view.videoScaleY(),.003f);
+                }
+                assertEquals(-1,view.pixelAt(w,h-1));assertEquals(-1,view.pixelAt(w-1,h));
+            }
+            view.reset();view.beginPinch();
+            view.pinch(w*.25f,h*.75f,w*.25f,h*.75f,2);
+            assertEquals(w*.25f,view.screenX(dw*.25f),.01f);
+            assertEquals(h*.75f,view.screenY(dh*.75f),.01f);
+            DesktopViewport copy=new DesktopViewport();copy.copyFrom(view);
+            assertTrue(copy.stretched());
+            assertTrue(copy.stretch(false));
+            assertEquals(fit,copy.scale(),.00001f);
+            assertEquals(fit,copy.scaleY(),.00001f);
+            assertEquals(1,copy.videoScaleX(),0);assertEquals(1,copy.videoScaleY(),0);
+        }
+    }
+
+    // Enter through the same toolbar binding used by a real temporary desktop.
+    // The old full-width bar must never reserve space or obscure the first tile.
+    @Test public void temporaryDesktopHasReadOnlyTopCornerAndLocalFillOnly()throws Exception {
+        OfficeActivity a=Robolectric.buildActivity(OfficeActivity.class).get();
+        a.getWindow().getDecorView();
+        field(a,"displayOnly",true);
+        OfficeActivity.Session session=new OfficeActivity.Session(a,"test.invalid",new TabletUiTest.Token(63));
+        session.firstRendered=true;
+        FrameLayout parent=new FrameLayout(a),chrome=new FrameLayout(a);
+        OfficeDesktopView desktop=new OfficeDesktopView(a);
+        parent.addView(desktop);parent.addView(chrome);
+        field(a,"desktop",desktop);field(a,"chrome",chrome);field(a,"session",session);
+        field(a,"temporaryRoute",true);field(a,"resumed",true);field(a,"windowFocused",true);
+        SessionOverlay overlay=new SessionOverlay(a,chrome,session.connection,NONE);
+        field(a,"overlay",overlay);
+        android.widget.LinearLayout row=new android.widget.LinearLayout(a);
+        tool(row,"返回");tool(row,"画面");tool(row,"连接状态");tool(row,"旋转");
+        OfficeToolbar bar=new OfficeToolbar(a,row,null,"测试");
+        field(a,"toolbarScroll",bar);chrome.addView(bar);
+        bar.bind(chrome,overlay,null,true,false,desktop);
+        try {
+            applyZoomReference(desktop);
+            layout(parent,844,390);
+            bar.enter();layout(parent,844,390);
+            assertEquals(0,desktop.getTop());
+            assertEquals(390,desktop.getHeight());
+            assertFalse(bar.sessionRailActive());
+            required(chrome,"仅查看");
+            for(String label:new String[]{"鼠标","快捷键","输入","触控板","虚拟键盘","组合与语音","文件传输"})
+                assertNull(label,find(chrome,label));
+            assertEquals(44,required(chrome,"断开").getWidth());
+            click(chrome,"铺满窗口");layout(parent,844,390);
+            assertEquals(0,desktop.screenX(0),.01f);
+            assertEquals(0,desktop.screenY(0),.01f);
+            assertEquals(844,desktop.screenX(1920),.01f);
+            assertEquals(390,desktop.screenY(1080),.01f);
+            assertEquals((1079<<16)|1919,desktop.viewport().pixelAt(843.9f,389.9f));
+            click(chrome,"恢复等比");layout(parent,844,390);
+            assertEquals(-1,desktop.viewport().pixelAt(0,0));
+            click(chrome,"展开统计详情");layout(parent,844,390);
+            assertEquals(com.limelight.R.drawable.handy_ui_chart_bar_fill,
+                    graphic((TextView)required(chrome,"收起统计详情")));
+            click(chrome,"收起统计详情");
+            assertTrue(bar.status("当前状态","合成诊断"));
+            assertFalse(overlay.areStatsVisible());
+            required(chrome,"收起统计详情");
+            assertTrue(bar.dismissPanel());
+            click(chrome,"收起工具栏");
+            assertNull(find(chrome,"断开"));
+            click(chrome,"展开工具栏");layout(parent,844,390);
+            View stale=required(chrome,"断开");
+            bar.leave();
+            stale.performClick();
+            assertFalse(a.isFinishing());
+        } finally {bar.leave();overlay.close();desktop.close();session.close();}
+    }
+
+    @Test public void smallDesktopNeverMountsTheOldTabletKeyboardDeck()throws Exception {
+        OfficeActivity a=Robolectric.buildActivity(OfficeActivity.class).get();
+        a.getWindow().getDecorView();
+        OfficeActivity.Session session=new OfficeActivity.Session(a,"test.invalid",new TabletUiTest.Token(61));
+        session.firstRendered=true;session.controlsEnabled=true;
+        FrameLayout chrome=new FrameLayout(a);
+        OfficeDesktopView desktop=new OfficeDesktopView(a);
+        desktop.setLayoutParams(new FrameLayout.LayoutParams(-1,-1));
+        desktop.setDesktopSize(1920,1080);layout(desktop,240,400);
+        field(a,"desktop",desktop);field(a,"chrome",chrome);field(a,"session",session);
+        field(a,"resumed",true);field(a,"windowFocused",true);
+        SessionOverlay overlay=new SessionOverlay(a,chrome,session.connection,NONE);
+        ControlPanel panel=new ControlPanel(a,chrome,session.connection,editing->{});
+        field(a,"panel",panel);field(a,"overlay",overlay);
+        android.widget.LinearLayout row=new android.widget.LinearLayout(a);
+        tool(row,"返回");tool(row,"画面");tool(row,"旋转");
+        OfficeToolbar bar=new OfficeToolbar(a,row,null,"测试");
+        field(a,"toolbarScroll",bar);chrome.addView(bar);
+        bar.bind(chrome,overlay,panel,false,false,desktop);
+        try {
+            layout(chrome,240,400);
+            overlay.setReady(true);panel.setReady(true);bar.enter();layout(chrome,240,400);
+            assertFalse(bar.sessionRailActive());
+            assertEquals(44,required(chrome,"断开").getHeight());
+            required(chrome,"输入");
+            View prior=required(chrome,"快捷键");
+            session.controlsEnabled=false;bar.refresh();layout(chrome,240,400);
+            assertNull(find(chrome,"输入"));assertNull(find(chrome,"快捷键"));
+            required(chrome,"仅查看");
+            prior.performClick();
+            assertFalse(panel.isEditing());
+            layout(chrome,390,844);bar.refresh();layout(chrome,390,844);
+            assertTrue(bar.sessionRailActive());
+            assertNull(find(chrome,"铺满窗口"));
+        } finally {bar.leave();panel.close();overlay.close();desktop.close();session.close();}
+    }
+
     @Test public void compatibilityZoomWaitsForAFrameAndRejectsRetiredViewOnlyActions() throws Exception {
         OfficeActivity a=Robolectric.buildActivity(OfficeActivity.class).get();
         field(a,"displayOnly",true);
@@ -1610,6 +1908,64 @@ public class SessionChromeParityTest {
             assertNull(OfficeSessions.find(held.id));
             assertTrue(held.closed);
         } finally {OfficeSessions.clear();held.close();}
+    }
+
+    private static OfficeActivity.Session samplePage(Activity list,int index,boolean view,boolean parked,String title)
+            throws Exception {
+        OfficeActivity page=Robolectric.buildActivity(OfficeActivity.class).get();
+        Field name=OfficeActivity.class.getDeclaredField("pcName");
+        name.setAccessible(true);name.set(page,title);
+        Field viewing=OfficeActivity.class.getDeclaredField("displayOnly");
+        viewing.setAccessible(true);viewing.setBoolean(page,view);
+        var held=new OfficeActivity.Session(page,"192.0.2."+index,new TabletUiTest.Token(index));
+        held.connection.setDisplayOnly(view);
+        for(String key:new String[]{"displayPaused","pauseWanted","pauseNegotiated","displayStage","suspended"}) {
+            Field field=OfficeConnection.class.getDeclaredField(key);
+            field.setAccessible(true);field.setBoolean(held.connection,true);
+        }
+        if(parked) {
+            held.owner.clear();
+            assertTrue(OfficeSessions.park(list,held));
+        }
+        return held;
+    }
+
+    @Test public void shortPickerCentersTheCurrentReadOnlyRowAndKeepsBothActions() throws Exception {
+        OfficeSessions.clear();
+        try {
+            Activity a=Robolectric.buildActivity(Activity.class).setup().get();
+            samplePage(a,1,false,true,"studio");
+            var active=samplePage(a,2,true,false,"laptop");
+            samplePage(a,3,false,true,"office");
+            samplePage(a,4,false,true,"computer with a long name");
+            samplePage(a,5,false,true,"study");
+            for(int width:new int[]{318,280}) {
+                HandyUi.preferences(a).edit().putString("theme",width==318?"light":"dark").apply();
+                OfficeSessionMenu.show(a,active);
+                AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+                try {
+                    View root=dialog.getWindow().getDecorView();
+                    View content=(View)required(root,"完成").getParent().getParent();
+                    int limit=width==318?600:220;
+                    content.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+                            View.MeasureSpec.makeMeasureSpec(limit,View.MeasureSpec.AT_MOST));
+                    content.layout(0,0,width,content.getMeasuredHeight());
+                    View current=required(root,"当前会话 laptop，当前，仅显示");
+                    required(current,"仅显示");
+                    ViewGroup rows=(ViewGroup)current.getParent();
+                    assertSame(current,rows.getChildAt(2));
+                    android.widget.ScrollView scroll=(android.widget.ScrollView)rows.getParent();
+                    assertEquals(width==318?260:80,scroll.getHeight());
+                    assertTrue(current.getTop()>=scroll.getScrollY());
+                    assertTrue(current.getBottom()<=scroll.getScrollY()+scroll.getHeight());
+                    assertTrue(required(root,"完成").getWidth()>=44);
+                    assertTrue(required(root,"连接另一台电脑").getBottom()<=content.getHeight()-16);
+                    assertNull(find(root,"断开 laptop"));
+                    render(content,width==318?"picker87":"pickersmall87");
+                } finally {dialog.dismiss();}
+            }
+            active.close();
+        } finally {OfficeSessions.clear();}
     }
 
     @Test public void pickerOnlySwitchesAndNeverOffersAnIndependentDisconnect() throws Exception {

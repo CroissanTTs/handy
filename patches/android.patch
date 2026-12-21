@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..3684e217c96140435c3e073ae268f5c4a353e174 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..1376d6ce58ebd9fe374cf26b1ca214557d247fef 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,47 @@
@@ -58,8 +58,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..3684e217c96140435c3e073ae268f5c4
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.15.0-rc.29"
-+        versionCode = 68
++        versionName "0.15.0-rc.30"
++        versionCode = 69
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -5234,10 +5234,10 @@ index 0000000000000000000000000000000000000000..8f651477e45c5e66b922cc706abfc325
 +}
 diff --git a/app/src/main/java/com/limelight/control/ControlPanel.java b/app/src/main/java/com/limelight/control/ControlPanel.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..85a1943dc4a53175215aa2a6fbdd9bd1c92c0e77
+index 0000000000000000000000000000000000000000..684ce36464bd578c14bd9224e68a9e1351eddb5f
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/ControlPanel.java
-@@ -0,0 +1,1378 @@
+@@ -0,0 +1,1388 @@
 +package com.limelight.control;
 +
 +import com.limelight.ui.HandyUi;
@@ -6018,6 +6018,16 @@ index 0000000000000000000000000000000000000000..85a1943dc4a53175215aa2a6fbdd9bd1
 +        ui.styleDialog(dialog);
 +        android.view.Window window=dialog.getWindow();
 +        window.setLayout(Math.min(Math.max(parent.getWidth(),dp(260)),dp(720)),WindowManager.LayoutParams.MATCH_PARENT);
++    }
++    void compactShortcuts() {if(!textOnly())openKeys();}
++    void compactSpeech() {voiceDialog(false);}
++    void compactDraft() {textDialog();}
++    boolean sendCompactDraft(String text) {
++        if(!usable()||pasting||isEditing()||text==null||text.isEmpty())return false;
++        OfficeConnection connection=phonePaste!=null?phonePaste:localPaste;
++        if(connection==null||!connection.isInputChannelReady())return false;
++        cancelLocalPaste();
++        return connection.offerText(text);
 +    }
 +    private void openKeys() {
 +        if(!usable()||dialog!=null)return;
@@ -8698,10 +8708,10 @@ index 0000000000000000000000000000000000000000..c764774d58ede3fa2232681fedfa1a96
 +}
 diff --git a/app/src/main/java/com/limelight/control/DesktopViewport.java b/app/src/main/java/com/limelight/control/DesktopViewport.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..2b36e71d4c3efbdfc1e2ff028b5d7ce1430da9e5
+index 0000000000000000000000000000000000000000..6a05144cb588db6731df9ec0d7e703f34b02e80d
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/DesktopViewport.java
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,178 @@
 +package com.limelight.control;
 +
 +/**
@@ -8711,23 +8721,39 @@ index 0000000000000000000000000000000000000000..2b36e71d4c3efbdfc1e2ff028b5d7ce1
 +final class DesktopViewport {
 +    private int viewWidth, viewHeight, width, height;
 +    private float fit = 1, factor = 1, left, top;
-+    private boolean anchored;
++    private boolean anchored,stretched;
 +    private float anchorX, anchorY;
 +
-+    float scale() { return fit * factor; }
++    // Stretch is local to the compatibility toolbar. The decoder still fits
++    // each frame uniformly. Only the last transform changes, along with its
++    // inverse for touch input. Coordinates and limits remain in source pixels.
++    private float fitX() {return stretched&&width>0?(float)viewWidth/width:fit;}
++    private float fitY() {return stretched&&height>0?(float)viewHeight/height:fit;}
++    float scale() { return fitX() * factor; }
++    float scaleY() { return fitY() * factor; }
++    float videoScaleX() {return stretched?scale()/fit:factor;}
++    float videoScaleY() {return stretched?scaleY()/fit:factor;}
++    boolean stretched() {return stretched;}
++    boolean stretch(boolean enable) {
++        if(stretched==enable)return false;
++        stretched=enable;
++        reset();
++        return true;
++    }
 +    float factor() { return factor; }
 +    float left() { return left; }
 +    float top() { return top; }
 +    float screenX(float x) { return left + x * scale(); }
-+    float screenY(float y) { return top + y * scale(); }
-+    float videoX() { return left - (viewWidth - width * fit) * .5f * factor; }
-+    float videoY() { return top - (viewHeight - height * fit) * .5f * factor; }
++    float screenY(float y) { return top + y * scaleY(); }
++    float videoX() { return left - (viewWidth - width * fit) * .5f * videoScaleX(); }
++    float videoY() { return top - (viewHeight - height * fit) * .5f * videoScaleY(); }
 +
 +    /** A retained manual crop has no reference to a View and never resumes a gesture. */
 +    void copyFrom(DesktopViewport other) {
 +        viewWidth=other.viewWidth;viewHeight=other.viewHeight;
 +        width=other.width;height=other.height;
 +        fit=other.fit;factor=other.factor;left=other.left;top=other.top;
++        stretched=other.stretched;
 +        anchored=false;
 +    }
 +
@@ -8735,7 +8761,7 @@ index 0000000000000000000000000000000000000000..2b36e71d4c3efbdfc1e2ff028b5d7ce1
 +     * A touch in the letterbox or outside the visible crop cannot click an edge. */
 +    int pixelAt(float x,float y) {
 +        if(!Float.isFinite(x)||!Float.isFinite(y)||x<0||y<0||x>=viewWidth||y>=viewHeight)return -1;
-+        float dx=(x-left)/scale(),dy=(y-top)/scale();
++        float dx=(x-left)/scale(),dy=(y-top)/scaleY();
 +        if(dx<0||dy<0||dx>=width||dy>=height)return -1;
 +        return ((int)dy<<16)|(int)dx;
 +    }
@@ -8768,12 +8794,12 @@ index 0000000000000000000000000000000000000000..2b36e71d4c3efbdfc1e2ff028b5d7ce1
 +        boolean changed = desktopWidth != width || desktopHeight != height;
 +        if (!changed && w == viewWidth && h == viewHeight) return;
 +        float cx = (viewWidth * .5f - left) / scale();
-+        float cy = (viewHeight * .5f - top) / scale();
++        float cy = (viewHeight * .5f - top) / scaleY();
 +        viewWidth = w; viewHeight = h;
 +        width = desktopWidth; height = desktopHeight;
 +        fit = Math.min((float)w / width, (float)h / height);
 +        if (changed) reset();
-+        else place(factor, w * .5f - cx * scale(), h * .5f - cy * scale());
++        else place(factor, w * .5f - cx * scale(), h * .5f - cy * scaleY());
 +    }
 +
 +    void reset() { place(1, 0, 0); }
@@ -8792,7 +8818,7 @@ index 0000000000000000000000000000000000000000..2b36e71d4c3efbdfc1e2ff028b5d7ce1
 +    boolean locateCursor(int x,int y) {
 +        if(!containsPixel(x,y))return false;
 +        float next=Math.max(2f,factor);
-+        return place(next,viewWidth*.5f-(x+.5f)*fit*next,viewHeight*.5f-(y+.5f)*fit*next);
++        return place(next,viewWidth*.5f-(x+.5f)*fitX()*next,viewHeight*.5f-(y+.5f)*fitY()*next);
 +    }
 +
 +    void reading(float scale, float x, float y) { place(scale / fit, x, y); }
@@ -8822,16 +8848,16 @@ index 0000000000000000000000000000000000000000..2b36e71d4c3efbdfc1e2ff028b5d7ce1
 +        // Keep the original desktop point until it can follow the fingers again.
 +        if (!anchored) {
 +            anchorX = (fromX - left) / scale();
-+            anchorY = (fromY - top) / scale();
++            anchorY = (fromY - top) / scaleY();
 +        }
 +        float next = Math.max(1, Math.min(Math.max(8, factor), factor * ratio));
 +        boolean panning = next == factor;
-+        float scale = fit * next;
-+        boolean changed = place(next, toX - anchorX * scale, toY - anchorY * scale);
++        float sx=fitX()*next, sy=fitY()*next;
++        boolean changed = place(next, toX - anchorX * sx, toY - anchorY * sy);
 +        anchored = true;
 +        // At a pan limit, reversing direction should move the image immediately.
-+        if (panning && width * scale > viewWidth) anchorX = (toX - left) / scale;
-+        if (panning && height * scale > viewHeight) anchorY = (toY - top) / scale;
++        if (panning && width * sx > viewWidth) anchorX = (toX - left) / sx;
++        if (panning && height * sy > viewHeight) anchorY = (toY - top) / sy;
 +        return changed;
 +    }
 +
@@ -8852,9 +8878,8 @@ index 0000000000000000000000000000000000000000..2b36e71d4c3efbdfc1e2ff028b5d7ce1
 +
 +    private boolean place(float next, float x, float y) {
 +        anchored = false;
-+        float scale = fit * next;
-+        float l = bounded(x, viewWidth, width * scale);
-+        float t = bounded(y, viewHeight, height * scale);
++        float l = bounded(x, viewWidth, width * (fitX()*next));
++        float t = bounded(y, viewHeight, height * (fitY()*next));
 +        if (next == factor && l == left && t == top) return false;
 +        factor = next; left = l; top = t;
 +        return true;
@@ -13825,10 +13850,10 @@ index 0000000000000000000000000000000000000000..3d8853a03981d12a926640eed0b431c0
 +}
 diff --git a/app/src/main/java/com/limelight/control/HandyWorkspace.java b/app/src/main/java/com/limelight/control/HandyWorkspace.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..059bdf88bfebbd99eff865d0b8f11c50dccd112a
+index 0000000000000000000000000000000000000000..f4c6f652617feeae0333a4cd5ceb60ba9d9a1457
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/HandyWorkspace.java
-@@ -0,0 +1,1910 @@
+@@ -0,0 +1,2032 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -13892,8 +13917,113 @@ index 0000000000000000000000000000000000000000..059bdf88bfebbd99eff865d0b8f11c50
 +    private int page,filter,serial,previousWidth,previousHeight,directoryPage;
 +    private long sessionRevision;
 +    private LinearLayout sessionStrip;
-+    private boolean openingSession;
-+    private final Runnable unlockSession=()->openingSession=false;
++    private boolean openingSession,windowCovered;
++    private AlertDialog sheetDialog;
++
++    private AlertDialog interruption;
++    private OfficeSessions.Ended presented;
++    private int beforeInterruption;
++    private boolean retryShown;
++    private final Runnable presentPending=this::showPending;
++    private void checkNotices() {
++        if(!resumed||!isAttachedToWindow())return;
++        removeCallbacks(presentPending);
++        if(interruption!=null||OfficeSessions.pending()!=null)post(presentPending);
++    }
++    private boolean onDevicePage(Activity a) {
++        return resumed&&peersReady&&page==COMPUTERS&&isAttachedToWindow()&&isShown()
++                &&getWindowVisibility()==VISIBLE&&!a.isFinishing()&&!a.isDestroyed()&&!openingSession;
++    }
++    private Target originalTarget(OfficeSessions.Ended failure) {
++        for(Target t:targets)if(t.registered&&failure.matches(t.pin,t.peer==null?null:t.peer.client,t.address))return t;
++        return null;
++    }
++    private boolean mayRetry(OfficeSessions.Ended failure,Target target) {
++        return failure.reason.reconnect&&target!=null&&target.ready()&&!OfficeSessions.held(failure.pin,failure.client);
++    }
++    private void clearInterruption() {
++        if(interruption==null)return;
++        AlertDialog closing=interruption;
++        interruption=null;presented=null;
++        closing.setOnDismissListener(null);
++        closing.dismiss();
++        setImportantForAccessibility(beforeInterruption);
++        refreshTabAccess();
++    }
++    private void showPending() {
++        if(!(getContext() instanceof Activity a))return;
++        OfficeSessions.Ended failed=OfficeSessions.pending();
++        if(interruption!=null) {
++            if(presented==failed&&onDevicePage(a)&&retryShown==mayRetry(failed,originalTarget(failed)))return;
++            clearInterruption();
++        }
++        if(failed==null||!onDevicePage(a)||tabsCovered()||nearby!=null)return;
++        Target target=originalTarget(failed);
++        String name=DesktopAlerts.target(target==null?"":target.title);
++        boolean retry=mayRetry(failed,target);
++        String detail=failed.reason.message(name);
++        if(!retry&&failed.reason.reconnect)detail+=" 请返回设备页核对原地址和配对。";
++        AlertDialog card=DesktopAlerts.show(a,"连接中断",detail,
++                ()->answer(a,failed,false),"重新连接",retry?()->answer(a,failed,true):null);
++        presented=failed;interruption=card;retryShown=retry;
++        beforeInterruption=getImportantForAccessibility();
++        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
++        refreshTabAccess();
++        card.setOnDismissListener(d->{
++            if(interruption!=card)return;
++            clearInterruption();
++            checkNotices();
++        });
++    }
++    private void answer(Activity a,OfficeSessions.Ended failed,boolean retry) {
++        if(presented!=failed||!onDevicePage(a)||!OfficeSessions.acknowledge(failed))return;
++        if(!retry)return;
++        // Resolve again on tap. Never open add/pair or broaden a view-only grant.
++        Target t=originalTarget(failed);
++        if(!mayRetry(failed,t)) {
++            Toast.makeText(a,"原连接已变化，请返回设备页核对地址与授权。",Toast.LENGTH_LONG).show();
++            return;
++        }
++        try {
++            Intent intent=new Intent(a,OfficeActivity.class)
++                    .putExtra(OfficeActivity.EXTRA_HOST,t.address)
++                    .putExtra(OfficeActivity.EXTRA_PC_NAME,t.title)
++                    .putExtra(OfficeActivity.EXTRA_SERVER_CERT,t.pin.getEncoded())
++                    .putExtra(OfficeActivity.EXTRA_DISPLAY_ONLY,failed.viewer);
++            if(t.peer!=null)intent.putExtra(PcIdentity.EXTRA_CLIENT,t.peer.client);
++            a.startActivity(intent);
++            guardOpening();
++        } catch(CertificateEncodingException|RuntimeException unavailable) {
++            Toast.makeText(a,"无法打开原连接，请核对已配对电脑。",Toast.LENGTH_LONG).show();
++        }
++    }
++
++    private boolean tabsCovered() {
++        return windowCovered||interruption!=null||sheetDialog!=null&&sheetDialog.isShowing();
++    }
++
++    private void refreshTabAccess() {
++        if(sessionStrip!=null)sessionStrip.setImportantForAccessibility(tabsCovered()?
++                IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS:IMPORTANT_FOR_ACCESSIBILITY_AUTO);
++    }
++
++    private void trackSheet(AlertDialog dialog) {
++        sheetDialog=dialog;
++        refreshTabAccess();
++        dialog.setOnDismissListener(d->sheetClosed(dialog));
++    }
++
++    private void sheetClosed(AlertDialog dialog) {
++        if(dialog==sheetDialog)sheetDialog=null;
++        refreshTabAccess();
++        checkNotices();
++    }
++    private final Runnable unlockSession=()->{openingSession=false;checkNotices();};
++    private void guardOpening() {
++        openingSession=true;
++        removeCallbacks(unlockSession);
++        postDelayed(unlockSession,2000);
++    }
 +    private final Runnable refreshSessions=()->{
 +        if(resumed&&page==COMPUTERS&&sessionRevision!=OfficeSessions.revision())collect(true);
 +    };
@@ -13930,7 +14060,7 @@ index 0000000000000000000000000000000000000000..059bdf88bfebbd99eff865d0b8f11c50
 +        final PcIdentity.Entry peer;
 +        final String id, key, address, kind, finish, type, slot, alias, fallback, heldId;
 +        final X509Certificate pin;
-+        final boolean registered, held;
++        final boolean registered, held, viewer;
 +        String title;
 +        final boolean online, paired, offline;
 +        final long used;
@@ -13967,7 +14097,9 @@ index 0000000000000000000000000000000000000000..059bdf88bfebbd99eff865d0b8f11c50
 +            String detected=registered?devices.detected(key):"unknown";
 +            title=OfficeTitles.label(getContext(),slot,address,fallback,
 +                    "unknown".equals(detected)?"":devices.name(detected));
-+            heldId=registered?OfficeSessions.heldId(pin,peer==null?null:peer.client):null;
++            OfficeActivity.Session original=registered?OfficeSessions.returnable(pin,peer==null?null:peer.client,address):null;
++            heldId=original==null?null:original.id;
++            viewer=original!=null&&original.viewing();
 +            held=heldId!=null;
 +            kind=devices.kind(key);
 +            finish=devices.finish(key);
@@ -13983,7 +14115,7 @@ index 0000000000000000000000000000000000000000..059bdf88bfebbd99eff865d0b8f11c50
 +            if (!registered) return online?DesktopPresence.State.NEARBY:DesktopPresence.State.UNVERIFIED;
 +            return DesktopPresence.State.UNKNOWN;
 +        }
-+        String status() { return state().label; }
++        String status() { return viewer?"仅显示":state().label; }
 +        boolean pinned() {return id.equals(preferred);}
 +        boolean matches() {
 +            if (page==FILES && !registered && !pinned()) return false;
@@ -14068,6 +14200,8 @@ index 0000000000000000000000000000000000000000..059bdf88bfebbd99eff865d0b8f11c50
 +        if (nearby!=null && nearby.dialog!=null) nearby.dialog.dismiss();
 +        nearby=null;
 +        resumed=peersReady=false;
++        removeCallbacks(presentPending);
++        clearInterruption();
 +        serial++;
 +        presence.hide();
 +    }
@@ -14093,6 +14227,7 @@ index 0000000000000000000000000000000000000000..059bdf88bfebbd99eff865d0b8f11c50
 +    @Override protected void onWindowVisibilityChanged(int visibility) {
 +        super.onWindowVisibilityChanged(visibility);
 +        followDirectory();
++        checkNotices();
 +    }
 +
 +    public void profileChanged() {
@@ -14102,6 +14237,7 @@ index 0000000000000000000000000000000000000000..059bdf88bfebbd99eff865d0b8f11c50
 +    @Override protected void onAttachedToWindow() {
 +        super.onAttachedToWindow();
 +        OfficeSessions.observe(sessionsChanged);
++        checkNotices();
 +        watchDetailBack();
 +        followDirectory();
 +        preferences(getContext()).registerOnSharedPreferenceChangeListener(nameChanges);
@@ -14109,7 +14245,9 @@ index 0000000000000000000000000000000000000000..059bdf88bfebbd99eff865d0b8f11c50
 +
 +    @Override public void onWindowFocusChanged(boolean focused) {
 +        super.onWindowFocusChanged(focused);
-+        if (focused)refreshSessions.run();
++        windowCovered=!focused;
++        refreshTabAccess();
++        if (focused) {refreshSessions.run();checkNotices();}
 +    }
 +
 +    @Override protected void onDetachedFromWindow() {
@@ -14178,6 +14316,7 @@ index 0000000000000000000000000000000000000000..059bdf88bfebbd99eff865d0b8f11c50
 +        boolean changed=sessionRevision!=OfficeSessions.revision();
 +        if (!force && !changed && next.equals(snapshot)) return;
 +        snapshot=next;
++        checkNotices();
 +        refreshNearby();
 +        if (page==COMPUTERS || page==FILES) {
 +            if (changed) build(); else renderTargets();
@@ -14222,6 +14361,7 @@ index 0000000000000000000000000000000000000000..059bdf88bfebbd99eff865d0b8f11c50
 +            filters[page]=filter;
 +        }
 +        page=destination;
++        checkNotices();
 +        if (page==COMPUTERS || page==FILES) {
 +            query=queries[page];
 +            filter=filters[page];
@@ -14422,21 +14562,18 @@ index 0000000000000000000000000000000000000000..059bdf88bfebbd99eff865d0b8f11c50
 +    // Match the device-page strip. Unlike the in-desktop picker this page
 +    // has no active desktop. Only the x on a named, paused tab ends that tab.
 +    private boolean currentStrip(LinearLayout strip,Activity activity) {
-+        return strip!=null&&strip==sessionStrip&&page==COMPUTERS&&resumed&&!openingSession&&strip.isAttachedToWindow()&&
++        return strip!=null&&strip==sessionStrip&&page==COMPUTERS&&resumed&&!openingSession&&!tabsCovered()&&strip.isAttachedToWindow()&&
 +                strip.isShown()&&!activity.isFinishing()&&!activity.isDestroyed()&&
 +                sessionRevision==OfficeSessions.revision();
 +    }
 +    private void resumeDesktop(LinearLayout strip,Activity activity,String id) {
 +        if(!currentStrip(strip,activity)||OfficeSessions.find(id)==null)return;
 +        closeSearch();
-+        if(OfficeSessions.open(activity,id)) {
-+            openingSession=true;
-+            removeCallbacks(unlockSession);
-+            postDelayed(unlockSession,2000);
-+        }
++        if(OfficeSessions.open(activity,id))guardOpening();
 +    }
 +    private void addSessionStrip(Activity activity,List<OfficeActivity.Session> sessions) {
 +        LinearLayout strip=sessionStrip=ui.row();
++        refreshTabAccess();
 +        strip.setBackgroundColor(ui.rail);
 +        ui.pad(strip,10,4);
 +        LinearLayout home=ui.row();
@@ -14478,7 +14615,8 @@ index 0000000000000000000000000000000000000000..059bdf88bfebbd99eff865d0b8f11c50
 +            label.setMaxWidth(ui.dp(178));
 +            label.setEllipsize(TextUtils.TruncateAt.MIDDLE);
 +            resume.addView(label);
-+            ui.click(resume,"切回 "+title+"，后台",()->resumeDesktop(strip,activity,id));
++            ui.click(resume,"切回 "+title+(sessions.get(i).viewing()?"，仅显示":"")+"，后台",
++                    ()->resumeDesktop(strip,activity,id));
 +            HandyMotion.press(resume);
 +            tab.addView(resume,ui.box(WRAP,44));
 +            TextView end=tool("xmark","断开 "+title,ui.muted,()->{
@@ -14944,17 +15082,17 @@ index 0000000000000000000000000000000000000000..059bdf88bfebbd99eff865d0b8f11c50
 +        }
 +        LinearLayout copy=ui.column();
 +        copy.setGravity(shortWindow?Gravity.START:Gravity.CENTER_HORIZONTAL);
-+        identity.addView(copy,shortWindow?ui.weight(1,WRAP):ui.box(FILL,WRAP));
++        identity.addView(copy,ui.box(shortWindow?WRAP:FILL,WRAP));
 +        TextView name=ui.label(t.title,shortWindow?20:32,ui.ink,true);
 +        name.setTypeface(Typeface.DEFAULT_BOLD);
 +        name.setGravity(shortWindow?Gravity.START:Gravity.CENTER);
 +        name.setMaxLines(largeType?3:2);
 +        name.setEllipsize(TextUtils.TruncateAt.END);
-+        copy.addView(name,ui.box(FILL,WRAP));
++        copy.addView(name,ui.box(shortWindow?WRAP:FILL,WRAP));
 +        ui.gap(copy,shortWindow?4:10);
 +        LinearLayout meta=ui.row();
 +        addState(meta,t);
-+        if (!t.type.equals(t.title)) meta.addView(ui.label("  ·  "+t.type,14,ui.muted,false),ui.box(WRAP,WRAP));
++        if(!t.type.equals(t.title))name.setContentDescription(t.title+"，"+t.type);
 +        copy.addView(meta,ui.box(WRAP,WRAP));
 +        if (t.registered && DeviceNameBook.pending(preferences(getContext()),t.slot)) {
 +            ui.gap(copy,5);
@@ -14972,7 +15110,7 @@ index 0000000000000000000000000000000000000000..059bdf88bfebbd99eff865d0b8f11c50
 +        if (!t.ready()) {
 +            String label=t.held?"切回桌面":t.offline?"唤醒电脑":t.online?"配对电脑":"刷新状态";
 +            String action=t.held?"resume":t.offline?"wake":t.online?"pair":"refresh";
-+            String icon=t.held?"display":t.offline?"power":t.online?"checkmark.shield":"arrow.clockwise";
++            String icon=t.held?"desktopcomputer":t.offline?"power":t.online?"checkmark.shield":"arrow.clockwise";
 +            content.addView(task(icon,label,true,56,()->launch(t,action)),ui.box(controlWidth,WRAP));
 +            return;
 +        }
@@ -14981,7 +15119,7 @@ index 0000000000000000000000000000000000000000..059bdf88bfebbd99eff865d0b8f11c50
 +            case "view" -> "eye";
 +            case "controller" -> "computermouse";
 +            case "text" -> "keyboard";
-+            default -> "display";
++            default -> "desktopcomputer";
 +        };
 +        content.addView(task(kind,t.held?"切回桌面":WorkspaceTools.primaryLabel(getContext()),true,56,()->launch(t,primary)),
 +                ui.box(controlWidth,WRAP));
@@ -15385,6 +15523,7 @@ index 0000000000000000000000000000000000000000..059bdf88bfebbd99eff865d0b8f11c50
 +        Sheet sheet=nearbySheet();
 +        sheet.show();
 +        sheet.dialog.setOnDismissListener(d->{
++            sheetClosed(sheet.dialog);
 +            if (sheet.link!=null) sheet.link.setText("");
 +            if (sheet.manual!=null) sheet.manual.setText("");
 +            if (nearby==sheet) nearby=null;
@@ -15638,6 +15777,7 @@ index 0000000000000000000000000000000000000000..059bdf88bfebbd99eff865d0b8f11c50
 +        sheet.show();
 +    }
 +    private void launch(Target captured, String action) {
++        if(interruption!=null)return;
 +        Target t=latest(captured);
 +        if (t==null) return;
 +        if (page==FILES) {
@@ -15647,11 +15787,16 @@ index 0000000000000000000000000000000000000000..059bdf88bfebbd99eff865d0b8f11c50
 +        if("resume".equals(action)) {
 +            // Return to this exact desktop, including a display-only grant.
 +            // A label captured before replacement can never dial a new desktop.
-+            if(captured.heldId!=null&&captured.heldId.equals(t.heldId)&&
-+                    captured.heldId.equals(OfficeSessions.heldId(t.pin,t.peer==null?null:t.peer.client))&&
++            OfficeActivity.Session original=OfficeSessions.returnable(t.pin,t.peer==null?null:t.peer.client,t.address);
++            if(original!=null&&original.id.equals(captured.heldId)&&original.id.equals(t.heldId)&&
 +                    getContext() instanceof Activity activity) {
 +                resumeDesktop(sessionStrip,activity,captured.heldId);
 +            } else collect(true);
++            return;
++        }
++        if(desktop&&OfficeSessions.held(t.pin,t.peer==null?null:t.peer.client)
++                &&OfficeSessions.returnable(t.pin,t.peer==null?null:t.peer.client,t.address)==null) {
++            Toast.makeText(getContext(),"这台电脑在另一地址已有会话，请先从上方标签切回或关闭。",Toast.LENGTH_LONG).show();
 +            return;
 +        }
 +        if (t.peer==null) {
@@ -15732,9 +15877,11 @@ index 0000000000000000000000000000000000000000..059bdf88bfebbd99eff865d0b8f11c50
 +        void show() {
 +            if (setup) {
 +                dialog=ui.form("添加电脑",page,500,null);
++                trackSheet(dialog);
 +                return;
 +            }
 +            dialog=ui.dialog().setView(ui.scroll(page)).setNegativeButton("取消",null).show();
++            trackSheet(dialog);
 +            ui.styleDialog(dialog);
 +        }
 +    }
@@ -21289,10 +21436,10 @@ index 0000000000000000000000000000000000000000..90c0e5a18f0cd6fefffee32f3cb60983
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeActivity.java b/app/src/main/java/com/limelight/control/OfficeActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..3b44e39a2e3ce9da3836dbe3ec80d4804fe76657
+index 0000000000000000000000000000000000000000..2083bd6701a50f2d4e293f40c2f6f0023dcc73aa
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeActivity.java
-@@ -0,0 +1,2700 @@
+@@ -0,0 +1,2720 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -21502,7 +21649,7 @@ index 0000000000000000000000000000000000000000..3b44e39a2e3ce9da3836dbe3ec80d480
 +        if(savedInstanceState!=null)interruption=DesktopNotice.restored(savedInstanceState.getInt(END_NOTICE,0));
 +        restoreId=getIntent().getStringExtra(OfficeSessions.RESTORE);
 +        Session parked=restoring?OfficeSessions.find(restoreId):null;
-+        displayOnly=restoring ? parked!=null&&parked.displayOnly : getIntent().getBooleanExtra(EXTRA_DISPLAY_ONLY,false);
++        displayOnly=restoring ? parked!=null&&parked.viewing() : getIntent().getBooleanExtra(EXTRA_DISPLAY_ONLY,false);
 +        controllerOnly=!restoring&&!displayOnly&&getIntent().getBooleanExtra(EXTRA_CONTROLLER,false);
 +        startWithText=controllerOnly&&getIntent().getBooleanExtra(EXTRA_TEXT_ONLY,false);
 +        // Only the viewing session should rotate. Do not lock the independent mouse, file browser or launcher.
@@ -21573,7 +21720,7 @@ index 0000000000000000000000000000000000000000..3b44e39a2e3ce9da3836dbe3ec80d480
 +        }
 +        root = new FrameLayout(this); root.setBackgroundColor(Color.BLACK); setContentView(root);
 +        if(!restoring&&!controllerOnly&&!temporaryRoute&&initialError==null&&interruption==null)
-+            interruption=OfficeSessions.takeNotice(pin,pcClient);
++            interruption=OfficeSessions.takeNotice(pin,pcClient,host,displayOnly);
 +        UiHelper.applyControlInsets(root);
 +        attachConnectionScreen();
 +    }
@@ -21655,6 +21802,7 @@ index 0000000000000000000000000000000000000000..3b44e39a2e3ce9da3836dbe3ec80d480
 +                temporary=parked.temporary;
 +                parked.owner=new WeakReference<>(this);
 +                parked.awaitingState=false;
++                parked.inputGeneration++;
 +                parked.controlsEnabled=parked.controlsRequested=false;
 +                parked.awaitingPicture=true;
 +                buildSessionUi(parked);
@@ -21884,7 +22032,8 @@ index 0000000000000000000000000000000000000000..3b44e39a2e3ce9da3836dbe3ec80d480
 +                !temporaryRoute&&!displayOnly&&!controllerOnly&&purpose==Purpose.DISPLAY;
 +    }
 +    boolean tabletControl() {
-+        return session!=null&&!session.closed&&session.controlsEnabled&&!displayOnly;
++        return session!=null&&!session.closed&&!session.failed.get()&&session.controlsEnabled&&
++                !displayOnly&&session.connection.canUseInput();
 +    }
 +    String tabletPointer() {
 +        return purpose==Purpose.DISPLAY?(browseOnly?"浏览":directTouch?"触控":"鼠标"):"";
@@ -22088,7 +22237,14 @@ index 0000000000000000000000000000000000000000..3b44e39a2e3ce9da3836dbe3ec80d480
 +        rememberPicture(current);
 +        continuation=current.still;current.still=null;
 +        continuedTools=current.tools;
-+        continuedPin=current.pin;continuedClient=current.pcClient;continuedViewer=current.displayOnly;
++        continuedPin=current.pin;continuedClient=current.pcClient;
++        // A restored viewer must not renegotiate control on automatic recovery.
++        // Before the first picture, input capabilities may still be unknown.
++        continuedViewer=current.displayOnly||current.firstRendered&&current.viewing();
++        if(continuedViewer&&!displayOnly) {
++            displayOnly=true;
++            continuation=null;
++        }
 +        continuedHostSize=current.hostChangedSize||current.connection.hostChangedSize();
 +        restoringDesktop=true;
 +        explicitAttempt=false;
@@ -22323,15 +22479,19 @@ index 0000000000000000000000000000000000000000..3b44e39a2e3ce9da3836dbe3ec80d480
 +        if(!canBrowse(host))return;
 +        OfficeDesktopView surface=desktop;
 +        labels.add(surface.viewport().factor()>1f?"平移与缩放":"浏览与缩放");
-+        commands.add(()->{
-+            if(desktop!=surface||!canBrowse(host))return;
-+            stopTilt();cancelInput();
-+            LocalZoomDialog dialog=new LocalZoomDialog(this,surface,chrome);
-+            localZoom=dialog;
-+            dialog.setOnDismissListener(d->{if(localZoom==dialog)localZoom=null;});
-+            if(remotePointerValid)dialog.cursor(remotePointerX,remotePointerY);
-+            dialog.show();
-+        });
++        commands.add(()->showLocalZoom(host,surface));
++    }
++    String compactTarget() {return DesktopAlerts.target(pcName);}
++    OfficeDesktopView localSurface() {return desktop;}
++    void showCompactZoom() {showLocalZoom(session,desktop);}
++    private void showLocalZoom(Session host,OfficeDesktopView surface) {
++        if(desktop!=surface||!canBrowse(host))return;
++        stopTilt();cancelInput();
++        LocalZoomDialog dialog=new LocalZoomDialog(this,surface,chrome);
++        localZoom=dialog;
++        dialog.setOnDismissListener(d->{if(localZoom==dialog)localZoom=null;});
++        if(remotePointerValid)dialog.cursor(remotePointerX,remotePointerY);
++        dialog.show();
 +    }
 +    private void closeLocalZoom() {
 +        LocalZoomDialog dialog=localZoom;
@@ -22496,6 +22656,7 @@ index 0000000000000000000000000000000000000000..3b44e39a2e3ce9da3836dbe3ec80d480
 +        int pixel=desktop.viewport().pixelAt(x*density,y*density);
 +        return pixel>=0&&pointer.target(pixel&0xffff,pixel>>>16);
 +    }
++    void compatibilityMouse() {if(tabletControl()&&!temporaryRoute)choosePointer(false);}
 +    private void choosePointer(boolean touch) {
 +        if(session==null||!session.controlsEnabled||purpose!=Purpose.DISPLAY)return;
 +        if(touch&&!session.connection.isVersion2()) {showUpgradeNotice();return;}
@@ -22509,6 +22670,7 @@ index 0000000000000000000000000000000000000000..3b44e39a2e3ce9da3836dbe3ec80d480
 +        applyPointerMode();
 +    }
 +    private void toggleCursor() {
++        if(!tabletControl()||cursor==null)return;
 +        if(directTouch)touchCursor=!touchCursor;else mouseCursor=!mouseCursor;
 +        if(!temporaryRoute)getSharedPreferences("remote_panel",MODE_PRIVATE).edit()
 +                .putBoolean(directTouch?TOUCH_CURSOR:MOUSE_CURSOR,directTouch?touchCursor:mouseCursor).apply();
@@ -22575,13 +22737,8 @@ index 0000000000000000000000000000000000000000..3b44e39a2e3ce9da3836dbe3ec80d480
 +                    new Runnable[]{useMouse,useTouch,this::toggleCursor,this::choosePointerSize});
 +        } else {
 +            String hover="悬停（Hover）· "+(pointer.isHover()?"开":"关");
-+            if(toolbarScroll!=null&&toolbarScroll.sessionRailActive()) {
-+                pointerActions("操作方式 · 滑动移动指针",new String[]{mouse,touch,hover,size},
-+                        new Runnable[]{useMouse,useTouch,this::toggleHover,this::choosePointerSize});
-+            } else {
-+                pointerActions("操作方式 · 滑动移动指针",new String[]{mouse,touch,hover,show,size},
-+                        new Runnable[]{useMouse,useTouch,this::toggleHover,this::toggleCursor,this::choosePointerSize});
-+            }
++            pointerActions("操作方式 · 滑动移动指针",new String[]{mouse,touch,hover,size},
++                    new Runnable[]{useMouse,useTouch,this::toggleHover,this::choosePointerSize});
 +        }
 +    }
 +    private void choosePointerSize() {
@@ -22620,12 +22777,15 @@ index 0000000000000000000000000000000000000000..3b44e39a2e3ce9da3836dbe3ec80d480
 +    }
 +    private void showActions(String title,String[] labels,Runnable[] actions,int checked) {
 +        Session current=session;
++        int generation=current==null?-1:current.inputGeneration;
 +        if(toolbarScroll!=null&&current!=null&&toolbarScroll.showPanel(title,labels,actions,
-+                ()->session==current&&!current.closed&&!current.failed.get()&&resumed&&windowFocused&&switchTarget==null,checked))return;
++                ()->session==current&&!current.closed&&!current.failed.get()&&resumed&&windowFocused&&switchTarget==null&&
++                        generation==current.inputGeneration,checked))return;
 +        new AlertDialog.Builder(this).setTitle(title)
 +                .setSingleChoiceItems(labels,checked,(dialog,index)->{
 +                    dialog.dismiss();
-+                    if (session==current && current!=null && !current.closed) actions[index].run();
++                    if(session==current&&current!=null&&!current.closed&&!current.failed.get()&&
++                            generation==current.inputGeneration&&switchTarget==null)actions[index].run();
 +                }).setNegativeButton("取消",null).show();
 +    }
 +    private boolean livePcPolicy() {
@@ -22809,6 +22969,7 @@ index 0000000000000000000000000000000000000000..3b44e39a2e3ce9da3836dbe3ec80d480
 +                connectionScreen.progress("正在适配桌面","画面尺寸确认后会自动进入。");
 +            return;
 +        }
++        current.inputGeneration++;
 +        current.controlsEnabled=ready;
 +        if(modeButton!=null)modeButton.setEnabled(canChangePurpose(current));
 +        if(ready)current.connection.suspendInput(false);
@@ -22895,7 +23056,9 @@ index 0000000000000000000000000000000000000000..3b44e39a2e3ce9da3836dbe3ec80d480
 +                "点「画面」调整显示。长按「画面」可旋转或调整码率上限，兼容栏可用「画面」中的设置。文件传输在设备详情中。";
 +        if(temporaryRoute)help="仅本次桌面 · "+(session.connection.canUseInput()?"显示与控制":"仅显示")+
 +                "。文件与设备列表关闭。退出后需重新核对。";
-+        if(!controllerOnly)help+="\n\n从信号或切换电脑按钮拖动，松手贴靠左边、上边或下边。双指捏放只改变本机画面。";
++        if(!controllerOnly)help+=toolbarScroll!=null&&toolbarScroll.sessionRailActive()?
++                "\n\n从信号或切换电脑按钮拖动，松手贴靠左边、上边或下边。双指捏放只改变本机画面。":
++                "\n\n点柱形图查看本次用量，点右侧箭头收起工具。铺满和缩放只改变本机画面。";
 +        if(session.connection.canUseInput()) {
 +            help+="\n\n鼠标模式下滑动移动指针，轻点左击，双指轻点右击，双指上下滑动滚屏。";
 +            if(!controllerOnly)help+="按住再移动开始拖拽。关闭「悬停」后，点击、拖拽和滚动才同步位置。点「输入」打开键盘。";
@@ -23293,7 +23456,10 @@ index 0000000000000000000000000000000000000000..3b44e39a2e3ce9da3836dbe3ec80d480
 +        }
 +        final AtomicBoolean failed = new AtomicBoolean();
 +        volatile DesktopNotice exitReason;
++        private static final java.util.concurrent.atomic.AtomicLong nextOrder=new java.util.concurrent.atomic.AtomicLong();
++        final long workspaceOrder=nextOrder.incrementAndGet();
 +        final String id = UUID.randomUUID().toString();
++        boolean viewing() {return displayOnly||!connection.canUseInput();}
 +        final String host,pcClient;
 +        final PcIdentity.Temporary temporary;
 +        private DeviceNames.Session names;
@@ -23312,6 +23478,7 @@ index 0000000000000000000000000000000000000000..3b44e39a2e3ce9da3836dbe3ec80d480
 +        volatile boolean softwareVideo, needsIndependentImage, pcRecovering;
 +        boolean videoShowing, previewShowing, regionalShowing, pixelReset, controlsRequested;
 +        volatile boolean controlsEnabled;
++        int inputGeneration; // main-thread lifetime of a grant, including a suspended grant
 +        String lastStreamInfo,lastSummary;
 +        int configWidth,configHeight;
 +        boolean configDisplay,configAdapt,configVideo;
@@ -24460,6 +24627,489 @@ index 0000000000000000000000000000000000000000..28751a02537c477c644adae0b1ba6aa1
 +        // Interrupt a stuck TLS write via its underlying socket first. No UI thread ever closes a socket.
 +        if(transport!=null)try {transport.close();}catch(IOException ignored) {}
 +        if(wrapper!=null)try {wrapper.close();}catch(IOException ignored) {}
++    }
++}
+diff --git a/app/src/main/java/com/limelight/control/OfficeCompactTools.java b/app/src/main/java/com/limelight/control/OfficeCompactTools.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..1c972b59f02fdba42ffb42aa6dd4a8427119b6d9
+--- /dev/null
++++ b/app/src/main/java/com/limelight/control/OfficeCompactTools.java
+@@ -0,0 +1,477 @@
++package com.limelight.control;
++
++import android.graphics.Typeface;
++import android.graphics.drawable.InsetDrawable;
++import android.os.Build;
++import android.view.Gravity;
++import android.view.View;
++import android.widget.EditText;
++import android.widget.FrameLayout;
++import android.widget.LinearLayout;
++import android.widget.PopupMenu;
++import android.widget.ScrollView;
++import android.widget.TextView;
++
++import com.limelight.ui.HandyUi;
++import java.util.ArrayList;
++
++/** Apple 87 M26.13–19. Only for a desktop that cannot use the standard rail. */
++final class OfficeCompactTools {
++    private final OfficeActivity page;
++    private final OfficeActivity.Session.ToolState owner;
++    private final FrameLayout host;
++    private final SessionOverlay overlay;
++    private final ControlPanel input;
++    private final HandyUi ui;
++    private final LinearLayout card;
++    private final TextView keyboard;
++    private PopupMenu menu;
++    private Runnable pending;
++    private String mode="",summary="",download="—",frames="—";
++    private int generation,measuredWidth,measuredHeight;
++    private boolean visible,interactive,folded,details,closed;
++    private TextView stats,brief;
++    private static final int MATCH=-1,WRAP=-2;
++
++    OfficeCompactTools(OfficeActivity page,FrameLayout host,SessionOverlay overlay,ControlPanel input) {
++        this.page=page;this.host=host;this.overlay=overlay;this.input=input;
++        ui=HandyUi.of(page);owner=page.toolState();
++        card=ui.column();
++        card.setGravity(Gravity.END);
++        card.setFocusableInTouchMode(true);
++        card.setMotionEventSplittingEnabled(false);
++        card.setClickable(true); // absorb gaps rather than clicking the remote desktop
++        card.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
++        card.setClipToOutline(true);
++        host.addView(card,new FrameLayout.LayoutParams(WRAP,WRAP,Gravity.TOP|Gravity.END));
++        keyboard=ui.single("输入",15,ui.onAccent,true);
++        keyboard.setTextColor(ui.onAccent);
++        keyboard.setBackground(ui.touch(ui.accent,24,0));
++        keyboard.setGravity(Gravity.CENTER);
++        MobileIcons.leading(keyboard,"keyboard",20);
++        ui.pad(keyboard,Math.max(3,Math.min(14,Math.round(30-15*page.getResources().getConfiguration().fontScale))),0);
++        ui.click(keyboard,"输入",()->{if(live(true))run(input::showTextInput);});
++        HandyMotion.press(keyboard);
++        host.addView(keyboard,new FrameLayout.LayoutParams(ui.dp(92),ui.dp(48),Gravity.BOTTOM|Gravity.END));
++    }
++
++    private boolean live(boolean needsInput) {
++        return visible&&!closed&&page.currentDesktop(owner)&&
++                (!needsInput||interactive&&page.tabletControl()&&input!=null);
++    }
++    private void run(Runnable command) {
++        blurDraft();
++        overlay.cancelInput();
++        if(input!=null)input.cancel();
++        command.run();
++    }
++
++    private TextView action(String label,String symbol,String caption,int ink,boolean needsInput,Runnable command) {
++        TextView item=ui.single(caption,15,ink,false);
++        item.setGravity(Gravity.CENTER);
++        item.setBackground(ui.touch(0,10,0));
++        if(caption.isEmpty())MobileIcons.icon(item,symbol,label,19);
++        else if(symbol!=null)MobileIcons.leading(item,symbol,17);
++        int version=generation;
++        ui.click(item,label,()->{
++            if(version==generation&&live(needsInput)&&menu==null)run(command);
++        });
++        HandyMotion.press(item);
++        return item;
++    }
++    private TextView icon(String symbol,String label,boolean input,Runnable command) {
++        return action(label,symbol,"",ui.ink,input,command);
++    }
++    private TextView pill(String title,String symbol,int width,int color,int fill,boolean input,Runnable command) {
++        boolean tiny=width<ui.dp(74)||page.getResources().getConfiguration().fontScale>1.45f;
++        TextView item=action(title,symbol,tiny?"":title,color,input,command);
++        item.setBackground(new InsetDrawable(ui.touch(fill,12,0),0,ui.dp(5),0,ui.dp(5)));
++        if(!tiny) {
++            int gap=Math.max(0,(width-ui.dp(23)-Math.round(item.getPaint().measureText(title)))/2);
++            item.setPadding(gap,0,gap,0);
++        }
++        if(Build.VERSION.SDK_INT>=26&&!tiny)item.setAutoSizeTextTypeUniformWithConfiguration(
++                11,15,1,android.util.TypedValue.COMPLEX_UNIT_SP);
++        return item;
++    }
++    private String explanation="";
++    boolean status(String diagnostics) {
++        if(!visible||closed)return false;
++        explanation=diagnostics;
++        folded=false;details=true;layout();
++        return true;
++    }
++    private void setStats() {details=!details;explanation="";layout();}
++    private void toggle() {folded=!folded;details=false;explanation="";layout();}
++
++    void render(boolean show,boolean canControl,String pointer) {
++        if(closed)return;
++        int width=host.getWidth()-host.getPaddingLeft()-host.getPaddingRight();
++        int height=host.getHeight()-host.getPaddingTop()-host.getPaddingBottom();
++        if(!canControl||page.tabletTemporary())forgetDraft();
++        boolean enabled=show&&canControl&&input!=null;
++        if(enabled&&editor!=null&&editor.hasFocus()&&measuredWidth==width&&mode.equals(pointer)) {
++            measuredHeight=height;return;
++        }
++        if(show==visible&&interactive==enabled&&mode.equals(pointer)&&
++                width==measuredWidth&&height==measuredHeight&&card.getChildCount()>0)return;
++        if(!enabled||!show)cancelMenu();
++        if(interactive!=enabled) {details=false;explanation="";}
++        visible=show;
++        interactive=enabled;mode=pointer;measuredWidth=width;measuredHeight=height;
++        layout();
++    }
++
++    private boolean pad;
++    private int bottom;
++    private boolean permanentControl() {return interactive&&!page.tabletTemporary();}
++    private boolean supportsPad() {
++        return permanentControl()&&!page.tablet()&&measuredHeight-bottom>=ui.dp(260)&&measuredWidth>=ui.dp(224);
++    }
++    private void pad(boolean on) {
++        if(!supportsPad())return;
++        if(!"鼠标".equals(mode))page.compatibilityMouse();
++        pad=on&&"鼠标".equals(page.tabletPointer());
++        layout();
++    }
++    void reserve(int space) {
++        if(bottom!=space) {bottom=space;layout();}
++    }
++    private void layout() {
++        if(closed)return;
++        generation++;
++        blurDraft();editor=null;
++        card.removeAllViews();stats=brief=null;
++        boolean show=visible&&measuredWidth>0&&measuredHeight>0;
++        card.setVisibility(show?View.VISIBLE:View.GONE);
++        keyboard.setPressed(false);
++        keyboard.setVisibility(show&&interactive&&bottom==0&&measuredHeight>=ui.dp(120)?View.VISIBLE:View.GONE);
++        if(!show||!supportsPad()||!"鼠标".equals(mode))pad=false;
++        int room=measuredHeight-bottom;
++        overlay.compatibilityPad(pad?Math.min(ui.dp(310),measuredWidth-ui.dp(16)):0,
++                Math.min(ui.dp(186),room-ui.dp(150)));
++        if(!show)return;
++        float density=page.getResources().getDisplayMetrics().density;
++        float font=page.getResources().getConfiguration().fontScale;
++        int width=(int)(measuredWidth/density),height=(int)(room/density);
++        int dockSpace=interactive&&bottom==0?60:0;
++        int inset=width>=148?8:0;
++        int inner=width-2*inset;
++        boolean single=permanentControl()&&font<=1.3f&&width>height&&height<=440&&inner>=580;
++        int w=folded?44:Math.min(inner,single?Math.min(inner-44,750):340);
++        FrameLayout.LayoutParams bounds=new FrameLayout.LayoutParams(ui.dp(w),WRAP,Gravity.TOP|Gravity.END);
++        bounds.topMargin=ui.dp(8);
++        bounds.setMarginEnd(ui.dp(inset));
++        bounds.bottomMargin=Math.max(0,Math.min(bottom+ui.dp(8+dockSpace),measuredHeight-ui.dp(54)));
++        card.setLayoutParams(bounds);
++        card.setBackground(ui.shape((ui.menu&0xffffff)|0xe8000000,16,ui.thin));
++        FrameLayout.LayoutParams anchor=(FrameLayout.LayoutParams)keyboard.getLayoutParams();
++        anchor.setMarginEnd(ui.dp(8));anchor.bottomMargin=ui.dp(8);
++        keyboard.setLayoutParams(anchor);
++
++        LinearLayout first=ui.row();
++        first.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
++        first.setBaselineAligned(false);
++        card.addView(first,ui.box(MATCH,46));
++        if(folded) {
++            first.addView(icon("chevron.left","展开工具栏",false,this::toggle),ui.box(44,44));
++            return;
++        }
++        boolean hasStats=w>=176;
++        int actions=44*(2+(w>=132?1:0)+(hasStats?1:0));
++        boolean voice=permanentControl()&&w-actions>=44;
++        if(voice)actions+=44;
++        int spare=w-actions-(single?252:0);
++        boolean hand=supportsPad()&&spare>=88;
++        if(hand)spare-=44;
++        int speed=0;
++        if(!page.tabletTemporary()&&font<=1.3f&&spare>=(interactive?74:0)+32&&w>=(single?534:282))
++            speed=single&&w>=660&&spare>=208?164:76;
++        if(speed!=0)spare-=speed-44;
++        if(interactive&&spare>=44) {
++            int size=Math.min(88,spare);
++            String symbol="触控".equals(mode)?"hand.tap":"浏览".equals(mode)?"eye":"cursorarrow";
++            TextView pointer=pill(mode,symbol,ui.dp(size),ui.onAccent,ui.accent,true,page::showPointerSettings);
++            if(pointer.length()>0) {
++                pointer.setCompoundDrawablesRelative(null,null,null,null);
++                pointer.setPadding(0,0,0,0);
++            }
++            pointer.setContentDescription("操作方式，"+mode);
++            first.addView(pointer,ui.box(size,44));
++        }
++        if(single)secondary(first,252);
++        if(voice)first.addView(icon("waveform","组合与语音",true,input::compactSpeech),ui.box(44,44));
++        if(hand) {
++            TextView toggle=icon("hand.draw",pad?"收起触控板":"触控板",true,()->pad(!pad));
++            toggle.setSelected(pad);
++            if(pad)toggle.setTextColor(ui.accent);
++            first.addView(toggle,ui.box(44,44));
++        }
++        TextView menuButton=icon("ellipsis.circle","更多桌面操作",false,()->{});
++        int token=generation;
++        menuButton.setOnClickListener(v->{if(token==generation&&live(false))openMenu(v);});
++        first.addView(menuButton,ui.box(44,44));
++        if(hasStats) {
++            TextView chart=icon(details?"chart.bar.fill":"chart.bar",
++                    details?"收起统计详情":"展开统计详情",false,this::setStats);
++            chart.setActivated(details);
++            if(speed>44) {
++                brief=chart;
++                brief.setTextSize(10);
++                brief.setTypeface(Typeface.MONOSPACE);
++                brief.setMaxLines(2);
++                MobileIcons.leading(brief,details?"chart.bar.fill":"chart.bar",17);
++            }
++            first.addView(chart,ui.box(Math.max(44,speed),44));
++        }
++        if(w>=132)first.addView(action("断开","xmark.circle","",ui.red,false,page::finish),ui.box(44,44));
++        first.addView(icon("chevron.right","收起工具栏",false,this::toggle),ui.box(44,44));
++        if(single&&!details){readings();return;}
++
++        LinearLayout content=ui.column();
++        content.setGravity(Gravity.END);
++        ScrollView scroll=ui.scroll(content);
++        scroll.setFillViewport(false);
++        scroll.setVerticalScrollBarEnabled(true);
++        card.addView(scroll,ui.box(MATCH,WRAP));
++        if(!interactive) {
++            TextView view=ui.single("仅查看",12,ui.ink,false);
++            ui.pad(view,10,0);MobileIcons.leading(view,"eye",16);
++            content.addView(view,ui.box(WRAP,28));
++        }
++        if(!single) {
++            LinearLayout tools=ui.row();
++            tools.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
++            tools.setBaselineAligned(false);
++            secondary(tools,w);
++            content.addView(tools,ui.box(MATCH,44));
++            if(permanentControl()&&height>=260&&w>=240&&font<=1.3f) {
++                sender(content);
++            } else if(permanentControl()&&height>=260&&w>=218) {
++                LinearLayout writing=ui.row();
++                writing.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
++                writing.setBaselineAligned(false);
++                writing.addView(pill("直输","keyboard",ui.dp(88),ui.ink,ui.panel,true,input::showTextInput),ui.box(88,44));
++                ui.gap(writing,8);
++                writing.addView(pill("批量输出","square.and.pencil",ui.dp(112),ui.ink,ui.panel,true,input::compactDraft),ui.box(112,44));
++                ui.pad(writing,4,0);
++                content.addView(writing,ui.box(MATCH,48));
++            }
++        }
++        if(details) {
++            stats=ui.label("",12,ui.ink,false);
++            stats.setGravity(Gravity.END);
++            stats.setTypeface(Typeface.MONOSPACE);
++            stats.setLineSpacing(ui.dp(7),1);
++            ui.pad(stats,12,10);
++            content.addView(stats,ui.box(MATCH,WRAP));
++        }
++        ui.gap(content,6);
++        readings();
++    }
++
++    private String draft="";
++    private EditText editor;
++
++    private void blurDraft() {
++        if(editor==null||!editor.hasFocus())return;
++        android.view.inputmethod.InputMethodManager ime=(android.view.inputmethod.InputMethodManager)
++                page.getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
++        if(ime!=null&&editor.getWindowToken()!=null)ime.hideSoftInputFromWindow(editor.getWindowToken(),0);
++        editor.clearFocus();
++    }
++    private void forgetDraft() {
++        draft="";
++        if(editor!=null&&editor.length()!=0)editor.setText("");
++    }
++
++    private void sender(LinearLayout content) {
++        LinearLayout row=ui.row();
++        row.setGravity(Gravity.CENTER_VERTICAL);
++        row.setBaselineAligned(false);
++        ui.pad(row,8,0);
++        TextView direct=action("直接打字",null,"直输",ui.ink,true,input::showTextInput);
++        row.addView(direct,ui.box(48,44));
++        EditText field=editor=new EditText(page);
++        ui.styleField(field);
++        field.setEllipsize(android.text.TextUtils.TruncateAt.END);
++        field.setIncludeFontPadding(false);
++        field.setSingleLine(true);
++        field.setHint("发送至 "+page.compactTarget());
++        field.setContentDescription("批量输出");
++        field.setSaveEnabled(false);
++        field.setSaveFromParentEnabled(false);
++        if(Build.VERSION.SDK_INT>=26)field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
++        int flags=android.view.inputmethod.EditorInfo.IME_ACTION_DONE|
++                android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN|android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI;
++        if(Build.VERSION.SDK_INT>=26)flags|=android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
++        field.setImeOptions(flags);
++        field.setMinHeight(0);
++        ui.pad(field,7,0);
++        field.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
++        field.setBackground(new InsetDrawable(ui.shape(ui.well,6,ui.control),0,ui.dp(5),0,ui.dp(5)));
++        field.setText(draft);field.setSelection(field.length());
++        field.setOnFocusChangeListener((v,on)->{
++            if(editor==field&&on) {overlay.cancelInput();input.cancel();}
++        });
++        field.setOnEditorActionListener((v,action,event)->{
++            if(action!=android.view.inputmethod.EditorInfo.IME_ACTION_DONE)return false;
++            if(editor==field)blurDraft();
++            return true;
++        });
++        row.addView(field,ui.weight(1,44));
++        ui.gap(row,6);
++        TextView send=action("发送",null,"发送",ui.onAccent,true,()->{
++            if(field!=editor||field.length()==0)return;
++            try {
++                if(input.sendCompactDraft(field.getText().toString())) {
++                    field.setText("");
++                } else field.setError("输入目标已变化，请核对连接后重试");
++            } catch(IllegalArgumentException invalid) {
++                field.setError("请检查文字内容，单次最多 16 KiB");
++            }
++        });
++        send.setBackground(new InsetDrawable(ui.touch(ui.accent,18,0),0,ui.dp(5),0,ui.dp(5)));
++        Runnable update=()->{
++            if(editor!=field)return;
++            draft=field.getText().toString();
++            send.setEnabled(!draft.isEmpty());
++            send.setAlpha(send.isEnabled()?1f:.38f);
++        };
++        field.addTextChangedListener(new android.text.TextWatcher() {
++            @Override public void beforeTextChanged(CharSequence s,int start,int count,int after){}
++            @Override public void onTextChanged(CharSequence s,int start,int before,int count){}
++            @Override public void afterTextChanged(android.text.Editable s){update.run();}
++        });
++        update.run();
++        row.addView(send,ui.box(56,44));
++        content.addView(row,ui.box(MATCH,48));
++    }
++
++    private void secondary(LinearLayout row,int room) {
++        boolean keys=permanentControl()&&room>=144;
++        boolean full=supportsPad()&&room>=208;
++        int size=Math.min(128,room-44-(keys?64:0)-(full?44:0));
++        OfficeDesktopView surface=page.localSurface();
++        boolean stretch=surface!=null&&surface.viewport().stretched();
++        if(size>=44) {
++            String label=stretch?"恢复等比":"铺满窗口";
++            String icon=stretch?"arrow.down.right.and.arrow.up.left":"arrow.up.left.and.arrow.down.right";
++            row.addView(pill(label,icon,ui.dp(size),ui.accent,ui.actionFill(),false,()->{
++                if(surface==null||surface!=page.localSurface()||!surface.canBrowse())return;
++                surface.stretchWindow(!stretch);layout();
++            }),ui.box(size,44));
++        }
++        row.addView(icon("plus.magnifyingglass","浏览与缩放",false,page::showCompactZoom),ui.box(44,44));
++        if(full)row.addView(icon("hand.tap","全屏触控板",true,()->{pad(false);folded=true;details=false;layout();}),ui.box(44,44));
++        boolean keyIcon=page.getResources().getConfiguration().fontScale>1.15f;
++        if(keys)row.addView(action("快捷键",keyIcon?"command":null,keyIcon?"":"快捷键",
++                ui.ink,true,input::compactShortcuts),ui.box(64,44));
++    }
++
++    void rate(String value,String received,String sample) {
++        if(closed)return;
++        download=sample.isEmpty()?"—":value;
++        frames=sample.isEmpty()?"—":received;
++        summary=sample;
++        readings();
++    }
++    private void readings() {
++        boolean missing=summary.isEmpty();
++        if(brief!=null) {
++            String symbol=details?"chart.bar.fill":"chart.bar";
++            String title=details?"收起统计详情":"展开统计详情";
++            if(missing||download.isEmpty()||download.startsWith("—")) {
++                MobileIcons.icon(brief,symbol,title,17);
++                if(Build.VERSION.SDK_INT>=30)brief.setStateDescription(null);
++            } else {
++                boolean wide=brief.getLayoutParams().width>=ui.dp(120);
++                String speed=wide?download:download.replace(' ','\n');
++                if(wide&&!"—".equals(frames))speed+="\n接收 "+frames;
++                MobileIcons.leading(brief,symbol,17);
++                brief.setText(speed);
++                if(Build.VERSION.SDK_INT>=30)brief.setStateDescription("下载 "+download);
++            }
++        }
++        if(stats==null)return;
++        if(missing) {
++            stats.setText("等待本次连接的统计数据"+(explanation.isEmpty()?"":"\n"+explanation));
++            return;
++        }
++        String extra=(explanation.isEmpty()?overlay.technicalDetails():explanation).trim();
++        String stages=page.videoDetails();
++        if(!stages.isEmpty())extra=stages+(extra.isEmpty()?"":"\n"+extra);
++        int rtt=page.sampleDesktopRtt();
++        String measured="—".equals(frames)?"":"\n画面接收 "+frames;
++        if(rtt>=0)measured+="\n通道往返 "+rtt+" ms";
++        stats.setText(summary+measured+(extra.isEmpty()?"":"\n"+extra));
++    }
++
++    private void item(ArrayList<Runnable> list,String name,String symbol,boolean needInput,Runnable command) {
++        menu.getMenu().add(0,list.size()+1,list.size(),name)
++                .setIcon(MobileIcons.drawable(page,symbol,18,ui.ink));
++        int token=generation;
++        list.add(()->{if(generation==token&&live(needInput))run(command);});
++    }
++    private void openMenu(View anchor) {
++        if(menu!=null||pending!=null)return;
++        overlay.cancelInput();
++        PopupMenu popup=menu=new PopupMenu(page,anchor);
++        if(Build.VERSION.SDK_INT>=29)popup.setForceShowIcon(true);
++        ArrayList<Runnable> list=new ArrayList<>();
++        if(interactive) {
++            item(list,"操作方式","cursorarrow",true,page::showPointerSettings);
++            item(list,"输入","keyboard",true,input::showTextInput);
++        }
++        if(supportsPad())item(list,pad?"收起触控板":"触控板","hand.draw",true,()->pad(!pad));
++        if(permanentControl()) {
++            item(list,"快捷键","command",true,input::compactShortcuts);
++            item(list,"批量输出","square.and.pencil",true,input::compactDraft);
++            item(list,"组合与语音","waveform",true,input::compactSpeech);
++            if(input.canEditClipboard())item(list,"剪贴板","doc.on.clipboard",true,input::openClipboard);
++        }
++        if(page.tabletFiles())item(list,"文件传输","folder",false,()->{if(page.tabletFiles())page.openFiles();});
++        item(list,"画面","display",false,page::showDisplaySettings);
++        item(list,"旋转本机画面","rotate.right",false,page::rotate);
++        item(list,"设置","gearshape",false,page::showTabletSettings);
++        item(list,"连接状态与流量","chart.bar",false,page::showOfficeExplanation);
++        if(!page.tabletTemporary())item(list,"切换电脑","rectangle.on.rectangle",false,page::showSessions);
++        item(list,"断开","xmark.circle",false,page::finish);
++        popup.setOnMenuItemClickListener(selected->{
++            int index=selected.getItemId()-1;
++            if(menu!=popup||index<0||index>=list.size())return false;
++            pending=list.get(index);return true;
++        });
++        popup.setOnDismissListener(ignored->{
++            if(menu==popup){menu=null;focus();}
++        });
++        popup.show();
++    }
++    void focus() {
++        if(pending!=null&&!closed)host.post(()->{
++            if(closed||menu!=null||pending==null||!host.hasWindowFocus())return;
++            Runnable action=pending;pending=null;action.run();
++        });
++    }
++    private void cancelMenu() {
++        pending=null;
++        PopupMenu old=menu;menu=null;
++        if(old!=null)old.dismiss();
++    }
++    boolean showing() {return menu!=null||pending!=null||editor!=null&&editor.hasFocus();}
++    boolean dismiss() {
++        if(menu!=null||pending!=null) {cancelMenu();return true;}
++        if(editor!=null&&editor.hasFocus()){blurDraft();return true;}
++        if(details&&visible) {details=false;layout();return true;}
++        if(pad&&visible) {pad=false;layout();return true;}
++        return false;
++    }
++    void close() {
++        if(closed)return;
++        closed=true;generation++;
++        blurDraft();forgetDraft();editor=null;
++        cancelMenu();
++        overlay.compatibilityPad(0,0);
++        host.removeView(card);host.removeView(keyboard);
 +    }
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeConnection.java b/app/src/main/java/com/limelight/control/OfficeConnection.java
@@ -25974,7 +26624,7 @@ index 0000000000000000000000000000000000000000..e9b695881e3fb1b99af626f8a30c0df1
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeCursorOverlay.java b/app/src/main/java/com/limelight/control/OfficeCursorOverlay.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..3c1b457e5028dde8fc28081edb7911818a1e61ef
+index 0000000000000000000000000000000000000000..fbd0b106741fce4dda14b02f8a19c236a54bb847
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeCursorOverlay.java
 @@ -0,0 +1,123 @@
@@ -26055,8 +26705,8 @@ index 0000000000000000000000000000000000000000..3c1b457e5028dde8fc28081edb791181
 +        DesktopViewport viewport = png.viewport();
 +        videoLayer.setPivotX(0);
 +        videoLayer.setPivotY(0);
-+        videoLayer.setScaleX(viewport.factor());
-+        videoLayer.setScaleY(viewport.factor());
++        videoLayer.setScaleX(viewport.videoScaleX());
++        videoLayer.setScaleY(viewport.videoScaleY());
 +        videoLayer.setTranslationX(viewport.videoX());
 +        videoLayer.setTranslationY(viewport.videoY());
 +    }
@@ -26103,10 +26753,10 @@ index 0000000000000000000000000000000000000000..3c1b457e5028dde8fc28081edb791181
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeDesktopView.java b/app/src/main/java/com/limelight/control/OfficeDesktopView.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..879147b12798677c4c1110b9421ec924054b76a1
+index 0000000000000000000000000000000000000000..a60f0e478d2bfe5c2fd7c87d0e5ad025b7abeb2c
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeDesktopView.java
-@@ -0,0 +1,646 @@
+@@ -0,0 +1,652 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -26198,7 +26848,7 @@ index 0000000000000000000000000000000000000000..879147b12798677c4c1110b9421ec924
 +        DesktopViewport view=viewport();
 +        canvas.save();
 +        canvas.translate(view.left(),view.top());
-+        canvas.scale(view.scale(),view.scale());
++        canvas.scale(view.scale(),view.scaleY());
 +        if(withVideo&&videoCutout!=null&&Build.VERSION.SDK_INT>=29)canvas.clipOutRect(videoCutout);
 +        canvas.drawBitmap(desktop,0,0,downsample);
 +        canvas.restore();
@@ -26285,6 +26935,12 @@ index 0000000000000000000000000000000000000000..879147b12798677c4c1110b9421ec924
 +    }
 +    public void setCursorShown(boolean shown) { showCursor = shown; invalidate(); }
 +    public boolean isCursorShown() { return showCursor; }
++    void stretchWindow(boolean value) {
++        if(manual.stretch(value)) {
++            pointer=-1;waitForNewContact=true;
++            changed();
++        }
++    }
 +    public void fitToScreen() { viewport().reset(); changed(); }
 +    public void setTransformListener(Runnable listener) { transformListener = listener; }
 +    public float screenX(int x) { return viewport().screenX(x); }
@@ -26579,18 +27235,18 @@ index 0000000000000000000000000000000000000000..879147b12798677c4c1110b9421ec924
 +        super.onDraw(canvas);
 +        if (desktop == null || !contentVisible) return;
 +        DesktopViewport viewport = viewport();
-+        float factor = viewport.scale(), x = viewport.left(), y = viewport.top();
-+        canvas.save(); canvas.translate(x, y); canvas.scale(factor, factor);
++        float factor = viewport.scale(), sy=viewport.scaleY(), x = viewport.left(), y = viewport.top();
++        canvas.save(); canvas.translate(x, y); canvas.scale(factor, sy);
 +        if (videoCutout != null && Build.VERSION.SDK_INT >= 29) {
 +            canvas.clipOutRect(videoCutout);
 +            canvas.drawColor(Color.BLACK); // Keep letterbox bars opaque outside the opening.
 +        }
 +        // Average adjacent samples only when shrinking. At native size or
 +        // above draw the original pixels, leaving the tile/cache canvas exact.
-+        composite(canvas,factor < 1 ? downsample : pixels,tiledScale(factor,x,y)); canvas.restore();
++        composite(canvas,factor < 1 || sy < 1 ? downsample : pixels,factor==sy&&tiledScale(factor,x,y)); canvas.restore();
 +        if (showCursor && cursorVisible) {
 +            // Fixed local size keeps the separate cursor legible at every zoom level.
-+            float cx = x + cursorX * factor, cy = y + cursorY * factor;
++            float cx = x + cursorX * factor, cy = y + cursorY * sy;
 +            float unit = getResources().getDisplayMetrics().density;
 +            drawPointer(canvas,cursorPath,cursor,cx,cy,unit);
 +        }
@@ -27546,10 +28202,10 @@ index 0000000000000000000000000000000000000000..c0885a32e24c3aa2c2906bb39938aebd
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeSessionMenu.java b/app/src/main/java/com/limelight/control/OfficeSessionMenu.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..9883236751971ccb9a17df96e67a0d72c1474aaa
+index 0000000000000000000000000000000000000000..60c0881f271c876d50b06778b79ecd1a91af6990
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeSessionMenu.java
-@@ -0,0 +1,225 @@
+@@ -0,0 +1,262 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -27612,13 +28268,22 @@ index 0000000000000000000000000000000000000000..9883236751971ccb9a17df96e67a0d72
 +    }
 +
 +    static List<String> labels(List<Session> all) {
-+        List<String> names=new ArrayList<>(),ids=new ArrayList<>();
-+        for(Session s:all) {
-+            names.add(s.title());
-+            String key=s.pcClient!=null?"pc/"+s.pcClient:HandyDevices.key(s.pin);
-+            ids.add(key==null||s.temporary!=null?s.id:key);
++        List<String> names=new ArrayList<>();
++        for(Session s:all)names.add(s.title());
++        // Disambiguate by order in this workspace, not the underlying device key.
++        List<String> labels=new ArrayList<>();
++        for(int i=0;i<names.size();i++) {
++            String name=names.get(i);
++            int total=0,n=0;
++            for(int k=0;k<names.size();k++)if(name.equalsIgnoreCase(names.get(k))) {
++                total++;
++                if(k<=i)n++;
++            }
++            String label=name;
++            if(total>1)do {label=name+" · "+n++;}while(names.contains(label)||labels.contains(label));
++            labels.add(label);
 +        }
-+        return OfficeTitles.distinct(names,ids);
++        return labels;
 +    }
 +
 +    static void show(Activity a, Session active) {
@@ -27628,17 +28293,39 @@ index 0000000000000000000000000000000000000000..9883236751971ccb9a17df96e67a0d72
 +        column.setBackground(ui.shape(ui.panel,18,0));
 +        ui.pad(column,16,16);
 +        List<Session> all=new ArrayList<>(OfficeSessions.entries());
-+        if (active!=null) all.add(0,active);
++        if(active!=null) {
++            all.add(active);
++            Collections.sort(all,(left,right)->Long.compare(left.workspaceOrder,right.workspaceOrder));
++        }
 +        AlertDialog dialog=ui.dialog().setView(column).create();
 +        header.addView(ui.label("切换电脑",17,ui.ink,true),ui.weight(1,WRAP));
 +        Button done=ui.button("完成",HandyUi.QUIET,dialog::dismiss);
-+        done.setTextColor(ui.accent);
++        done.setMinWidth(ui.dp(44));
++        done.setTextColor(ui.ink);
++        done.setTextSize(16);
++        done.setTypeface(android.graphics.Typeface.DEFAULT);
++        ui.pad(done,0,0);
 +        HandyMotion.press(done);
 +        header.addView(done,ui.box(WRAP,44));
 +        column.addView(header,ui.box(FILL,WRAP));
 +        ui.gap(column,10);
-+        ScrollView scroll=ui.scroll(rows);
-+        scroll.setFillViewport(false);
++        ScrollView scroll=new ScrollView(a) {
++            private boolean positioned;
++            @Override protected void onLayout(boolean changed,int l,int t,int r,int b) {
++                super.onLayout(changed,l,t,r,b);
++                if(positioned||getHeight()<=0)return;
++                for(int i=0;i<rows.getChildCount();i++) {
++                    View item=rows.getChildAt(i);
++                    if(item.isSelected()&&item.getHeight()>0) {
++                        scrollTo(0,(item.getTop()+item.getBottom()-getHeight())/2);
++                        positioned=true;
++                        break;
++                    }
++                }
++            }
++        };
++        scroll.setVerticalScrollBarEnabled(false);
++        scroll.addView(rows,new ScrollView.LayoutParams(FILL,WRAP));
 +        // Keep Done and Add outside the scrollable session list. Large text can
 +        // increase the row height without putting either action off screen.
 +        int listHeight=Math.min(260,Math.max(1,all.size())*54);
@@ -27663,11 +28350,17 @@ index 0000000000000000000000000000000000000000..9883236751971ccb9a17df96e67a0d72
 +            ui.gap(select,12);
 +            TextView name=ui.single(title,16,ink,false);
 +            name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-+            String mode=s.connection.canUseInput()?"显示与控制":"仅显示";
++            String mode=s.viewing()?"仅显示":"显示与控制";
 +            if(s.temporary!=null)mode="临时访问 · "+mode;
 +            String state=here?"当前":s.connection.supportsDisplayPause()?"后台":"兼容模式";
 +            select.addView(name,ui.weight(1,WRAP));
 +            ui.gap(select,4);
++            if(s.viewing()) {
++                TextView viewOnly=ui.single("仅显示",12,ink,false);
++                viewOnly.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
++                select.addView(viewOnly,ui.box(WRAP,WRAP));
++                ui.gap(select,12);
++            }
 +            TextView mark=ui.single(here?"":state,12,ink,false);
 +            mark.setGravity(Gravity.CENTER);
 +            if(here)MobileIcons.icon(mark,"checkmark","当前",16);
@@ -27693,7 +28386,7 @@ index 0000000000000000000000000000000000000000..9883236751971ccb9a17df96e67a0d72
 +            add.setGravity(Gravity.CENTER);
 +            add.setBackground(ui.touch(0,12,0));
 +            HandyMotion.press(add);
-+            TextView label=ui.label("连接另一台电脑",15,ui.accent,true);
++            TextView label=ui.label("连接另一台电脑",16,ui.ink,false);
 +            MobileIcons.leading(label,"plus",16);
 +            add.addView(label,ui.box(WRAP,WRAP));
 +            ui.click(add,"连接另一台电脑",()->{
@@ -27777,10 +28470,10 @@ index 0000000000000000000000000000000000000000..9883236751971ccb9a17df96e67a0d72
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeSessions.java b/app/src/main/java/com/limelight/control/OfficeSessions.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..2ffd189a7ce98f6ec28dcbd04542bf4ee796f877
+index 0000000000000000000000000000000000000000..3a6663f29c78fc271942337b72e7246b6f65b859
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeSessions.java
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,192 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -27817,19 +28510,31 @@ index 0000000000000000000000000000000000000000..2ffd189a7ce98f6ec28dcbd04542bf4e
 +        revision++;
 +        for(Runnable refresh:new ArrayList<>(observers))if(refresh!=null)refresh.run();
 +    }
-+    // A parked desktop may be replaced while another device is on screen. Keep only
-+    // the reason and verified pairing, never a frame, a transport, or a screen name.
-+    private static final class Ended {
++    // Short-lived, in-memory notices only. No Activity, transport, pixels or
++    // error detail. Never print the original endpoint or use it for discovery.
++    static final class Ended {
 +        final X509Certificate pin;
-+        final String client;
++        final String client,host;
++        final boolean viewer;
 +        final DesktopNotice reason;
-+        Ended(Session s) {pin=s.pin;client=s.pcClient;reason=s.exitReason;}
++        Ended(Session s) {
++            pin=s.pin;client=s.pcClient;host=s.host;viewer=s.viewing();reason=s.exitReason;
++        }
++        boolean matches(X509Certificate identity,String peer,String address) {
++            return pin.equals(identity)&&Objects.equals(client,peer)&&host!=null&&!host.isEmpty()
++                    &&host.equalsIgnoreCase(address);
++        }
 +    }
 +    private static final List<Ended> ended=new ArrayList<>();
-+    static DesktopNotice takeNotice(X509Certificate pin,String client) {
++    static Ended pending() {return ended.isEmpty()?null:ended.get(0);}
++    static boolean acknowledge(Ended seen) {
++        if(seen==null||pending()!=seen)return false;
++        ended.remove(0);return true;
++    }
++    static DesktopNotice takeNotice(X509Certificate pin,String client,String host,boolean viewer) {
 +        if(pin!=null)for(int i=0;i<ended.size();i++) {
 +            Ended row=ended.get(i);
-+            if(Objects.equals(client,row.client)&&pin.equals(row.pin)) {
++            if(row.viewer==viewer&&row.matches(pin,client,host)) {
 +                ended.remove(i);return row.reason;
 +            }
 +        }
@@ -27837,9 +28542,10 @@ index 0000000000000000000000000000000000000000..2ffd189a7ce98f6ec28dcbd04542bf4e
 +    }
 +    static void failed(Session s) {
 +        if(parked.get(s.id)==s&&s.exitReason!=null&&s.pin!=null&&s.temporary==null) {
-+            takeNotice(s.pin,s.pcClient);
++            Ended failure=new Ended(s);
++            takeNotice(s.pin,s.pcClient,s.host,failure.viewer);
 +            if(ended.size()>=16)ended.remove(0);
-+            ended.add(new Ended(s));
++            ended.add(failure);
 +        }
 +        discard(s);
 +    }
@@ -27853,6 +28559,8 @@ index 0000000000000000000000000000000000000000..2ffd189a7ce98f6ec28dcbd04542bf4e
 +        for (Session s : new ArrayList<>(parked.values())) {
 +            if (live(s)) result.add(s); else failed(s);
 +        }
++        // The map keeps recency for preview eviction. Tabs keep creation order.
++        java.util.Collections.sort(result,(a,b)->Long.compare(a.workspaceOrder,b.workspaceOrder));
 +        return result;
 +    }
 +
@@ -27871,6 +28579,11 @@ index 0000000000000000000000000000000000000000..2ffd189a7ce98f6ec28dcbd04542bf4e
 +        return null;
 +    }
 +
++    static Session returnable(X509Certificate pin,String client,String host) {
++        Session s=matching(pin,client);
++        return s!=null&&host!=null&&host.equalsIgnoreCase(s.host)?s:null;
++    }
++
 +    static boolean held(X509Certificate pin, String client) { return matching(pin,client) != null; }
 +    static String heldId(X509Certificate pin,String client) {
 +        Session held=matching(pin,client);
@@ -27880,7 +28593,12 @@ index 0000000000000000000000000000000000000000..2ffd189a7ce98f6ec28dcbd04542bf4e
 +    public static void invalidate(X509Certificate pin, String client) {
 +        Session s = matching(pin,client);
 +        if (s != null) discard(s);
-+        takeNotice(pin,client);
++        boolean removed=false;
++        for(int i=ended.size()-1;i>=0;i--) {
++            Ended row=ended.get(i);
++            if(row.pin.equals(pin)&&Objects.equals(client,row.client)) {ended.remove(i);removed=true;}
++        }
++        if(removed)changed();
 +    }
 +
 +    static boolean park(Activity a, Session s) {
@@ -27919,7 +28637,7 @@ index 0000000000000000000000000000000000000000..2ffd189a7ce98f6ec28dcbd04542bf4e
 +
 +    static void clear() {
 +        for (Session s : new ArrayList<>(parked.values())) discard(s);
-+        ended.clear();
++        if(!ended.isEmpty()) {ended.clear();changed();}
 +    }
 +
 +    static void trimPictures() {
@@ -27943,7 +28661,7 @@ index 0000000000000000000000000000000000000000..2ffd189a7ce98f6ec28dcbd04542bf4e
 +    public static boolean reopen(Activity a, X509Certificate pin, String client, boolean displayOnly) {
 +        Session s = matching(pin,client);
 +        if (s == null) return false;
-+        if (s.displayOnly != displayOnly) OfficeSessionMenu.mismatch(a,s);
++        if (s.viewing() != displayOnly) OfficeSessionMenu.mismatch(a,s);
 +        else open(a,s.id);
 +        return true;
 +    }
@@ -27997,7 +28715,7 @@ index 0000000000000000000000000000000000000000..679e770f351f5075f1fb61e0b20686e7
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeStill.java b/app/src/main/java/com/limelight/control/OfficeStill.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..96cd1e2378035bb90e273790ee24beabdf2def84
+index 0000000000000000000000000000000000000000..34d268b5ff8f8d792c71e1e347a81c57839a8a16
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeStill.java
 @@ -0,0 +1,74 @@
@@ -28062,7 +28780,7 @@ index 0000000000000000000000000000000000000000..96cd1e2378035bb90e273790ee24beab
 +                DesktopViewport viewport=desktop.viewport();
 +                canvas.save();
 +                canvas.translate(viewport.videoX(),viewport.videoY());
-+                canvas.scale(viewport.factor(),viewport.factor());
++                canvas.scale(viewport.videoScaleX(),viewport.videoScaleY());
 +                canvas.drawBitmap(surface,null,new Rect(0,0,w,h),new Paint(Paint.FILTER_BITMAP_FLAG));
 +                canvas.restore();
 +            }
@@ -28177,10 +28895,10 @@ index 0000000000000000000000000000000000000000..b31be8869ccf13f0e7c1645d16354819
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeToolbar.java b/app/src/main/java/com/limelight/control/OfficeToolbar.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..e8780dacff1e853e04203ce33d3426dbf1da592d
+index 0000000000000000000000000000000000000000..70187b741e17d119153bd1c88929ca0bf6dc70fd
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeToolbar.java
-@@ -0,0 +1,532 @@
+@@ -0,0 +1,552 @@
 +package com.limelight.control;
 +
 +import com.limelight.ui.HandyUi;
@@ -28337,6 +29055,7 @@ index 0000000000000000000000000000000000000000..e8780dacff1e853e04203ce33d3426db
 +    private ControlPanel panel;
 +    private Button focus;
 +    private TabletSessionTools tablet;
++    private OfficeCompactTools compatibility;
 +    private boolean tabletStats;
 +    private boolean viewOnly, controller, entered, typing, landscape, compact, folded, immersive;
 +    private boolean restoreStats;
@@ -28439,9 +29158,9 @@ index 0000000000000000000000000000000000000000..e8780dacff1e853e04203ce33d3426db
 +        if(host==null)return;
 +        OfficeActivity activity=(OfficeActivity)getContext();
 +        boolean floating=railFits(host,tablet!=null&&Build.VERSION.SDK_INT>=23?host.getRootWindowInsets():null);
-+        if(entered&&!controller&&!activity.tabletTemporary()&&!activity.tabletPointer().isEmpty()&&
-+                (floating||typing&&tablet!=null)) {
-+            arrangeTablet(activity);
++        if(entered&&!controller&&!activity.tabletPointer().isEmpty()) {
++            boolean standard=!activity.tabletTemporary()&&(floating||typing&&tablet!=null);
++            arrangeDesktop(activity,standard);
 +            return;
 +        }
 +        leaveTablet();
@@ -28459,17 +29178,14 @@ index 0000000000000000000000000000000000000000..e8780dacff1e853e04203ce33d3426db
 +        if(panel!=null)panel.collapseTools(full);
 +        int height=dp(ConnectionScreen.barDp(getContext()));
 +        boolean small=ConnectionScreen.compactTools(getContext());
-+        DesktopViewport.Portrait portrait=entered&&!quiet&&!landscape&&!viewOnly&&!controller&&overlay.canStack()
-+                ? DesktopViewport.portrait(host.getWidth(),host.getHeight()-height,desktopWidth,desktopHeight,
-+                        getResources().getDisplayMetrics().density) : null;
-+        overlay.compactCard((landscape&&!controller)||portrait!=null);
-+        if(panel!=null)panel.portrait(portrait);
++        overlay.compactCard(landscape&&!controller);
++        if(panel!=null)panel.portrait(null);
 +        FrameLayout.LayoutParams background=(FrameLayout.LayoutParams)barSurface.getLayoutParams();
 +        if (background.height!=height) { background.height=height;barSurface.setLayoutParams(background); }
 +        if(!controller)for(View layer:media) {
 +            FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)layer.getLayoutParams();
 +            int top=quiet?0:height;
-+            int extent=portrait==null?LayoutParams.MATCH_PARENT:portrait.mediaHeight;
++            int extent=LayoutParams.MATCH_PARENT;
 +            if(p.topMargin!=top||p.height!=extent){
 +                p.topMargin=top;p.height=extent;layer.setLayoutParams(p);
 +            }
@@ -28488,7 +29204,7 @@ index 0000000000000000000000000000000000000000..e8780dacff1e853e04203ce33d3426db
 +            else if(space>=dp(274))meter=dp(86);
 +            else if(space>=dp(184))meter=Math.min(dp(86),space-dp(116));
 +        }
-+        overlay.desktopInsets(quiet||controller?0:height,controls,portrait==null?meter:host.getWidth(),portrait);
++        overlay.desktopInsets(quiet||controller?0:height,controls,meter,null);
 +        int margin=controls+meter;
 +        if(bar.getMarginEnd()!=margin||bar.height!=height) {
 +            bar.setMarginEnd(margin);
@@ -28520,8 +29236,8 @@ index 0000000000000000000000000000000000000000..e8780dacff1e853e04203ce33d3426db
 +        focus.setAlpha(full?.84f:1f);
 +    }
 +
-+    private void arrangeTablet(OfficeActivity activity) {
-+        if(tablet==null) {
++    private void arrangeDesktop(OfficeActivity activity,boolean standard) {
++        if(tablet==null&&compatibility==null) {
 +            tabletStats=compact?restoreStats:overlay.areStatsVisible();
 +            compact=false;
 +            overlay.setStatsVisible(false);
@@ -28531,10 +29247,24 @@ index 0000000000000000000000000000000000000000..e8780dacff1e853e04203ce33d3426db
 +                panel.collapseTools(false);
 +                panel.tabletRail(true);
 +            }
++        }
++        // Neither desktop layout reserves a header or resurrects the retired
++        // portrait key deck. The controller-only toolbar remains independent.
++        if(standard&&tablet==null) {
++            if(compatibility!=null) {
++                compatibility.close();
++                compatibility=null;
++            }
++            OfficeDesktopView surface=activity.localSurface();
++            if(surface!=null)surface.stretchWindow(false);
 +            tablet=new TabletSessionTools(activity,host,activity.toolState(),activity::showOfficeExplanation,activity::showSessions,
 +                    activity::showPointerSettings,()->{if(panel!=null)panel.showTextInput();},
 +                    activity::showDisplaySettings,activity::showTabletSettings,overlay::cancelInput,panel);
 +            overlay.setTabletMeter(tablet::rate);
++        } else if(!standard&&compatibility==null) {
++            if(tablet!=null) {tablet.close();tablet=null;}
++            compatibility=new OfficeCompactTools(activity,host,overlay,panel);
++            overlay.setTabletMeter(compatibility::rate);
 +        }
 +        bars(!typing);
 +        setVisibility(GONE);
@@ -28546,7 +29276,8 @@ index 0000000000000000000000000000000000000000..e8780dacff1e853e04203ce33d3426db
 +                p.topMargin=0;p.height=LayoutParams.MATCH_PARENT;layer.setLayoutParams(p);
 +            }
 +        }
-+        tablet.render(!typing,activity.tabletPointer(),activity.tabletControl());
++        if(tablet!=null)tablet.render(!typing,activity.tabletPointer(),activity.tabletControl());
++        else compatibility.render(!typing,activity.tabletControl(),activity.tabletPointer());
 +    }
 +
 +    boolean sessionRailActive() {return tablet!=null&&!typing;}
@@ -28563,16 +29294,22 @@ index 0000000000000000000000000000000000000000..e8780dacff1e853e04203ce33d3426db
 +        return tablet.show(title,labels,checked,null,selected);
 +    }
 +    boolean status(String summary,String diagnostics) {
-+        return tablet!=null&&!typing&&tablet.status(summary,diagnostics);
++        if(typing)return false;
++        if(compatibility!=null)return compatibility.status(diagnostics);
++        return tablet!=null&&tablet.status(summary,diagnostics);
 +    }
-+    boolean dismissPanel(){return tablet!=null&&tablet.dismiss();}
-+    boolean showingPanel(){return menu!=null||pending!=null||tablet!=null&&tablet.showingPanel();}
-+    void reserve(int height) {if(tablet!=null)tablet.reserve(height);}
++    boolean dismissPanel(){return tablet!=null&&tablet.dismiss()||compatibility!=null&&compatibility.dismiss();}
++    boolean showingPanel(){return menu!=null||pending!=null||tablet!=null&&tablet.showingPanel()
++            ||compatibility!=null&&compatibility.showing();}
++    void reserve(int height) {
++        if(tablet!=null)tablet.reserve(height);
++        if(compatibility!=null)compatibility.reserve(height);
++    }
 +
 +    private void leaveTablet() {
-+        if(tablet==null)return;
-+        tablet.close();
-+        tablet=null;
++        if(tablet==null&&compatibility==null)return;
++        if(tablet!=null){tablet.close();tablet=null;}
++        if(compatibility!=null){compatibility.close();compatibility=null;}
 +        overlay.setTabletMeter(null);
 +        if(entered) {
 +            overlay.setStatsVisible(tabletStats);
@@ -28705,6 +29442,7 @@ index 0000000000000000000000000000000000000000..e8780dacff1e853e04203ce33d3426db
 +    @Override public void onWindowFocusChanged(boolean focused) {
 +        super.onWindowFocusChanged(focused);
 +        if (focused && pending != null) post(this::dispatchSelection);
++        if(focused&&compatibility!=null)compatibility.focus();
 +    }
 +
 +    @Override protected void onDetachedFromWindow() {
@@ -32749,10 +33487,10 @@ index 0000000000000000000000000000000000000000..318b175a8ba53cb476bd05d9d272d776
 +}
 diff --git a/app/src/main/java/com/limelight/control/SessionOverlay.java b/app/src/main/java/com/limelight/control/SessionOverlay.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..a80643962454800883a3d9a60ffa71516fa75c5c
+index 0000000000000000000000000000000000000000..8f85e2d5a5bdb3ad6906f813d2cc1acdf87484c1
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/SessionOverlay.java
-@@ -0,0 +1,638 @@
+@@ -0,0 +1,660 @@
 +package com.limelight.control;
 +
 +import com.limelight.ui.HandyUi;
@@ -33317,6 +34055,28 @@ index 0000000000000000000000000000000000000000..a80643962454800883a3d9a60ffa7151
 +    }
 +    // The full-screen gesture target has the same origin as both renderers.
 +    // With enough space, put telemetry next to the actions instead of on top of the remote title bar.
++    // Only a deliberately selected legacy phone pad limits the gesture area.
++    // Restore the exact keyboard reservation before any desktop mode change.
++    private boolean floatingPad;
++    void compatibilityPad(int width,int height) {
++        if(!customStats||closed)return;
++        boolean show=width>0&&height>0&&direct==null&&fullMode;
++        FrameLayout.LayoutParams bounds=(FrameLayout.LayoutParams)pad.getLayoutParams();
++        if(show==floatingPad&&(!show||bounds.width==width&&bounds.height==height))return;
++        padTouch.cancel();
++        floatingPad=show;
++        bounds.width=show?width:-1;bounds.height=show?height:-1;
++        bounds.gravity=show?Gravity.BOTTOM|Gravity.END:Gravity.TOP|Gravity.START;
++        bounds.setMarginEnd(show?dp(8):keyboardEnd);
++        bounds.bottomMargin=show?dp(64):keyboardBottom;
++        bounds.topMargin=0;
++        pad.setLayoutParams(bounds);
++        HandyUi ui=HandyUi.of(activity);
++        pad.setBackground(show?ui.shape(ui.glass,18,ui.control):null);
++        pad.setText(show?"触控板":"");
++        pad.setGravity(Gravity.CENTER);
++    }
++
 +    void desktopInsets(int top,int meterEnd,int meterWidth,DesktopViewport.Portrait plan) {
 +        boolean stacked=plan!=null;
 +        pad.pictureHeight=stacked?plan.mediaHeight:0;
@@ -44120,16 +44880,17 @@ index 0000000000000000000000000000000000000000..f29cda9a722aa1ec11fae8d770652f71
 +</vector>
 diff --git a/app/src/main/res/drawable/handy_ui_desktopcomputer.xml b/app/src/main/res/drawable/handy_ui_desktopcomputer.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..ad79fd499358d5e27d699b91fa19cf51b337d610
+index 0000000000000000000000000000000000000000..3308696ec8794396c3b5d8853f89eaea1dc823c8
 --- /dev/null
 +++ b/app/src/main/res/drawable/handy_ui_desktopcomputer.xml
-@@ -0,0 +1,7 @@
+@@ -0,0 +1,8 @@
 +<vector xmlns:android="http://schemas.android.com/apk/res/android"
 +    android:width="24dp" android:height="24dp"
 +    android:viewportWidth="24" android:viewportHeight="24">
-+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.75"
-+        android:strokeLineCap="round" android:strokeLineJoin="round"
-+        android:fillColor="#00000000" android:pathData="M4.4 3.5H19.6q2.4 0 2.4 2.4V15.1q0 2.4 -2.4 2.4H4.4q-2.4 0 -2.4 -2.4V5.9q0 -2.4 2.4 -2.4Z M12 17.5V21M7.5 21H16.5"/>
++    <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.34"
++        android:pathData="M2.3 3.3H21.7V15H2.3Z"/>
++    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
++        android:pathData="M2.5 2.3H21.5Q23 2.3 23 3.8V16.8Q23 18.3 21.5 18.3H14.4L14.95 20H16Q16.8 20 16.8 20.8Q16.8 21.6 16 21.6H8Q7.2 21.6 7.2 20.8Q7.2 20 8 20H9.05L9.6 18.3H2.5Q1 18.3 1 16.8V3.8Q1 2.3 2.5 2.3ZM2.8 4.1V14.4H21.2V4.1Z"/>
 +</vector>
 diff --git a/app/src/main/res/drawable/handy_ui_display.xml b/app/src/main/res/drawable/handy_ui_display.xml
 new file mode 100644
@@ -44331,7 +45092,7 @@ index 0000000000000000000000000000000000000000..cbea34b2b95770154a4017a0d460fe17
 +</vector>
 diff --git a/app/src/main/res/drawable/handy_ui_hand_draw.xml b/app/src/main/res/drawable/handy_ui_hand_draw.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..541e34fbe43f0c761290e29ae995adfa66f97f74
+index 0000000000000000000000000000000000000000..f93f6495d13566de9410dfef936797ffbcb017a9
 --- /dev/null
 +++ b/app/src/main/res/drawable/handy_ui_hand_draw.xml
 @@ -0,0 +1,7 @@
@@ -44340,7 +45101,7 @@ index 0000000000000000000000000000000000000000..541e34fbe43f0c761290e29ae995adfa
 +    android:viewportWidth="24" android:viewportHeight="24">
 +    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.75"
 +        android:strokeLineCap="round" android:strokeLineJoin="round"
-+        android:fillColor="#00000000" android:pathData="M2 19Q1.3 16 5 17.8L12 20.1C17 21.8 20 20 21 17L22 13M6.7 15L8 10L15.8 2.2Q17 1 18.2 2.2L19.8 3.8Q21 5 19.8 6.2L12 14ZM14 4L18 8"/>
++        android:fillColor="#00000000" android:pathData="M2.2 6.1Q4.7 1.2 10 2.1M2 10.7L2.2 6.1L6.7 6.6M11.4 12.7L7.3 6.7A1.67 1.67 0 0 0 4.5 8.5L10 17L7.1 16.2C4.3 15.6 4 18.3 6.5 19.4L12.3 21.7C15 22.7 17.3 22 19.4 20.4Q23.4 17.3 21.1 12.9L19.2 9.5Q17.1 6.9 15.9 9.3L16.6 10.8L15.3 8.3C14.4 6.7 12.2 7.2 12.2 9L13.7 11.8L11.9 8.5Q10.4 7.2 9.3 9.6"/>
 +</vector>
 diff --git a/app/src/main/res/drawable/handy_ui_hand_point_up_left.xml b/app/src/main/res/drawable/handy_ui_hand_point_up_left.xml
 new file mode 100644

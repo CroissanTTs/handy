@@ -2,12 +2,12 @@
   "format": 1,
   "reference": {
     "repo": "CroissanTTs/handy",
-    "revision": "78b8124b3f7e21aa0b9334ba3ff99212d110ad91",
+    "revision": "579e2a42ed20c9e385811aec2092431b134737ec",
     "build": 87,
     "path": "docs/collaboration/handy-design-v2-controls.md",
-    "sha256": "c4d47f28b907207d20eec8387deebfbd5f6152495ff9e66e5a55d01e0a309edc"
+    "sha256": "946ca2513e1ff8fe3cfda03353d57a896d748ae798e9e923ed7d6d0eca2e4f65"
   },
-  "android": "0.15.0-rc.29",
+  "android": "0.15.0-rc.30",
   "scope": "移动控制端，手机与平板横竖屏。逐项比对设计、源码和所覆盖的自动化场景。没有将模拟截图视作实机验证。",
   "states": {
     "aligned": "控件和交互对齐",
@@ -15,8 +15,8 @@
     "pending": "尚待处理"
   },
   "summary": {
-    "aligned": 122,
-    "platform": 35,
+    "aligned": 137,
+    "platform": 38,
     "pending": 0
   },
   "pages": [
@@ -30,7 +30,7 @@
     {"page":"M08","title":"设置首页与画质","items":8},
     {"page":"M09","title":"配对与首帧","items":4},
     {"page":"M10","title":"使用中与中断","items":4},
-    {"page":"M11","title":"恢复与切机","items":4},
+    {"page":"M11","title":"恢复与切机","items":5},
     {"page":"M12","title":"沉浸桌面与浮动侧栏","items":9},
     {"page":"M13","title":"信号与详细诊断","items":4},
     {"page":"M14","title":"画面、分辨率","items":5},
@@ -45,7 +45,8 @@
     {"page":"M23","title":"语音","items":4},
     {"page":"M24","title":"文件位置与目录","items":8},
     {"page":"M25","title":"上传、下载与结果","items":5},
-    {"page":"M26","title":"非桌面模式与兼容入口","items":12}
+    {"page":"M26","title":"非桌面模式与兼容入口","items":20},
+    {"page":"M27","title":"设备页会话标签","items":9}
   ],
   "controls": [
     {"page":"M01","row":1,"control":"我的电脑、设置","state":"aligned","evidence":"HandyWorkspace.buildDirectory、reflowDirectory 按窗口切换标记、齿轮位置和内边距，设置完成恢复目录。"},
@@ -106,6 +107,7 @@
     {"page":"M11","row":2,"control":"切换电脑、完成","state":"aligned","evidence":"TabletSessionTools 切机触区为 56 × 48，OfficeSessionMenu 面板宽 318、内边距 16、完成高 44，只关闭弹窗。"},
     {"page":"M11","row":3,"control":"电脑行","state":"aligned","evidence":"OfficeSessionMenu 电脑行左右 12、高至少 48，列表高不超过 260。图标、名称、勾或后台状态，点按只切换。OfficeSessions 只保留已确认暂停的普通桌面，短暂回主屏保留原目标与工具状态。受限协议先解释切换影响。首页按 SessionStrip 单列后台标签，只能关闭选定的连接。"},
     {"page":"M11","row":4,"control":"连接另一台电脑","state":"aligned","evidence":"OfficeSessionMenu 底部加号整行进入目录。OfficeSessions 按目标身份与模式复用会话，旧端不能暂停时先确认。"},
+    {"page":"M11","row":5,"control":"受限空间、仅显示","state":"aligned","evidence":"OfficeSessionMenu 在 280 × 220 dp 时把中间 80 dp 留给可滚动列表。打开定位当前会话，勾号与仅显示权限分开，完成和连接另一台电脑保持在列表外。SessionChromeParityTest.shortPicker 覆盖同名目标。"},
     {"page":"M12","row":1,"control":"全屏桌面","state":"aligned","evidence":"OfficeToolbar 按当前安全区 280 × 220 及能力判断浮动布局，OfficeActivity 等首帧，收放时不更改桌面坐标。"},
     {"page":"M12","row":2,"control":"信号、切换电脑","state":"platform","evidence":"TabletSessionTools 使用 48 + 56 分区，左 12、顶 10、右留 94，三边吸附，无管理器隐藏切机。Android 14 以上用高对比度提高不透明度。"},
     {"page":"M12","row":3,"control":"展开工具栏","state":"aligned","evidence":"TabletSessionTools 首次右侧折叠，44 × 60 把手贴右边，上下留 10。拖动保留相对高度，展开时工具栏重新居中。"},
@@ -204,6 +206,23 @@
     {"page":"M26","row":9,"control":"缩小、百分比、放大","state":"aligned","evidence":"放大镜按钮、等宽百分比和半倍步进。1 倍禁用缩小，达到 4 倍禁用放大。兼容更高的已有倍率，不强制裁成 4 倍。捏合保留连续倍率。"},
     {"page":"M26","row":10,"control":"还原","state":"aligned","evidence":"本机查看中始终提供还原。回到 1 倍居中并关闭面板。M14 的还原画面仅在放大后出现。"},
     {"page":"M26","row":11,"control":"完成","state":"aligned","evidence":"实心强调色按钮保留本次位置与倍率并收起。显隐恢复先前状态。失去前台、画面尺寸变化或退出会话时清理临时操作。"},
-    {"page":"M26","row":12,"control":"本机平移与捏合","state":"aligned","evidence":"LocalZoomDialog 与 DesktopViewport.localGesture 只更新本机视口。双指初始间距至少 4 dp，按双指中心定位。手指数切换重建基准，滑进工具区、触点取消或布局变化后需要重新按下。"}
+    {"page":"M26","row":12,"control":"本机平移与捏合","state":"aligned","evidence":"LocalZoomDialog 与 DesktopViewport.localGesture 只更新本机视口。双指初始间距至少 4 dp，按双指中心定位。手指数切换重建基准，滑进工具区、触点取消或布局变化后需要重新按下。"},
+    {"page":"M26","row":13,"control":"进入兼容工具","state":"aligned","evidence":"OfficeToolbar 在有桌面且首帧就绪后才进入。普通可用区域达到 280 × 220 dp 且字号不高于 1.30 时沿用浮层，临时桌面、过窄或大字改用 OfficeCompactTools，打字时避让输入区。"},
+    {"page":"M26","row":14,"control":"窄屏兼容栏","state":"aligned","evidence":"OfficeCompactTools 固定右上角 8 dp，常规宽不超过 340，首行高 46，按键至少 44。按可用宽度收起触控板或方式键，保留更多、统计、断开和折叠。只读不创建输入动作，背景拦截空隙触点。"},
+    {"page":"M26","row":15,"control":"画面与输入","state":"aligned","evidence":"DesktopViewport 与 OfficeCursorOverlay 让本机铺满、恢复等比、触控和视频共用变换。OfficeCompactTools 保留放大镜、直输、本地草稿、发送和输入入口。临时桌面和只读会话按权限裁剪，狭窄或大字时可进完整编辑器。"},
+    {"page":"M26","row":16,"control":"鼠标、触控和光标","state":"aligned","evidence":"OfficeActivity 按当前授权代次复核。鼠标下为悬停，直接触控下为显示鼠标。OfficeCursorOverlay 按 0.8、1、1.33 倍绘制，光标热点不变。Android 的双指滚动粒度仍可在设置中选择。"},
+    {"page":"M26","row":17,"control":"旧触控板与体感","state":"platform","evidence":"OfficeCompactTools 仅在有控制权的普通手机兼容桌面提供浮动和全屏触控板。Android 体感保留独立鼠标中的传感器校准与防抖，未增加 Apple 旧版按住采样入口或复制其采样系数。"},
+    {"page":"M26","row":18,"control":"连接统计","state":"aligned","evidence":"OfficeCompactTools 使用 chart.bar 与 chart.bar.fill 两个矢量状态，统计按钮宽 44、76 或 164 dp。速率仅在常规授权、字号和空间足够且有样本时显示，临时桌面保留图标。与 M12 信号按钮分开。"},
+    {"page":"M26","row":19,"control":"统计明细","state":"platform","evidence":"SessionOverlay 的本次流量、画面接收、可用的视频诊断、通道往返与反馈记录送入同一滚动面板。Android 使用实际解码和呈现数据，不模拟 Apple 图层时间。无样本时等待，不跨会话沿用。"},
+    {"page":"M26","row":20,"control":"旧平板竖屏操作区","state":"aligned","evidence":"OfficeToolbar.arrangeDesktop 始终把媒体层留在完整窗口。大字号、仅显示和临时访问也不恢复旧竖屏键区。历史几何计算仅保留测试，普通平板旋转回 M12。"},
+    {"page":"M27","row":1,"control":"会话标签栏","state":"aligned","evidence":"HandyWorkspace 的会话栏只在有已确认暂停的桌面且位于设备页时出现。左右内边距 10 dp，上下 4，高 52。独立文件、诊断和未连接表单不创建标签。最后一条移除后撤栏。"},
+    {"page":"M27","row":2,"control":"设备","state":"aligned","evidence":"设备图标、选中色和短分隔线位于左端。再次点设备只回到目录。选中电脑只更新详情，不切断后台会话。极窄或大字号时保留图标与无障碍名称。"},
+    {"page":"M27","row":3,"control":"标签顺序与滚动","state":"aligned","evidence":"OfficeSessions 将创建顺序与保留图片的新近顺序拆开。中间水平滚动，两端固定。按不复用的会话 ID 切换或断开，取出再挂起不会移动标签。WorkspaceParityTest 验证三台电脑顺序。"},
+    {"page":"M27","row":4,"control":"会话名称","state":"platform","evidence":"OfficeSessionMenu.labels 给同名设备加序号，标签标题单行中间省略。Android 只保留确认暂停的连接，旧协议需先确认断开再切换，因此不显示仍推流的循环箭头标签。"},
+    {"page":"M27","row":5,"control":"关闭单台","state":"aligned","evidence":"HandyWorkspace 为每个标签提供独立的 44 × 44 dp 关闭键和带名称的读屏提示。弹窗、失焦、会话已替换时拒绝旧操作。主动断开不加入中断队列。"},
+    {"page":"M27","row":6,"control":"添加电脑","state":"aligned","evidence":"右侧加号为独立 44 dp 入口，添加电脑表单出现后不接受重复点击。关闭表单保留原会话。与桌面内先回目录的连接另一台电脑区分。"},
+    {"page":"M27","row":7,"control":"切回桌面、仅显示","state":"aligned","evidence":"HandyWorkspace 按证书、认证来源、原地址及会话 ID 再确认。已获准仅显示时状态与恢复按实际权限。旧主按钮不能触发新连接。WorkspaceParityTest 同时检查地址变化、授权降级和同名替换。"},
+    {"page":"M27","row":8,"control":"后台、恢复","state":"aligned","evidence":"OfficeSessions 独立管理连接和最多两张后台预览，OfficeStill 只在内存使用。恢复依赖原身份、模式与有效新帧，授权变化清除过渡画面，切换不回放输入。"},
+    {"page":"M27","row":9,"control":"恢复失败、返回","state":"aligned","evidence":"OfficeSessions 与 HandyWorkspace 按原目标与模式排队，安全回到设备页后才显示 DesktopAlerts。身份、地址、授权或目标有变化时撤销原重试，按返回只处理本条。重试只使用原凭据与模式，不发起配对。"}
   ]
 }

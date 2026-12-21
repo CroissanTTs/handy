@@ -58,11 +58,14 @@ public final class OfficeReleaseUiTest {
             // A list refresh may collect the failed session before its main-thread callback.
             check(!OfficeSessions.held(pin,client),"Failed tab was not retired");
             Handler.drain();
-            check(OfficeSessions.takeNotice(pin,null)==null&&OfficeSessions.takeNotice(pin,"c".repeat(64))==null,
-                    "A different pairing must not see this notice");
+            check(OfficeSessions.takeNotice(pin,null,parked.host,false)==null&&
+                    OfficeSessions.takeNotice(pin,"c".repeat(64),parked.host,false)==null&&
+                    OfficeSessions.takeNotice(pin,client,"changed.invalid",false)==null&&
+                    OfficeSessions.takeNotice(pin,client,parked.host,true)==null,
+                    "A different pairing, endpoint or mode must not see this notice");
             if(forget)OfficeSessions.invalidate(pin,client);
-            check(OfficeSessions.takeNotice(pin,client)==(forget?null:DesktopNotice.REPLACED)&&
-                    OfficeSessions.takeNotice(pin,client)==null,"Deliver once or forget the notice");
+            check(OfficeSessions.takeNotice(pin,client,parked.host,false)==(forget?null:DesktopNotice.REPLACED)&&
+                    OfficeSessions.takeNotice(pin,client,parked.host,false)==null,"Deliver once or forget the notice");
         }
         for(String action:new String[]{"cancel","background","switch","reconnect","stale","lost","identity"}) {
             OfficeActivity app=page(pin,null);

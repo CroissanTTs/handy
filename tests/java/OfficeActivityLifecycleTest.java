@@ -135,6 +135,15 @@ public final class OfficeActivityLifecycleTest {
                 public static int selected;
                 public static String[] options;
                 public static void choose(int n){selection.onClick(new AlertDialog(),n);}
+                public static void chooseByName(String prefix) {
+                    int match=-1;
+                    for(int i=0;i<options.length;i++)if(options[i].startsWith(prefix)) {
+                        if(match>=0)throw new AssertionError("Ambiguous choice "+prefix);
+                        match=i;
+                    }
+                    if(match<0)throw new AssertionError("Missing choice "+prefix);
+                    choose(match);
+                }
                 public static final int BUTTON_NEUTRAL=-3;
                 public String message="";
                 private android.content.DialogInterface.OnDismissListener dismiss;
@@ -1125,7 +1134,10 @@ public final class OfficeActivityLifecycleTest {
                     check(controlled.getX()==10 && controlled.getY()==20 && c.inputs.size()==9,"physical host motion follows without echo");
                     OfficeCursorOverlay localCursor=(OfficeCursorOverlay)get(a,"cursor");
                     check(localCursor.size==1,"desktop opens at the standard compact size");
-                    call(a,"showPointerSettings");android.app.AlertDialog.choose(4);
+                    call(a,"showPointerSettings");
+                    check(java.util.Arrays.stream(android.app.AlertDialog.options).noneMatch(label->label.startsWith("显示鼠标")),
+                            "mouse menu has a hover switch, direct pointer visibility belongs in touch mode");
+                    android.app.AlertDialog.chooseByName("光标大小");
                     check(android.app.AlertDialog.selected==1,"size choice should reflect current preference");
                     android.app.AlertDialog.choose(0);
                     check(localCursor.size==0&&android.content.SharedPreferences.cursorSize==0,"small size applied and saved");
@@ -1584,9 +1596,9 @@ public final class OfficeActivityLifecycleTest {
                                     "Mac first frame reveals only display tools while waiting for input");
                             peer.inputBound=true;macEvents.onInputReady();Handler.drain();
                             check(card.fineScroll,"authenticated Mac peers use fine scroll");
-                            mac.showPointerSettings();android.app.AlertDialog.choose(5);android.app.AlertDialog.choose(2);
+                            mac.showPointerSettings();android.app.AlertDialog.chooseByName("双指滚动");android.app.AlertDialog.choose(2);
                             check(!card.fineScroll,"manual detents override automatic Mac scrolling");
-                            mac.showPointerSettings();android.app.AlertDialog.choose(5);android.app.AlertDialog.choose(0);
+                            mac.showPointerSettings();android.app.AlertDialog.chooseByName("双指滚动");android.app.AlertDialog.choose(0);
                             check(card.fineScroll,"automatic mode re-evaluates the current host");
                             card.input.sendMouseMove((short)5,(short)7);
                             check(peer.inputs.equals(java.util.List.of("absolute:15,27")),"ready PC input moves the host once from its first cursor");
