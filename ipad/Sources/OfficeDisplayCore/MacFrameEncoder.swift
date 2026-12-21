@@ -244,6 +244,10 @@ actor MacFrameEncoder {
                     var x = 0
                     while x < left && memcmp(a + x * 4, b + x * 4, 4) == 0 { x += 1 }
                     left = x
+                } else if right == 0 {
+                    // Before the first change, left still spans the entire row.
+                    // Its successful comparison also proves the suffix unchanged.
+                    continue
                 }
                 if right < width, memcmp(a + right * 4, b + right * 4, (width - right) * 4) != 0 {
                     var x = width

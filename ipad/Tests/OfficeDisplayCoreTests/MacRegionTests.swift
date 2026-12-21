@@ -75,6 +75,23 @@ final class MacRegionTests: XCTestCase {
         try replay(next, decoder, kind: .h264, version: 1)
     }
 
+    func testLateSinglePixelCanWidenEitherSideOfAnExistingDamageRegion() async throws {
+        // Rows before y=70 are identical. After the window, a matching left
+        // margin no longer proves the rest of the row is unchanged.
+        for (x, origin) in [(448, 128), (127, 64)] {
+            let encoder = fresh(), decoder = PCDecoder(dictionary: true, regions: true)
+            try await exact(encoder, decoder)
+            let frame = try picture(1, edit: (x, 319))
+            let preview = try await encoder.encode(frame, sequence: 3, at: 2)
+            try replay(preview, decoder, kind: .visual, version: 2, box: [origin, 64, 384, 256])
+            let pending = try await encoder.encode(frame, sequence: 4, at: 2.2)
+            XCTAssertNil(pending)
+            let repair = try await encoder.encode(frame, sequence: 4, at: 2.8)
+            let restored = try replay(repair, decoder, kind: .tiles, version: 1)
+            XCTAssertEqual(try MacTestPicture.rgba(restored.image), try MacTestPicture.rgba(frame.image))
+        }
+    }
+
     func testOnlyDamagedTilesAreRepairedAfterJPEGAndAVC() async throws {
         for video in [false, true] {
             let encoder = fresh(), decoder = PCDecoder(dictionary: true, regions: true)
