@@ -898,6 +898,78 @@ final class MacFrameWindowTests: XCTestCase {
         XCTAssertEqual(w.remaining(at: 1.042), 0.123, accuracy: 0.0001)
     }
 
+    func testAnimatedInputRequiresClearAcknowledgedWindowAndExpiresWithoutReplay() throws {
+        var w = MacFrameWindow(pipelineVideo: true, pcTiles: true, cadence: .smooth)
+        try w.sent(start: 0, now: 0, bytes: 1000, delta: false)
+        _ = w.written(1)
+        _ = try w.acknowledge(1, at: 0.012)
+        w.noteInput(.key(37, true), at: 1, animated: true)
+        w.noteInput(.key(37, false), at: 1.005)
+        w.noteInput(.key(17, false), at: 1.007)
+        XCTAssertFalse(w.expectsMotion(at: 0.98))
+        XCTAssertTrue(w.expectsMotion(at: 1.018))
+        XCTAssertFalse(w.expectsMotion(at: 1.21))
+        w.noteInput(.move(200, 400), at: 2, animated: true)
+        XCTAssertTrue(w.expectsMotion(at: 2.02))
+        w.noteInput(.text("abc"), at: 2.03)
+        XCTAssertFalse(w.expectsMotion(at: 2.04))
+        w.noteInput(.scroll(1, 0), at: 3)
+        XCTAssertFalse(w.expectsMotion(at: 3.01))
+        w.noteInput(.scroll(0, 1), at: 3.03)
+        XCTAssertTrue(w.expectsMotion(at: 3.04))
+        w.cancelScroll()
+        XCTAssertFalse(w.expectsMotion(at: 3.05))
+        w.noteInput(.scroll(0, 1), at: 4, primary: false)
+        w.noteInput(.scroll(0, 1), at: 4.02, primary: false)
+        XCTAssertFalse(w.expectsMotion(at: 4.03))
+        for i in 0...8 {
+            w.noteInput(.scroll(1, 0), at: 4.2 + Double(i) * 0.003)
+        }
+        XCTAssertTrue(w.expectsMotion(at: 4.23), "Sub-tick trackpad samples form one continuous gesture")
+        w.cancelScroll()
+        try w.sent(start: 5, now: 5, bytes: 51_200, delta: false)
+        _ = w.written(2)
+        let debt = w.remaining(at: 5.01)
+        w.noteInput(.key(39, true), at: 5.01, animated: true)
+        XCTAssertEqual(w.remaining(at: 5.01), debt)
+        XCTAssertFalse(w.expectsMotion(at: 5.011))
+        _ = try w.acknowledge(2, at: 5.012)
+        XCTAssertFalse(w.expectsMotion(at: 5.014))
+        XCTAssertTrue(w.expectsMotion(at: 5.11))
+        XCTAssertTrue(w.changeBudget(.kbps4096, at: 5.12))
+        XCTAssertFalse(w.expectsMotion(at: 5.13))
+    }
+
+    func testWheelBurstSurvivesThreeOldSurfacesWithoutCreatingFrameCredit() throws {
+        let tick = 1.0 / 60
+        for (rate, ack, second, cancel) in [(4096, 0.010, true, false), (4096, 0.010, false, false),
+                                           (4096, 0.010, true, true), (4096, 0.060, true, false),
+                                           (512, 0.010, true, false)] {
+            var w = MacFrameWindow(rateKbps: rate, pipelineVideo: true, pcTiles: true, cadence: .smooth)
+            try w.sent(start: 0, now: 0, bytes: 1000, delta: false)
+            _ = w.written(1)
+            _ = try w.acknowledge(1, at: ack)
+            if second { w.noteInput(.scrollAt(x: 24, y: 32, vertical: 120, horizontal: 0), at: 0.96) }
+            w.noteInput(.scroll(-120, 0), at: 1.0)
+            if cancel { w.cancelScroll() }
+            let active = second && !cancel && rate == 4096 && ack < 2 * tick
+            _ = try w.skipped(start: 1.002, now: 1.003)
+            for i in 1...2 {
+                let time = 1.002 + Double(i) * tick
+                _ = try w.skipped(start: time, now: time + 0.001)
+                XCTAssertEqual(w.idleWait, !active)
+                XCTAssertEqual(w.remaining(at: time), active ? tick : 0.125, accuracy: 0.000001)
+                if !active { break }
+            }
+            if active {
+                _ = try w.skipped(start: 1.052, now: 1.053)
+                XCTAssertTrue(w.idleWait, "No continued polling without new input")
+            }
+            XCTAssertEqual(w.sequence, 1)
+            XCTAssertEqual(w.pendingBytes, 0)
+        }
+    }
+
     func testScrollWakeSurvivesAStaleImageAtBothRatesWithoutPollingAfterLift() throws {
         for cadence in [MacStreamCadence.standard, .smooth] {
             let tick = 1.0 / Double(cadence.rawValue)

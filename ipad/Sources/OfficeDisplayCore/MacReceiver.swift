@@ -793,7 +793,8 @@ public final class MacReceiver {
                 return
             }
             if let accepted = ownership.accept(value, from: owner) {
-                primary.noteInput(accepted, primary: owner == .primary)
+                primary.noteInput(accepted, primary: owner == .primary,
+                                  animated: ownership.expectsAnimation(accepted, from: owner))
                 input(accepted)
             }
         } else if owner == .primary {
@@ -1166,7 +1167,7 @@ private final class MacPeer {
         if interrupted || protectedUpdate { idleTimer?.cancel() }
     }
 
-    func noteInput(_ input: PCInput, primary: Bool) {
+    func noteInput(_ input: PCInput, primary: Bool, animated: Bool) {
         let now = ProcessInfo.processInfo.systemUptime
         // Moving the separately drawn cursor does not change desktop pixels. Edits,
         // button transitions and scrolling still take priority over background repair.
@@ -1181,7 +1182,7 @@ private final class MacPeer {
             if primary, !waitingScreenSent, !needsResumeAck, geometry != nil {
                 caret?.input(input, after: frames.sequence)
             }
-            if frames.noteInput(input, at: now) { idleTimer?.cancel() }
+            if frames.noteInput(input, at: now, primary: primary, animated: animated) { idleTimer?.cancel() }
             if metrics.firstAckMS != nil { metrics.feedback.note(input, at: now) }
         }
     }
@@ -1901,8 +1902,11 @@ private final class MacPeer {
         let encoded: MacFrameEncoder.Encoded?
         do {
             let afterScroll = frames.canRepairAfterScroll(at: captured, lastInput: lastRepairInterruption)
+            let motion = editLimit == nil && protectedSource == nil && !picture.isWaitingScreen &&
+                resize == .idle && !needsResumeAck && frames.expectsMotion(at: started)
             encoded = try await owner.encode(picture, sequence: number, at: captured,
                                              lastInput: lastRepairInterruption, afterScroll: afterScroll,
+                                             motionHint: motion,
                                              deltaLimit: editLimit ?? frames.deltaLimit,
                                              videoLimit: frames.videoLimit, earlyEdit: editLimit != nil)
         } catch is MacVideoEncoder.Dropped {

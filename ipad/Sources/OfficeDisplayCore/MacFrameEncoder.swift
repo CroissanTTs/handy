@@ -911,7 +911,7 @@ actor MacFrameEncoder {
     }
 
     func encode(_ picture: HostPicture, sequence: UInt32, at now: TimeInterval = ProcessInfo.processInfo.systemUptime,
-                lastInput: TimeInterval? = nil, afterScroll: Bool = false,
+                lastInput: TimeInterval? = nil, afterScroll: Bool = false, motionHint: Bool = false,
                 deltaLimit: Int? = nil, videoLimit: Int? = nil,
                 earlyEdit: Bool = false) throws -> Encoded? {
         try Task.checkCancellation()
@@ -1164,7 +1164,12 @@ actor MacFrameEncoder {
         // A short tile interlude invalidates the predictor but does not
         // require an extra JPEG before the new independently decodable IDR.
         let repeated = motionWindow?.contains(now) == true || recentVideo
-        if startAVC || (previous != nil && min(w, h) >= 64 && (strategy == .video || (strategy == .auto && repeated))) {
+        // A confirmed gesture may spare a costly full JPEG before the first
+        // independently decodable frame. COPY, patches, pending writes and
+        // explicitly selected office mode still take precedence.
+        let anticipated = motionHint && smoothVideo && regionBasis == nil
+        let useAVC = strategy == .video || (strategy == .auto && (repeated || anticipated))
+        if startAVC || (previous != nil && min(w, h) >= 64 && useAVC) {
             do {
                 let encoder = try videoEncoder ?? MacVideoEncoder(width: w, height: h, rateKbps: rateKbps,
                                                                   extendedGroup: dictionary, cadence: cadence,

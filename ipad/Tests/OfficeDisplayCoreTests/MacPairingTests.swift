@@ -1861,6 +1861,42 @@ final class MacPairingTests: XCTestCase {
     }
 
     @MainActor
+    func testWindowsViewerStartsMotionOnMac() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["HANDY_PC_MOTION_FIXTURE"] == "1", let path = env["HANDY_MOTION_HOST"],
+              let kind = env["HANDY_MOTION_GESTURE"], ["space", "wheel"].contains(kind) else {
+            throw XCTSkip("Use scripts/check-apple-windows.py --rc15 --rc15-23 --sessions-only motion")
+        }
+        let root = URL(fileURLWithPath: path)
+        let host = try Host()
+        let expected: [PCInput] = kind == "space"
+            ? [.key(0x19d, true), .key(0x1cd, true), .key(0x1cd, false), .key(0x19d, false)]
+            : [.scrollAt(x: 22, y: 13, vertical: 120, horizontal: 0),
+               .scrollAt(x: 22, y: 13, vertical: -120, horizontal: 0)]
+        let base = try MacTestPicture.motion(0), moved = try MacTestPicture.motion(1)
+        var ticks = 0
+        host.nextPicture = { [unowned host] in
+            if host.incoming.count >= 2 { ticks += 1 }
+            // Model two stale display surfaces before the compositor catches up.
+            return ticks > 2 ? moved : base
+        }
+        try await host.listen(cadence: .smooth)
+        defer { host.receiver.stop() }
+        let port = try XCTUnwrap(host.port)
+        try String(port.rawValue).write(to: root.appendingPathComponent("port"), atomically: true, encoding: .utf8)
+        let approval = root.appendingPathComponent("check")
+        try await host.waitUntil(seconds: 8) { host.pending != nil && FileManager.default.fileExists(atPath: approval.path) }
+        let (id, code) = try XCTUnwrap(host.pending)
+        guard try String(contentsOf: approval, encoding: .utf8) == code else { return XCTFail("Loopback mismatch") }
+        try host.receiver.remember(id)
+        try await host.waitUntil(seconds: 8) { host.incoming.count >= expected.count && ticks > 2 }
+        XCTAssertEqual(host.incoming, expected)
+        XCTAssertEqual(host.reviews, 1)
+        try await host.waitUntil(seconds: 8) { FileManager.default.fileExists(atPath: root.appendingPathComponent("end").path) }
+        XCTAssertEqual(host.incoming, expected)
+    }
+
+    @MainActor
     func testWindowsViewerHandsOffMacDesktop() async throws {
         let env = ProcessInfo.processInfo.environment
         guard env["HANDY_PC_RC20_FIXTURE"] == "1", let path = env["HANDY_HANDOFF_HOST"] else {

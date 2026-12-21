@@ -57,6 +57,25 @@ struct MacInputOwnership {
         return presses.contains { $0.control == control } ? nil : input
     }
 
+    /// Called only for accepted input. Reuse the same normalized controls as
+    /// the input router. No second key state to clear on pause or handoff.
+    func expectsAnimation(_ accepted: PCInput, from owner: Owner) -> Bool {
+        guard owner == .primary else { return false }
+        switch accepted {
+        case .key(let code, true):
+            guard let arrow = PCKeys.receivedMacKey(code), arrow == 123 || arrow == 124 else { return false }
+            return presses.contains {
+                $0.owner == owner && ($0.control == .key(59) || $0.control == .key(62))
+            }
+        case .relative(0, 0):
+            return false
+        case .relative, .move:
+            return dragOwner == owner && presses.contains { $0.control == .button(1) }
+        default:
+            return false
+        }
+    }
+
     /// A change of coordinate space invalidates both sets of held controls.
     mutating func release(_ owner: Owner? = nil) -> [PCInput] {
         // Even a completed click must not combine with the next controller,

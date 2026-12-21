@@ -578,6 +578,105 @@ final class MacVideoEncoderTests: XCTestCase {
         }
     }
 
+    // Fixed synthetic desktop pair. Compare the two media paths on identical
+    // surfaces. The pacing value is a byte charge, not input-to-display latency.
+    func testHorizontalDesktopSwitchStartsWithOneDecodableGroup() async throws {
+        let width = 1920, height = 1080
+        let left = try MacTestPicture.scrolling(0, width: width, height: height)
+        let right = try MacTestPicture.scrolling(37, width: width, height: height)
+        func slide(_ step: Int) throws -> HostPicture {
+            try MacTestPicture.draw(width, height) { canvas in
+                let x = 104 * step
+                canvas.draw(left.image, in: CGRect(x: -x, y: 0, width: width, height: height))
+                canvas.draw(right.image, in: CGRect(x: width - x + 12, y: 0, width: width, height: height))
+            }
+        }
+        for hint in [false, true] {
+            let enc = MacFrameEncoder(strategy: .auto, dictionary: true, cadence: .smooth)
+            let decoder = PCDecoder(dictionary: true)
+            let base = try slide(0)
+            let initial = try await enc.encode(base, sequence: 1, at: 0)
+            let first = try XCTUnwrap(initial)
+            let kind = try OfficeWire.header(first.wire.prefix(5)).kind
+            _ = try decoder.decode(kind, first.wire.dropFirst(5))
+            var window = MacFrameWindow(pipelineVideo: true, pcTiles: true, cadence: .smooth)
+            try window.sent(start: 0, now: 0, bytes: first.wire.count, delta: first.isDelta, video: first.isVideo)
+            _ = window.written(1)
+            _ = try window.acknowledge(1, at: 0.01)
+            // Include a real quiet repair so neither run can inherit a
+            // previous video predictor from the initial connection.
+            _ = try await enc.encode(base, sequence: 2, at: 0.9)
+            let idle = try await enc.encode(base, sequence: 2, at: 1.55)
+            let repair = try XCTUnwrap(idle)
+            XCTAssertTrue(repair.isRepair)
+            _ = try decoder.decode(.tiles, repair.wire.dropFirst(5))
+            try window.sent(start: 1.55, now: 1.55, bytes: repair.wire.count, delta: true)
+            _ = window.written(2)
+            _ = try window.acknowledge(2, at: 1.56)
+            var started: Double = 2, bytes = [Int](), idrs = 0
+            for i in 1...6 {
+                let value = try await enc.encode(slide(i), sequence: UInt32(i + 2), at: started, motionHint: hint && i == 1)
+                let packet = try XCTUnwrap(value)
+                let expected: OfficeWire.Kind = i == 1 && !hint ? .visual : .h264
+                XCTAssertEqual(packet.wire[4], expected.rawValue)
+                if packet.isVideo && packet.wire[6] == 3 { idrs += 1 }
+                let decoded = try decoder.decode(expected, packet.wire.dropFirst(5))
+                XCTAssertEqual(decoded?.sequence, UInt32(i + 2))
+                bytes.append(packet.wire.count)
+                try window.sent(start: started, now: started, bytes: packet.wire.count,
+                                delta: packet.isDelta, video: packet.isVideo)
+                _ = window.written(UInt32(i + 2))
+                _ = try window.acknowledge(UInt32(i + 2), at: started + 0.01)
+                started += window.remaining(at: started)
+            }
+            XCTAssertEqual(idrs, 1)
+            let charge = bytes.reduce(0, +)
+            XCTAssertGreaterThanOrEqual(started - 2 + 0.00001, Double(charge) / (4096 * 125))
+            print("Synthetic 1080p slide hint=\(hint) packetBytes=\(bytes) total=\(charge) pacedMs=\(Int((started - 2) * 1000))")
+        }
+    }
+
+    func testGestureOnlyAdvancesAutoAfterLosslessCopyAndDrainChecks() async throws {
+        let base = try MacTestPicture.motion(0), next = try MacTestPicture.motion(1)
+        for (strategy, cadence, rate, dict, region, hint, useAVC) in [
+            (PCStrategy.auto, MacStreamCadence.smooth, 4096, true, false, true, true),
+            (.auto, .smooth, 4096, true, false, false, false),
+            (.auto, .smooth, 4096, true, true, true, false),
+            (.auto, .smooth, 4096, false, false, true, false),
+            (.auto, .standard, 4096, true, false, true, false),
+            (.office, .smooth, 4096, true, false, true, false),
+            (.auto, .smooth, 1024, true, false, true, false)
+        ] {
+            let encoder = MacFrameEncoder(rateKbps: rate, strategy: strategy, dictionary: dict,
+                                          regions: region, cadence: cadence)
+            let first = try await encoder.encode(base, sequence: 1, at: 0, motionHint: hint)
+            XCTAssertNotNil(first?.jpegCharge)
+            if useAVC {
+                do {
+                    _ = try await encoder.encode(next, sequence: 2, at: 1, motionHint: hint, deltaLimit: 4096)
+                    XCTFail("A hint must never cross a pending ACK")
+                } catch is MacFrameEncoder.NeedsDrain {}
+            }
+            let candidate = try await encoder.encode(next, sequence: 2, at: 1, motionHint: hint)
+            let packet = try XCTUnwrap(candidate)
+            XCTAssertEqual(packet.isVideo, useAVC)
+            if useAVC && packet.isVideo {
+                XCTAssertEqual(packet.wire[6], 3)
+                let decoder = PCDecoder(dictionary: true)
+                XCTAssertEqual(try decoder.decode(.h264, packet.wire.dropFirst(5))?.sequence, 2)
+            }
+        }
+        let encoder = MacFrameEncoder(strategy: .auto, dictionary: true, cadence: .smooth)
+        _ = try await encoder.encode(MacTestPicture.scrolling(0, width: 928, height: 628), sequence: 1, at: 0)
+        let moved = try await encoder.encode(MacTestPicture.scrolling(23, width: 928, height: 628), sequence: 2, at: 1,
+                                              motionHint: true)
+        XCTAssertTrue(moved?.isScroll == true)
+        let edited = try await encoder.encode(MacTestPicture.scrolling(23, width: 928, height: 628, edit: true),
+                                              sequence: 3, at: 1.02, motionHint: true)
+        XCTAssertEqual(edited?.patches, 1)
+        XCTAssertFalse(edited?.isVideo ?? true)
+    }
+
     func testAutoRequiresConsecutiveLargeChangesAndRestartsAfterCursorOrIdle() async throws {
         let encoder = MacFrameEncoder(strategy: .auto)
         let expected: [OfficeWire.Kind] = [.visual, .visual, .h264, .tiles, .visual, .h264, .visual, .h264]

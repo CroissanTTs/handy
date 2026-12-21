@@ -176,6 +176,55 @@ def test_windows_handoff_mac(tmp_path, monkeypatch):
         last.result(timeout=5)
 
 
+@pytest.mark.skipif(os.environ.get("HANDY_PC_MOTION_FIXTURE") != "1", reason="Use the one-worker motion fixture")
+@pytest.mark.parametrize("gesture", ["space", "wheel"])
+def test_windows_motion_mac(tmp_path, monkeypatch, gesture):
+    """Use the actual receiver and its split input path, never system events or a live display."""
+    from concurrent.futures import ThreadPoolExecutor
+    from windows import pc_pairing
+    from windows.pc_client import Peer
+    from windows.pc_desktop import Desktop, configuration
+
+    monkeypatch.setattr(pc_pairing.socket, "gethostname", lambda: "Handy Loopback")
+    with ExitStack() as stack:
+        wait = stack.enter_context(verified_child("MacPairingTests.testWindowsViewerStartsMotionOnMac",
+                                                  HANDY_MOTION_HOST=str(tmp_path), HANDY_MOTION_GESTURE=gesture))
+        wait("listener", lambda: (tmp_path / "port").is_file())
+        port = int((tmp_path / "port").read_text())
+        assert 0 < port < 65536
+        peer = Peer(tmp_path / "viewer", "127.0.0.1", port)
+
+        def approve(note):
+            if note.startswith("请在对方电脑核对 "):
+                partial = tmp_path / "partial"
+                partial.write_text(note.split("核对 ")[1][:14])
+                partial.replace(tmp_path / "check")
+
+        peer.prepare(approve)
+        assert not peer.temporary
+        viewer = Desktop(peer, ack_on_paint=True)
+        pool = stack.enter_context(ThreadPoolExecutor(max_workers=1))
+        stack.callback(viewer.cancel)
+        task = pool.submit(viewer.run, configuration("auto"))
+        first = viewer.frames.get(timeout=5)
+        assert viewer.presented(first[0]) and viewer.split_input and viewer.dict_tiles
+        assert viewer.codec == "jpeg"
+        if gesture == "space":
+            for code, down in [(0x19d, True), (0x1cd, True), (0x1cd, False), (0x19d, False)]:
+                viewer.send(dict(type="key", code=code, down=down))
+        else:
+            viewer.send(dict(type="pointer_wheel", x=22, y=13, vertical=120, horizontal=0))
+            time.sleep(.04)
+            viewer.send(dict(type="pointer_wheel", x=22, y=13, vertical=-120, horizontal=0))
+        moved = viewer.frames.get(timeout=5)
+        assert viewer.presented(moved[0]) and moved[0] == first[0] + 1
+        assert viewer.codec == "h264" and moved[1].size == first[1].size
+        assert moved[1].tobytes() != first[1].tobytes()
+        (tmp_path / "end").touch()
+        viewer.cancel()
+        task.result(timeout=5)
+
+
 def test_swift_switches_windows(tmp_path):
     from windows.pc_pairing import Access
 

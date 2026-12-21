@@ -2,6 +2,35 @@ import XCTest
 @testable import OfficeDisplayCore
 
 final class MacInputOwnershipTests: XCTestCase {
+    func testOnlyPrimaryDragAndHeldControlWithHorizontalArrowHintAnimation() {
+        var owners = MacInputOwnership()
+        func animation(_ input: PCInput, _ from: MacInputOwnership.Owner = .primary) -> Bool {
+            guard let accepted = owners.accept(input, from: from) else { return false }
+            return owners.expectsAnimation(accepted, from: from)
+        }
+        for (ctrl, arrow) in [(17, 37), (0x11d, 0x1cd), (0x19d, 0x1cb)] {
+            XCTAssertFalse(animation(.key(ctrl, true)))
+            XCTAssertTrue(animation(.key(arrow, true)))
+            XCTAssertFalse(animation(.key(arrow, false)))
+            XCTAssertFalse(animation(.key(40, true)))
+            _ = owners.release()
+            XCTAssertFalse(animation(.key(arrow, true)))
+            _ = owners.release()
+            XCTAssertFalse(animation(.key(ctrl, true), .companion))
+            XCTAssertFalse(animation(.key(arrow, true)))
+            _ = owners.release()
+        }
+        XCTAssertFalse(animation(.move(15, 4)))
+        XCTAssertFalse(animation(.click(15, 4, 1, true)))
+        XCTAssertTrue(animation(.move(19, 5)))
+        XCTAssertTrue(animation(.relative(0, -1)))
+        XCTAssertFalse(animation(.relative(0, 0)))
+        XCTAssertFalse(animation(.button(1, false)))
+        XCTAssertFalse(animation(.relative(1, 1)))
+        XCTAssertFalse(animation(.button(1, true), .companion))
+        XCTAssertFalse(animation(.relative(1, 1), .companion))
+    }
+
     func testClicksCannotSpanOwnersOrSessionBoundaries() {
         var input = MacInputOwnership()
         func pair(_ owner: MacInputOwnership.Owner) -> UInt64 {

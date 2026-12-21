@@ -100,6 +100,8 @@ struct MacFrameWindow {
     private var lastIdleWake: TimeInterval?
     private var lastChange: TimeInterval?
     private var lastWheel: TimeInterval?
+    private var wheelBegan: TimeInterval?
+    private var lastMotion: TimeInterval?
     var idleWait: Bool { idleStart != nil }
 
     /// Short 60 Hz waits alone need sub-millisecond leeway. Avoid strict
@@ -188,7 +190,21 @@ struct MacFrameWindow {
     /// Retain a time only. Coalesce successive keys without pushing the deadline
     /// back forever. Wheel motion supersedes a pending small-edit check.
     @discardableResult
-    mutating func noteInput(_ input: PCInput, at now: TimeInterval) -> Bool {
+    mutating func noteInput(_ input: PCInput, at now: TimeInterval,
+                            primary: Bool = true, animated: Bool = false) -> Bool {
+        if !primary {
+            lastMotion = nil
+        } else if animated {
+            lastMotion = now
+        } else {
+            switch input {
+            case .text, .button(_, true), .click(_, _, _, true), .key(_, true):
+                // A new edit cancels speculation. Releasing the keys of
+                // a shortcut usually precedes the compositor's first frame.
+                cancelScroll()
+            default: break
+            }
+        }
         switch input {
         case .button, .click, .key, .text:
             lastEdit = now
@@ -203,6 +219,12 @@ struct MacFrameWindow {
             // A wheel packet can beat the application's first repaint. Wake
             // both rates, keeping the low-bandwidth profile conservative.
             if bytesPerSecond >= 1024 * 125 {
+                // Several packets in the same refresh can be a single
+                // notch. Also handle trackpads sending sub-tick increments.
+                if !primary { wheelBegan = nil }
+                else if let lastWheel, let wheelBegan, (0..<0.12).contains(now - lastWheel) {
+                    if now - wheelBegan >= 1.0 / 60 { lastMotion = now }
+                } else { wheelBegan = now }
                 lastWheel = now
                 return noteDisplayChange(at: now)
             }
@@ -211,8 +233,24 @@ struct MacFrameWindow {
         return cadence == .smooth && noteDisplayChange(at: now)
     }
 
-    /// Forget only speculative scroll work, never outstanding byte or ACK debt.
-    mutating func cancelScroll() { lastWheel = nil }
+    /// Forget only speculative motion, never outstanding byte or ACK debt.
+    mutating func cancelScroll() {
+        lastWheel = nil
+        wheelBegan = nil
+        lastMotion = nil
+    }
+
+    private var responsive: Bool {
+        pipelineVideo && cadence == .smooth && bytesPerSecond >= 4096 * 125 &&
+            lastPresentationDelay < 2.0 / 60 && pending.isEmpty && canSample
+    }
+
+    /// A short hint can change the encoding of an already due picture.
+    /// It cannot initiate a write, consume an early edit or skip payment.
+    func expectsMotion(at now: TimeInterval) -> Bool {
+        guard pcTiles, let lastMotion, (0..<0.15).contains(now - lastMotion) else { return false }
+        return responsive && remaining(at: now) == 0
+    }
 
     /// Try a small lossless update only on a clear, fully acknowledged
     /// link. A change in input, rate, or source invalidates the opportunity.
@@ -402,7 +440,12 @@ struct MacFrameWindow {
         // still contain the old surface. Recheck at the next tick, never
         // extending that window with duplicates or bypassing a byte charge.
         let awaitingScroll = lastWheel.map { now >= $0 && start - $0 < 1 / Double(cadence.rawValue) } ?? false
-        if videoDropped || moving || turning || awaitingScroll || (lastChange.map { $0 >= start } ?? false) {
+        // The compositor can publish several identical surfaces while a
+        // gesture starts. At most two additional ticks on an empty, fast
+        // window. Duplicates never extend the deadline or generate packets.
+        let awaitingMotion = lastMotion.map { (0..<3.0 / 60).contains(now - $0) } == true && responsive
+        if videoDropped || moving || turning || awaitingScroll || awaitingMotion ||
+            (lastChange.map { $0 >= start } ?? false) {
             idleStart = nil
             lastChange = nil
             let period = 1 / Double(cadence.rawValue)
