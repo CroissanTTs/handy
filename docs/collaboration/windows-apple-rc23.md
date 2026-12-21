@@ -8,6 +8,8 @@ Windows 的 `Viewer.click` 经过坐标换算和输入队列后，连续一次�
 
 [Mac 78 回执](https://github.com/CroissanTTs/handy/blob/97982998af73d5bad54bc109d6b7386cfeb8ee2c/docs/collaboration/handy-78.md)记录 RC 21、22 各 10 项回环检查通过。Quartz 与 AppKit 读到 1、1、2、2、3、3。使用系统双击间隔、同一输入所有者和窗口，距首次落点不超过 4 个显示点。没有给单击增加延时，也不在 Windows 补点。登录输入与代为释放保持单击。尚需机主用实际 Finder 与测试文档检查只打开一次、选词、三击、慢点、拖动与换窗口。
 
+[离线双击检查页](handy-click-check.html)可单独复制到 Mac。先用本机鼠标双击单词，再切换到 Windows 远控一栏用远程鼠标重复。只统计该区域内浏览器收到的左键事件，以原生 `dblclick` 为准，点击序列显示 `click.detail`。页面不访问网络，也不记录鼠标坐标或输入内容。浏览器的检查结果与 AppKit 事件计数、访达实际打开文件夹的结果应分开记录。可用 `python tests/pc_click_page_smoke.py --channel msedge` 在一次性浏览器中验证页面。
+
 ## 对齐情况
 
 | 界面 | 实现和结果 | 仍需核对 |

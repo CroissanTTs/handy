@@ -162,6 +162,7 @@ def test_reviewed_source_list_matches_product_inputs():
             'docs/collaboration/windows-apple-rc21.md',
             'docs/collaboration/windows-apple-rc22.md', 'docs/release-0.15.0-rc.22.md',
             'docs/collaboration/windows-apple-rc23.md', 'docs/release-0.15.0-rc.23.md',
+            'docs/collaboration/handy-click-check.html', 'tests/pc_click_page_smoke.py',
             'patches/apple-77-double-click.patch', 'tests/test_device_grants.py',
             'patches/apple-78-device-check.patch', 'tests/pc_wheel_controls.py',
             'patches/apple-78-interop.patch', 'docs/handy-design/DESIGN.md',

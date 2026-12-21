@@ -36,6 +36,7 @@ docs/collaboration/windows-apple-rc20.md
 docs/collaboration/windows-apple-rc21.md
 docs/collaboration/windows-apple-rc22.md
 docs/collaboration/windows-apple-rc23.md
+docs/collaboration/handy-click-check.html
 docs/collaboration/mobile-keyboard-75.md
 docs/collaboration/windows-apple-rc9.md
 docs/collaboration/windows-bonjour.md
@@ -301,6 +302,7 @@ tests/picture_ui_smoke.py
 tests/recovery_ui_smoke.py
 tests/pc_keypad_page_smoke.py
 tests/pc_device_page_smoke.py
+tests/pc_click_page_smoke.py
 tests/pc_shortcut_smoke.py
 tests/pc_performance_smoke.py
 tests/pc_scroll_smoke.py
