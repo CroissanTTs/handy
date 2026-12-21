@@ -46,6 +46,9 @@ private struct Body {
 public final class PCDecoder {
     public enum Failure: Error { case truncated, header, sequence, image, tile, video, unsupported }
     private var canvas: CGContext?
+    private var scrollCanvas: CGContext?
+    var retainedScrollBytes: Int { scrollCanvas.map { $0.bytesPerRow * $0.height } ?? 0 }
+    func discardScrollCanvas() { scrollCanvas = nil }
     private var snapshot: CGImage?
     private(set) var video: PCVideoDecoder?
     public var hardwareVideo: Bool? { video?.hardware }
@@ -101,6 +104,48 @@ public final class PCDecoder {
         }
         guard let video else { throw Failure.video }
         return try video.decode(unit, width: width, height: height)
+    }
+
+    private static func makeCanvas(width: Int, height: Int) -> CGContext? {
+        let surface = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+        surface?.setBlendMode(.copy)
+        surface?.interpolationQuality = .none
+        return surface
+    }
+
+    /// A tall scroll would otherwise detach the whole published image, then
+    /// overwrite the moved part. Build each row once from the prior bitmap.
+    /// Both source and destination rectangles have already been checked.
+    private func scrolled(_ source: CGContext, from sy: Int, to dy: Int, rows: Int,
+                          x: Int, columns: Int) -> CGContext? {
+        let width = source.width, height = source.height, pitch = source.bytesPerRow
+        guard rows > height / 2, sy != dy, width * height <= 1920 * 1080,
+              pitch == width * 4, source.bitsPerPixel == 32, let src = source.data,
+              let target = scrollCanvas ?? Self.makeCanvas(width: width, height: height),
+              target !== source, target.width == width, target.height == height,
+              target.bytesPerRow == pitch, target.bitsPerPixel == 32 else { return nil }
+        // An older CGImage may still be on screen. Trigger Quartz copy-on-write
+        // before looking up the destination pointer. Every byte is replaced.
+        target.clear(CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard let dst = target.data else { return nil }
+        if dy > 0 { memcpy(dst, src, dy * pitch) }
+        if columns == width {
+            memcpy(dst + dy * pitch, src + sy * pitch, rows * pitch)
+        } else {
+            let left = x * 4, right = (x + columns) * 4
+            for row in 0..<rows {
+                let to = (dy + row) * pitch, from = (sy + row) * pitch
+                if left > 0 { memcpy(dst + to, src + to, left) }
+                memcpy(dst + to + left, src + from + left, right - left)
+                if right < pitch { memcpy(dst + to + right, src + to + right, pitch - right) }
+            }
+        }
+        let end = (dy + rows) * pitch
+        if end < height * pitch { memcpy(dst + end, src + end, height * pitch - end) }
+        scrollCanvas = source
+        return target
     }
 
     /// Coordinates are validated by the caller. Our bitmap stores top-left
@@ -176,6 +221,7 @@ public final class PCDecoder {
                   regionBasis?.permits(patch, width: width, height: height) == true else { throw Failure.header }
             area = patch
         }
+        if reset || kind != .tiles { discardScrollCanvas() }
         if kind == .h264 {
             let length = try body.number(4)
             guard complete, length == body.bytes.count else { throw Failure.truncated }
@@ -222,17 +268,13 @@ public final class PCDecoder {
             if reuse && (snapshot?.width != width || snapshot?.height != height) { throw Failure.header }
             cache.removeAll(keepingCapacity: true)
             bases.removeAll(keepingCapacity: true)
-            canvas = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                               bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
-                               bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
-            canvas?.setBlendMode(.copy)
-            canvas?.interpolationQuality = .none
+            canvas = Self.makeCanvas(width: width, height: height)
             if reuse, let snapshot {
                 canvas?.draw(snapshot, in: CGRect(x: 0, y: 0, width: width, height: height))
             }
             changed = !reuse
         }
-        guard let canvas, canvas.width == width, canvas.height == height else { throw Failure.header }
+        guard var canvas, canvas.width == width, canvas.height == height else { throw Failure.header }
         if kind == .visual {
             let size = try body.number(4)
             guard complete, body.bytes.count == size else { throw Failure.truncated }
@@ -252,8 +294,17 @@ public final class PCDecoder {
                 let w = try body.number(), h = try body.number()
                 _ = try destination(dx, dy, w, h)
                 guard sx + w <= width, sy + h <= height else { throw Failure.tile }
-                try copyPixels(canvas, sx: sx, sy: sy, dx: dx, dy: dy, width: w, height: h)
+                if !changed, sx == dx, let next = scrolled(canvas, from: sy, to: dy, rows: h,
+                                                          x: dx, columns: w) {
+                    self.canvas = next
+                    canvas = next
+                } else {
+                    discardScrollCanvas()
+                    try copyPixels(canvas, sx: sx, sy: sy, dx: dx, dy: dy, width: w, height: h)
+                }
                 regionBasis?.copied(sx: sx, sy: sy, dx: dx, dy: dy, width: w, height: h)
+            } else if pending == nil {
+                discardScrollCanvas()
             }
             for _ in 0..<patches {
                 let px = try body.number(), py = try body.number()

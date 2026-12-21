@@ -175,6 +175,11 @@ final class PCRegionTests: XCTestCase {
         var number: UInt8 = 2
         for fields in [
             [0, 0, 0, 1, width, height - 1], [0, 3, 0, 0, width, height - 3],
+            // Reuse both planes while all older CGImages are still live.
+            [0, 11, 0, 6, width, 111], [0, 3, 0, 13, width, 114],
+            [17, 5, 17, 8, 57, 117], [0, 14, 0, 3, 31, 109],
+            [width - 1, 0, width - 1, 4, 1, 122], [16, 9, 16, 0, width - 16, 119],
+            [0, 24, 0, 7, width, 86], [0, 0, 0, 64, width, 64],
             [1, 0, 0, 0, width - 1, height], [0, 0, 3, 0, width - 3, height],
             [2, 1, 7, 6, 175, 118], [7, 6, 2, 1, 175, 118],
             [0, 0, width - 1, height - 1, 1, 1], [0, 0, 0, 0, width, height]
@@ -192,6 +197,67 @@ final class PCRegionTests: XCTestCase {
         XCTAssertEqual(try MacTestPicture.rgba(final.image), moved(moved(expected, a), b))
         for (image, prior) in earlier {
             XCTAssertEqual(try MacTestPicture.rgba(image), prior)
+        }
+    }
+
+    func testLargeScrollWithPatchesReleasesOnlyTheSpareCanvasOnPause() throws {
+        let stream = PCMediaStream(video: false, dictionary: true, regions: true)
+        let geometry = (width, height)
+        let down = [0, 0, 0, 8, width, height - 8]
+        let up = [0, 8, 0, 0, width, height - 8]
+        guard case .frame(let original) = try stream.consume(.visual, visual(1), geometry: geometry),
+              case .waiting = try stream.consume(.tiles, copy(2, down, complete: false), geometry: geometry),
+              case .frame(let mixed) = try stream.consume(.tiles, tiles(2, [0]), geometry: geometry)
+        else { return XCTFail("COPY followed by a patch should be presented once") }
+        XCTAssertEqual(stream.retainedScrollBytes, width * height * 4)
+        let pixels = try MacTestPicture.rgba(mixed.image)
+        XCTAssertNotEqual(pixels, try MacTestPicture.rgba(original.image))
+        // A legacy pause must retain both the current pixels and dictionary.
+        stream.discardScrollCanvas()
+        XCTAssertEqual(stream.retainedScrollBytes, 0)
+        guard case .frame(let moved) = try stream.consume(.tiles, copy(3, up), geometry: geometry),
+              case .frame = try stream.consume(.tiles, tiles(4, [4], cached: true), geometry: geometry)
+        else { return XCTFail("Lost the display base on resume") }
+        let row = width * 4
+        let movedPixels = try MacTestPicture.rgba(moved.image)
+        XCTAssertEqual(movedPixels.prefix((height - 8) * row), pixels.suffix((height - 8) * row))
+        XCTAssertEqual(movedPixels.suffix(8 * row), pixels.suffix(8 * row))
+        XCTAssertEqual(try MacTestPicture.rgba(mixed.image), pixels)
+        XCTAssertEqual(stream.retainedScrollBytes, 0)
+        _ = try stream.consume(.tiles, copy(5, down), geometry: geometry)
+        XCTAssertEqual(stream.retainedScrollBytes, width * height * 4)
+        stream.discardDisplay()
+        XCTAssertEqual(stream.retainedScrollBytes, 0)
+    }
+
+    func testScrollCanvasIsBoundedAndRetiredOnOtherPictures() throws {
+        let decoder = try prepared(regions: false)
+        let up = [0, 1, 0, 0, width, height - 1]
+        let bytes = width * height * 4
+        _ = try decoder.decode(.tiles, copy(2, up))
+        XCTAssertEqual(decoder.retainedScrollBytes, bytes)
+        _ = try decoder.decode(.tiles, copy(3, [0, 0, 0, 1, width, height / 2]))
+        XCTAssertEqual(decoder.retainedScrollBytes, 0)
+        _ = try decoder.decode(.tiles, copy(4, up))
+        XCTAssertEqual(decoder.retainedScrollBytes, bytes)
+        _ = try decoder.decode(.tiles, copy(5, [0, 0, 1, 1, width - 1, height - 1]))
+        XCTAssertEqual(decoder.retainedScrollBytes, 0)
+        _ = try decoder.decode(.tiles, copy(6, up))
+        _ = try decoder.decode(.tiles, copy(7, [19, 8, 19, 0, 32, height - 8]))
+        XCTAssertEqual(decoder.retainedScrollBytes, bytes)
+        _ = try decoder.decode(.visual, visual(8))
+        XCTAssertEqual(decoder.retainedScrollBytes, 0)
+        // Exercise the actual packet boundary without decoding a large JPEG.
+        for w in [1920, 1921] {
+            var base = header(8, version: 1, flags: 3)
+            base.replaceSubrange(6..<10, with: pair(w) + pair(1080))
+            base.append(contentsOf: [0, 0, 0, 0])
+            var scroll = copy(9, [0, 0, 0, 1, w, 1079])
+            scroll.replaceSubrange(6..<10, with: pair(w) + pair(1080))
+            let bounded = PCDecoder()
+            _ = try bounded.decode(.tiles, base)
+            _ = try bounded.decode(.tiles, scroll)
+            XCTAssertEqual(bounded.retainedScrollBytes, w == 1920 ? 1920 * 1080 * 4 : 0)
         }
     }
 

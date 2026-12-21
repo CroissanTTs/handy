@@ -631,7 +631,12 @@ def controller_window(limit, host, client, down, up, begin=2, end=18, *, scene='
                    decode=1000 * (decoded[b] - decoded[a]), callback=interval)
         stalls[next(stage for stage, value in gap.items() if value > 40)] += 1
         if worst is None or interval > worst['callback']:
+            # Durations use milliseconds. Estimate the two decode start times
+            # from the corresponding completion stamps, without labelling the
+            # entire delivery and scheduling interval as decoder work.
             worst = dict(gap, packet_bytes=[left[1], right[1]], kinds=left[2] + right[2],
+                         decode_start=round(gap['decode'] - durations[b] + durations[a], 2),
+                         decode_costs=[round(durations[n], 3) for n in (a, b)],
                          source_offsets=[round(1000 * (starts[n] - starts[1]), 2) for n in (a, b)])
             if 'unchanged' in host:
                 samples = [starts[a], *unchanged.get(b, ()), starts[b]]

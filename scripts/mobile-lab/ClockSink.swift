@@ -167,7 +167,11 @@ private struct ClockSink {
         var data: [String: Any] = ["times": times, "sequences": sequences, "split": split,
                                    "refresh_limit": limit.rawValue, "controller_decode": samples.all,
                                    "video_stages": samples.video, "eager_rgb": WindowSink.eager, "usage": usage]
-        if spec != nil { data["capture"] = size }
+        if spec != nil {
+            data["capture"] = size
+            data["in_place"] = WindowSink.inPlace
+            data["with_spare"] = samples.retained
+        }
         try output(data, to: dir.appendingPathComponent("sink.json"))
     }
 

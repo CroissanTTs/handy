@@ -8,10 +8,11 @@ import Foundation
 enum LabError: Error { case invalid, mismatch, thermal }
 @MainActor func labClock() -> Double { 0 }
 
-// This flag affects only the generated study copy of the encoder.
+// These flags affect only the generated study copies of the encoder and decoder.
 enum LabVideo {
     @TaskLocal static var ordinaryTiles = false
     @TaskLocal static var freshOffset = false
+    @TaskLocal static var inPlace = false
 }
 
 @main @MainActor
@@ -24,6 +25,7 @@ private enum SurfaceStudy {
     private static func receiver(_ packets: [Data], warmup: Int) throws -> [String: Any] {
         let decoder = PCDecoder(dictionary: true)
         var visible: CGImage?
+        var retained = 0
         var start = controllerUsage(), times = [Double]()
         for (index, packet) in packets.enumerated() {
             if index == warmup { start = controllerUsage() }
@@ -34,7 +36,10 @@ private enum SurfaceStudy {
                       frame.sequence == UInt32(index + 1) else { throw LabError.mismatch }
                 withExtendedLifetime(visible) {}
                 visible = frame.image
-                if index >= warmup { times.append(tick() - began) }
+                if index >= warmup {
+                    times.append(tick() - began)
+                    if decoder.retainedScrollBytes > 0 { retained += 1 }
+                }
             }
         }
         let end = controllerUsage()
@@ -42,7 +47,8 @@ private enum SurfaceStudy {
         else { throw LabError.invalid }
         times.sort()
         let count = Double(times.count)
-        return ["samples": times.count, "p50_ms": times[(times.count - 1) / 2],
+        return ["in_place": LabVideo.inPlace, "with_spare": retained,
+                "samples": times.count, "p50_ms": times[(times.count - 1) / 2],
                 "p95_ms": times[(times.count * 95 - 1) / 100],
                 "cpu_ms": Double(end.cpu_us - start.cpu_us) / (count * 1e3),
                 "mJ": Double(end.energy_nj - start.energy_nj) / (count * 1e6),
@@ -56,7 +62,7 @@ private enum SurfaceStudy {
     }
 
     private static func trial(_ frames: [MacDisplayRaster], useStride: Bool, scene: String,
-                              compareOffset: Bool) async throws -> Evidence {
+                              compareOffset: Bool, compareCanvas: Bool) async throws -> Evidence {
         let encoder = MacFrameEncoder(strategy: scene == "full60" ? .video : .auto,
                                       dictionary: true, cadence: .smooth)
         let warmup = 12, count = 120
@@ -138,7 +144,13 @@ private enum SurfaceStudy {
             "performance_core_share": Double(end.pcycles - start.pcycles) / Double(end.cycles - start.cycles)
         ]
         if scene == "scroll60" {
-            row["receiver"] = try receiver(packets, warmup: warmup)
+            let trial = try receiver(packets, warmup: warmup)
+            if compareCanvas {
+                guard evidence.decoded == warmup + count, scrolls == count,
+                      let retained = trial["with_spare"] as? Int,
+                      LabVideo.inPlace ? retained == 0 : retained > 0 else { throw LabError.mismatch }
+            }
+            row["receiver"] = trial
         }
         let json = try JSONSerialization.data(withJSONObject: row, options: .sortedKeys)
         print(String(decoding: json, as: UTF8.self))
@@ -150,7 +162,8 @@ private enum SurfaceStudy {
             let args = CommandLine.arguments
             let compareTiles = args.count == 6 && args[2] == "scroll60" && args[5] == "--compare-scroll"
             let compareOffset = args.count == 6 && args[2] == "scroll60" && args[5] == "--compare-offset"
-            guard args.count == 5 || compareTiles || compareOffset,
+            let compareCanvas = args.count == 6 && args[2] == "scroll60" && args[5] == "--compare-canvas"
+            guard args.count == 5 || compareTiles || compareOffset || compareCanvas,
                   ["full60", "scroll60", "drag60"].contains(args[2]),
                   let w = Int(args[3]), let h = Int(args[4]) else { throw LabError.invalid }
             let pictures = try Pictures(URL(fileURLWithPath: args[1]), args[2])
@@ -159,11 +172,13 @@ private enum SurfaceStudy {
             for updated in [false, true, true, false] {
                 let result = try await LabVideo.$ordinaryTiles.withValue(compareTiles && !updated) {
                     try await LabVideo.$freshOffset.withValue(compareOffset && !updated) {
-                        try await trial(frames, useStride: compareTiles || compareOffset || updated,
-                                        scene: args[2], compareOffset: compareOffset)
+                        try await LabVideo.$inPlace.withValue(compareCanvas && !updated) {
+                            try await trial(frames, useStride: compareTiles || compareOffset || compareCanvas || updated,
+                                            scene: args[2], compareOffset: compareOffset, compareCanvas: compareCanvas)
+                        }
                     }
                 }
-                if compareOffset, let reference, reference != result { throw LabError.mismatch }
+                if compareOffset || compareCanvas, let reference, reference != result { throw LabError.mismatch }
                 reference = result
             }
         } catch {

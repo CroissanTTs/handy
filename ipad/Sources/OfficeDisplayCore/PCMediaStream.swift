@@ -38,6 +38,8 @@ final class PCMediaStream {
     var deferredVideoDecode: TimeInterval? { decoder.deferredVideo?.surface.decode }
     var hasDeferredVideo: Bool { deferredVideoDecode != nil }
     func discardDeferredVideo() { decoder.discardDeferredVideo() }
+    var retainedScrollBytes: Int { decoder.retainedScrollBytes }
+    func discardScrollCanvas() { decoder.discardScrollCanvas() }
 
     private func repairVideo() -> Result {
         decoder = PCDecoder(dictionary: dictionary, regions: regions)

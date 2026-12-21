@@ -522,6 +522,8 @@ nice -n 19 "$folder/surface" "$folder" scroll60 1663 1080 --compare-offset
 nice -n 19 "$folder/surface" "$folder" scroll60 1920 1080 --compare-offset
 ```
 
+验证接收端时，把上组命令的 `--compare-offset` 换为 `--compare-canvas`。四轮都使用相同的当前发送端。A 强制单画布原地移动，B 按实际区域选择，使用第二张画布时每一行均从前一帧生成。比较数据在 `receiver`。先核对 `in_place` 和 `with_spare`。前者表示强制单画布，后者统计采样中仍持有备用画布的帧数。若开关未生效或任一轮的帧数、码流或解码像素不一致，测试失败。
+
 下面给同一组画面加上发送时钟、流量预算、TLS 与 Mac 控制端回调。每轮独立启动一对本机进程，无需屏幕录制或模拟器。比较时按 A、B、B、A 顺序交替运行同组命令。程序检查两端选择的尺寸、主机使用的路径与实际行宽。测试开关只写入临时编译副本。
 
 ```sh
@@ -538,11 +540,17 @@ nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" scroll60 --controller-refresh
 nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" scroll60 --controller-refresh 60 --capture 1920x1080 --fresh-offset
 nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" scroll60 --controller-refresh 60 --capture 1920x1080
 
+# 只切换接收端的滚动复制路径 A、B
+nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" scroll60 --controller-refresh 60 --capture 1920x1080 --in-place
+nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" scroll60 --controller-refresh 60 --capture 1920x1080
+
 # 视频 A、B
 nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" full60 --controller-refresh 60 --capture 1663x1080 --composite
 nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" full60 --controller-refresh 60 --capture 1663x1080
 ```
 
 `--capture` 仅用于 `full60`、`scroll60` 或 `drag60`，要求控制端指定 60。它按实际时钟选取固定帧序列，慢速接收可能跳过中间画面。图像很快重复，短增量包可以复用已传过的内容。请同时比较 `accepted_s`、`stalls_40ms`、`capture_to_callback_ms`、`first_capture_callback_ms` 和 `session_peak_down_kB_s`。控制端回调早于实际显示，且不包含用户输入时间。[结果与限制](../../docs/collaboration/handy-frame-efficiency.md#apple-86-的窄栏滚动)。
+
+实时滚动对照需要重建 `sink`。`with_spare` 统计本轮控制端全部解码采样，包含预热。A 应为 0。B 若为 0 表示未覆盖备用画布，不作为有效对照。最长的相邻回调间隔超过 40 ms 时，`worst_adjacent_gap_ms` 中 `decode_start` 用完成时刻减去各自耗时，估计两个解码开始时刻之差，`decode_costs` 列出这两帧各自的耗时。写出到开始解码还包含本机传输和调度。
 
 `surface` 的 `scroll60` 输出还会在 `receiver` 内单列同一批数据包的解码成本。依次运行上一节的 `surface` 命令，在两个修订各自构建的程序间交替，尺寸相同，去掉 `--compare-scroll`。先确认所有行的 `stream`、`pixels` 和 `decoded` 相同，再比较 `receiver` 下的 CPU、指令数、性能核占比、进程 mJ 和 P95。测试会保留上一张图到下一次解码结束，模拟桌面视图持有快照的情况。实时对照保持同一 `host60` 与素材，在各自目录使用对应修订构建的 `clock-sink`，两边都运行滚动 B 命令。[基线、实现与结果](../../docs/collaboration/handy-frame-efficiency.md#apple-86-的接收端滚动)。

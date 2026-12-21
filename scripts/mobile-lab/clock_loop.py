@@ -42,14 +42,15 @@ def verify_capture(host, client, capture, policy):
 
 
 async def measure(root, work, scene, regions='off', view=False, drop_one=False, refresh=None,
-                  eager=False, copy_video=False, *, capture=None, composite=False, ordinary_tiles=False, fresh_offset=False):
+                  eager=False, copy_video=False, *, capture=None, composite=False, ordinary_tiles=False,
+                  fresh_offset=False, in_place=False):
     limit = controller_limit(scene, refresh, drop_one, eager=eager)
-    if sum((composite, ordinary_tiles, fresh_offset)) > 1:
+    if sum((composite, ordinary_tiles, fresh_offset, in_place)) > 1:
         raise ValueError('Change one capture variable at a time')
     policy = 'composite' if composite else 'ordinary' if ordinary_tiles else 'fresh' if fresh_offset else 'native'
-    if capture is not None or policy != 'native':
+    if capture is not None or policy != 'native' or in_place:
         if (capture not in CAPTURES or scene not in MOTION or refresh != '60'
-                or copy_video or drop_one or eager or ((ordinary_tiles or fresh_offset) and scene != 'scroll60')):
+                or copy_video or drop_one or eager or ((ordinary_tiles or fresh_offset or in_place) and scene != 'scroll60')):
             raise ValueError('Choose one capture variable and a 60 fps controller for the synthetic motion scene')
     if copy_video and (scene not in MOTION or refresh not in ('auto', '60') or drop_one or eager):
         raise ValueError('Copy comparison requires a continuous smooth sender and uncapped controller')
@@ -79,6 +80,8 @@ async def measure(root, work, scene, regions='off', view=False, drop_one=False, 
                 env['LAB_REFRESH_LIMIT'] = str(limit)
                 if capture:
                     env['LAB_CAPTURE'] = capture
+                    if in_place:
+                        env['LAB_IN_PLACE'] = '1'
                 if eager:
                     env['LAB_EAGER_RGB'] = '1'
             if pointer:
@@ -120,6 +123,12 @@ async def measure(root, work, scene, regions='off', view=False, drop_one=False, 
                kbps_media=1024 if scene == 'weak' else 4096)
     if receipt:
         row['capture'] = receipt
+        if scene == 'scroll60':
+            spare = client_data.get('with_spare')
+            if (client_data.get('in_place') is not in_place or type(spare) is not int
+                    or not 0 <= spare <= len(client_data['controller_decode']) or (in_place and spare)):
+                raise ValueError('Unverified scroll canvas policy or incorrect sink binary')
+            row.update(in_place=in_place, with_spare=spare)
     return row
 
 
@@ -140,6 +149,7 @@ if __name__ == '__main__':
     control = parser.add_mutually_exclusive_group()
     control.add_argument('--composite', action='store_true', help='omit source stride for the same capture')
     control.add_argument('--ordinary-tiles', action='store_true', help='retain the prior narrow tile policy on scroll60')
+    control.add_argument('--in-place', action='store_true', help='use the prior single-canvas decoder on scroll60')
     control.add_argument('--fresh-offset', action='store_true', help='estimate the full displacement on every scroll60 frame')
     args = parser.parse_args()
     with (ROOT/'.tmp/mobile-lab.lock').open('a') as lock:
@@ -151,7 +161,8 @@ if __name__ == '__main__':
             result = asyncio.run(measure(folder, Path(directory), args.scene, args.regions, args.view,
                                          args.drop_one, args.controller_refresh, args.eager_rgb, args.copy_video,
                                          capture=args.capture, composite=args.composite,
-                                         ordinary_tiles=args.ordinary_tiles, fresh_offset=args.fresh_offset))
+                                         ordinary_tiles=args.ordinary_tiles, fresh_offset=args.fresh_offset,
+                                         in_place=args.in_place))
         line = json.dumps(result)
         with (folder/'clock.jsonl').open('a') as f:
             print(line, file=f)

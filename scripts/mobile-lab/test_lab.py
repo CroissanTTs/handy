@@ -85,6 +85,15 @@ class Measurements(unittest.TestCase):
             with self.assertRaises(ValueError):
                 with_offset_switch(invalid)
 
+    def test_canvas_comparison_does_not_change_offsets_or_region_checks(self):
+        from build import with_canvas_switch
+        token = 'if !changed, sx == dx, let next = scrolled('
+        self.assertEqual(with_canvas_switch('before ' + token + 'after', 'LabVideo'),
+                         'before if !LabVideo.inPlace, !changed, sx == dx, let next = scrolled(after')
+        for invalid in ['', token + token]:
+            with self.assertRaises(ValueError):
+                with_canvas_switch(invalid, 'WindowSink')
+
     def test_capture_comparison_requires_only_the_requested_variable(self):
         from clock_loop import measure
         import asyncio
@@ -94,6 +103,8 @@ class Measurements(unittest.TestCase):
                      dict(capture="1x1", refresh="60"), dict(composite=True, refresh="60"),
                      dict(capture="1366x768", refresh="60", ordinary_tiles=True, fresh_offset=True),
                      dict(capture="1366x768", refresh="60", composite=True, fresh_offset=True),
+                     dict(capture="1366x768", refresh="60", in_place=True, fresh_offset=True),
+                     dict(in_place=True, refresh="60"),
                      dict(fresh_offset=True, refresh="60"), dict(ordinary_tiles=True, refresh="60")]:
             with self.assertRaises(ValueError):
                 asyncio.run(measure(None, None, "scroll60", **case))
@@ -101,6 +112,8 @@ class Measurements(unittest.TestCase):
             asyncio.run(measure(None, None, "full60", capture="1366x768", refresh="60", ordinary_tiles=True))
         with self.assertRaises(ValueError):
             asyncio.run(measure(None, None, "drag60", capture="1920x1080", refresh="60", fresh_offset=True))
+        with self.assertRaises(ValueError):
+            asyncio.run(measure(None, None, "full60", capture="1920x1080", refresh="60", in_place=True))
 
     def test_capture_receipt_must_match_both_peers_and_the_selected_policy(self):
         from clock_loop import verify_capture
@@ -204,6 +217,11 @@ class Measurements(unittest.TestCase):
         self.assertEqual(all_frames['worst_adjacent_gap_ms']['capture'], 600)
         self.assertEqual(all_frames['worst_adjacent_gap_ms']['callback'], 600)
         self.assertEqual(all_frames['worst_adjacent_gap_ms']['source_offsets'], [3000, 3600])
+        slow = dict(whole, controller_decode=[[n, t+.010, 6.25 if t == 13.6 else 1.5] for n, t in frames])
+        gap = check(h=dense, c=slow)['worst_adjacent_gap_ms']
+        self.assertEqual(gap['decode_costs'], [1.5, 6.25])
+        self.assertEqual(gap['decode_start'], 595.25)
+        self.assertEqual(gap['decode'], 600)
         # A stationary synthetic window can yield consecutive captures with no
         # new content. Keep the observed gap but expose work between the writes.
         with_idle = check(h=dict(dense, unchanged=[[5, 12.8], [6, 13.1], [6, 13.2]]), c=whole)

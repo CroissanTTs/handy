@@ -46,6 +46,20 @@ def with_offset_switch(body):
     return body.replace(hint, 'let hint = (LabVideo.freshOffset ? nil : committedScroll).flatMap')
 
 
+def with_canvas_switch(body, owner):
+    branch = 'if !changed, sx == dx, let next = scrolled('
+    if body.count(branch) != 1:
+        raise ValueError('PCDecoder scroll comparison point changed')
+    return body.replace(branch, 'if !' + owner + '.inPlace, ' + branch[3:])
+
+
+def instrument_canvas(sources, folder, owner):
+    decoder = CORE/'PCDesktop.swift'
+    alternate = folder/(owner + 'Decoder.swift')
+    alternate.write_text(with_canvas_switch(decoder.read_text(), owner))
+    sources[sources.index(decoder)] = alternate
+
+
 def mac(path, *, trial60=False, regions=False):
     if trial60 and regions:
         raise ValueError('Change only one variable at a time')
@@ -115,9 +129,11 @@ def sink(path, *, regions=False):
     text = text.replace(completed, completed + '\n                WindowSink.converted(frame.sequence, timing: timing)')
     copy.write_text(text.replace(needle, needle +
                     '\n        WindowSink.record(sequence, milliseconds: (now-began)*1000, '
-                    'video: kind == .h264 ? mediaStream.videoTiming : nil, pending: mediaStream.deferredVideoDecode)'))
+                    'video: kind == .h264 ? mediaStream.videoTiming : nil, pending: mediaStream.deferredVideoDecode, '
+                    'scrollBytes: mediaStream.retainedScrollBytes)'))
     sources = sorted(p for p in CORE.glob('*.swift') if p != source)
     flags = ['-D', 'HANDY_REGION_LAB'] if regions else []
+    instrument_canvas(sources, path, 'WindowSink')
     binary = 'clock-sink-regions' if regions else 'clock-sink'
     subprocess.run([*compiler('macosx', 'macos14.0'), *flags, *sources, copy,
                     '-import-objc-header', LAB/'ControllerUsage.h',
@@ -225,6 +241,7 @@ if __name__ == '__main__':
             alternate.write_text(with_offset_switch(with_tile_switch(encoder.read_text())))
             sources = sorted(CORE.glob('*.swift'))
             sources[sources.index(encoder)] = alternate
+            instrument_canvas(sources, folder, 'LabVideo')
             subprocess.run([*compiler('macosx', 'macos14.0'), *sources,
                             '-import-objc-header', LAB/'ControllerUsage.h', LAB/'Pictures.swift',
                             LAB/'CaptureSeries.swift', LAB/'SurfaceStudy.swift', '-o', folder/'surface'], check=True)

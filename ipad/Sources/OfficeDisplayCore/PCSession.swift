@@ -610,6 +610,7 @@ public final class PCSession {
                                              at: ProcessInfo.processInfo.systemUptime) {
                 self.metrics.rates = rates
                 if rates.isIdle {
+                    self.mediaStream.discardScrollCanvas()
                     self.primaryTiming.discard()
                     self.inputTiming.discard()
                     self.metrics.transport.idle()
@@ -759,7 +760,8 @@ public final class PCSession {
         queue.async { [weak self] in
             guard let self, self.inBackground != value else { return }
             self.inBackground = value
-            if !value { buffer?.suspend(false) }
+            if value { self.mediaStream.discardScrollCanvas() }
+            else { buffer?.suspend(false) }
             do { try self.updateDisplayPause() }
             catch { return self.finish("无法切换画面状态") }
             if !value && self.parkedRead {
@@ -801,6 +803,8 @@ public final class PCSession {
     private func receive() {
         guard stage != .ended, stage != .closing, stage != .binding else { return }
         if inBackground && !supportsDisplayPause && stage == .streaming && mode.displays {
+            // A legacy peer may finish a partial packet after setBackground.
+            mediaStream.discardScrollCanvas()
             parkedRead = true
             deadline?.schedule(deadline: .distantFuture)
             return
