@@ -2,7 +2,7 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
-## Mac 77 候选版的保护画面
+## Mac 77 的保护画面
 
 [联调计划和七张样图](collaboration/handy-77-plan.md#保护画面样例)以 Mac 端生成的画面为准。Android 手机、平板和 Windows 收到相同内容，旧客户端不需要升级协议。仅熄屏时可按提示唤醒。默认设置下确认已经进入系统锁屏，会说明「此 Mac 仅允许唤醒」。需要查看或操作真实登录窗口时，机主可在解锁后通过下方 74 的设置选择范围。它会影响所有已配对且获准控制的设备。
 
