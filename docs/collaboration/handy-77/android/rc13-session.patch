@@ -1,0 +1,745 @@
+diff --git a/app/src/main/java/com/limelight/control/TabletSessionTools.java b/app/src/main/java/com/limelight/control/TabletSessionTools.java
+--- a/app/src/main/java/com/limelight/control/TabletSessionTools.java
++++ b/app/src/main/java/com/limelight/control/TabletSessionTools.java
+@@ -2,8 +2,7 @@
+
+ import android.app.Activity;
+ import android.app.AlertDialog;
+-import android.graphics.Canvas;
+-import android.graphics.Paint;
++import com.limelight.R;
+ import android.os.SystemClock;
+ import android.view.Gravity;
+ import android.view.MotionEvent;
+@@ -30,11 +29,13 @@
+     private final Strip group,rail;
+     private final LinearLayout primary,secondary;
+     private boolean twoColumns;
+-    private final TextView meter,pointer;
++    private final TextView count,pointer;
++    private final View switcher;
++    private int shownCount,shownBars=-1;
+     private final View display,input,mouse,rotation,signal,hangup;
+     private final ImageView fold;
+     private final DesktopTiming timing=new DesktopTiming();
+-    private final SignalBars bars;
++    private final ImageView bars;
+     private final Runnable settings;
+     private final ExternalKeys external;
+     private FrameLayout backdrop;
+@@ -57,19 +58,27 @@
+         group=new Strip(false);
+         LinearLayout summary=ui.row();
+         signal=summary;
+-        ui.pad(summary,10,0);
+-        summary.setBackground(ui.touch(0,10,0));
+-        bars=new SignalBars();
+-        summary.addView(bars,ui.box(18,18));
+-        ui.gap(summary,7);
+-        meter=ui.single("连接状态",12,ui.ink,true);
+-        summary.addView(meter,ui.weight(1,WRAP));
+-        ui.click(signal,"连接状态与流量",()->run(status));
+-        group.addView(signal,ui.weight(1,46));
+-        View separator=new View(activity);
+-        separator.setBackgroundColor(ui.border);
+-        group.addView(separator,ui.box(1,18));
+-        group.addView(ui.tool("columns-2","切换电脑",ui.ink,()->run(sessions)),ui.box(48,46));
++        summary.setGravity(Gravity.CENTER);
++        summary.setBackground(ui.touch(0,22,0));
++        bars=new ImageView(activity);
++        bars.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
++        bars.setImageResource(SessionArt77.signal(0));
++        summary.addView(bars,ui.box(22,18));
++        ui.click(signal,"连接状态",()->run(status));
++        group.addView(signal,ui.box(48,48));
++
++        LinearLayout pair=ui.row();
++        switcher=pair;
++        pair.setGravity(Gravity.CENTER);
++        pair.setBackground(ui.touch(0,22,0));
++        pair.addView(SessionArt77.picture(activity,R.drawable.handy77_sessions,0xffffffff),ui.box(20,20));
++        ui.gap(pair,4);
++        count=ui.single("1",12,0xffffffff,true);
++        count.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
++        count.setShadowLayer(ui.dp(1.5f),0,ui.dp(1),0xe6000000);
++        pair.addView(count,ui.box(WRAP,WRAP));
++        ui.click(pair,"切换电脑或添加连接",()->run(sessions));
++        group.addView(pair,ui.box(56,48));
+
+         rail=new Strip(true);
+         primary=ui.column();secondary=ui.column();
+@@ -143,21 +152,16 @@
+     private int width(){return Math.max(0,host.getWidth()-host.getPaddingLeft()-host.getPaddingRight());}
+     private int height(){return Math.max(0,host.getHeight()-host.getPaddingTop()-host.getPaddingBottom()-bottom);}
+     private int rightReserve() {
+-        return external!=null&&external.visible()&&!state.toolsCollapsed?144:136;
+-    }
+-    // A hidden shortcut strip leaves a 48 × 44 restore control immediately
+-    // left of the normal rail. The wider layout must stay above its slot.
+-    private int restoreSpace() {return twoColumns&&bottom==0?ui.dp(52):0;}
++        if(external!=null&&external.visible()&&!state.toolsCollapsed)return 144;
++        return twoColumns?128:94;
++    }
+     private void fit() {
+         if(!active)return;
+-        int w=width(),h=height();
+-        // Keep the signal group left of both the rail and the button which
+-        // restores the keyboard strip. Reserve all three slots on rotation.
++        int h=height();
++        // Both touch targets remain fixed. The existing expanded rail may still need extra room.
+         FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)group.getLayoutParams();
+-        int size=Math.max(ui.dp(98),Math.min(ui.dp(172),w-ui.dp(rightReserve())));
+-        if(p.width!=size){p.width=size;group.setLayoutParams(p);}
+-        boolean tiny=size<ui.dp(142);
+-        meter.setVisibility(tiny?View.GONE:View.VISIBLE);
++        int desired=ui.dp(48)+ui.dp(56);
++        if(p.width!=desired){p.width=desired;group.setLayoutParams(p);}
+         FrameLayout.LayoutParams stop=(FrameLayout.LayoutParams)hangup.getLayoutParams();
+         stop.topMargin=ui.dp(8);stop.rightMargin=ui.dp(8);
+         if(hangup.getTop()!=host.getPaddingTop()+stop.topMargin)hangup.setLayoutParams(stop);
+@@ -168,7 +172,7 @@
+         twoColumns=count>3&&room<count*ui.dp(37);
+         rail.setOrientation(twoColumns?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+         int rows=twoColumns?Math.max(2,count-2):count;
+-        int cell=Math.min(ui.dp(50),Math.max(ui.dp(24),(room-restoreSpace())/rows));
++        int cell=Math.min(ui.dp(50),Math.max(ui.dp(24),room/rows));
+         ui.pad(fold,12,cell<ui.dp(42)?8:12);
+         for(View child:new View[]{display,mouse,input,rotation,fold}) {
+             if(child.getVisibility()!=View.GONE) {
+@@ -263,18 +267,13 @@
+         return true;
+     }
+
+-    private final class SignalBars extends View {
+-        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+-        SignalBars(){super(activity);}
+-        @Override protected void onDraw(Canvas canvas) {
+-            int count=timing.bars(SystemClock.elapsedRealtime());
+-            float w=getWidth()/4f,h=getHeight();
+-            for(int i=0;i<4;i++) {
+-                paint.setColor(i<count?ui.accent:ui.muted);
+-                paint.setAlpha(i<count?255:110);
+-                canvas.drawRoundRect(i*w,h*(.60f-.18f*i),i*w+w*.72f,h*.94f,w*.26f,w*.26f,paint);
+-            }
+-        }
++    private void updateCount() {
++        // OfficeSessionMenu inserts the active desktop before the parked ones.
++        int total=1+OfficeSessions.count();
++        if(total==shownCount)return;
++        shownCount=total;
++        count.setText(total>99?"99+":Integer.toString(total));
++        switcher.setContentDescription("切换电脑或添加连接，当前 "+total+" 台");
+     }
+     private final Runnable expire=()->redrawSignal();
+     private void refreshStatus() {
+@@ -282,12 +281,17 @@
+     }
+     private void redrawSignal() {
+         if(!active)return;
+-        bars.invalidate();
++        long now=SystemClock.elapsedRealtime();
++        int grade=timing.bars(now);
++        if(shownBars!=grade) {
++            shownBars=grade;
++            bars.setImageResource(SessionArt77.signal(grade));
++        }
+         refreshStatus();
+-        signal.setContentDescription("连接状态与流量，"+timing.summary(SystemClock.elapsedRealtime()));
++        signal.setContentDescription(grade==0?"连接状态，暂无往返数据":
++            "连接状态，信号 "+grade+" 格，共四格，"+timing.summary(now));
+     }
+     void rate(String value,String summary) {
+-        meter.setText(value);
+         long now=SystemClock.elapsedRealtime();
+         boolean changed=liveStatus!=null&&!summary.equals(latest);
+         latest=summary;
+@@ -297,11 +301,12 @@
+             return;
+         }
+         nextSample=now+950;
++        updateCount();
+         int rtt=activity instanceof OfficeActivity office?office.sampleDesktopRtt():-1;
+         timing.report(rtt,now);
+         redrawSignal();
+         bars.removeCallbacks(expire);
+-        if(rtt>0)bars.postDelayed(expire,3000);
++        if(timing.live(now)>0)bars.postDelayed(expire,3000);
+     }
+     void render(boolean enabled,String mode,boolean canType) {
+         active=enabled;
+@@ -314,6 +319,9 @@
+         if(external!=null)external.render(enabled&&canType);
+         if(!enabled) {
+             dismiss();bars.removeCallbacks(expire);timing.report(-1,0);nextSample=0;
++        } else {
++            updateCount();
++            redrawSignal();
+         }
+         updateFold();
+     }
+@@ -339,27 +347,27 @@
+             setOrientation(edge?VERTICAL:HORIZONTAL);
+             setGravity(Gravity.CENTER);
+             if(edge)ui.pad(this,3,3);
+-            setBackground(ui.shape(ui.glass,14,ui.border));
++            setBackground(edge?ui.shape(ui.glass,14,ui.border):ui.shape(0x5c0f0f0f,24,0x42ffffff));
+             setClickable(true);
+             setVisibility(GONE);
+             host.addView(this,new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT));
+             addOnLayoutChangeListener((v,l,t,r,b,pl,pt,pr,pb)->place());
+         }
+         private int roomX() {
+-            return Math.max(0,width()-getWidth()-ui.dp(edge?16:rightReserve()));
++            return Math.max(0,width()-getWidth()-ui.dp(edge?16:12+rightReserve()));
+         }
+         private int top() {
+-            return ui.dp(edge&&!state.toolsCollapsed?62:8);
++            return ui.dp(edge?(!state.toolsCollapsed?62:8):10);
+         }
+         private int roomY() {
+-            return Math.max(0,height()-getHeight()-top()-ui.dp(8)-(edge?restoreSpace():0));
++            return Math.max(0,height()-getHeight()-top()-ui.dp(edge?8:10));
+         }
+         void place() {
+             float x=edge?1:state.toolEdge==1?0:state.toolFraction;
+             float y=edge?state.railY:state.toolEdge==1?state.toolFraction:state.toolEdge==2?1:0;
+-            setTranslationX(ui.dp(8)+roomX()*x);
++            setTranslationX(ui.dp(edge?8:12)+roomX()*x);
+             // Preserve the handle's saved fraction. Centre the expanded set
+-            // in the visible viewport, clamped clear of hangup and restore.
++            // in the visible viewport, clamped clear of hangup and the keyboard.
+             float offset=edge&&!state.toolsCollapsed?(height()-getHeight())*.5f-top():roomY()*y;
+             setTranslationY(top()+Math.max(0,Math.min(roomY(),offset)));
+         }
+@@ -368,7 +376,7 @@
+             if(edge)state.railY=unit(travelY,roomY());
+             else {
+                 float below=roomY()-travelY;
+-                state.toolEdge=travelX<Math.min(travelY,below)?1:travelY<=below?0:2;
++                state.toolEdge=travelX<=Math.min(travelY,below)?1:travelY<below?0:2;
+                 state.toolFraction=state.toolEdge==1?unit(travelY,roomY()):unit(travelX,roomX());
+             }
+             place();
+@@ -384,7 +392,7 @@
+             if(action==MotionEvent.ACTION_DOWN) {
+                 dragging=blocked=false;
+                 downX=event.getRawX();downY=event.getRawY();
+-                startX=getTranslationX()-ui.dp(8);startY=getTranslationY()-top();
++                startX=getTranslationX()-ui.dp(edge?8:12);startY=getTranslationY()-top();
+                 grab=!edge||state.toolsCollapsed;
+             } else if(action==MotionEvent.ACTION_POINTER_DOWN||action==MotionEvent.ACTION_CANCEL) {
+                 if(!blocked&&!dragging)cancelButton(event);
+@@ -401,7 +409,7 @@
+                 if(dragging) {
+                     travelX=Math.max(0,Math.min(roomX(),startX+dx));
+                     travelY=Math.max(0,Math.min(roomY(),startY+dy));
+-                    if(!edge)setTranslationX(ui.dp(8)+travelX);
++                    if(!edge)setTranslationX(ui.dp(12)+travelX);
+                     setTranslationY(top()+travelY);
+                     if(action==MotionEvent.ACTION_UP)snap();
+                     return true;
+diff --git a/app/src/main/java/com/limelight/control/InputDock.java b/app/src/main/java/com/limelight/control/InputDock.java
+--- a/app/src/main/java/com/limelight/control/InputDock.java
++++ b/app/src/main/java/com/limelight/control/InputDock.java
+@@ -1,5 +1,6 @@
+ package com.limelight.control;
+
++import com.limelight.R;
+ import com.limelight.ui.HandyUi;
+
+ import android.app.Activity;
+@@ -51,11 +52,12 @@
+     private Button magnifier,pasteHere;
+     private final HorizontalScrollView keys;
+     private final Button launch;
+-    private final Button done;
++    private final Button pop;
++    private final SessionArt77.Tool done,launcher,minimize;
+     private final DesktopKeyboard computer;
+     private final LinearLayout controls;
+     private final View restore;
+-    private boolean parked,hiddenStrip,physical,macPeer;
++    private boolean parked,hiddenStrip,physical,macPeer,actionPage;
+     private final LiveImeView ime;
+     private boolean available, composing, expanded, shortcuts, slim, portrait,tabletRail;
+     private final boolean office;
+@@ -114,7 +116,7 @@
+         typing.addView(header,new LinearLayout.LayoutParams(-1,-2));
+
+         strip=row();
+-        Button pop=button("",true,this::batch);
++        pop=button("",true,this::batch);
+         pop.setCompoundDrawablesRelativeWithIntrinsicBounds(new Glyph(true),null,null,null);
+         pop.setPadding(dp(12),0,dp(12),0);
+         pop.setContentDescription("放大编辑，打开批量输出");
+@@ -137,46 +139,43 @@
+         controls=row();
+         if(office) {
+             HandyUi ui=HandyUi.of(activity);
+-            controls.addView(ui.tool("sliders-horizontal","快捷键设置",ui.ink,()->{
+-                if(available&&host.active()){fold();host.editShortcuts();}
+-            }),ui.box(42,42));
+-            FrameLayout launcher=new FrameLayout(activity);
+-            launcher.addView(ui.icon("keyboard",22,ui.ink),new FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER));
+-            TextView badge=ui.single("V",9,ui.onAccent,true);
+-            badge.setBackground(ui.shape(ui.accent,8,0));
+-            badge.setGravity(Gravity.CENTER);
+-            FrameLayout.LayoutParams corner=new FrameLayout.LayoutParams(dp(15),dp(15),Gravity.BOTTOM|Gravity.END);
+-            corner.setMarginEnd(dp(1));corner.bottomMargin=dp(4);
+-            launcher.addView(badge,corner);
+-            launcher.setBackground(ui.touch(0,10,0));
+-            ui.click(launcher,"打开电脑键盘",this::toggleComputer);
+-            controls.addView(launcher,ui.box(42,42));
+-            controls.addView(ui.tool("mic","语音输入",ui.ink,()->{
+-                if(available&&host.active()){fold();host.voice();}
+-            }),ui.box(42,42));
+-        }
+-        done=button("⌄",false,()->{
+-            if(parked&&!physical)keyboard();else park();
+-        });
+-        done.setContentDescription("收起虚拟键盘");
+-        controls.addView(done,new LinearLayout.LayoutParams(dp(42),keyHeight()));
+-        if(office) {
+-            HandyUi ui=HandyUi.of(activity);
+-            View minimize=ui.tool("chevron-down","收起快捷栏",ui.second,()->{
+-                if(!parked||physical)return;
+-                hiddenStrip=true;
+-                parked=false;
+-                host.reserve(0,0);
+-                render();
+-            });
+-            controls.addView(minimize,ui.box(42,42));
+-            restore=ui.tool("chevron-up","展开快捷栏",ui.accent,()->{
+-                if(!available||!host.active())return;
+-                hiddenStrip=false;parked=true;render();
+-            });
+-            restore.setBackground(ui.touch(ui.glass,12,ui.border));
+-            dock.addView(restore,ui.box(48,44));
+-        } else restore=null;
++            controls.addView(new SessionArt77.Tool(activity,R.drawable.handy77_sliders,0,
++                "快捷键设置",false,()->{
++                    if(available&&host.active()){fold();host.editShortcuts();}
++                }),ui.box(44,44));
++            launcher=new SessionArt77.Tool(activity,R.drawable.handy77_keyboard,R.drawable.handy77_badge_v,
++                "打开电脑键盘",false,this::toggleComputer);
++            controls.addView(launcher,ui.box(44,44));
++            controls.addView(new SessionArt77.Tool(activity,R.drawable.handy77_mic,0,
++                "语音输入",false,()->{
++                    if(available&&host.active()){fold();host.voice();}
++                }),ui.box(44,44));
++            done=new SessionArt77.Tool(activity,R.drawable.handy77_keyboard_hide,0,
++                "收起键盘",false,()->{
++                    if(!available||!host.active())return;
++                    if(parked&&!physical)keyboard();else park();
++                });
++            controls.addView(done,ui.box(44,44));
++            minimize=new SessionArt77.Tool(activity,R.drawable.handy77_collapse_left,0,
++                "收起功能栏",true,()->{
++                    if(!available||!host.active()||!parked||physical||!tabletRail)return;
++                    // Keep the exact parked viewport. Only the contents change.
++                    hiddenStrip=true;
++                    parked=false;
++                    render();
++                });
++            strip.addView(minimize,0,ui.box(44,44));
++            restore=new SessionArt77.Tool(activity,R.drawable.handy77_expand_right,0,
++                "展开功能栏",true,()->{
++                    if(!available||!host.active()||!hiddenStrip||!tabletRail)return;
++                    hiddenStrip=false;parked=true;render();
++                });
++            dock.addView(restore,ui.box(44,44));
++        } else {
++            launcher=done=minimize=null;
++            restore=null;
++            controls.addView(foldButton("收起虚拟键盘"),new LinearLayout.LayoutParams(dp(42),keyHeight()));
++        }
+         strip.addView(controls,new LinearLayout.LayoutParams(-2,-2));
+         typing.addView(strip,new LinearLayout.LayoutParams(-1,-2));
+         computer=office?new DesktopKeyboard(activity,stroke->{
+@@ -195,7 +194,7 @@
+             });
+         }
+         dock.addOnLayoutChangeListener((v,l,t,r,b,pl,pt,pr,pb)->{
+-            if((composing||parked) && b>t)host.reserve(side?0:b-t,side?r-l:0);
++            if((composing||parked||hiddenStrip)&&b>t)host.reserve(side?0:b-t,side?r-l:0);
+         });
+         parent.addOnLayoutChangeListener(layout);
+         render();
+@@ -218,7 +217,7 @@
+         return p;
+     }
+     private Button button(String label,boolean primary,Runnable click) {
+-        Button b=new Button(activity);
++        Button b=new SessionArt77.Key(activity);
+         b.setActivated(primary);
+         b.setText(label);b.setSingleLine(true);
+         // The strip scrolls as a group. A button must centre its own text
+@@ -243,7 +242,6 @@
+         b.setIncludeFontPadding(!slim);
+         if(Build.VERSION.SDK_INT>=26 && b.getText().length()>=4)
+             b.setAutoSizeTextTypeUniformWithConfiguration(10,slim?12:14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+-        if("⌄".contentEquals(b.getText()))b.setTextSize(slim?18:22);
+     }
+
+     private void resizeRow(LinearLayout row) {
+@@ -253,13 +251,13 @@
+             LinearLayout.LayoutParams p=(LinearLayout.LayoutParams)b.getLayoutParams();
+             p.height=keyHeight();b.setLayoutParams(p);
+             styleKey(b);
+-            if(row==favorites)b.setTextColor(HandyUi.of(activity).accent);
++            if(row==favorites){b.setTextColor(HandyUi.of(activity).accent);p.height=dp(44);}
+         }
+     }
+
+     private Button foldButton(String description) {
+-        Button b=button("⌄",false,this::fold);
+-        b.setContentDescription(description);
++        Button b=button("",false,this::fold);
++        ((SessionArt77.Key)b).glyph(R.drawable.handy77_keyboard_hide,description);
+         return b;
+     }
+     private Button cap(String label,Runnable action) {
+@@ -317,6 +315,10 @@
+         else if(parked&&(!physical||!computer.applyTo(key)))host.key(key);
+     }
+     private void key(String label,String key) {cap(label,()->sendKey(key));}
++    private void direction(int glyph,String description,String code) {
++        Button key=cap("",()->sendKey(code));
++        ((SessionArt77.Key)key).glyph(glyph,description);
++    }
+     private void systemKey(String label,String sequence) {
+         Button b=cap(label,()->sendKey(sequence));
+         b.setContentDescription(ChineseUi.keyLabel(sequence).replace('\n',' '));
+@@ -329,16 +331,20 @@
+             else fold();
+         }
+         macPeer=mac;
++        actionPage=false;
+         quick.removeAllViews();
+         String mod=mac?"CMD+":"CTRL+";
+         if(office) {
+-            magnifier=cap("看光标",()->{
++            // Magnification belongs to the editor, not the user's saved shortcuts.
++            if(magnifier!=null)header.removeView(magnifier);
++            magnifier=button("看光标",false,()->{
+                 if(!composing||!host.canMagnify())return;
+                 manualZoom=true;
+                 magnified=!magnified;
+                 host.magnify(magnified);
+                 showMagnifier();
+             });
++            header.addView(magnifier,0,new LinearLayout.LayoutParams(dp(60),dp(36)));
+             showMagnifier();
+         }
+         key("复制",mod+"C");
+@@ -352,8 +358,11 @@
+             cap("按键",host::keys).setContentDescription("完整按键与快捷操作");
+         }
+         key("Esc","ESC");key("Tab","TAB");key("撤销",mod+"Z");
+-        key("←","LEFT");key("→","RIGHT");
+-        key("↑","UP");key("↓","DOWN");key("全选",mod+"A");
++        direction(R.drawable.handy77_left,"向左","LEFT");
++        direction(R.drawable.handy77_right,"向右","RIGHT");
++        direction(R.drawable.handy77_up,"向上","UP");
++        direction(R.drawable.handy77_down,"向下","DOWN");
++        key("全选",mod+"A");
+         quick.addView(favorites);
+         key("剪切",mod+"X");key("保存",mod+"S");
+         key("退格","BACKSPACE");key("删除","DELETE");key("回车","ENTER");
+@@ -361,6 +370,15 @@
+         systemKey(mac?"搜索":"桌面",PanelInput.systemAction(mac));
+         key("行首","HOME");key("行尾","END");
+         for(int i=1;i<=12;i++)key("F"+i,"F"+i);
++        keys.scrollTo(0,0);
++        if(office&&tabletRail)render();
++    }
++    private void toggleActionPage() {
++        if(!office||!tabletRail||!physical||!available||!host.active())return;
++        computer.cancel();
++        actionPage=!actionPage;
++        keys.scrollTo(0,0);
++        render();
+     }
+     void refreshPaste() {
+         if(pasteHere==null)return;
+@@ -373,7 +391,7 @@
+     void favorite(String name,Runnable action) {
+         Button b=button(name,false,()->{resetContext();if(physical)computer.cancel();action.run();});
+         b.setTextColor(HandyUi.of(activity).accent);b.setPadding(dp(10),0,dp(10),0);
+-        LinearLayout.LayoutParams p=item(0);p.width=-2;favorites.addView(b,p);
++        LinearLayout.LayoutParams p=item(0);p.width=-2;p.height=dp(44);favorites.addView(b,p);
+     }
+     void setAvailable(boolean value) {
+         available=value;
+@@ -474,7 +492,7 @@
+         portrait=value;
+         // In the stacked layout the input menu has its own row and does
+         // not obscure the desktop. The existing fold control stays live.
+-        expanded=portrait&&!composing;
++        expanded=portrait&&!composing&&!tabletRail&&!parked&&!hiddenStrip;
+         render();
+     }
+     void immersive(boolean value) {
+@@ -513,6 +531,9 @@
+             showMagnifier();
+         }
+         boolean showing=composing||parked;
++        boolean resting=office&&tabletRail&&parked&&!physical;
++        boolean stable=resting||hiddenStrip;
++        if((!tabletRail||!physical)&&actionPage){actionPage=false;keys.scrollTo(0,0);}
+         dock.setVisibility(available&&(showing||hiddenStrip||(!shortcuts&&!tabletRail))?View.VISIBLE:View.GONE);
+         launch.setVisibility(!expanded&&!showing&&!hiddenStrip?View.VISIBLE:View.GONE);
+         menu.setVisibility(expanded?View.VISIBLE:View.GONE);
+@@ -521,11 +542,20 @@
+         if(office) {
+             computer.setVisibility(physical?View.VISIBLE:View.GONE);
+             restore.setVisibility(hiddenStrip?View.VISIBLE:View.GONE);
+-            controls.getChildAt(1).setContentDescription(physical?"收起电脑键盘":"打开电脑键盘");
+-            controls.getChildAt(1).setSelected(physical);
+-            done.setContentDescription(parked&&!physical?"弹出虚拟键盘":"收起虚拟键盘");
+-            done.setText(parked&&!physical?"⌃":"⌄");
+-            controls.getChildAt(4).setVisibility(parked&&!physical?View.VISIBLE:View.GONE);
++            launcher.update(R.drawable.handy77_keyboard,R.drawable.handy77_badge_v,
++                    physical?"收起电脑键盘":"打开电脑键盘",physical);
++            done.update(resting?R.drawable.handy77_keyboard:R.drawable.handy77_keyboard_hide,
++                    resting?R.drawable.handy77_badge_show:0,resting?"弹出键盘":"收起键盘",false);
++            minimize.setVisibility(resting?View.VISIBLE:View.GONE);
++            computer.actionPage(tabletRail,actionPage,this::toggleActionPage);
++            boolean savedOnly=tabletRail&&!actionPage;
++            pop.setVisibility(savedOnly?View.GONE:View.VISIBLE);
++            // Keep existing action listeners. Use an explicit second page inside V.
++            for(int i=0;i<quick.getChildCount();i++) {
++                View key=quick.getChildAt(i);
++                boolean show=key==favorites?!actionPage:!savedOnly;
++                key.setVisibility(show?View.VISIBLE:View.GONE);
++            }
+         }
+         FrameLayout.LayoutParams pos=(FrameLayout.LayoutParams)dock.getLayoutParams();
+         int width=parent.getWidth();
+@@ -549,12 +579,13 @@
+                 int height=Math.min(dp(314),Math.max(dp(106),Math.round(ready*.62f)));
+                 if(computer.getLayoutParams().height!=height)computer.setLayoutParams(new LinearLayout.LayoutParams(-1,height));
+             }
+-            int cell=span<dp(420)?dp(38):dp(44);
++            int cell=!resting&&span<dp(420)?dp(38):dp(44);
++            int toolHeight=resting?dp(44):keyHeight();
+             for(int i=0;i<controls.getChildCount();i++){
+                 View control=controls.getChildAt(i);
+                 LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)control.getLayoutParams();
+-                if(lp.width!=cell||lp.height!=keyHeight()){
+-                    lp.width=cell;lp.height=keyHeight();control.setLayoutParams(lp);
++                if(lp.width!=cell||lp.height!=toolHeight){
++                    lp.width=cell;lp.height=toolHeight;control.setLayoutParams(lp);
+                 }
+             }
+         }
+@@ -565,23 +596,28 @@
+         int headerWidth=span<dp(396)?Math.min(dp(92),Math.max(dp(60),span-dp(284)))
+                 :span<dp(540)?dp(120):dp(148);
+         if(side&&oneLine)headerWidth=Math.min(headerWidth,dp(78));
+-        label.setVisibility(inline&&headerWidth<dp(90)?View.GONE:View.VISIBLE);
++        boolean zoom=magnifier!=null&&magnifier.getVisibility()==View.VISIBLE;
++        if(zoom&&inline)headerWidth=Math.max(dp(96),headerWidth);
++        label.setVisibility(inline&&(zoom||headerWidth<dp(90))?View.GONE:View.VISIBLE);
+         if(inline&&headerWidth<=dp(92)) {
+             label.setText(syncing?"同步":"实时");
+             label.setContentDescription(syncing?"实时输入，剪贴板同步中":"实时输入");
+         } else label.setContentDescription(null);
+         header.setLayoutParams(new LinearLayout.LayoutParams(inline?headerWidth:-1,-2));
+-        strip.setLayoutParams(new LinearLayout.LayoutParams(inline?0:-1,-2,inline?1:0));
+-        int margin=showing?0:dp(slim?6:10);
++        strip.setLayoutParams(new LinearLayout.LayoutParams(inline?0:-1,resting?dp(44):-2,inline?1:0));
++        int margin=showing||hiddenStrip?0:dp(slim?6:10);
+         int readyWidth=room-2*margin;
+         pos.width=showing?(side?sideWidth:-1):expanded?
+                 Math.max(dp(1),portrait?readyWidth:Math.min(dp(slim?324:440),readyWidth)):-2;
+         pos.setMarginEnd(margin);
+         pos.bottomMargin=margin+keyboardInset;
+-        // Keep the restore button immediately to the left of the desktop rail.
+-        if(hiddenStrip)pos.setMarginEnd(dp(74));
++        pos.gravity=Gravity.BOTTOM|(hiddenStrip?Gravity.LEFT:Gravity.END);
++        if(hiddenStrip)pos.width=dp(44);
+         dock.setLayoutParams(pos);
+-        if(expanded||showing) {
++        if(stable) {
++            dock.setBackgroundColor(resting?HandyUi.of(activity).panel:0);
++            dock.setPadding(0,0,0,0);
++        } else if(expanded||showing) {
+             GradientDrawable bg=new GradientDrawable();
+             bg.setColor(HandyUi.of(activity).glass);
+             bg.setCornerRadius(showing?0:dp(slim?12:16));
+diff --git a/app/src/main/java/com/limelight/control/DesktopKeyboard.java b/app/src/main/java/com/limelight/control/DesktopKeyboard.java
+--- a/app/src/main/java/com/limelight/control/DesktopKeyboard.java
++++ b/app/src/main/java/com/limelight/control/DesktopKeyboard.java
+@@ -21,7 +21,7 @@
+     private final Consumer<int[]> send;
+     private final DesktopKeys.Pending pending=new DesktopKeys.Pending();
+     private final List<DesktopKeyCap> modifiers=new ArrayList<>(8);
+-    private final Button main,number,alone,clear;
++    private final Button main,number,alone,clear,actions;
+     private final ScrollView viewport;
+     private final HorizontalScrollView across;
+     private final FrameLayout board;
+@@ -48,6 +48,10 @@
+             button.setTextSize(12);
+             tools.addView(button,button==clear?ui.box(48,44):ui.weight(button==main?1:1.3f,44));
+         }
++        // The extra page reuses the shortcut row. It never changes board height.
++        actions=ui.button("操作",HandyUi.QUIET,()->{});
++        actions.setVisibility(GONE);
++        tools.addView(actions,ui.box(48,44));
+         addView(tools,ui.box(-1,44));
+         board=new FrameLayout(context);
+         board.setContentDescription("电脑键盘按键区");
+@@ -64,6 +68,16 @@
+         viewport.addView(across,new ScrollView.LayoutParams(-1,-2));
+         addView(viewport,ui.rest());
+     }
++    void actionPage(boolean offer,boolean selected,Runnable toggle) {
++        actions.setVisibility(offer?VISIBLE:GONE);
++        actions.setSelected(selected);
++        actions.setText(selected?"返回":"操作");
++        ui.paint(actions,selected?HandyUi.CHOSEN:HandyUi.QUIET);
++        ui.pad(actions,1,0);
++        actions.setTextSize(12);
++        ui.click(actions,selected?"返回已保存的快捷键":"显示粘贴、批量输入和更多按键",toggle);
++    }
++
+     void open(boolean mac,boolean complete) {
+         open=true;
+         this.mac=mac;this.complete=complete;pending.clear();
+diff --git a/app/src/main/java/com/limelight/control/ComboLibrary.java b/app/src/main/java/com/limelight/control/ComboLibrary.java
+--- a/app/src/main/java/com/limelight/control/ComboLibrary.java
++++ b/app/src/main/java/com/limelight/control/ComboLibrary.java
+@@ -10,8 +10,8 @@
+     private ComboLibrary() {}
+     static String store(boolean mac) { return mac ? "remote_panel_mac" : "remote_panel"; }
+     static JSONArray read(Context context,boolean mac) throws JSONException {
+-        String initial="[{\"label\":\"保存\",\"macro\":\"按键 "+(mac?"CMD+S":"CTRL+S")+"\"}]";
+-        return parse(context.getSharedPreferences(store(mac),Context.MODE_PRIVATE).getString("layout_v1",initial));
++        // Empty until the user saves. Never synthesize an action with a user-visible name.
++        return parse(context.getSharedPreferences(store(mac),Context.MODE_PRIVATE).getString("layout_v1","[]"));
+     }
+     static void write(Context context,boolean mac,JSONArray actions) {
+         context.getSharedPreferences(store(mac),Context.MODE_PRIVATE).edit()
+diff --git a/app/src/main/java/com/limelight/control/ControlPanel.java b/app/src/main/java/com/limelight/control/ControlPanel.java
+--- a/app/src/main/java/com/limelight/control/ControlPanel.java
++++ b/app/src/main/java/com/limelight/control/ControlPanel.java
+@@ -1012,9 +1012,8 @@
+                 }
+                 refreshModifiers();
+             }, true);
+-            boolean builtIn="保存".equals(item.optString("label"))&&
+-                    (macPeer?"按键 CMD+S":"按键 CTRL+S").equals(item.optString("macro"));
+-            if(!builtIn)dock.favorite(item.optString("label"),b::performClick);
++            // A real user action named 保存 is still a saved action.
++            dock.favorite(item.optString("label"),b::performClick);
+             b.setContentDescription("执行 "+item.optString("label")+"，长按编辑");
+             b.setOnLongClickListener(v -> { edit(index); return true; });
+         }
+diff --git a/app/src/main/java/com/limelight/control/DesktopKeyCap.java b/app/src/main/java/com/limelight/control/DesktopKeyCap.java
+--- a/app/src/main/java/com/limelight/control/DesktopKeyCap.java
++++ b/app/src/main/java/com/limelight/control/DesktopKeyCap.java
+@@ -22,6 +22,7 @@
+     private final Path glyph=new Path();
+     private final float density,fontScale;
+     final int position;
++    private final android.graphics.drawable.Drawable direction;
+
+     DesktopKeyCap(HandyUi ui,DesktopKeys.Slot slot,boolean mac,boolean extended,boolean allowed) {
+         super(ui.context);
+@@ -30,6 +31,8 @@
+         fontScale=Math.min(1.15f,getResources().getConfiguration().fontScale);
+         position=slot.position;token=slot.name;
+         modifier=PanelInput.modifier(position);
++        int arrow=mac?0:SessionArt77.direction(position);
++        direction=arrow==0?null:getContext().getDrawable(arrow).mutate();
+         label=legend();
+         int shift=label.length()==1&&!token.startsWith("NUM")?LOWER.indexOf(label):-1;
+         shifted=shift<0?null:String.valueOf(UPPER.charAt(shift));
+@@ -110,6 +113,11 @@
+             text(canvas,label,15,side,w,y+7);
+         } else if((extended&&token.equals("BACKSPACE"))||(mac&&token.equals("DELETE"))) {
+             erase(canvas,w/2,y,token.equals("DELETE"));
++        } else if(direction!=null) {
++            int px=Math.round(w/2f),py=Math.round(y);
++            direction.setBounds(px-10,py-10,px+10,py+10);
++            direction.setTint(paint.getColor());
++            direction.draw(canvas);
+         } else if(mac&&(token.equals("RIGHT")||token.equals("UP")||token.equals("LEFT")||token.equals("DOWN"))) {
+             canvas.translate(w/2,y);
+             canvas.rotate(token.equals("UP")?-90:token.equals("DOWN")?90:token.equals("LEFT")?180:0);
+diff --git a/app/src/main/java/com/limelight/control/ComboEditor.java b/app/src/main/java/com/limelight/control/ComboEditor.java
+--- a/app/src/main/java/com/limelight/control/ComboEditor.java
++++ b/app/src/main/java/com/limelight/control/ComboEditor.java
+@@ -91,7 +91,7 @@
+     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
+     private LinearLayout column(){LinearLayout c=new LinearLayout(activity);c.setOrientation(LinearLayout.VERTICAL);return c;}
+     private Button button(String title,Runnable action) {
+-        Button b=new Button(activity);HandyUi.of(activity).paint(b,HandyUi.QUIET);b.setAllCaps(false);b.setText(title);b.setTextSize(13);
++        Button b=new SessionArt77.Key(activity);HandyUi.of(activity).paint(b,HandyUi.QUIET);b.setAllCaps(false);b.setText(title);b.setTextSize(13);
+         b.setMinWidth(0);b.setMinimumWidth(dp(48));b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));
+         b.setPadding(dp(7),dp(3),dp(7),dp(3));
+         b.setOnClickListener(v->action.run());return b;
+@@ -108,7 +108,9 @@
+         for(int i=0;i<tabs.length;i++) {
+             boolean selected=command.equals(TYPES[i]);tabs[i].setSelected(selected);
+             tabs[i].setTextColor(selected?HandyUi.of(activity).accent:HandyUi.of(activity).muted);
+-            tabs[i].setText((selected?"✓ ":"")+LABELS[i]);
++            HandyUi ui=HandyUi.of(activity);
++            tabs[i].setBackground(ui.touch(selected?ui.tint:0,9,selected?ui.accentLine:0));
++            tabs[i].setText(LABELS[i]);
+         }
+         boolean key="key".equals(type);
+         discard.setVisibility(key&&editing<0?GONE:VISIBLE);
+@@ -156,11 +158,12 @@
+             label.setMaxLines(2);label.setEllipsize(TextUtils.TruncateAt.END);
+             label.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+             row.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+-            Button up=button("↑",()->{draft.move(index,-1);reset();});
+-            Button down=button("↓",()->{draft.move(index,1);reset();});
++            Button up=button("",()->{draft.move(index,-1);reset();});
++            Button down=button("",()->{draft.move(index,1);reset();});
+             Button remove=button("删",()->{draft.remove(index);reset();});
+             up.setEnabled(i>0);down.setEnabled(i+1<count);
+-            up.setContentDescription("上移第 "+(i+1)+" 步");down.setContentDescription("下移第 "+(i+1)+" 步");
++            ((SessionArt77.Key)up).glyph(SessionArt77.direction(38),"上移第 "+(i+1)+" 步");
++            ((SessionArt77.Key)down).glyph(SessionArt77.direction(40),"下移第 "+(i+1)+" 步");
+             remove.setContentDescription("删除第 "+(i+1)+" 步");
+             for(Button b:new Button[]{up,down,remove})row.addView(b,new LinearLayout.LayoutParams(dp(48),dp(48)));
+             steps.addView(row);
+diff --git a/app/src/main/java/com/limelight/control/ShortcutKeyboard.java b/app/src/main/java/com/limelight/control/ShortcutKeyboard.java
+--- a/app/src/main/java/com/limelight/control/ShortcutKeyboard.java
++++ b/app/src/main/java/com/limelight/control/ShortcutKeyboard.java
+@@ -75,7 +75,7 @@
+         b.setPadding(0,0,0,0);
+     }
+     private Button button(LinearLayout line,String label,float weight,Runnable action) {
+-        Button b=new Button(getContext());
++        Button b=new SessionArt77.Key(getContext());
+         b.setText(label);
+         paint(b,false,false);
+         b.setOnClickListener(v->action.run());
+@@ -97,7 +97,7 @@
+             paint(b,page==i,false);
+         }
+         LinearLayout mods=row(rows);
+-        Button side=button(mods,right?"右侧 ⇄":"左侧 ⇄",1,()->{focusKeyboard();right=!right;build();});
++        Button side=button(mods,right?"右侧":"左侧",1,()->{focusKeyboard();right=!right;build();});
+         side.setContentDescription(right?"切换为左侧修饰键":"切换为右侧修饰键");
+         side.setTextColor(ui.accent);
+         for(String token:ShortcutKeys.modifiers(mac,right))cap(mods,token);
+@@ -122,7 +122,12 @@
+             catch(IllegalArgumentException invalid) {error(invalid.getMessage());}
+         });
+         paint(b,false,true);
+-        b.setContentDescription((PanelInput.modifier(code)!=0?(right?"右 ":"左 "):"")+b.getText());
++        int arrow=SessionArt77.direction(code);
++        if(arrow!=0) {
++            b.setText("");
++            String[] names={"向左","向上","向右","向下"};
++            ((SessionArt77.Key)b).glyph(arrow,names[code-37]);
++        } else b.setContentDescription((PanelInput.modifier(code)!=0?(right?"右 ":"左 "):"")+b.getText());
+         keys.put(token,b);
+     }
+     private void focusKeyboard() {

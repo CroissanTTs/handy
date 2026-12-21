@@ -1,6 +1,6 @@
 # Handy 77 开发计划 · 锁屏接入与移动端统一
 
-[可操作的手机与平板对照](handy-77.html) · [七种锁屏画面](handy-77.html#lock) · [Android 复刻和验收规格](handy-mobile-parity.md) · [颜色、尺寸与测试向量](handy-77/session-ui.json) · [图标文件](handy-77/controls.svg)
+[可操作的手机与平板对照](handy-77.html) · [七种锁屏画面](handy-77.html#lock) · [Android 复刻和验收规格](handy-mobile-parity.md) · [颜色、尺寸与测试向量](handy-77/session-ui.json) · [图标文件](handy-77/controls.svg) · [Android 参考补丁](handy-77/android/README.md)
 
 **结论**　Android 连接已经锁屏的 Mac，有时会看到「画面暂不可用」和 Handy。要让用户知道连接还在、当前能做什么，以及恢复后何时可以开始操作。手机和平板共同使用 [Apple 76 的 V2 交互稿](handy-design-v2.md)，新增规则细化当前稿的信号与键盘。现有版本继续可用，本文不代表已发布或通过实机验收。
 

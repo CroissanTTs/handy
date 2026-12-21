@@ -170,6 +170,10 @@ footer.limit{padding-top:15px;padding-bottom:18px;border-top:1px solid var(--rul
 @media(prefers-reduced-transparency:reduce){.capsule{background:#0f0f0ff5}}
 @media(prefers-contrast:more){.capsule{background:#0f0f0ff5}}
 .legacy [data-cmd=fold] .legacyIcon{rotate:180deg}
+.pcTabs{display:flex;gap:4px;background:var(--bg);padding:4px 6px;border-top:1px solid var(--line)}
+.pcTabs button{height:34px;border-radius:8px;flex:1;font-size:13px}
+.pcTabs button[aria-pressed=true]{background:var(--tint);color:var(--ac)}
+.pc .icon{height:16px;width:16px}
 
 </style>
 </head>
@@ -335,24 +339,29 @@ function metrics(device) {
   el.innerHTML=indicator(count,v.old)+(v.old?'<span class="meter">418 KB/s</span>':'');
   if(v.panel==='signal') showPanel(device,'signal');
 }
-function keyboard(pc) {
-  const chars=pc?'1234567890QWERTYUIOP':'QWERTYUIOPASDFGHJKL';
-  return '<div class="keys'+(pc?' pc':'')+'" role="group" aria-label="'+(pc?'电脑键盘节选':'系统输入法示意')+'">'+
-    [...chars].map(c=>tag('key',c,c)).join('')+
+function keyboard(pc,device) {
+  const v=state.get(device);
+  const chars=pc?(v.nav?'1234567890':'1234567890QWERTYUIOP'):'QWERTYUIOPASDFGHJKL';
+  const tools=pc&&!v.old?'<div class="pcTabs">'+tag('alpha','主键盘','主键盘')+tag('nav','数字与导航','数字与导航')+
+    (device.id==='phone'?tag('extra',v.extra?'返回已保存的快捷键':'显示粘贴、批量输入和更多按键',v.extra?'返回':'操作'):'')+'</div>':'';
+  const navKeys=v.nav&&pc?['left','up','down','right'].map(k=>tag('key',labels[k],icon(k))).join(''):'';
+  return tools+'<div class="keys'+(pc?' pc':'')+'" role="group" aria-label="'+(pc?'电脑键盘节选':'系统输入法示意')+'">'+
+    [...chars].map(c=>tag('key',c,c)).join('')+navKeys+
     (pc?'':tag('dismiss','输入法收起',icon('keyboardHide')))+'</div>';
 }
 function paintDock(device) {
   const v=state.get(device);
   const {old,mode}=v;
   const hasKeys=mode==='system'||mode==='computer';
+  if(mode!=='computer'){v.nav=false;v.extra=false}
   const saved=one('#examples').checked?shortcuts[byTarget()].map(a=>a[0]):[];
-  const list=old?['看光标','复制','远端粘贴','粘贴本机','按键','Esc','Tab','撤销','←','→','↑','↓','全选',...saved,'剪切','保存','退格','删除','回车','切换','行首','行尾','F1']:saved;
+  const list=old?['看光标','复制','远端粘贴','粘贴本机','按键','Esc','Tab','撤销','←','→','↑','↓','全选',...saved,'剪切','保存','退格','删除','回车','切换','行首','行尾','F1']:v.extra?['批量输入','复制','远端粘贴','粘贴本机','完整按键','Esc','Tab','撤销','全选','行首','行尾']:saved;
   let html='';
   if(mode==='folded'){
     html=tag('unfold',old?'展开快捷栏':labels.expandRight,old?icon('badgeShow'):'<span class="handle">'+icon('expandRight')+'</span>');
   } else if(mode!=='closed'){
     if(mode==='bar'&&!old) html+=tag('fold',labels.collapseLeft,'<span class="handle">'+icon('collapseLeft')+'</span>');
-    html+='<div class="chips" aria-label="已保存的快捷键">'+list.map(t=>tag('shortcut',t,'<span class="chip">'+t+'</span>')).join('')+'</div>';
+    html+='<div class="chips" aria-label="'+(v.extra?'更多操作':'已保存的快捷键')+'">'+list.map(t=>tag('shortcut',t,'<span class="chip">'+t+'</span>')).join('')+'</div>';
     for (let tool of dock.buttons){
       const name=tool==='keyboardToggle'?dock.keyboardToggle[mode]:tool;
       const active=tool==='keyboardV'&&mode==='computer';
@@ -361,7 +370,12 @@ function paintDock(device) {
     }
     if(mode==='bar'&&old) html+=tag('fold','收起快捷栏','<span class="legacyIcon">'+icon('badgeShow')+'</span>');
   }
-  one('.dock',device).innerHTML=mode==='closed'?'':'<div class="footbar'+(mode==='folded'?' folded':'')+'">'+html+'</div>'+(hasKeys?keyboard(mode==='computer'):'');
+  one('.dock',device).innerHTML=mode==='closed'?'':'<div class="footbar'+(mode==='folded'?' folded':'')+'">'+html+'</div>'+(hasKeys?keyboard(mode==='computer',device):'');
+  if(one('[data-cmd=alpha]',device)){
+    selected(one('[data-cmd=alpha]',device),!v.nav);
+    selected(one('[data-cmd=nav]',device),!!v.nav);
+    if(one('[data-cmd=extra]',device))selected(one('[data-cmd=extra]',device),!!v.extra);
+  }
   if(one('[data-cmd=keyboardV]',device)) selected(one('[data-cmd=keyboardV]',device),mode==='computer');
   const visible=!hasKeys;
   one('.capsule',device).hidden=!visible;
@@ -486,6 +500,8 @@ function act(device,e){
     showPanel(device,k);return;
   }
   if(k==='rail') v.rail=!v.rail;
+  if(k==='extra')v.extra=!v.extra;
+  if(k==='alpha'||k==='nav')v.nav=k==='nav';
   if(k==='fold') v.mode='folded';
   if(k==='unfold'||k==='dismiss') v.mode='bar';
   if(k==='keyboardV')v.mode=v.mode==='computer'?'bar':'computer';
@@ -529,7 +545,7 @@ function changeVersion(old) {
   one('#headline').textContent=old?'旧版差异':'同一份布局';
   one('#explain').textContent=old?
    '手机端按 RC13 源码简绘。主题色信号、右侧收起按钮和左侧预设按键为对照项。':
-   '点按信号看数据，点叠窗切换电脑。收起输入法后，左下角可折叠功能栏，桌面位置保持不变。';
+   '点叠窗切换电脑。试试左下角折叠栏，或点手机的「键盘 V → 操作」查看粘贴和批量输入。';
   render(one('#phone'));
 }
 function setSample(us){

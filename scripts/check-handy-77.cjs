@@ -116,6 +116,20 @@ async function check(){
         if(k==='session')assert(top>=before.height-59,JSON.stringify({id,top,left,before}));else assert.equal(left,12);
       }
     }
+    await cmd('phone','keyboardV');
+    const vBox=await area('#phone .screen');
+    await cmd('phone','extra');
+    assert.match(await page.locator('#phone .chips').innerText(),/粘贴本机/);
+    assert.match(await page.locator('#phone .chips').innerText(),/批量输入/);
+    assert.deepEqual(await area('#phone .screen'),vBox);
+    await cmd('phone','nav');
+    assert.equal(await page.locator('#phone .pc button svg').count(),4);
+    await cmd('phone','extra');
+    assert.equal(await page.locator('#phone .chip').count(),4);
+    await cmd('phone','extra');
+    await cmd('phone','keyboardV');await cmd('phone','keyboardV');
+    assert.equal(await page.locator(el('phone','extra')).getAttribute('aria-pressed'),'false');
+    await cmd('phone','extra');await shot('ui77extra');
     await cmd('pad','session');await cmd('pad','mac');
     assert.equal(await page.locator('#target').inputValue(),'mac');
     assert.deepEqual(await page.locator('.device .chip').allTextContents(),['截屏','访达','切换窗口','截屏','访达','切换窗口']);
