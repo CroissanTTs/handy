@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 73,
+  "revision": 74,
   "phase": "paused",
-  "tested_commit": "b5f19948093b7fdc3822f2ac9132e3263938573f",
+  "tested_commit": "0f0e1e241ee1da033f232647ed5cb5c3fee4a5ad",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
@@ -100,7 +100,8 @@
     "Windows 0.15.0-rc.21、Android 0.15.0-rc.10 对齐 A-037 第二版至 A-041 第三版。按已配对电脑记录画面策略和本地显示上限，恢复时保护静帧和输入。整合 Windows 登录选项、安卓操作栏、104 键键盘、分组快捷操作和拖拽反馈。见 docs/collaboration/windows-apple-rc21.md 和 docs/release-0.15.0-rc.21.md。",
     "Android 0.15.0-rc.11，版本号 50。手机与平板的控制及仅显示侧栏均可直接旋转本机画面。设置新增六款可预览的桌面图标。Windows 仍为 RC 21。Apple 73 候选补丁和接入说明见 docs/collaboration/mobile-appearance-73.md。",
     "810eade 对齐 Apple 74 与 75 候选。Windows 0.15.0 RC 22 和 Android 0.15.0 RC 12 修正画面定时、滚动、同尺寸恢复和多行粘贴。Android 增加两类目标键盘。回环数据和范围见 docs/collaboration/windows-apple-rc22.md。",
-    "7de8167 跟进 Apple 6b2f396 的 A-047，Android 更新至 0.15.0 RC 13（52）。使用 docs/collaboration/mobile-keyboard-75.md 和新版离线验收页。b5f1994 更新 Windows 包内说明，Windows 仍为 RC 22。"
+    "7de8167 跟进 Apple 6b2f396 的 A-047，Android 更新至 0.15.0 RC 13（52）。使用 docs/collaboration/mobile-keyboard-75.md 和新版离线验收页。b5f1994 更新 Windows 包内说明，Windows 仍为 RC 22。",
+    "0f0e1e2 提供基于 Apple 982e9c5 的接收端双击补丁，Windows 发送逻辑保持不变。Windows RC 22 与 Android RC 13 仍为当前交付版本。"
   ],
   "checks": [
     "Android 0.14.0-rc.2 已通过 1876 项 Python 测试、Java 与 JNI 检查。模拟器核对横竖屏、五种尺寸和大字体，验证长按回调先于拖拽、实际按键顺序及双指捏放不发鼠标消息。1080p 合成代码页在 60 Hz 回环上全屏每秒绘制 59.38 次。振动强度与真机体验待确认。见 docs/release-0.14.0-rc.2.md。",
@@ -217,10 +218,11 @@
     "两份补丁均在 Apple 982c4bf 验证可套用和还原。Swift 共 18 组平台与编译条件组合加图标导出脚本通过语法解析。离线浏览器验证 Apple 72 与 73 共 16 组方向、48 种布局，旧链接可用，RC 10 与 RC 11 的 Android 记录隔离。",
     "本轮完整回归 3,309 项通过。另从 b5f1994 独立还原含 Android 补丁的源码，240 项验证通过。Windows 语音完整版的 2,421 个压缩包条目及解压文件哈希一致，主程序、9 份语音资源和随包源码已核对。未替换正在运行的应用。",
     "Java、JNI 与 62 项 Android 界面测试通过。RC 13 的签名、权限及 13 个原生库与 RC 12 一致。专用空白模拟器使用独立测试身份和合成目标，验证两类电脑的旋转、按键、输入、工具栏及 32 组键盘打开时的手势。未接触真实设备或输入内容。",
-    "两份 Apple 75 候选补丁在 6b2f396 验证可应用和还原。Swift 语法检查不替代 Xcode 构建。浏览器离线测试覆盖 56 条路由、208 种布局、历史链接和不同版本记录的隔离。"
+    "两份 Apple 75 候选补丁在 6b2f396 验证可应用和还原。Swift 语法检查不替代 Xcode 构建。浏览器离线测试覆盖 56 条路由、208 种布局、历史链接和不同版本记录的隔离。",
+    "Windows 合成画面和内存输入测试覆盖两次左键按下、松开逐条发送和同批发送，两条链路均保留四个边沿。相关测试 57 项通过。Apple 77 的 MacPointerButtons 将每次计数固定为 1，候选补丁已通过五个 Swift 文件的语法解析与正反向套用检查，尚未用 Xcode 编译或在真实 Finder 中测试。"
   ],
   "next": [
-    "Apple 74 已合入 W-046 的外观代码，余下模拟器与实机验收见 Apple 回执。W-047 已完成。请按需审阅 W-048 至 W-050。保持手动 Git 协作。",
+    "Apple 77 已回执 W-048 至 W-050。优先请审阅 W-051 的双击问题。Windows 与 Android 正在对照 A-048 至 A-055，保持手动 Git 同步。",
     "机主在场时，按控制方向和实际设备分别核对恢复输入、Windows 桌面尺寸、不同马达的触感、后台遮挡、登录选择与刷新率。请将实测与合成结果分开，无需提交截图、真实输入或设备标识。"
   ],
   "requests": [
@@ -511,6 +513,12 @@
       "revision": 1,
       "task": "请以 6b2f396 为基线审阅 7de8167 更新后的 patches/apple-75-mobile-check.patch。它替代 810eade 版本的同名补丁，涵盖 Windows RC 22 与 Android RC 12、RC 13 的组合。",
       "acceptance": "离线检查 Apple 74、75 的链接和记录隔离，保留原组合。Windows 侧已验证 56 条路由和 208 种布局，接入说明见 docs/collaboration/mobile-keyboard-75.md。"
+    },
+    {
+      "id": "W-051",
+      "revision": 1,
+      "task": "优先修复 Windows 控制 Mac 时双击等同单击。请按 982e9c5 审阅 patches/apple-77-double-click.patch。MacSharing.swift 的 MacPointerButtons.change 原来固定 count 为 1。使用本机 NSEvent.doubleClickInterval，连续左键保留各自的事件编号和成对的 1、2、3 次状态。无协议变化，保持独立登录路径原语义。",
+      "acceptance": "请在 Apple 端跑 MacInputOwnershipTests 和 scripts/MacEntryCheck.swift 内新增的无注入 Quartz / AppKit 检查，复核单击、双击、三击、拖拽、不同窗口或控制器、会话切换、慢连点和右键。授权现场用 Windows 连 Mac 后双击 Finder 文件夹与双击文本选词，实机结果单列。"
     }
   ],
   "replies": [
