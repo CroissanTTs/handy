@@ -162,6 +162,8 @@ ANDROID_REFERENCES = {
          '287ff96642a760dabea0a217924d50365f91e60d63cc65020dc48faa914bb93b'),
     28: ('7fd2efb1d72123797d1de16c8d09129d0eadb9ab', '74bde8f506e01db64f75cbdb724748fa1465d479', 86,
          '287ff96642a760dabea0a217924d50365f91e60d63cc65020dc48faa914bb93b'),
+    29: ('7f90ae076db2f7177b2016c8c3fa5b7dbf03ed15', '78b8124b3f7e21aa0b9334ba3ff99212d110ad91', 87,
+         'c572050697550024c4f0b12f1b159817ac6eba6c59f9f0a414688f9c9eac0d61'),
 }
 
 
@@ -200,8 +202,8 @@ def android_comparison(pages, rc):
     states = Counter(r['state'] for r in rows)
     check(all(r['evidence'].strip() for r in rows) and states == Counter(audit['summary']),
           'Missing Android evidence or inconsistent totals')
-    if rc in (25, 26, 27, 28):
-        # The Apple 86 control rows are identical across these revisions.
+    if rc in (25, 26, 27, 28, 29):
+        # RC 29 adds seven local zoom controls to the earlier snapshot.
         # Compare exact row sets. RC 27 resolved the four A-062 differences.
         design = (DOCS / 'handy-design-v2.md').read_text(encoding='utf-8')
         section = design.partition('## Android RC 25 与 Apple 86\n')[2].split('\n## ', 1)[0]
@@ -213,6 +215,10 @@ def android_comparison(pages, rc):
         if resolved:
             aligned = {f"{r['page']}.{r['row']}" for r in rows if r['state'] == 'aligned'}
             check(set(resolved) <= aligned, 'Android A-062 alignment incomplete')
+            check(states == Counter(aligned=122 if rc == 29 else 115, platform=35),
+                  'Unexpected Android alignment totals')
+            if rc == 29:
+                check({f'M26.{n}' for n in range(6, 13)} <= aligned, 'Missing local zoom alignment')
     changed = [f'{code}.{i}' for code, i in sorted(old.keys() | current.keys())
                if old.get((code, i)) != current.get((code, i))]
     return dict(android=audit['android'], reference=revision, states=audit['summary'], changed=changed)
