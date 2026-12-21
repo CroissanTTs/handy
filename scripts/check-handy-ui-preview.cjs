@@ -15,19 +15,88 @@ async function run(){
   page.setDefaultTimeout(6000)
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
   await page.goto(sheet)
-  assert.equal(await page.inputValue("#build"),"74")
-  assert.equal(await page.inputValue("#suite"),"rc22a13")
+  assert.equal(await page.inputValue("#build"),"80mac81")
+  assert.equal(await page.inputValue("#suite"),"rc24a16")
   const routes75=['androidmac','pcmac','phone','pad','androidpc','macpc','phonepc','padpc']
   // RC 23 and Android 14 have their own history. Old hashes must still
   // decode using the original schema, even after another build is selected.
   const openRelease = async(build,route,suite='rc23a14')=>{
     await page.goto(sheet+'#apple'+build+'-'+route+(suite?'-'+suite:''))
-    const expected=suite||(Math.max(...build.split('mac').map(Number))>=79?'rc23a14':'rc22a13')
+    const newest=Math.max(...build.split('mac').map(Number))
+    const expected=suite||(newest>=81?'rc24a16':newest>=79?'rc23a14':'rc22a13')
     await page.waitForFunction(([b,r,s])=>$('build').value===b&&$('route').value===r&&$('suite').value===s,[build,route,expected])
     return page.evaluate(id=>({ids:[...document.querySelectorAll('#list [data-id]')].map(el=>el.dataset.id),
       key:storeKey(id),version:version(id),input:!$('inputModeField').hidden}),route)
   }
-  for(const build of ['77','78','78mac79','75mac79','80','80mac79','78mac80','75mac80']){
+  // W-056. Match features to each endpoint, not to the selected Apple label.
+  for(const build of ['77','78','78mac79','75mac79','80','80mac79','78mac80','75mac80','80mac81','78mac81','75mac81']){
+    for(const route of routes75){
+      const {ids,key,version,input}=await openRelease(build,route,'rc24a16')
+      const android=route.startsWith('android'),host=['phone','pad','pcmac','androidmac'].includes(route)
+      const mac=Number(build.slice(-2)),mobile=Number(build.slice(0,2))
+      const controller=android||route==='pcmac'||(route==='macpc'?mac:mobile)>=80
+      const receiver=!host||mac>=80
+      assert.equal(ids.includes('scroll81'),host&&mac>=81,key)
+      if(controller){
+        const prompt=await page.innerText('[data-id=presence80]')
+        assert.equal(prompt.includes('状态未知'),!receiver,key)
+      }
+      assert.equal(ids.length,new Set(ids).size,'duplicate '+build+route)
+      for(const id of ['presence80','end80','takeover80','motion80'])assert.equal(ids.includes(id),controller,key+id)
+      assert.equal(ids.includes('keyboard80'),controller&&!['pcmac','macpc'].includes(route),key)
+      for(const id of ['owner80','graphics80'])assert.equal(ids.includes(id),receiver,key+id)
+      assert.equal(ids.includes('grant23'),route.endsWith('pc'),key)
+      if(controller)assert(!ids.includes('busy70')&&!ids.includes('occupancy69'))
+      if(route.includes('pc'))assert(version.includes('Windows 0.15 RC 24'),version)
+      if(android)assert(version.includes('Android 0.15 RC 16'),version)
+      if(!['phone','pad'].includes(route))assert(key.startsWith('handy-check-w24a16-'),key)
+      assert.equal(input,android||route==='macpc'&&mac>=78||route!=='pcmac'&&route!=='macpc'&&mobile>=78,key)
+      if(route==='pcmac'&&mac===80)assert(ids.includes('space79')&&ids.includes('click78'))
+    }
+  }
+  const current24=await openRelease('80','androidpc','rc24a16')
+  await page.locator('[data-id=end80] [data-status=pass]').click()
+  if(!await page.isVisible('#scrollMode'))await page.click('#scrollDetails > summary')
+  await page.selectOption('#scrollMode','office')
+  await page.selectOption('#inputMode','auto')
+  await page.fill('#scrollStart','46.5')
+  await page.locator('#scrollStart').blur()
+  const archived=await openRelease('80','androidpc','')
+  assert.equal(archived.version,'Android 0.15 RC 14 · Windows 0.15 RC 23')
+  assert.notEqual(archived.key,current24.key)
+  assert.equal(await page.inputValue('#scrollStart'),'')
+  assert(!archived.ids.includes('end80'))
+  const updated=await openRelease('78','androidpc','rc24a16')
+  assert.equal(updated.key,current24.key)  // No Apple peer in this direction.
+  await page.reload()
+  if(!await page.isVisible('#scrollMode'))await page.click('#scrollDetails > summary')
+  await page.selectOption('#scrollMode','office')
+  assert.equal(await page.inputValue('#scrollStart'),'46.5')
+  assert.equal(await page.getAttribute('[data-id=end80] [data-status=pass]','aria-pressed'),'true')
+  await page.selectOption('#route','pcmac')
+  assert.equal(new URL(page.url()).hash,'#apple78-pcmac-rc24a16')
+  assert.equal(await page.getAttribute('[data-id=end80] [data-status=pass]','aria-pressed'),'false')
+  await page.selectOption('#build','80')
+  assert.equal(await page.inputValue('#suite'),'rc24a16')
+  await page.evaluate(()=>localStorage.clear())
+  await page.reload()
+  assert.deepEqual(bad,[])
+  const androidNew=await openRelease('80mac81','androidmac','')
+  assert.equal(androidNew.version,'Android 0.15 RC 16 · Mac 81')
+  await page.click('[data-id=keyboard80] [data-status=pass]')
+  const previousAndroid=await openRelease('80mac81','androidmac','rc23a14')
+  assert.notEqual(previousAndroid.key,androidNew.key)
+  assert(!previousAndroid.ids.includes('keyboard80'))
+  await openRelease('80mac81','androidmac','rc24a16')
+  assert.equal(await page.getAttribute('[data-id=keyboard80] [data-status=pass]','aria-pressed'),'true')
+  await page.selectOption('#route','pcmac')
+  assert((await page.evaluate(()=>location.hash)).endsWith('-pcmac-rc24a16'))
+  await page.reload()
+  assert.equal(await page.inputValue('#suite'),'rc24a16')
+  await page.evaluate(()=>localStorage.clear())
+  console.log('88 RC 24 / Android 16 routes, native and legacy takeover, duration and history isolation passed')
+  if(process.argv.includes('--rc24'))return
+  for(const build of ['77','78','78mac79','75mac79','80','80mac79','78mac80','75mac80','80mac81','78mac81','75mac81']){
     for(const route of routes75){
       const {ids,key,version,input}=await openRelease(build,route)
       const android=route.startsWith('android'),host=['phone','pad','pcmac','androidmac'].includes(route)
@@ -108,7 +177,7 @@ async function run(){
   await page.goto(sheet)
   await page.reload()
   assert.deepEqual(bad,[])
-  console.log('64 RC 23 / Android 14 routes, Apple 80 controls, Mac 79 access, scroll choices and history isolation passed')
+  console.log('88 RC 23 / Android 14 routes, Apple 80 controls, Mac 79 access, scroll choices and history isolation passed')
   if(process.argv.includes('--rc23'))return
   const candidates=['76','76mac74','76mac75','74mac76','75mac76','77','75mac77','78','75mac78','78mac77','77mac78']
   for(const build of candidates){
@@ -882,8 +951,8 @@ async function run(){
   await page.goto(pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href)
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
-  assert.equal(await page.inputValue("#build"),"74")
-  assert.equal(await page.inputValue("#suite"),"rc22a13")
+  assert.equal(await page.inputValue("#build"),"80mac81")
+  assert.equal(await page.inputValue("#suite"),"rc24a16")
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{
     await page.goto(sheet+'#apple'+build+'-'+route)
