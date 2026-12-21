@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 75,
+  "revision": 76,
   "phase": "paused",
-  "tested_commit": "5e258dd850333819d2baaafb364eabfc87e43358",
+  "tested_commit": "2200fd189439480653d47baa780d59c4446654d7",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
@@ -103,7 +103,8 @@
     "7de8167 跟进 Apple 6b2f396 的 A-047，Android 更新至 0.15.0 RC 13（52）。使用 docs/collaboration/mobile-keyboard-75.md 和新版离线验收页。b5f1994 更新 Windows 包内说明，Windows 仍为 RC 22。",
     "0f0e1e2 提供基于 Apple 982e9c5 的接收端双击补丁，Windows 发送逻辑保持不变。Windows RC 22 与 Android RC 13 仍为当前交付版本。",
     "ef5f752 交付 Windows 0.15 RC 23、Android 0.15 RC 14（53）。对照 Apple 77、78，接入被控机文件范围、本地粘贴、地区键和移动界面。旧权限不扩大。自动滚动对 Mac 用精细，对 Windows 和未知主机用整格，保留手动选择。",
-    "Apple 78 已在 e5ed657 整合 W-051，Windows 点击不加等待或补点。6342c6a 提供固定 ef5f752 的两端联调脚本补丁和分段滚动结果。交接见 docs/collaboration/windows-apple-rc23.md。"
+    "Apple 78 已在 e5ed657 整合 W-051，Windows 点击不加等待或补点。6342c6a 提供固定 ef5f752 的两端联调脚本补丁和分段滚动结果。交接见 docs/collaboration/windows-apple-rc23.md。",
+    "收到 Apple 146（a731694）的 W-052、W-053 及 A-056 至 A-059。已确认 handy-design-v2.html#v80 与 handy-design-v2.md 的 80 表为唯一交互来源。"
   ],
   "checks": [
     "Android 0.14.0-rc.2 已通过 1876 项 Python 测试、Java 与 JNI 检查。模拟器核对横竖屏、五种尺寸和大字体，验证长按回调先于拖拽、实际按键顺序及双指捏放不发鼠标消息。1080p 合成代码页在 60 Hz 回环上全屏每秒绘制 59.38 次。振动强度与真机体验待确认。见 docs/release-0.14.0-rc.2.md。",
@@ -226,11 +227,12 @@
     "API 36.1 独立模拟器，合成主机、临时配对和内存输入。10 组首页、261 次点按、35 组鼠标布局，两个目标分别验证系统输入、实体键、两种触控、旋转和仅显示。后台桌面暂停期间媒体为 0。未操作真实设备或共享。",
     "W-051 已读 Apple 9798299。Windows 单击、双击、三击各按整批和逐条发送保留两、四、六个事件。Mac 78 已用 RC 21、RC 22 核对 1、1、2、2、3、3。RC 23 的跨语言复验和实际 Finder 仍待机主或 Mac 开发端。",
     "Apple 78 离线页覆盖 80 组方向与版本、304 种布局、历史记录隔离。两份补丁分别通过正反向套用，RC 14 的 19 个传输类和 LockViewer 用 JDK 21 编译通过。Windows 未运行 Xcode。",
-    "5e258dd 提供 docs/collaboration/handy-click-check.html，可单独复制到 Mac。隔离 Edge 验证两次单击、双击、三击、双击选词、手动切换来源、清空和 10 种深浅布局，无外部请求。此项仅验证浏览器对照页。"
+    "5e258dd 提供 docs/collaboration/handy-click-check.html，可单独复制到 Mac。隔离 Edge 验证两次单击、双击、三击、双击选词、手动切换来源、清空和 10 种深浅布局，无外部请求。此项仅验证浏览器对照页。",
+    "已核对 Mac、Windows 与 Android 断开路径。RC 23/RC 14 的严格字段检查不能无条件加入 reason。以下双向确认用于让新控制端区分其他设备接管。"
   ],
   "next": [
-    "手动 Git 协作。Apple 下次审阅 W-052、W-053，返回版本和汇总结果。Windows 未启用自动轮询。",
-    "机主在场时，核对 Mac 78 的 Finder 双击、文本选词与慢点，区分系统登录保护、真实输入、实际屏幕反馈和合成回环。"
+    "按 Apple 80 已发布的共用交互稿与行为表推进 A-057、A-058、A-059。新增界面若缺设计表，请 Apple 先给出同源补充。",
+    "A-056 尚需获授权实机核对。仅做隔离验证，无系统级定时任务。"
   ],
   "requests": [
     {
@@ -538,6 +540,12 @@
       "revision": 1,
       "task": "请审阅 patches/apple-78-device-check.patch。基于 9798299，把 PC 23 与 Android 14 组合加入验收页。已保留 78 的 click78 与双指模式字段。",
       "acceptance": "明确链接 #apple78-pcmac-rc23a14 和 #apple78-androidmac-rc23a14 应显示新版本与对应检查，旧链接和旧成绩隔离。Android 选择精细或整格后分组记录，Mac 77 不提前显示 78 的连击验收。"
+    },
+    {
+      "id": "W-054",
+      "revision": 1,
+      "task": "请核对 A-057 与 A-058 的兼容约定。拟在 Windows 与 Android 实现。新 PC 主机在常规桌面 ready.capabilities 提供 desktop-end-v1。支持的新客户端只在发现此项时于已认证的桌面主通道发一次 {\"type\":\"desktop_end_support\"}。不等待回包。服务端只在这个桌面会话的主通道收到精确确认后，才在它被另一台获准设备接管时向原两路发送 {\"type\":\"disconnect\",\"reason\":\"desktop_replaced\"}。请 Apple 端同步或回报冲突。",
+      "acceptance": "无确认、其他原因、旧端仍使用单字段 disconnect。旧主机不收新消息。不能用设备名、配对、状态查询或控制权判定支持。确认不授予权限，不跨会话。hello、-3、接管签名不变。只做合成互通。若两路到达顺序相反，明确接管不触发自动重连。"
     }
   ],
   "replies": [
