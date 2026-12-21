@@ -2,6 +2,25 @@ import XCTest
 @testable import OfficeDisplayCore
 
 final class MacInputOwnershipTests: XCTestCase {
+    func testClicksCannotSpanOwnersOrSessionBoundaries() {
+        var input = MacInputOwnership()
+        func pair(_ owner: MacInputOwnership.Owner) -> UInt64 {
+            XCTAssertNotNil(input.accept(.click(12, 9, 1, true), from: owner))
+            XCTAssertNotNil(input.accept(.click(12, 9, 1, false), from: owner))
+            return input.pointerEpoch
+        }
+        let first = pair(.primary)
+        XCTAssertEqual(pair(.primary), first)
+        let second = pair(.companion)
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(pair(.companion), second)
+        XCTAssertTrue(input.release(.companion).isEmpty)
+        let third = pair(.companion)
+        XCTAssertNotEqual(second, third)
+        XCTAssertTrue(input.release().isEmpty)
+        XCTAssertNotEqual(third, pair(.companion))
+    }
+
     func testResizeReleasesSharedKeysAndMultipleButtonsExactlyOnce() {
         var input = MacInputOwnership()
         _ = input.accept(.key(17, true), from: .primary)

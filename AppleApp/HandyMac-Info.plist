@@ -4,6 +4,8 @@
 <dict>
     <key>CFBundleIconFile</key>
     <string>Handy.icns</string>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>向你允许的远程设备共享 Mac 画面。屏幕共享不采集系统音频。</string>
     <key>NSBonjourServices</key>
     <array>
         <string>_handy-pc._tcp</string>

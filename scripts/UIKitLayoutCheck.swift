@@ -285,6 +285,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
         if !CommandLine.arguments.contains("--home-only") {
             try checkSlowPointer()
+            try checkScrollModes()
             try checkKeyboardTouchPreference()
             try checkDesktopPaste()
             try checkWindowsResolution()
@@ -482,6 +483,52 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             throw Failure(detail: "Failed mouse shortcut changed permissions or picture settings")
         }
         print("UIKit synthetic Windows invitation and per-destination direct preference passed")
+    }
+
+    private static func checkScrollModes() throws {
+        let suite = "HandyScrollPreference." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No scroll test domain") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let size = CGSize(width: 390, height: 320)
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        let host = UIHostingController(rootView: MobileTouchSurface(surface: .trackpad,
+            macTarget: nil, send: { _ in }).defaultAppStorage(defaults))
+        window.rootViewController = host
+        if host.view.superview == nil { window.addSubview(host.view) }
+        host.view.frame = window.bounds
+        host.beginAppearanceTransition(true, animated: false)
+        host.endAppearanceTransition()
+        defer {
+            host.beginAppearanceTransition(false, animated: false)
+            host.endAppearanceTransition()
+            window.rootViewController = nil
+        }
+        func canvas(_ view: UIView) -> TouchCanvas? {
+            if let root = view as? TouchCanvas { return root }
+            for child in view.subviews {
+                if let found = canvas(child) { return found }
+            }
+            return nil
+        }
+        func expect(_ fine: Bool) throws {
+            host.view.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+            guard canvas(host.view)?.fineScrolling == fine else {
+                throw Failure(detail: "Scroll mode did not reach the live touch view")
+            }
+        }
+        try expect(false)
+        for platform in ["macos", "windows"] {
+            let features = try PCFeatures(platform: platform, capabilities: ["input"], splitMode: .desktop)
+            host.rootView = MobileTouchSurface(surface: .trackpad, macTarget: features.macOS,
+                                               send: { _ in }).defaultAppStorage(defaults)
+            try expect(platform == "macos")
+            for mode in [PCScrollMode.notched, .fine, .automatic] {
+                defaults.set(mode.rawValue, forKey: PCScrollMode.preferenceKey)
+                try expect(mode == .fine || (mode == .automatic && platform == "macos"))
+            }
+        }
+        print("UIKit scroll preference and host switches reached the active touch surface")
     }
 
     private static func checkSlowPointer() throws {

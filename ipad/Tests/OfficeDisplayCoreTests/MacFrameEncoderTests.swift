@@ -198,6 +198,45 @@ final class MacFrameEncoderTests: XCTestCase {
         XCTAssertEqual(try rgb(last.image), try rgb(moved.image))
     }
 
+    func testQuietScrollSharpensTextWithinOneTickAndYieldsToNewInput() async throws {
+        let page = try MacTestPicture.scrolling(0, width: 768, height: 512)
+        let moved = try MacTestPicture.scrolling(37, width: 768, height: 512)
+        let encoder = MacFrameEncoder(rateKbps: 4096, cadence: .smooth)
+        let decoder = PCDecoder()
+        let preview = try await encoder.encode(page, sequence: 1, at: 0)
+        _ = try decode(XCTUnwrap(preview), decoder, .visual, 1)
+        let shifted = try await encoder.encode(moved, sequence: 2, at: 0.2, lastInput: 0.18)
+        let scroll = try XCTUnwrap(shifted)
+        XCTAssertTrue(scroll.isScroll)
+        var last = try decode(scroll, decoder, .tiles, 2)
+        for now in [0.25, 0.49] {
+            let busy = try await encoder.encode(moved, sequence: 3, at: now, lastInput: 0.18, afterScroll: true)
+            XCTAssertNil(busy)
+        }
+        let interrupted = try await encoder.encode(moved, sequence: 3, at: 0.50, lastInput: 0.4, afterScroll: true)
+        XCTAssertNil(interrupted)
+        let pending = try await encoder.encode(moved, sequence: 3, at: 0.65, lastInput: 0.4,
+                                               afterScroll: true, deltaLimit: 24)
+        XCTAssertNil(pending)
+        let eligible = try await encoder.encode(moved, sequence: 3, at: 0.65, lastInput: 0.4, afterScroll: true)
+        let first = try XCTUnwrap(eligible)
+        XCTAssertTrue(first.isRepair)
+        XCTAssertLessThanOrEqual(first.wire.count, 4096 * 125 / 60)
+        last = try decode(first, decoder, .tiles, 3)
+        let typing = try await encoder.encode(moved, sequence: 4, at: 0.76, lastInput: 0.71)
+        XCTAssertNil(typing)
+        for tick in 2...10 {
+            let n = last.sequence + 1
+            guard let packet = try await encoder.encode(moved, sequence: n, at: Double(tick)) else { break }
+            XCTAssertTrue(packet.isRepair)
+            last = try decode(packet, decoder, .tiles, n)
+        }
+        XCTAssertEqual(try rgb(last.image), try rgb(moved.image))
+        let done = try await encoder.encode(moved, sequence: last.sequence + 1, at: 12)
+        XCTAssertNil(done)
+        print("wheel-repair stable_ms=250 first_bytes=\(first.wire.count) first_tiles=\(first.patches)")
+    }
+
     func testSettledDocumentRestoresSharpEdgesThenStopsSending() async throws {
         let encoder = MacFrameEncoder(), decoder = PCDecoder()
         let document = try MacTestPicture.document()

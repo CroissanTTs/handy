@@ -1994,8 +1994,16 @@ def test_windows_split_mac(monkeypatch):
                         if hints:
                             assert not keys.device_hints
                         first_frame(main, 1, keys)
-                        for down in (True, False):
-                            keys.send(dict(type="pointer_button", x=37, y=12, button=1, down=down))
+                        if rc16:
+                            # Actual Windows button mapping over the bound TLS input link.
+                            mouse = Controls(keys.send, platform="macos")
+                            for _ in range(3):
+                                mouse.button(1, True, (37, 12))
+                                mouse.button(1, False, (37, 12))
+                            assert not mouse.buttons
+                        else:
+                            for down in (True, False):
+                                keys.send(dict(type="pointer_button", x=37, y=12, button=1, down=down))
                         keys.send(dict(type="text", text="更新🙂"))
                         wait("input")
                         with secondary().connect("clipboard-v1") as board:

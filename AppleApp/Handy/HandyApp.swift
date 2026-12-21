@@ -1615,7 +1615,8 @@ struct Desktop: View {
                     let generation = remote.inputGeneration
                     let mouse = remote.mobilePointing == .mouse
                     MobileTouchSurface(surface: .desktop(width: frame.image.width, height: frame.image.height, stretch: stretch),
-                                       zoom: remote.desktopZoom, relativeTouches: mouse, media: stage?.touchMedia,
+                                       macTarget: remote.features?.macOS, zoom: remote.desktopZoom,
+                                       relativeTouches: mouse, media: stage?.touchMedia,
                                        reservedTouches: reserved, signal: signal,
                                        disconnect: stage?.floatingDisconnect, shortcutHandle: shortcutHandle,
                                        zoomChanged: { remote.zoomFromTouch($0, generation: generation) },
@@ -1629,6 +1630,7 @@ struct Desktop: View {
                     #else
                     let generation = remote.inputGeneration
                     PointerSurface(width: frame.image.width, height: frame.image.height,
+                                   macTarget: remote.features?.macOS,
                                    command: .system, layout: physicalKeys ? keyboardLayout : PCKeyLayout(),
                                    keyboardRequest: keyboardRequest,
                                    canFocus: { [weak remote] in remote?.canFocusDesktop(generation: generation) == true },
@@ -2232,7 +2234,9 @@ struct Trackpad: View {
             Text("单指移动 · 双指滚动")
                 .font(.callout)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay { MobileTouchSurface(surface: .trackpad, send: remote.routedInput) }
+                .overlay {
+                    MobileTouchSurface(surface: .trackpad, macTarget: remote.features?.macOS, send: remote.routedInput)
+                }
             #else
             Text("滑动移动光标").frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())

@@ -10,18 +10,19 @@ final class PCScrollTraceTests: XCTestCase {
         let sample, delta: Int
     }
 
-    private func trace(_ offsets: [CGFloat], hz: Int, mode: Mode, horizontal: Bool = false) throws -> [Output] {
+    private func trace(_ offsets: [CGFloat], hz: Int, mode: Mode, horizontal: Bool = false,
+                       fine: Bool = false) throws -> [Output] {
         let view = try XCTUnwrap(DesktopViewport(desktopWidth: 600, desktopHeight: 600, in: area))
         var pad = PCFullScreenPad(bounds: area, role: mode == .control ? .control : .desktop,
-                                  viewport: mode == .control ? nil : view)
-        var direct = PCTouchGesture(surface: .desktop(width: 600, height: 600), bounds: area)
+                                  viewport: mode == .control ? nil : view, fineScrolling: fine)
+        var direct = PCTouchGesture(surface: .desktop(width: 600, height: 600), bounds: area, fineScrolling: fine)
         var events = [Output]()
         var anchor: CGPoint?
         for (i, offset) in offsets.enumerated() {
             let dx: CGFloat = horizontal ? offset : 0, dy: CGFloat = horizontal ? 0 : offset
             let points = [CGPoint(x: 180 + dx, y: 220 + dy), CGPoint(x: 260 + dx, y: 220 + dy)]
             let ending = i == offsets.count - 1
-            let inputs = mode == .touch ? direct.sample(points, ending: ending) :
+            let inputs = mode == .touch ? direct.sample(points, at: Double(i) / Double(hz), ending: ending) :
                 pad.sample(points, at: Double(i) / Double(hz), ending: ending)
             for event in inputs {
                 let v, h: Int
@@ -51,7 +52,7 @@ final class PCScrollTraceTests: XCTestCase {
     }
 
     func testFirstWheelAndReversalAtKnownSampleOffsets() throws {
-        for hz in [60, 120] {
+        for hz in [60, 120, 240] {
             for speed in [60, 120, 240, 480, 960] {
                 let turn = 112 * hz / speed
                 let path = (0...turn).map { CGFloat($0) * CGFloat(speed) / CGFloat(hz) }
@@ -78,59 +79,121 @@ final class PCScrollTraceTests: XCTestCase {
         }
     }
 
-    // Research comparator only. Keep Apple's two-contact arbitration and
-    // the existing 120 units / 24 pt gain, then quantize to signed units.
-    // A 60 Hz packet budget prevents a 120 Hz panel doubling traffic.
-    private func fineTrace(_ offsets: [CGFloat], hz: Int) -> [Output] {
-        let a = CGPoint(x: 180, y: 220), b = CGPoint(x: 260, y: 220)
-        var active = false, sent = 0
-        var samples = [Output]()
-        for (tick, distance) in offsets.enumerated() {
-            if !active {
-                let intent = PCTwoFingerIntent(from: a, b, to: CGPoint(x: a.x, y: a.y + distance),
-                                                CGPoint(x: b.x, y: b.y + distance))
-                if intent == .pinch { break }
-                active = intent == .scroll
-            }
-            guard active, tick.isMultiple(of: hz / 60) || tick == offsets.count - 1 else { continue }
-            let target = Int(distance * 5)
-            if target != sent {
-                samples.append(Output(sample: tick, delta: target - sent))
-                sent = target
-            }
+    func testFineTouchUsesRealGesturesForShortStrokesAndReversal() throws {
+        let path = (0...56).map { CGFloat($0) * 2 }
+        let both = path + path.dropLast().reversed()
+        for mode in Mode.allCases {
+            let result = try trace(both, hz: 60, mode: mode, fine: true)
+            XCTAssertEqual(result.first, Output(sample: 4, delta: 40))
+            XCTAssertEqual(result.first { $0.delta < 0 }, Output(sample: 57, delta: -10))
+            XCTAssertEqual(result.filter { $0.delta > 0 }.map(\.delta).reduce(0, +), 560)
+            XCTAssertEqual(result.map(\.delta).reduce(0, +), 0)
+            XCTAssertEqual(try trace([0, 3, 7, 12], hz: 60, mode: mode, fine: true),
+                           [Output(sample: 3, delta: 60)])
+            XCTAssertTrue(try trace([0, 3, 7, 6], hz: 60, mode: mode, fine: true).isEmpty)
         }
-        return samples
     }
 
-    func testCompareQuantizationOnTheSameSyntheticPath() throws {
-        for hz in [60, 120] {
+    func testFineRateAndQuantizationOnTheSameSyntheticPath() throws {
+        for hz in [60, 120, 240] {
             for speed in [60, 120, 240, 480, 960] {
                 let turn = 112 * hz / speed
                 let path = (0...turn).map { CGFloat($0) * CGFloat(speed) / CGFloat(hz) }
-                let both = path + Array(path.dropLast().reversed())
+                let both = path + path.dropLast().reversed()
                 let old = try trace(both, hz: hz, mode: .mouse)
-                let fine = fineTrace(both, hz: hz)
+                let fine = try trace(both, hz: hz, mode: .mouse, fine: true)
+                for mode in Mode.allCases {
+                    XCTAssertEqual(try trace(both, hz: hz, mode: mode, fine: true), fine)
+                    XCTAssertEqual(try trace(both, hz: hz, mode: mode, horizontal: true, fine: true), fine)
+                }
                 let a = try XCTUnwrap(fine.first)
                 let b = try XCTUnwrap(fine.first { $0.delta < 0 })
                 let before = fine.filter { $0.sample <= turn }
-                XCTAssertEqual(before.map(\.delta).reduce(0, +), 560)
+                let outward = before.map(\.delta).reduce(0, +)
+                // On a fast swipe, a turn between two sends can be shorter
+                // than the sampled peak by at most one packet interval.
+                XCTAssertTrue((560 - speed * 5 / 60...560).contains(outward))
                 XCTAssertEqual(fine.map(\.delta).reduce(0, +), 0)
                 XCTAssertTrue(fine.allSatisfy { ($0.sample <= turn) == ($0.delta > 0) })
                 XCTAssertLessThanOrEqual(a.sample, try XCTUnwrap(old.first).sample)
-                XCTAssertLessThanOrEqual(b.sample, try XCTUnwrap(old.first { $0.delta < 0 }).sample)
-                XCTAssertTrue(zip(fine, fine.dropFirst()).allSatisfy { $1.sample - $0.sample >= hz / 60 })
+                XCTAssertLessThanOrEqual(b.sample - turn, hz / 60)
+                XCTAssertTrue(zip(fine, fine.dropFirst()).allSatisfy {
+                    $1.sample - $0.sample >= hz / 60 || $1.sample == both.count - 1
+                })
                 func bytes(_ outputs: [Output]) throws -> Int {
                     try outputs.reduce(0) { try $0 + PCInput.scroll($1.delta, 0).packet(.desktop).count }
                 }
                 func ms(_ ticks: Int) -> String { String(format: "%.1f", Double(ticks) * 1000 / Double(hz)) }
-                print("scroll-model hz=\(hz) pt/s=\(speed) first_ms=\(ms(a.sample)) " +
+                print("scroll-fine hz=\(hz) pt/s=\(speed) first_ms=\(ms(a.sample)) " +
                       "reverse_ms=\(ms(b.sample - turn)) first_250ms=\(before.filter { 4 * $0.sample <= hz }.count) " +
-                      "out_packets=\(before.count) old_up_B=\(try bytes(old)) fine_up_B=\(try bytes(fine))")
+                      "out_packets=\(before.count) out_units=\(outward) old_up_B=\(try bytes(old)) fine_up_B=\(try bytes(fine))")
             }
         }
-        XCTAssertTrue(fineTrace([0, 1, 4, 6, 7, 3, 0], hz: 60).isEmpty)
-        let fractions: [CGFloat] = [0, 8, 8.1, 8.2, 8.3, 8.2, 8.1, 8, 0]
-        XCTAssertEqual(fineTrace(fractions, hz: 60).map(\.delta).reduce(0, +), 0)
+    }
+
+    func testAutomaticModeHonorsKnownHostAndManualOverride() {
+        XCTAssertTrue(PCScrollMode.automatic.usesFineDeltas(macOS: true))
+        XCTAssertFalse(PCScrollMode.automatic.usesFineDeltas(macOS: nil))
+        XCTAssertFalse(PCScrollMode.automatic.usesFineDeltas(macOS: false))
+        for peer in [true, false, nil] {
+            XCTAssertTrue(PCScrollMode.fine.usesFineDeltas(macOS: peer))
+            XCTAssertFalse(PCScrollMode.notched.usesFineDeltas(macOS: peer))
+        }
+    }
+
+    func testFineMotionDoesNotDriftAtFractionalOffsetsOrSendAfterCancellation() throws {
+        for mode in Mode.allCases {
+            let path: [CGFloat] = [0, 8, 8.1, 8.1, 8.1, 8.1, 8.2, 8.35, 8.2, 8, 0]
+            let events = try trace(path, hz: 60, mode: mode, fine: true)
+            XCTAssertTrue(events.allSatisfy { $0.sample <= 7 ? $0.delta > 0 : $0.delta < 0 })
+            XCTAssertEqual(events.map(\.delta).reduce(0, +), 0)
+        }
+        let start = [CGPoint(x: 150, y: 170), CGPoint(x: 220, y: 170)]
+        func pair(_ n: CGFloat) -> [CGPoint] { start.map { CGPoint(x: $0.x, y: $0.y + n) } }
+        var pad = PCFullScreenPad(bounds: area, fineScrolling: true)
+        XCTAssertTrue(pad.sample(start, at: 1).isEmpty)
+        XCTAssertEqual(pad.sample(pair(10), at: 1.1), [.scroll(50, 0)])
+        XCTAssertTrue(pad.sample(pair(11), at: 1.103).isEmpty)
+        XCTAssertTrue(pad.cancel().isEmpty)
+        XCTAssertTrue(pad.sample(pair(12), at: 1.2, ending: true).isEmpty)
+        var pad2 = PCFullScreenPad(bounds: area, fineScrolling: true)
+        XCTAssertTrue(pad2.sample(start, at: 2).isEmpty)
+        XCTAssertEqual(pad2.sample(start, at: 2.1, ending: true), [.button(3, true), .button(3, false)])
+        var direct = PCTouchGesture(surface: .desktop(width: 600, height: 600), bounds: area, fineScrolling: true)
+        XCTAssertTrue(direct.sample(start, at: 1).isEmpty)
+        XCTAssertTrue(direct.sample([start[0], CGPoint(x: 250, y: 190)], at: 1.1).isEmpty)
+        XCTAssertNotNil(direct.pinchZoom)
+        XCTAssertTrue(direct.sample(pair(30), at: 1.2, ending: true).isEmpty)
+    }
+
+    func testFineInputWithoutAnExplicitClockStillMovesAndFlushes() {
+        var wheel = PCScrollMotion(fine: true)
+        XCTAssertEqual(wheel.advance(dx: 0, dy: 2)?.v, 10)
+        XCTAssertEqual(wheel.advance(dx: 0, dy: -3, ending: true)?.v, -15)
+        var gesture = PCTouchGesture(surface: .trackpad, bounds: CGRect(x: 0, y: 0, width: 200, height: 200),
+                                     fineScrolling: true)
+        XCTAssertTrue(gesture.sample([CGPoint(x: 20, y: 50), CGPoint(x: 90, y: 50)]).isEmpty)
+        XCTAssertEqual(gesture.sample([CGPoint(x: 20, y: 62), CGPoint(x: 90, y: 62)], ending: true), [.scroll(60, 0)])
+    }
+
+    func testJitterAndLongPausesDoNotDoubleOrStarveThePacketBudget() {
+        var motion = PCScrollMotion(fine: true)
+        var delivered: [Int] = []
+        for i in 0..<601 {
+            let t = Double(i) / 60 + (i.isMultiple(of: 2) ? 0.001 : -0.001)
+            if let event = motion.advance(dx: 0, dy: 0.25, at: t, ending: i == 600) {
+                delivered.append(event.v)
+            }
+        }
+        XCTAssertTrue((590...601).contains(delivered.count))
+        XCTAssertEqual(delivered.reduce(0, +), 751)
+        XCTAssertNil(motion.advance(dx: 1, dy: 80, at: 0))
+        XCTAssertNil(motion.advance(dx: 1, dy: 80, at: .infinity))
+        XCTAssertEqual(motion.advance(dx: 100, dy: -3, at: 60)?.v, -15)
+        XCTAssertNil(motion.advance(dx: 0, dy: 1, at: 60.001))
+        XCTAssertEqual(motion.advance(dx: 0, dy: 0, at: 60.002, ending: true)?.v, 5)
+        XCTAssertEqual(motion.advance(dx: 0, dy: -500, at: 63)?.v, -480)
+        XCTAssertNil(motion.advance(dx: 0, dy: 0, at: 64))
     }
 
     func testVeryShortStrokesDoNotTriggerActionsOnRelease() throws {

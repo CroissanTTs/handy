@@ -144,10 +144,13 @@ struct MacConnectionCheck {
         }
     }
 
+    // Only stage names and error types are safe to print, never arbitrary error descriptions.
+    private static var stage = "setup"
+
     static func main() async {
         do { try await check() }
         catch {
-            print("Connection check failed", (error as? Failure)?.reason ?? "Test setup failed")
+            print("Connection check failed", (error as? Failure)?.reason ?? "\(stage) (\(type(of: error)))")
             exit(1)
         }
     }
@@ -728,16 +731,20 @@ struct MacConnectionCheck {
                 try require(remote.canExchangeClipboard && remote.features?.styledClipboard == styled,
                             "Wrong Windows clipboard negotiation")
                 guard let token = remote.beginActions() else { throw Failure(reason: "Unable to open actions") }
+                stage = "clipboard read"
                 let clipboard = try remote.clipboard(token: token)
                 let received = try await clipboard.fetchText()
                 try require(received == "LOOPBACK", "Did not read the in-memory Windows clipboard")
+                stage = "clipboard write"
                 try await clipboard.send(PCClipboardValue(text: "SYNTHETIC-CLIP"))
-                let sample = try PCClipboardValue(text: "A中🙂<&>\n混排Z", runs: [
+                stage = "styled clipboard"
+                let sample = try PCClipboardValue(text: "A中🙂<&>\n\n  混排Z", runs: [
                     .init(start: 1, length: 3, style: 1), .init(start: 4, length: 3, style: 6),
-                    .init(start: 8, length: 2, style: 7)
+                    .init(start: 11, length: 2, style: 7)
                 ])
                 if styled {
                     try await clipboard.send(sample)
+                    stage = "styled clipboard refusal"
                     do {
                         try await clipboard.send(sample)
                         throw Failure(reason: "Ignored styled publication denial")
@@ -750,10 +757,12 @@ struct MacConnectionCheck {
                 }
                 remote.endActions(token: token)
                 try require(!remote.changeDisplayRate(.kbps256, generation: initialGeneration), "Stale menu action")
+                stage = "clipboard after menu close"
                 do {
                     _ = try await clipboard.fetchText()
                     throw Failure(reason: "Expired clipboard action retained access")
                 } catch PCClipboardError.denied {}
+                stage = "paired files"
                 remote.openFiles()
                 guard let model = remote.fileTarget?.model else { throw Failure(reason: "Missing file browser") }
                 model.load(0)
@@ -770,6 +779,7 @@ struct MacConnectionCheck {
                     try await waitFor { remote.canInput && remote.frame != nil }
                 }
             }
+            stage = "desktop input"
             remote.input(.click(73, 75, 1, true))
             remote.input(.click(73, 75, 1, false))
             if split {
@@ -890,6 +900,7 @@ struct MacConnectionCheck {
         } else if filesOnly && test != "file_identity_changed" {
             try require(MemoryStore.writes == 1 && MemoryStore.saved != nil, "File pairing was not persisted")
         } else if test == "permanent" {
+            stage = "paired reconnect"
             try require(MemoryStore.writes == 1 && MemoryStore.saved != nil, "Normal pin not saved")
             try await waitFor(seconds: 4) { FileManager.default.fileExists(atPath: "session-closed") }
             let reads = MemoryStore.reads

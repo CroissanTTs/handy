@@ -1511,6 +1511,84 @@ final class TransferPermissionTests: XCTestCase {
         try await transport.message(["type": "stop"])
     }
 
+    func testShortTouchScrollAndReverseReachDecodedPixelsOverSplitLink() async throws {
+        // The desktop is synthetic. Sample a bright stripe in the decoded
+        // picture, not the ACK, metadata, cursor or a frame counter.
+        let positions = [0, 40, 60, 50]
+        var pictures: [Int: HostPicture] = [:]
+        for offset in positions {
+            pictures[offset] = try MacTestPicture.draw(320, 240) { canvas in
+                canvas.setFillColor(gray: 1, alpha: 1)
+                canvas.fill(CGRect(x: 100, y: 50 + offset, width: 120, height: 8))
+            }
+        }
+        for cadence in [MacStreamCadence.standard, .smooth] {
+            var offset = 0, ready = false, arrivals: [PCInput] = []
+            var frames = [(position: Int, at: TimeInterval)]()
+            var atHost: TimeInterval = 0, sampled: TimeInterval = 0
+            var dirty = false
+            func time() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
+            let (host, _, key, port, pin) = try await fixture(folder: nil, display: true, cadence: cadence,
+                capture: {
+                    if dirty { sampled = time(); dirty = false }
+                    return try XCTUnwrap(pictures[offset])
+                }, input: { input in
+                    guard let input else { return }
+                    guard case .scrollAt(140, 90, let v, 0) = input else { return XCTFail("Unexpected input") }
+                    atHost = time()
+                    arrivals.append(input)
+                    offset += v
+                    dirty = true
+                }, observe: {
+                    if case .metrics(let m) = $0 { ready = m.firstAckMS != nil }
+                })
+            defer { host.stop() }
+            var features: PCFeatures?
+            let client = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+                                      mode: .desktop, pair: false, split: true, autoReconnect: false) { event in
+                switch event {
+                case .features(let value): features = value
+                case .frame(let frame):
+                    let delivered = time()
+                    guard frame.image.width == 320, frame.image.height == 240,
+                          let rgba = try? MacTestPicture.rgba(frame.image) else { return XCTFail("Invalid picture") }
+                    let hits = positions.filter { rgba[((54 + $0) * 320 + 140) * 4] > 200 }
+                    guard hits.count == 1 else { return XCTFail("Missing or ambiguous stripe") }
+                    if frames.last?.position != hits[0] { frames.append((hits[0], delivered)) }
+                case .closed(let reason): XCTFail(reason)
+                default: break
+                }
+            }
+            client.start()
+            defer { client.stop() }
+            try await waitForHost { ready && frames.first?.position == 0 }
+            XCTAssertTrue(try XCTUnwrap(features).splitInput)
+            let fine = PCScrollMode.automatic.usesFineDeltas(macOS: features?.macOS)
+            XCTAssertTrue(fine)
+            var gesture = PCTouchGesture(surface: .desktop(width: 320, height: 240),
+                                         bounds: CGRect(x: 0, y: 0, width: 320, height: 240),
+                                         fineScrolling: fine)
+            try await Task.sleep(for: .milliseconds(160))
+            for (index, y) in [0, 8, 12, 10, 0].enumerated() {
+                let points = [CGPoint(x: 100, y: 90 + y), CGPoint(x: 180, y: 90 + y)]
+                let events = gesture.sample(points, at: Double(index) / 60, ending: index == 4)
+                if index == 0 { XCTAssertTrue(events.isEmpty); continue }
+                XCTAssertEqual(events.count, 1)
+                let sent = time()
+                events.forEach(client.input)
+                try await waitForHost { frames.count > index }
+                let shown = try XCTUnwrap(frames.last)
+                XCTAssertEqual(shown.position, y * 5)
+                XCTAssertEqual(arrivals.count, index)
+                XCTAssertTrue(sent <= atHost && atHost <= sampled && sampled <= shown.at)
+                func ms(_ dt: Double) -> String { String(format: "%.2f", dt * 1000) }
+                print("wheel-loopback fps_limit=\(cadence.rawValue) step=\(index) send_to_host_ms=\(ms(atHost - sent)) " +
+                      "host_to_sample_ms=\(ms(sampled - atHost)) send_to_decoded_ms=\(ms(shown.at - sent))")
+            }
+            XCTAssertEqual(frames.map(\.position), [0, 40, 60, 50, 0])
+        }
+    }
+
     func testFineWheelValuesStayOrderedAcrossReversals() async throws {
         let pattern = SyntheticDesktop(compact: true)
         var inputs = [PCInput]()

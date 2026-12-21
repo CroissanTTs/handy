@@ -17,6 +17,7 @@ struct MacEntryCheck {
 
     @MainActor
     private final class TestListener: MacListener {
+        var pointerEpoch: UInt64 = 0
         let certificateFingerprint = String(repeating: "a", count: 64)
         var starts = 0, stops = 0, decisions = 0
         var locks = 0
@@ -2935,7 +2936,63 @@ struct MacEntryCheck {
             guard mouse.change(button, false, at: point) != nil else { throw Failure("Missing disconnect release") }
         }
         guard mouse.pressed.isEmpty else { throw Failure("Pointer left down") }
-        print("Private Quartz and AppKit click pairs, drags and button releases passed")
+        // Use a deterministic local clock. These events are inspected, never posted.
+        func tap(_ t: TimeInterval, _ expected: Int, dx: CGFloat = 0, window: Int = 7,
+                 epoch: UInt64 = 1, interval: TimeInterval = 0.5, drag: Bool = false) throws {
+            let location = CGPoint(x: point.x + dx, y: point.y)
+            let context = MacPointerButtons.Context(time: t, interval: interval, window: window, epoch: epoch)
+            guard let down = mouse.change(1, true, at: location, context: context) else { throw Failure("Missing click down") }
+            if drag {
+                _ = mouse.move(to: CGPoint(x: 99, y: 32))
+                _ = mouse.move(to: location)
+            }
+            guard let up = mouse.change(1, false, at: location) else { throw Failure("Missing click up") }
+            let number = down.getIntegerValueField(.mouseEventNumber)
+            guard numbers.insert(number).inserted, mouse.pressed.isEmpty else { throw Failure("Click identity reused") }
+            for edge in [down, up] {
+                guard edge.getIntegerValueField(.mouseEventNumber) == number,
+                      edge.getIntegerValueField(.mouseEventClickState) == Int64(expected),
+                      NSEvent(cgEvent: edge)?.clickCount == expected else { throw Failure("Wrong desktop click count") }
+            }
+        }
+        try tap(1, 1)
+        _ = mouse.move(to: CGPoint(x: 51, y: 32))
+        try tap(1.2, 2, dx: 1)
+        try tap(1.4, 3)
+        try tap(2, 1)
+        try tap(2.1, 1, dx: 5)
+        try tap(2.2, 1)
+        try tap(2.3, 1, window: 8)
+        try tap(2.4, 1, window: 8, epoch: 2)
+        try tap(2.6, 1, window: 8, epoch: 2, interval: 0.1)
+        try tap(3.5, 1, drag: true)
+        try tap(3.6, 1)
+        mouse.cancelClicks()
+        try tap(3.7, 1)
+        _ = mouse.change(3, true, at: point)
+        _ = mouse.change(3, false, at: point)
+        try tap(3.8, 1)
+        _ = mouse.move(to: .zero)
+        _ = mouse.move(to: point)
+        try tap(3.9, 1)
+        try tap(5, 1)
+        try tap(5.1, 2, dx: 4)
+        try tap(5.2, 1, dx: 6) // The first anchor does not walk with jitter.
+        try tap(5.3, 1, dx: 6, interval: 0)
+        try tap(5.4, 1, dx: 6)
+        try tap(5.1, 1, dx: 6) // Clock rollback starts a new sequence.
+        try tap(6, 1)
+        try tap(6.25, 2, interval: 0.25)
+        try tap(6.5, 3, interval: 0.25)
+        try tap(6.7, 1)
+        // Login input has no desktop context, even when the positions match.
+        for _ in 0..<2 {
+            for down in [true, false] {
+                guard let event = mouse.change(1, down, at: point),
+                      event.getIntegerValueField(.mouseEventClickState) == 1 else { throw Failure("Login click changed") }
+            }
+        }
+        print("Private Quartz and AppKit single, double, triple, drag and reset checks passed")
     }
 
     private static func checkScroll() throws {
@@ -2948,7 +3005,7 @@ struct MacEntryCheck {
         window.contentView = scroll
         window.layoutIfNeeded()
         let anchor = CGPoint(x: 90, y: 80)
-        for (v, h) in [(0, 120), (0, -120), (120, 0), (-120, 0)] {
+        for (v, h) in [(0, 120), (0, -120), (120, 0), (-120, 0), (0, 5), (0, -5), (1, 0), (-1, 0)] {
             scroll.contentView.scroll(to: CGPoint(x: 500, y: 500))
             scroll.reflectScrolledClipView(scroll.contentView)
             RunLoop.main.run(until: Date().addingTimeInterval(0.08))

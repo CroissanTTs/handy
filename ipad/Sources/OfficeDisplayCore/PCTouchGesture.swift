@@ -1,15 +1,39 @@
 import Foundation
 
-/// Convert movement of the content (right/down positive) into PC wheel notches.
+/// Local choice for continuous input. Ordinary mouse wheels always use detents.
+public enum PCScrollMode: String, CaseIterable, Sendable {
+    case automatic, fine, notched
+
+    public func usesFineDeltas(macOS: Bool?) -> Bool {
+        switch self {
+        case .automatic: return macOS == true
+        case .fine: return true
+        case .notched: return false
+        }
+    }
+}
+
+/// Convert movement of the content (right/down positive) into PC wheel units.
 /// Use a fresh instance per continuous gesture, or per discrete wheel event.
 public struct PCScrollMotion {
     private var x: CGFloat = 0, y: CGFloat = 0
     private var vertical: Bool?
 
-    public init() {}
+    let fine: Bool
+    private var nextSend: TimeInterval?
+    private var lastSample: TimeInterval?
 
-    public mutating func advance(dx: CGFloat, dy: CGFloat, precise: Bool = true) -> (v: Int, h: Int)? {
+    public init(fine: Bool = false) { self.fine = fine }
+
+    public mutating func advance(dx: CGFloat, dy: CGFloat, precise: Bool = true,
+                                 at time: TimeInterval? = nil, ending: Bool = false) -> (v: Int, h: Int)? {
         guard dx.isFinite, dy.isFinite else { return nil }
+        if fine && precise {
+            let time = time ?? ProcessInfo.processInfo.systemUptime
+            guard time.isFinite, time >= (lastSample ?? 0) else { return nil }
+            lastSample = time
+            return continuous(dx: dx, dy: dy, time: time, ending: ending)
+        }
         let scale: CGFloat = precise ? 24 : 1
         x += dx
         y += dy
@@ -23,6 +47,29 @@ public struct PCScrollMotion {
         x = yAxis ? 0 : remainder
         y = yAxis ? remainder : 0
         return yAxis ? (steps * 120, 0) : (0, -steps * 120)
+    }
+
+    /// Preserve the 120 units / 24 pt gain. Only the current gesture owns
+    /// pending motion. A normal lift flushes it, cancellation drops it.
+    private mutating func continuous(dx: CGFloat, dy: CGFloat, time: TimeInterval,
+                                     ending: Bool) -> (v: Int, h: Int)? {
+        x += dx
+        y += dy
+        let yAxis = vertical ?? (abs(y) >= abs(x))
+        let offset = yAxis ? y : x
+        let interval = 1.0 / 60
+        // Allow a little dispatch jitter without drifting or sending a
+        // backlog after a pause. There is no timer or idle traffic.
+        let due = nextSend ?? time
+        guard ending || time + interval / 8 >= due else { return nil }
+        let units = Int(max(-480, min(480, (offset * 5 + 0.5).rounded(.down))))
+        guard units != 0 else { return nil }
+        vertical = yAxis
+        nextSend = max(due, time) + interval
+        let remainder = abs(offset) > 96 ? 0 : offset - CGFloat(units) / 5
+        x = yAxis ? 0 : remainder
+        y = yAxis ? remainder : 0
+        return yAxis ? (units, 0) : (0, -units)
     }
 }
 
@@ -66,20 +113,23 @@ public struct PCTouchGesture {
     public var isDragging: Bool { state == .dragging }
     private var origin = CGPoint.zero
     private var last = CGPoint.zero
-    private var motion = PCScrollMotion()
+    private var motion: PCScrollMotion
     private let allowsPinch: Bool
     private var pair: (CGPoint, CGPoint)?
     private var pinch: DesktopZoomGesture?
     public private(set) var pinchZoom: DesktopZoom?
 
-    public init(surface: Surface, bounds: CGRect, zoom: DesktopZoom = DesktopZoom(), allowsPinch: Bool = true) {
+    public init(surface: Surface, bounds: CGRect, zoom: DesktopZoom = DesktopZoom(),
+                allowsPinch: Bool = true, fineScrolling: Bool = false) {
+        motion = PCScrollMotion(fine: fineScrolling)
         self.allowsPinch = allowsPinch
         viewport = surface.viewport(in: bounds, zoom: zoom)
         area = surface == .trackpad ? bounds : (viewport?.visibleRect ?? .zero)
     }
 
     /// Pass all current contacts, including the lifting fingers for the final sample.
-    public mutating func sample(_ points: [CGPoint], ending: Bool = false) -> [PCInput] {
+    public mutating func sample(_ points: [CGPoint], at time: TimeInterval? = nil,
+                                ending: Bool = false) -> [PCInput] {
         guard state != .finished else { return [] }
         guard (1...2).contains(points.count), !area.isEmpty,
               area.width <= CGFloat(Int16.max), area.height <= CGFloat(Int16.max),
@@ -97,7 +147,7 @@ public struct PCTouchGesture {
                 switch PCTwoFingerIntent(from: p, q, to: points[0], points[1]) {
                 case .waiting: return []
                 case .pinch:
-                    guard let viewport, let zoom = DesktopZoomGesture(viewport: viewport, points: [p, q])
+                    guard allowsPinch, let viewport, let zoom = DesktopZoomGesture(viewport: viewport, points: [p, q])
                     else { return cancel() }
                     pair = nil
                     pinch = zoom
@@ -107,8 +157,8 @@ public struct PCTouchGesture {
                     pair = nil
                 }
             }
-            if state == .scrolling { return scroll(to: center) }
-            if allowsPinch, viewport != nil { pair = (points[0], points[1]) }
+            if state == .scrolling { return scroll(to: center, at: time, ending: ending) }
+            if motion.fine || (allowsPinch && viewport != nil) { pair = (points[0], points[1]) }
             let release = state == .dragging
             state = .scrolling
             origin = center
@@ -155,9 +205,10 @@ public struct PCTouchGesture {
         return state == .dragging ? [.button(1, false)] : []
     }
 
-    private mutating func scroll(to point: CGPoint) -> [PCInput] {
+    private mutating func scroll(to point: CGPoint, at time: TimeInterval?, ending: Bool) -> [PCInput] {
         defer { last = point }
-        guard let (v, h) = motion.advance(dx: point.x - last.x, dy: point.y - last.y) else { return [] }
+        guard let (v, h) = motion.advance(dx: point.x - last.x, dy: point.y - last.y,
+                                          at: time, ending: ending) else { return [] }
         if let viewport {
             guard let p = viewport.pixel(at: origin) else { return cancel() }
             return [.scrollAt(x: p.x, y: p.y, vertical: v, horizontal: h)]

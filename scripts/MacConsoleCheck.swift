@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import ScreenCaptureKit
 import CryptoKit
 @testable import OfficeDisplayCore
 
@@ -10,7 +11,8 @@ import CryptoKit
 @main
 @MainActor
 struct MacConsoleCheck {
-    enum Failure: Error { case fixture, loopback, timeout, privateSource, unsafe, mismatch, missingDisplayWake }
+    enum Failure: Error { case fixture, loopback, timeout, privateSource, unsafe, mismatch, missingDisplayWake
+        case refusalRetry, refusalInput, refusalCapture, refusalPower, refusalResumed, refusalGrant }
 
     @available(macOS 14, *)
     @MainActor
@@ -40,7 +42,7 @@ struct MacConsoleCheck {
     enum Mode: String, CaseIterable {
         case launchOff, launchLocked, retain, detectLater, backgroundUnlock, lateUnlock, missedUnlock, loginWindow
         case pausedLockedReturn, readOnlyLocked, visibleLogin, interactiveLogin, retainedLogin
-        case wakeOnly, missingLogin, deniedLogin, timedOutLogin
+        case wakeOnly, missingLogin, deniedLogin, declinedLogin, timedOutLogin, declinedDesktop
     }
 
     @available(macOS 14, *)
@@ -53,10 +55,10 @@ struct MacConsoleCheck {
         var console: Snapshot
         switch mode {
         case .launchOff: console = asleep
-        case .wakeOnly, .missingLogin, .deniedLogin, .timedOutLogin:
+        case .wakeOnly, .missingLogin, .deniedLogin, .declinedLogin, .timedOutLogin:
             console = Snapshot(active: true, displayAsleep: false, lockReported: true, systemLoginActive: true)
         case .launchLocked, .backgroundUnlock, .readOnlyLocked, .visibleLogin, .interactiveLogin: console = restricted
-        case .retain, .detectLater, .lateUnlock, .missedUnlock, .loginWindow, .pausedLockedReturn, .retainedLogin: console = awake
+        case .retain, .detectLater, .lateUnlock, .missedUnlock, .loginWindow, .pausedLockedReturn, .retainedLogin, .declinedDesktop: console = awake
         }
         if androidSession != nil { console = awake }
         if observe {
@@ -94,13 +96,14 @@ struct MacConsoleCheck {
         var loginStreams = [LoginStream]()
         var screenAllowed = true
         let tray = MacMenuBar()
+        weak var captureOwner: MacSharingSession?
         let session = MacSharingSession(preferences: defaults, power: power,
             inspectConsole: { snapshot() }, reloadPairings: { host in
                 reloads += 1
                 if mode == .backgroundUnlock && reloads == 1 { throw Devices.Failure.keychain }
                 return try MacPairings(host: host, data: stored) { _, _ in throw Failure.unsafe }
             }, checkPermissions: { MacSharingPermissions(screen: screenAllowed, input: true) },
-            makeLoginStream: {
+            makeLoginStream: { _ in
                 let stream = LoginStream()
                 loginStreams.append(stream)
                 return stream
@@ -112,12 +115,19 @@ struct MacConsoleCheck {
                         pauses.append(paused)
                         setup.onDisplayPause(paused)
                     }, onDisplayWake: setup.onDisplayWake, onLoginInput: setup.onLoginInput, capture: {
-                        captures += 1
-                        let sample = snapshot()
-                        if sample.lockReported || !sample.dataAvailable || !sample.active || sample.systemLoginActive {
-                            throw Failure.privateSource
+                        guard let captureOwner else { throw Failure.fixture }
+                        return try await captureOwner.captureWithConsent {
+                            captures += 1
+                            if mode == .declinedDesktop, captures == 1 {
+                                throw NSError(domain: SCStreamError.errorDomain,
+                                              code: SCStreamError.Code.userDeclined.rawValue)
+                            }
+                            let sample = snapshot()
+                            if sample.lockReported || !sample.dataAvailable || !sample.active || sample.systemLoginActive {
+                                throw Failure.privateSource
+                            }
+                            return sample.displayAsleep ? sleepScreen : picture
                         }
-                        return sample.displayAsleep ? sleepScreen : picture
                     }, input: { input in
                         guard let input else { return }
                         if case .text("resumed") = input { events += 1 }
@@ -134,6 +144,7 @@ struct MacConsoleCheck {
                         setup.event(state)
                     })
             }
+        captureOwner = session
         func wait(_ ready: () -> Bool) async throws {
             let deadline = ContinuousClock.now + .seconds(6)
             while !ready() {
@@ -141,7 +152,7 @@ struct MacConsoleCheck {
                 try await Task.sleep(for: .milliseconds(50))
             }
         }
-        if [.visibleLogin, .missingLogin, .deniedLogin, .timedOutLogin].contains(mode) { session.loginAccess = .view }
+        if [.visibleLogin, .missingLogin, .deniedLogin, .declinedLogin, .timedOutLogin].contains(mode) { session.loginAccess = .view }
         if [.interactiveLogin, .readOnlyLocked, .retainedLogin].contains(mode) { session.loginAccess = .control }
         if observe { tray.observeConsoleForCheck(session) }
         session.launch(in: tray)
@@ -219,8 +230,9 @@ struct MacConsoleCheck {
         }
         var loginFrames = 0
         var cards = 0, testScreens = 0, wrong = false, closed = false
-        let viewer = PCConnection(host: "127.0.0.1", port: port, pin: identity.fingerprint,
-            identity: privateKey, mode: .desktop, pair: false, autoReconnect: false) {
+        func makeViewer() -> PCConnection {
+            PCConnection(host: "127.0.0.1", port: port, pin: identity.fingerprint,
+                         identity: privateKey, mode: .desktop, pair: false, autoReconnect: false) {
                 switch $0 {
                 case .frame(let frame):
                     switch (frame.image.width, frame.image.height) {
@@ -234,6 +246,15 @@ struct MacConsoleCheck {
                 default: break
                 }
             }
+        }
+        // Recreate the application model with the same isolated preferences.
+        // Never touch real devices or permissions on this path.
+        func reopenedHost() -> MacSharingSession {
+            MacSharingSession(preferences: defaults, inspectConsole: { snapshot() },
+                checkPermissions: { MacSharingPermissions(screen: screenAllowed, input: true) },
+                open: { _ in throw Failure.fixture })
+        }
+        let viewer = makeViewer()
         defer { viewer.stop() }
         // No notification this time. The host must discover the restriction
         // while handling the first signed connection, before any real sample.
@@ -241,6 +262,39 @@ struct MacConsoleCheck {
         viewer.start()
         try await wait { (cards + testScreens > 0 && !session.resizing) || closed || wrong }
         guard !closed && !wrong && admissions == 1 && sessions == 1 else { throw Failure.loopback }
+        if mode == .declinedDesktop {
+            guard screenAllowed, session.captureNeedsAttention, cards == 1, captures == 1, !session.canReceiveInput
+            else { throw Failure.refusalCapture }
+            let reopened = reopenedHost()
+            guard reopened.captureNeedsAttention else { throw Failure.refusalRetry }
+            let cover = try await reopened.captureWithConsent { throw Failure.refusalRetry }
+            guard cover.image.width == 960, cover.image.height == 540 else { throw Failure.refusalCapture }
+            viewer.input(.text("blocked"))
+            viewer.stop()
+            try await wait { disconnects == 1 }
+            closed = false
+            let retry = makeViewer()
+            defer { retry.stop() }
+            retry.start()
+            try await wait { cards == 2 && !session.resizing }
+            retry.input(.text("blocked"))
+            retry.input(.click(1, 1, 1, true))
+            try await Task.sleep(for: .milliseconds(120))
+            guard !closed, !wrong, !strayInput, captures == 1, screenRequests == 0,
+                  session.captureNeedsAttention, !session.canReceiveInput, testScreens == 0, holds == 0
+            else { throw Failure.refusalInput }
+            guard session.resumeCaptureLocally(), !reopenedHost().captureNeedsAttention
+            else { throw Failure.refusalGrant }
+            try await wait { testScreens == 1 && !session.resizing }
+            retry.input(.text("resumed"))
+            try await wait { events == 1 }
+            // Both signed connections use the same peer. The listener
+            // deliberately retains one admission until the peer changes.
+            guard !session.captureNeedsAttention, !strayInput, captures == 2, reviews == 0,
+                  admissions == 1, sessions == 2, disconnects == 1, !closed, !wrong else { throw Failure.mismatch }
+            print("OK declinedDesktop one refusal across signed reconnect and recreated host, input only after local resume")
+            return
+        }
         let retained = [.retain, .lateUnlock, .missedUnlock, .loginWindow, .pausedLockedReturn, .retainedLogin].contains(mode)
         if retained {
             guard cards == 0, testScreens == 1, !session.protected, holds == 1 else { throw Failure.mismatch }
@@ -285,7 +339,7 @@ struct MacConsoleCheck {
                   tray.state == .protected else { throw Failure.unsafe }
             viewer.input(.text("ignored"))
         }
-        if [.missingLogin, .wakeOnly, .deniedLogin, .timedOutLogin].contains(mode) {
+        if [.missingLogin, .wakeOnly, .deniedLogin, .declinedLogin, .timedOutLogin].contains(mode) {
             guard screenRequests == 0, captures == 0, session.protected else { throw Failure.unsafe }
             if mode == .deniedLogin {
                 guard session.lastCover == .preparing, let stream = loginStreams.first else { throw Failure.mismatch }
@@ -304,6 +358,23 @@ struct MacConsoleCheck {
                 session.consoleChanged(.check, snapshot: console)
                 try await wait { cards == 3 && !session.resizing }
                 guard session.lastCover == .preparing else { throw Failure.mismatch }
+            } else if mode == .declinedLogin {
+                // Direct capture can be refused even when the preflight
+                // still says "allowed". Neither a retry tap nor a timer
+                // may make macOS ask the owner again after that decision.
+                guard let stream = loginStreams.first else { throw Failure.mismatch }
+                stream.failure = .restricted
+                stream.handler?(nil)
+                try await wait { cards == 2 && !session.resizing }
+                try await Task.sleep(for: .milliseconds(1100))
+                session.consoleChanged(.check, snapshot: console)
+                viewer.input(.click(40, 40, 1, true))
+                viewer.input(.click(40, 40, 1, false))
+                try stream.emit()
+                try await Task.sleep(for: .milliseconds(180))
+                guard stream.stopped, screenAllowed, session.lastCover == .permission,
+                      loginStreams.count == 1, loginFrames == 0, session.captureNeedsAttention,
+                      !session.resumeCaptureLocally() else { throw Failure.refusalRetry }
             } else if mode == .timedOutLogin {
                 guard let stream = loginStreams.first else { throw Failure.mismatch }
                 try await wait { cards == 2 && !session.resizing }
@@ -485,6 +556,23 @@ struct MacConsoleCheck {
                 try await wait { pauses == [true, false] }
             }
         }
+        if mode == .declinedLogin {
+            try await wait { !session.protected && cards >= 3 && !session.resizing }
+            viewer.input(.text("blocked"))
+            viewer.enterBackground()
+            try await wait { pauses == [true] }
+            viewer.enterForeground()
+            try await wait { pauses == [true, false] && cards >= 4 && !session.resizing }
+            guard captures == 0 else { throw Failure.refusalCapture }
+            guard !session.canReceiveInput, !strayInput else { throw Failure.refusalInput }
+            guard screenRequests == 0, holds == 0 else { throw Failure.refusalPower }
+            guard session.captureNeedsAttention, reopenedHost().captureNeedsAttention else { throw Failure.refusalResumed }
+            screenAllowed = false
+            guard !session.resumeCaptureLocally() else { throw Failure.refusalGrant }
+            screenAllowed = true
+            guard session.resumeCaptureLocally(), !session.captureNeedsAttention, !reopenedHost().captureNeedsAttention
+            else { throw Failure.mismatch }
+        }
         try await wait { closed || wrong || (testScreens > prior && !session.resizing) }
         let expectedReads = mode == .backgroundUnlock ? 2 : (mode == .launchOff ? 0 : 1)
         guard !wrong, !closed, !session.protected, session.lastCover == nil,
@@ -504,6 +592,40 @@ struct MacConsoleCheck {
         print("OK", mode.rawValue, "one signed connection, covers", cards, "login frames", loginFrames, "fresh synthetic input")
     }
 
+    @available(macOS 14, *)
+    static func checkCaptureRequests() async throws {
+        var paused = false, asks = 0
+        let requests = MacScreenRequests(paused: { paused }, pause: { paused = true })
+        var dismissal: CheckedContinuation<Void, Never>?
+        let first = Task { @MainActor in
+            try await requests.perform {
+                asks += 1
+                await withCheckedContinuation { dismissal = $0 }
+                throw NSError(domain: SCStreamError.errorDomain, code: SCStreamError.Code.userDeclined.rawValue)
+            }
+        }
+        while dismissal == nil { await Task.yield() }
+        first.cancel() // A lock-screen deadline elapsed while the system decision was outstanding.
+        let retry = Task { @MainActor in
+            try await requests.perform { asks += 1 }
+        }
+        await Task.yield()
+        dismissal?.resume()
+        for result in [await first.result, await retry.result] {
+            guard case .failure(let error) = result, MacCaptureRestriction.matches(error)
+            else { throw Failure.refusalRetry }
+        }
+        guard asks == 1, paused else { throw Failure.refusalRetry }
+        paused = false
+        let fresh = try await requests.perform { asks += 1; return 9 }
+        guard fresh == 9, asks == 2 else { throw Failure.refusalGrant }
+        do {
+            try await requests.perform { throw CancellationError() }
+        } catch is CancellationError {}
+        guard !paused else { throw Failure.refusalCapture }
+        print("OK one outstanding request, late refusal honored after timeout, no replay until local resume")
+    }
+
     static func main() {
         guard #available(macOS 14, *) else { exit(77) }
         setbuf(stdout, nil)
@@ -518,7 +640,10 @@ struct MacConsoleCheck {
                 } else if CommandLine.arguments.contains("--observe-console") {
                     try await run(.launchLocked, observe: true)
                 } else if CommandLine.arguments.contains("--login") {
+                    try await checkCaptureRequests()
                     try await run(.deniedLogin)
+                    try await run(.declinedDesktop)
+                    try await run(.declinedLogin)
                     try await run(.timedOutLogin)
                     try await run(.missingLogin)
                     try await run(.wakeOnly)
@@ -527,6 +652,7 @@ struct MacConsoleCheck {
                     try await run(.readOnlyLocked)
                     try await run(.retainedLogin)
                 } else {
+                    try await checkCaptureRequests()
                     for mode in Mode.allCases { try await run(mode) }
                 }
                 exit(0)

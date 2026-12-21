@@ -898,6 +898,77 @@ final class MacFrameWindowTests: XCTestCase {
         XCTAssertEqual(w.remaining(at: 1.042), 0.123, accuracy: 0.0001)
     }
 
+    func testScrollWakeSurvivesAStaleImageAtBothRatesWithoutPollingAfterLift() throws {
+        for cadence in [MacStreamCadence.standard, .smooth] {
+            let tick = 1.0 / Double(cadence.rawValue)
+            for wheel: PCInput in [.scroll(5, 0), .scrollAt(x: 20, y: 30, vertical: 0, horizontal: -2)] {
+                var w = MacFrameWindow(rateKbps: 4096, pipelineVideo: true, cadence: cadence)
+                try w.sent(start: 1, now: 1, bytes: 800, delta: false)
+                _ = w.written(1)
+                _ = try w.acknowledge(1, at: 1.01)
+                _ = try w.skipped(start: 3, now: 3.001)
+                let old = w.remaining(at: 3.005)
+                XCTAssertTrue(w.noteInput(wheel, at: 3.005))
+                let after = w.remaining(at: 3.005)
+                XCTAssertEqual(after, tick - 0.005, accuracy: 0.00001)
+                XCTAssertFalse(w.noteInput(wheel, at: 3.006))
+                XCTAssertEqual(w.remaining(at: 3.006), tick - 0.006, accuracy: 0.00001)
+                _ = try w.skipped(start: 3 + tick, now: 3 + tick + 0.001)
+                XCTAssertEqual(w.remaining(at: 3 + tick), tick, accuracy: 0.00001)
+                XCTAssertFalse(w.idleWait)
+                _ = try w.skipped(start: 3 + 3 * tick, now: 3 + 3 * tick + 0.001)
+                XCTAssertTrue(w.idleWait)
+                XCTAssertEqual(w.remaining(at: 3 + 3 * tick), 0.125, accuracy: 0.00001)
+                XCTAssertEqual(w.sequence, 1)
+                XCTAssertEqual(w.pendingBytes, 0)
+                print("wheel-idle rate=\(cadence.rawValue)Hz was_ms=\(old * 1000) wait_ms=\(after * 1000)")
+            }
+        }
+    }
+
+    func testOnlyAnAcknowledgedQuietScrollCanAskForEarlierTextRepair() throws {
+        var w = try opened()
+        XCTAssertFalse(w.canRepairAfterScroll(at: 1, lastInput: nil))
+        _ = w.noteInput(.scroll(40, 0), at: 1)
+        XCTAssertFalse(w.canRepairAfterScroll(at: 1.249, lastInput: 1))
+        XCTAssertTrue(w.canRepairAfterScroll(at: 1.25, lastInput: 1))
+        XCTAssertFalse(w.canRepairAfterScroll(at: 1.26, lastInput: 1.1))
+        XCTAssertFalse(w.canRepairAfterScroll(at: 3, lastInput: 1))
+        try w.sent(start: 1.3, now: 1.3, bytes: 800, delta: true)
+        _ = w.written(2)
+        XCTAssertFalse(w.canRepairAfterScroll(at: 1.4, lastInput: 1))
+        _ = try w.acknowledge(2, at: 1.42)
+        XCTAssertFalse(w.canRepairAfterScroll(at: 1.45, lastInput: 1), "Slow presentation must keep normal repair timing")
+        var weak = try opened(rate: 512)
+        _ = weak.noteInput(.scroll(-1, 0), at: 1)
+        XCTAssertFalse(weak.canRepairAfterScroll(at: 1.25, lastInput: 1))
+    }
+
+    func testReplacedSourceCannotInheritWheelWakeOrRepair() throws {
+        var w = try opened()
+        _ = w.noteInput(.scrollAt(x: 10, y: 10, vertical: 20, horizontal: 0), at: 2)
+        XCTAssertTrue(w.canRepairAfterScroll(at: 2.25, lastInput: 2))
+        w.cancelScroll()
+        XCTAssertFalse(w.canRepairAfterScroll(at: 2.25, lastInput: 2))
+    }
+
+    func testWheelArrivingDuringCaptureDoesNotWaitForIdleOrBypassUnpaidTraffic() throws {
+        var w = try opened()
+        XCTAssertFalse(w.noteInput(.scroll(1, 0), at: 1.011))
+        _ = try w.skipped(start: 1, now: 1.012)
+        XCTAssertEqual(w.remaining(at: 1), 1.0 / 30, accuracy: 0.00001)
+        try w.sent(start: 1.1, now: 1.1, bytes: 128_000, delta: false)
+        _ = w.written(2)
+        _ = try w.acknowledge(2, at: 1.12)
+        let cost = w.remaining(at: 1.13)
+        XCTAssertGreaterThan(cost, 0.21)
+        XCTAssertFalse(w.noteInput(.scroll(-5, 0), at: 1.13))
+        XCTAssertEqual(w.remaining(at: 1.13), cost, accuracy: 0.00001)
+        _ = try w.skipped(start: 2, now: 2.001)
+        XCTAssertFalse(w.noteInput(.scroll(0, 0), at: 2.005))
+        XCTAssertEqual(w.remaining(at: 2.005), 0.12, accuracy: 0.00001)
+    }
+
     func testIdleInputShortensOneWaitWithoutExtraCreditOrMotionPolling() throws {
         var w = try opened(rate: 256)
         XCTAssertFalse(try w.skipped(start: 1, now: 1.003))

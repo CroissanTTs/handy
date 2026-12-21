@@ -1,6 +1,10 @@
 import SwiftUI
 import OfficeDisplayCore
 
+extension PCScrollMode {
+    static let preferenceKey = "handy.input.scrollMode"
+}
+
 #if os(iOS)
 import CoreMotion
 
@@ -207,6 +211,8 @@ final class LocalZoomCanvas: UIView {
 /// Both the full desktop and the floating trackpad use the same contact sequence rules.
 struct MobileTouchSurface: UIViewRepresentable {
     let surface: PCTouchGesture.Surface
+    var macTarget: Bool?
+    @AppStorage(PCScrollMode.preferenceKey) private var scrollMode = PCScrollMode.automatic
     var zoom = DesktopZoom()
     var relativeTouches = false
     var media: CGRect?
@@ -219,6 +225,7 @@ struct MobileTouchSurface: UIViewRepresentable {
 
     func makeUIView(context: Context) -> TouchCanvas {
         let canvas = TouchCanvas(surface: surface, zoom: zoom, relativeTouches: relativeTouches, send: send)
+        canvas.fineScrolling = scrollMode.usesFineDeltas(macOS: macTarget)
         canvas.media = media
         canvas.reservedTouches = reservedTouches
         canvas.signal = signal
@@ -229,6 +236,7 @@ struct MobileTouchSurface: UIViewRepresentable {
     }
 
     func updateUIView(_ view: TouchCanvas, context: Context) {
+        view.fineScrolling = scrollMode.usesFineDeltas(macOS: macTarget)
         view.media = media
         view.reservedTouches = reservedTouches
         view.signal = signal
@@ -247,6 +255,9 @@ final class TouchCanvas: UIView {
     private var send: (PCInput) -> Void
     private var gesture: PCTouchGesture?
     private(set) var relativeTouches: Bool
+    // A gesture retains the mode with which it began, even if another
+    // window changes the local preference while it is in progress.
+    var fineScrolling = false
     // Portrait has a separate gesture area below the image. Hardware mouse
     // coordinates and pinch anchors still use the image's actual rectangle.
     var media: CGRect? { didSet { if media != oldValue { resetMapping() } } }
@@ -406,13 +417,16 @@ final class TouchCanvas: UIView {
         }
         if recognizer.state == .began {
             scrolling = recognizer
-            mouse?.beginScroll(at: recognizer.location(in: self), continuous: recognizer.allowedScrollTypesMask == .continuous)
+            mouse?.beginScroll(at: recognizer.location(in: self),
+                               continuous: recognizer.allowedScrollTypesMask == .continuous,
+                               fineScrolling: fineScrolling)
         }
         guard scrolling === recognizer else { return }
         if [.began, .changed, .ended].contains(recognizer.state) {
             let delta = recognizer.translation(in: self)
             recognizer.setTranslation(.zero, in: self)
-            let events = mouse?.scroll(dx: delta.x, dy: delta.y) ?? []
+            let events = mouse?.scroll(dx: delta.x, dy: delta.y, at: ProcessInfo.processInfo.systemUptime,
+                                       ending: recognizer.state == .ended) ?? []
             events.forEach(send)
         }
         if [.ended, .cancelled, .failed].contains(recognizer.state) {
@@ -517,15 +531,15 @@ final class TouchCanvas: UIView {
 
     private func sample(ending: Bool = false) {
         guard gesture != nil || pad != nil else { return }
-        guard initialBounds == bounds else { return cancel() }
+        guard initialBounds == bounds, let time = contacts.map(\.timestamp).max() else { return cancel() }
         let points = contacts.map { $0.location(in: self) }
         let events: [PCInput]
         if relativeTouches {
-            guard pointerActive, let time = contacts.map(\.timestamp).max() else { return cancel() }
+            guard pointerActive else { return cancel() }
             events = pad?.sample(points, at: time, ending: ending) ?? []
             if ending { clearHold() } else { updateHold(at: time) }
         } else {
-            events = gesture?.sample(points, ending: ending) ?? []
+            events = gesture?.sample(points, at: time, ending: ending) ?? []
         }
         if let change = zoomChanged, let updated = pad?.pinchZoom ?? gesture?.pinchZoom, updated != zoom {
             // Keep these contacts on the same local pinch across SwiftUI updates.
@@ -561,9 +575,10 @@ final class TouchCanvas: UIView {
                                                stretch: stretch, zoom: zoom)
                 }
                 pad = PCFullScreenPad(bounds: bounds, role: surface == .trackpad ? .control : .desktop,
-                                      viewport: viewport, media: media)
+                                      viewport: viewport, media: media, fineScrolling: fineScrolling)
             } else {
-                gesture = PCTouchGesture(surface: surface, bounds: bounds, zoom: zoom, allowsPinch: zoomChanged != nil)
+                gesture = PCTouchGesture(surface: surface, bounds: bounds, zoom: zoom,
+                                         allowsPinch: zoomChanged != nil, fineScrolling: fineScrolling)
             }
         }
         sample()
@@ -603,6 +618,8 @@ final class TouchCanvas: UIView {
 #else
 struct PointerSurface: NSViewRepresentable {
     let width, height: Int
+    let macTarget: Bool?
+    @AppStorage(PCScrollMode.preferenceKey) private var scrollMode = PCScrollMode.automatic
     let command: PCKeyboard.Command
     let layout: PCKeyLayout
     let keyboardRequest: UInt
@@ -623,6 +640,7 @@ struct PointerSurface: NSViewRepresentable {
         view.configure(width: width, height: height, send: send)
         view.inputHint = inputHint
         view.quickRight = quickRight
+        view.fineScrolling = scrollMode.usesFineDeltas(macOS: macTarget)
         view.rightTiming = rightTiming
         view.configureKeyboard(command: command, layout: layout, physical: physical, enabled: keyboardEnabled, focus: focus)
         view.requestKeyboardFocus(keyboardRequest, eligible: canFocus)
@@ -642,6 +660,7 @@ final class MacPointerCanvas: MacCanvasInput {
     private var rightStart: (Int, TimeInterval, TimeInterval, Bool)?
     var rightTiming: (String) -> Void = { _ in }
     var quickRight = false
+    var fineScrolling = false
     private var motion = PCScrollMotion()
     private var lastWheel: TimeInterval?
     override var isFlipped: Bool { true }
@@ -751,11 +770,12 @@ final class MacPointerCanvas: MacCanvasInput {
               !event.phase.contains(.cancelled) else { lastWheel = nil; return }
         let continuing = lastWheel.map { (0...0.25).contains(event.timestamp - $0) } ?? false
         if !event.hasPreciseScrollingDeltas || event.phase.contains(.began) || !continuing {
-            motion = PCScrollMotion()
+            motion = PCScrollMotion(fine: fineScrolling && event.hasPreciseScrollingDeltas)
         }
         lastWheel = event.phase.contains(.ended) || !event.hasPreciseScrollingDeltas ? nil : event.timestamp
         if let (v, h) = motion.advance(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
-                                       precise: event.hasPreciseScrollingDeltas) {
+                                       precise: event.hasPreciseScrollingDeltas, at: event.timestamp,
+                                       ending: event.phase.contains(.ended)) {
             send(.scrollAt(x: p.x, y: p.y, vertical: v, horizontal: h))
         }
     }

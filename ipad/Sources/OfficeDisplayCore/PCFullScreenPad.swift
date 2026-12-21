@@ -22,12 +22,13 @@ public struct PCFullScreenPad {
     private var pinchOffset: CGFloat = 0
     public private(set) var pinchZoom: DesktopZoom?
 
-    public init(bounds: CGRect, role: Role = .desktop, viewport: DesktopViewport? = nil, media: CGRect? = nil) {
+    public init(bounds: CGRect, role: Role = .desktop, viewport: DesktopViewport? = nil,
+                media: CGRect? = nil, fineScrolling: Bool = false) {
         self.viewport = role == .desktop ? viewport : nil
         self.media = role == .desktop ? media : nil
         area = bounds
         holdDelay = role == .desktop ? 0.180 : 0.500
-        motion = PCTouchGesture(surface: .trackpad, bounds: bounds)
+        motion = PCTouchGesture(surface: .trackpad, bounds: bounds, fineScrolling: fineScrolling)
     }
 
     private func translated(_ points: [CGPoint]) -> [CGPoint] {
@@ -79,7 +80,7 @@ public struct PCFullScreenPad {
                 }
                 scrollStart = (a, b)
                 phase = .two
-                return motion.sample(points, ending: ending)
+                return motion.sample(points, at: time, ending: ending)
             }
             if let pinch {
                 pinchZoom = pinch.update(translated(points))
@@ -110,7 +111,7 @@ public struct PCFullScreenPad {
                 scrollStart = nil
                 tapPair = nil
             }
-            return motion.sample(points, ending: ending)
+            return motion.sample(points, at: time, ending: ending)
         }
         guard phase != .two else { return cancel() }
         if phase == .idle {

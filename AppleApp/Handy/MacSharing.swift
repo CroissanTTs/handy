@@ -4,57 +4,6 @@ import OfficeDisplayCore
 import ScreenCaptureKit
 import SwiftUI
 
-/// PC buttons are 1/2/3 for left/middle/right. Quartz numbers them 0/2/1.
-/// Independently created up events can default to zero clicks. Carry the same
-/// click count and event number through the whole gesture, including cleanup.
-struct MacPointerButtons {
-    private struct Press {
-        let button: CGMouseButton
-        let number: Int64
-        let count: Int64
-    }
-    private var held = [Int: Press]()
-    private var serial: Int64 = 0
-    var pressed: [Int] { held.keys.sorted() }
-
-    private func event(_ type: CGEventType, at point: CGPoint, press: Press) -> CGEvent? {
-        let result = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
-                             mouseButton: press.button)
-        result?.setIntegerValueField(.mouseEventNumber, value: press.number)
-        result?.setIntegerValueField(.mouseEventClickState, value: press.count)
-        return result
-    }
-
-    mutating func change(_ button: Int, _ down: Bool, at point: CGPoint) -> CGEvent? {
-        guard (held[button] == nil) == down else { return nil }
-        let kind: CGEventType, native: CGMouseButton
-        switch button {
-        case 1: native = .left; kind = down ? .leftMouseDown : .leftMouseUp
-        case 2: native = .center; kind = down ? .otherMouseDown : .otherMouseUp
-        case 3: native = .right; kind = down ? .rightMouseDown : .rightMouseUp
-        default: return nil
-        }
-        if down {
-            serial = serial >= Int64(Int16.max) ? 1 : serial + 1
-            let press = Press(button: native, number: serial, count: 1)
-            guard let result = event(kind, at: point, press: press) else { return nil }
-            held[button] = press
-            return result
-        }
-        guard let press = held.removeValue(forKey: button) else { return nil }
-        return event(kind, at: point, press: press)
-    }
-
-    func move(to point: CGPoint) -> CGEvent? {
-        guard let button = held.keys.min(), let press = held[button] else {
-            return CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point,
-                           mouseButton: .left)
-        }
-        let kind: CGEventType = button == 1 ? .leftMouseDragged : (button == 3 ? .rightMouseDragged : .otherMouseDragged)
-        return event(kind, at: point, press: press)
-    }
-}
-
 enum MacScroll {
     static func event(vertical: Int, horizontal: Int, at location: CGPoint? = nil) -> CGEvent? {
         guard let v = Int16(exactly: vertical), let h = Int16(exactly: horizontal) else { return nil }
@@ -68,6 +17,7 @@ enum MacScroll {
 
 @MainActor
 protocol MacListener: AnyObject {
+    var pointerEpoch: UInt64 { get }
     var certificateFingerprint: String { get }
     var pairings: MacPairings? { get }
     var primaryAllowsInput: Bool { get }
@@ -312,13 +262,27 @@ final class MacSharingSession: ObservableObject {
             }
         }
     }
-    private let makeLoginStream: (@MainActor () -> any MacLoginStream)?
+    private let makeLoginStream: (@MainActor (MacScreenRequests) -> any MacLoginStream)?
+    private lazy var screenRequests = MacScreenRequests(
+        paused: { [weak self] in self?.captureNeedsAttention != false },
+        pause: { [weak self] in self?.captureNeedsAttention = true })
     private var loginStream: (any MacLoginStream)?
     private var loginID: UUID?
     private var loginPicture: HostPicture?
     private var loginNotice: MacPrivacyFrame.Action = .preparing
     private(set) var lastCover: MacPrivacyFrame.Action?
     @Published private(set) var lastLoginResult: MacLoginResult?
+    // A system stop or refusal can coexist with a positive preflight. Do
+    // not turn a wake, tab change or incoming reconnect into another ask.
+    @Published private(set) var captureNeedsAttention = false {
+        didSet {
+            guard appOwned, !synthetic, oldValue != captureNeedsAttention else { return }
+            // Remember only a pause. A local resume never grants macOS access.
+            if captureNeedsAttention { preferences.set(true, forKey: Self.capturePauseKey) }
+            else { preferences.removeObject(forKey: Self.capturePauseKey) }
+        }
+    }
+    private static let capturePauseKey = "Handy.receiver.capturePaused.v1"
     private var loginDeadline: Task<Void, Never>?
     private var loginAttempts = 0
     private var loginAttemptTime: ContinuousClock.Instant?
@@ -389,9 +353,10 @@ final class MacSharingSession: ObservableObject {
              try Devices.receiverPairings(host: $0, quiet: true)
          },
          checkPermissions: @escaping @MainActor () -> MacSharingPermissions = MacSharingPermissions.current,
-         makeLoginStream: (@MainActor () -> any MacLoginStream)? = nil,
+         makeLoginStream: (@MainActor (MacScreenRequests) -> any MacLoginStream)? = nil,
          open: @escaping @MainActor (MacHostSetup) throws -> any MacListener) {
         self.preferences = preferences
+        captureNeedsAttention = preferences.bool(forKey: Self.capturePauseKey)
         self.power = power
         self.inspectConsole = inspectConsole
         self.makeLoginStream = makeLoginStream
@@ -519,6 +484,7 @@ final class MacSharingSession: ObservableObject {
         let wasAsleep = displayAsleep, wasProtected = protected
         let restricted = console.update(event, state)
         if wasAsleep != console.displayAsleep {
+            buttons.cancelClicks()
             displayAsleep = console.displayAsleep
             sleepingPicture = nil
         }
@@ -614,7 +580,7 @@ final class MacSharingSession: ObservableObject {
     private func requestDisplay(tapped: Bool = false) {
         // Waking a sleeping display never lifts the OS lock or grants access.
         let retry = tapped && loginPicture == nil && loginNotice == .retry && mayShowLogin
-        guard pairedControlDesktop, !displayPaused, displayAsleep || retry, console.ownerActive,
+        guard !captureNeedsAttention, pairedControlDesktop, !displayPaused, displayAsleep || retry, console.ownerActive,
               pauses.isEmpty || pauses == [.locked] else { return }
         power?.requestDisplay(loginRetry: retry)
         scheduleConsoleCheck()
@@ -641,6 +607,7 @@ final class MacSharingSession: ObservableObject {
     private var loginRestriction: MacPrivacyFrame.Action? {
         guard protected, console.ownerActive, pairedControlDesktop, !displayPaused,
               review == nil else { return .restricted }
+        guard !captureNeedsAttention else { return .permission }
         guard pauses == [.locked] else { return .restoring }
         if displayAsleep { return .wake }
         guard !console.unlockPending, let state = inspectConsole?(), state.active,
@@ -664,10 +631,11 @@ final class MacSharingSession: ObservableObject {
     private func failLogin(_ reason: MacLoginResult) {
         let replace = loginPicture != nil
         lastLoginResult = reason
+        if reason == .restricted { captureNeedsAttention = true }
         // A permission change is a new eligibility decision. Once granted
         // again, do not leave a spent retry counter on a loading cover.
         stopLogin(resetAttempts: reason == .denied)
-        loginNotice = reason == .denied ? .permission : .retry
+        loginNotice = reason == .denied || reason == .restricted ? .permission : .retry
         refreshLoginCover(replacingPicture: replace)
     }
 
@@ -705,7 +673,7 @@ final class MacSharingSession: ObservableObject {
             let delay = tapped ? 0.75 : (loginAttempts == 1 ? 1.0 : 4.0)
             guard ContinuousClock.now - last >= .seconds(delay), tapped || loginAttempts < 3 else { return }
         }
-        let stream = makeLoginStream(), id = UUID()
+        let stream = makeLoginStream(screenRequests), id = UUID()
         loginID = id
         loginStream = stream
         loginAttemptTime = .now
@@ -717,6 +685,10 @@ final class MacSharingSession: ObservableObject {
         }
         stream.start { [weak self] image in
             guard let self, self.loginID == id else { return }
+            if image == nil, self.loginStream?.failure == .restricted {
+                self.failLogin(.restricted)
+                return
+            }
             guard self.mayShowLogin else {
                 let replace = self.loginPicture != nil
                 self.stopLogin()
@@ -887,7 +859,9 @@ final class MacSharingSession: ObservableObject {
         lockedListener = nil
     }
 
-    var canReceiveInput: Bool { synthetic || (control && receiver?.primaryAllowsInput == true) }
+    var canReceiveInput: Bool {
+        synthetic || (control && (controllerOnly || !captureNeedsAttention) && receiver?.primaryAllowsInput == true)
+    }
 
     var canRemember: Bool {
         receiver?.pairings != nil && !synthetic && (display || control) && !PCProof.isVisitor(review?.1)
@@ -1013,6 +987,7 @@ final class MacSharingSession: ObservableObject {
 
     private var desktopNote: String {
         if protected { return protectedNote }
+        if !synthetic && !controllerOnly && captureNeedsAttention { return "屏幕共享已暂停，请在本机恢复" }
         if displayPaused { return "设备已连接 · 后台" }
         if synthetic { return "正在发送测试图" }
         return canReceiveInput ? "正在共享主屏幕和键鼠" : "正在共享主屏幕"
@@ -1115,6 +1090,7 @@ final class MacSharingSession: ObservableObject {
                 else { self.primaryDevice = device }
             }, onDisplayPause: { [weak self] paused in
                 guard let self, self.listenerID == generation, self.streaming else { return }
+                self.buttons.cancelClicks()
                 self.displayPaused = paused
                 if paused {
                     self.lastCover = nil
@@ -1142,7 +1118,7 @@ final class MacSharingSession: ObservableObject {
             }, capture: { [weak self] in
                 guard let self else { throw CancellationError() }
                 if synthetic { return try self.pattern.capture() }
-                return try await self.capture()
+                return try await self.captureWithConsent { try await self.capture() }
             }, input: { [weak self] value in
                 guard let self else { return }
                 if synthetic { self.pattern.apply(value) }
@@ -1349,7 +1325,7 @@ final class MacSharingSession: ObservableObject {
     }
 
     private func currentGeometry(_ session: UUID) -> MacCaptureGeometry? {
-        guard captureSession == session, approved, display, !synthetic, !controllerOnly,
+        guard captureSession == session, approved, display, !synthetic, !controllerOnly, !captureNeedsAttention,
               let id = displayID, id == CGMainDisplayID(), CGPreflightScreenCaptureAccess(),
               let mode = CGDisplayCopyDisplayMode(id) else { return nil }
         return MacCaptureGeometry(displayID: id, bounds: CGDisplayBounds(id), pixelWidth: mode.pixelWidth,
@@ -1369,6 +1345,45 @@ final class MacSharingSession: ObservableObject {
         let old = activeFeed
         activeFeed = nil
         old?.source.stop()
+    }
+
+    /// A static cover keeps the approved link alive. Only the local owner
+    /// can resume direct capture after ScreenCaptureKit explicitly stops it.
+    func captureWithConsent(_ source: @MainActor () async throws -> HostPicture) async throws -> HostPicture {
+        guard !captureNeedsAttention else { return try MacPrivacyFrame.make(.permission) }
+        let session = captureSession
+        do {
+            return try await source()
+        } catch where MacCaptureRestriction.matches(error) {
+            try Task.checkCancellation()
+            guard let session, session == captureSession, !protected else { throw CancellationError() }
+            captureNeedsAttention = true
+            stopFeed()
+            captured = nil
+            dimensions = .zero
+            releaseHeldInputs()
+            updateAvailability()
+            note = desktopNote
+            return try MacPrivacyFrame.make(.permission)
+        }
+    }
+
+    @discardableResult
+    func resumeCaptureLocally() -> Bool {
+        guard captureNeedsAttention, appOwned, !synthetic, !protected, pauses.isEmpty,
+              let state = inspectConsole?(), state.active, state.dataAvailable, !state.lockReported,
+              !state.systemLoginActive, !state.displayAsleep else { return false }
+        refreshPermissions()
+        guard systemAccess.screen else { return false }
+        captureNeedsAttention = false
+        if streaming, !controllerOnly {
+            captureSession = UUID()
+            displayID = CGMainDisplayID()
+            note = desktopNote
+            if !displayPaused { receiver?.refreshDesktop() }
+        }
+        updateAvailability()
+        return true
     }
 
     private func capture() async throws -> HostPicture {
@@ -1413,7 +1428,10 @@ final class MacSharingSession: ObservableObject {
                 image = try await activeFeed.source.image()
             } else {
                 stopFeed()
-                let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+                let content = try await screenRequests.perform {
+                    guard self.captureScope(session) == scope else { throw CancellationError() }
+                    return try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+                }
                 try Task.checkCancellation()
                 guard let before = captureScope(session) else { throw CancellationError() }
                 if before != scope { continue }
@@ -1436,7 +1454,11 @@ final class MacSharingSession: ObservableObject {
                     }
                     activeFeed = (id, scope, source)
                     do {
-                        try await source.start()
+                        try await screenRequests.perform {
+                            guard self.activeFeed?.id == id, self.captureScope(session) == scope
+                            else { throw CancellationError() }
+                            try await source.start()
+                        }
                         image = try await source.image()
                     } catch {
                         if activeFeed?.id == id { stopFeed() }
@@ -1448,8 +1470,12 @@ final class MacSharingSession: ObservableObject {
                     config.width = width
                     config.height = height
                     config.showsCursor = false
+                    config.capturesAudio = false
                     config.preservesAspectRatio = true
-                    image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                    image = try await screenRequests.perform {
+                        guard self.captureScope(session) == scope else { throw CancellationError() }
+                        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                    }
                 }
             }
             try Task.checkCancellation()
@@ -1470,6 +1496,7 @@ final class MacSharingSession: ObservableObject {
     }
 
     private func releaseHeldInputs() {
+        buttons.cancelClicks()
         selectionCopy.cancel()
         for transition in keys.release() { keyboard(transition) }
         for button in buttons.pressed { mouse(button, false, CGEvent(source: nil)?.location ?? .zero) }
@@ -1511,26 +1538,34 @@ final class MacSharingSession: ObservableObject {
             return CGPoint(x: bounds.minX + CGFloat(x) * bounds.width / dimensions.width,
                            y: bounds.minY + CGFloat(y) * bounds.height / dimensions.height)
         }
-        func overHandy(_ location: CGPoint) -> Bool {
+        func windowAt(_ location: CGPoint) -> Int {
             let position = CGPoint(x: location.x, y: CGDisplayBounds(CGMainDisplayID()).height - location.y)
-            let top = NSWindow.windowNumber(at: position, belowWindowWithWindowNumber: 0)
-            return top > 0 && NSApp.window(withWindowNumber: top) != nil
+            return NSWindow.windowNumber(at: position, belowWindowWithWindowNumber: 0)
         }
+        var target: Int?
+        var buttonPoint: CGPoint?
         // Release events must always be able to reach the system.
         switch input {
         case .text, .key(_, true):
             if boundary.blocksKeyboard { return releaseHeldInputs() }
         case .click(let x, let y, _, true), .scrollAt(let x, let y, _, _):
-            if overHandy(point(x, y)) { return releaseHeldInputs() }
+            target = windowAt(point(x, y))
         case .button(_, true), .scroll:
-            guard let cursor = CGEvent(source: nil)?.location, !overHandy(cursor) else { return releaseHeldInputs() }
+            guard let cursor = CGEvent(source: nil)?.location else { return releaseHeldInputs() }
+            target = windowAt(cursor)
+            buttonPoint = cursor
+        default: break
+        }
+        if let top = target, top > 0, NSApp.window(withWindowNumber: top) != nil { return releaseHeldInputs() }
+        switch input {
+        case .key, .text, .scroll, .scrollAt: buttons.cancelClicks()
         default: break
         }
         switch input {
         case .move(let x, let y):
             pointer(buttons.move(to: point(x, y)))
-        case .click(let x, let y, let b, let down): mouse(b, down, point(x, y))
-        case .button(let b, let down): mouse(b, down, CGEvent(source: nil)?.location ?? .zero)
+        case .click(let x, let y, let b, let down): mouse(b, down, point(x, y), target: target)
+        case .button(let b, let down): mouse(b, down, buttonPoint ?? CGEvent(source: nil)?.location ?? .zero, target: target)
         case .scroll(let v, let h):
             pointer(MacScroll.event(vertical: v, horizontal: h))
         case .scrollAt(let x, let y, let v, let h):
@@ -1566,8 +1601,13 @@ final class MacSharingSession: ObservableObject {
         event?.post(tap: .cghidEventTap)
     }
 
-    private func mouse(_ button: Int, _ down: Bool, _ point: CGPoint) {
-        pointer(buttons.change(button, down, at: point))
+    private func mouse(_ button: Int, _ down: Bool, _ point: CGPoint, target: Int? = nil) {
+        let context = target.map { window in
+            MacPointerButtons.Context(time: ProcessInfo.processInfo.systemUptime,
+                                      interval: NSEvent.doubleClickInterval, window: window,
+                                      epoch: receiver?.pointerEpoch ?? 0)
+        }
+        pointer(buttons.change(button, down, at: point, context: context))
     }
 }
 
@@ -1918,6 +1958,14 @@ private struct MacTrustedDevices: View {
     var body: some View {
         if sharing.appOwned, !sharing.synthetic {
             Section("自动接收与配对") {
+                if sharing.captureNeedsAttention {
+                    Label("屏幕共享已暂停", systemImage: "pause.circle")
+                    Text("系统已停止或拒绝采集。重新打开 Handy 仍会暂停。请检查「隐私与安全性 → 录屏与系统录音」，再从这里恢复。")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button("恢复屏幕共享") { sharing.resumeCaptureLocally() }
+                        .disabled(sharing.protected)
+                        .accessibilityIdentifier("share.resumeCapture")
+                }
                 MacLoginToggle()
                 Toggle("打开 Handy 时自动接收", isOn: $sharing.automaticReception)
                     .accessibilityIdentifier("share.onLaunch")

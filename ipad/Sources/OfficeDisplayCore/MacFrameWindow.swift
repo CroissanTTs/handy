@@ -99,6 +99,7 @@ struct MacFrameWindow {
     private var idleStart: TimeInterval?
     private var lastIdleWake: TimeInterval?
     private var lastChange: TimeInterval?
+    private var lastWheel: TimeInterval?
     var idleWait: Bool { idleStart != nil }
 
     /// Short 60 Hz waits alone need sub-millisecond leeway. Avoid strict
@@ -140,6 +141,7 @@ struct MacFrameWindow {
     mutating func changeBudget(_ rate: PCDisplayRate, at now: TimeInterval) -> Bool {
         guard canSample, pending.isEmpty, remaining(at: now) == 0 else { return false }
         bytesPerSecond = rate.rawValue * 125
+        cancelScroll()
         phase.reset()
         videoPaidThrough = nil
         moving = false
@@ -192,14 +194,33 @@ struct MacFrameWindow {
             lastEdit = now
             if edit.requested == nil { edit.requested = now }
             return cadence == .smooth ? noteDisplayChange(at: now) : shortenIdleWait(after: now)
-        case .scroll, .scrollAt:
+        case let .scroll(v, h), let .scrollAt(_, _, v, h):
+            guard v != 0 || h != 0 else { return false }
             lastEdit = nil
             edit.requested = nil
             edit.retry = false
             edit.cursorsWhileWaiting = 0
+            // A wheel packet can beat the application's first repaint. Wake
+            // both rates, keeping the low-bandwidth profile conservative.
+            if bytesPerSecond >= 1024 * 125 {
+                lastWheel = now
+                return noteDisplayChange(at: now)
+            }
         case .move, .relative: break
         }
         return cadence == .smooth && noteDisplayChange(at: now)
+    }
+
+    /// Forget only speculative scroll work, never outstanding byte or ACK debt.
+    mutating func cancelScroll() { lastWheel = nil }
+
+    /// Try a small lossless update only on a clear, fully acknowledged
+    /// link. A change in input, rate, or source invalidates the opportunity.
+    func canRepairAfterScroll(at now: TimeInterval, lastInput: TimeInterval?) -> Bool {
+        guard let lastWheel, lastWheel == lastInput, (0.25..<1).contains(now - lastWheel),
+              canSample, pending.isEmpty, remaining(at: now) == 0,
+              lastPresentationDelay < 2 / Double(cadence.rawValue) else { return false }
+        return true
     }
 
     /// A live source has a new frame. Only the speculative idle sleep may be shortened.
@@ -377,7 +398,11 @@ struct MacFrameWindow {
         // A skipped encode was a changed image. The IDR before it may have
         // cost more than four ticks. Do not mistake that delay for idle time,
         // spend credit early or retry at the duplicate-surface deadline.
-        if videoDropped || moving || turning || (lastChange.map { $0 >= start } ?? false) {
+        // A capture begun less than one tick after a wheel event can
+        // still contain the old surface. Recheck at the next tick, never
+        // extending that window with duplicates or bypassing a byte charge.
+        let awaitingScroll = lastWheel.map { now >= $0 && start - $0 < 1 / Double(cadence.rawValue) } ?? false
+        if videoDropped || moving || turning || awaitingScroll || (lastChange.map { $0 >= start } ?? false) {
             idleStart = nil
             lastChange = nil
             let period = 1 / Double(cadence.rawValue)

@@ -3,6 +3,61 @@ import AppKit
 import OfficeDisplayCore
 import ScreenCaptureKit
 
+/// One system decision may outlive the requesting connection or its login
+/// timeout. Serialize requests across both sources. Only the latest waiter
+/// can proceed and it must obtain its own fresh content and filters.
+@available(macOS 14, *)
+@MainActor
+final class MacScreenRequests {
+    private let paused: @MainActor () -> Bool
+    private let pause: @MainActor () -> Void
+    private var busy = false
+    private var waiter: (UUID, CheckedContinuation<Bool, Never>)?
+
+    init(paused: @escaping @MainActor () -> Bool, pause: @escaping @MainActor () -> Void) {
+        self.paused = paused
+        self.pause = pause
+    }
+
+    func perform<Value>(_ request: @MainActor () async throws -> Value) async throws -> Value {
+        try Task.checkCancellation()
+        if busy {
+            let id = UUID()
+            let admitted = await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    waiter?.1.resume(returning: false)
+                    waiter = (id, continuation)
+                }
+            } onCancel: {
+                Task { @MainActor [weak self] in
+                    guard let self, let (token, waiting) = self.waiter, token == id else { return }
+                    self.waiter = nil
+                    waiting.resume(returning: false)
+                }
+            }
+            guard admitted else { throw CancellationError() }
+        }
+        busy = true
+        defer {
+            let next = waiter
+            waiter = nil
+            busy = next != nil
+            next?.1.resume(returning: true)
+        }
+        try Task.checkCancellation()
+        guard !paused() else { throw MacCaptureRestriction() }
+        do {
+            let result = try await request()
+            try Task.checkCancellation()
+            return result
+        } catch {
+            // A late refusal belongs to the Mac owner even if a viewer left.
+            if MacCaptureRestriction.matches(error) { pause() }
+            throw error
+        }
+    }
+}
+
 /// Host-local preference. A viewer can never request or elevate this scope.
 enum MacLoginAccess: String, CaseIterable {
     case wake, view, control
@@ -24,6 +79,7 @@ enum MacLoginResult: String {
     case blank = "系统返回空白画面"
     case timeout = "等待系统锁屏画面超时"
     case denied = "屏幕录制权限不可用"
+    case restricted = "系统已停止或拒绝采集，等待本机处理"
     case captured = "已取得系统锁屏画面"
 }
 
@@ -128,6 +184,10 @@ struct MacLoginEvents {
 @available(macOS 14, *)
 @MainActor
 final class MacSystemLoginStream: MacLoginStream {
+    private let requests: MacScreenRequests
+
+    init(requests: MacScreenRequests) { self.requests = requests }
+
     private(set) var failure: MacLoginResult = .interrupted
     private var receiver: (@MainActor (CGImage?) -> Void)?
     private var feed: MacDisplayFeed?
@@ -163,13 +223,16 @@ final class MacSystemLoginStream: MacLoginStream {
     func start(_ receive: @escaping @MainActor (CGImage?) -> Void) {
         guard receiver == nil else { return }
         receiver = receive
-        reader = Task { [weak self] in
+        reader = Task { [weak self, requests] in
             do {
                 guard Self.ownerIsLocked(), CGPreflightScreenCaptureAccess(), let mapping = Self.mapping() else {
                     self?.fail()
                     return
                 }
-                let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                let content = try await requests.perform {
+                    guard Self.ownerIsLocked(), Self.mapping() == mapping else { throw CancellationError() }
+                    return try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                }
                 try Task.checkCancellation()
                 guard let self, self.receiver != nil else { return }
                 guard Self.ownerIsLocked(), Self.mapping() == mapping,
@@ -198,11 +261,14 @@ final class MacSystemLoginStream: MacLoginStream {
                 self.process = login
                 self.geometry = mapping
                 self.feed = feed
-                try await feed.start()
+                try await requests.perform {
+                    guard self.valid else { throw CancellationError() }
+                    try await feed.start()
+                }
                 try Task.checkCancellation()
                 self.reader = nil
                 self.changed()
-            } catch { self?.fail() }
+            } catch { self?.fail(error) }
         }
     }
 
@@ -223,11 +289,12 @@ final class MacSystemLoginStream: MacLoginStream {
                     self.receiver?(image)
                 }
                 if self?.valid == false { self?.fail() }
-            } catch { self?.fail() }
+            } catch { self?.fail(error) }
         }
     }
 
-    private func fail() {
+    private func fail(_ error: Error? = nil) {
+        if let error, MacCaptureRestriction.matches(error) { failure = .restricted }
         let receive = receiver
         stop()
         receive?(nil)

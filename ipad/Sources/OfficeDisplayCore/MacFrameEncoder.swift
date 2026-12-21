@@ -10,12 +10,15 @@ public struct HostPicture: Sendable {
     // Local only. Different displays or Retina modes can have the same output size.
     let captureGeometry: MacCaptureGeometry?
     let isWaitingScreen: Bool
+    // Local policy. A permission cover cannot wake or control a desktop.
+    let blocksInput: Bool
     // Local only. Identifies the scoped source, never the user or login process.
     let loginSession: UUID?
 
     /// A local waiting card is immutable until the listener refreshes its
     /// source. No cursor, display coordinates or idle recaptures are needed.
-    public init(waitingScreen image: CGImage) {
+    public init(waitingScreen image: CGImage, blocksInput: Bool = false) {
+        self.blocksInput = blocksInput
         self.image = image
         cursor = nil
         captureGeometry = nil
@@ -28,6 +31,7 @@ public struct HostPicture: Sendable {
         self.cursor = cursor
         self.captureGeometry = captureGeometry
         isWaitingScreen = false
+        blocksInput = false
         loginSession = nil
     }
 
@@ -36,6 +40,7 @@ public struct HostPicture: Sendable {
         cursor = nil
         captureGeometry = nil
         isWaitingScreen = false
+        blocksInput = false
         loginSession = session
     }
 }
@@ -716,15 +721,23 @@ actor MacFrameEncoder {
     }
 
     private func nextRepair(_ bitmap: Bitmap, at now: TimeInterval, lastInput: TimeInterval?,
-                            deltaLimit: Int?) throws -> Batch? {
+                            afterScroll: Bool, deltaLimit: Int?) throws -> Batch? {
         guard var plan = repair else { return nil }
         guard let since = plan.quietSince else {
             repair?.quietSince = now
             return nil
         }
-        guard now - max(since, lastInput ?? since) >= (rateKbps <= 512 ? 1.0 : 0.5) else { return nil }
-        // At most 100 ms at the agreed media rate, counting the complete wire header.
-        let limit = min(24 * 1024, rateKbps * 125 / 10, plan.remainingBytes) - 24
+        let quiet = now - max(since, lastInput ?? since)
+        // Normal repairs use up to 100 ms. An early post-scroll packet must
+        // fit a single period and leave every normally affordable tile eligible.
+        let header = 24, tileCap = 6144
+        var budget = min(24 * 1024, rateKbps * 125 / 10, plan.remainingBytes)
+        if quiet < (rateKbps <= 512 ? 1.0 : 0.5) {
+            let tick = rateKbps * 125 / cadence.rawValue
+            guard afterScroll, quiet >= 0.25, deltaLimit == nil, tick >= tileCap + header else { return nil }
+            budget = min(budget, tick)
+        }
+        let limit = budget - header
         // A nearly full window must not make repair permanently skip an otherwise affordable tile.
         if let deltaLimit, limit + 24 > deltaLimit { return nil }
         var batch = newBatch()
@@ -735,7 +748,7 @@ actor MacFrameEncoder {
             let region = plan.region(index, in: bitmap)
             // Skip costly photographic tiles once. A tile that would fit in a fresh
             // packet stays pending, without publishing its cache ID in this batch.
-            let result = try batch.append(region, from: bitmap, limit: limit, tileLimit: min(6144, limit))
+            let result = try batch.append(region, from: bitmap, limit: limit, tileLimit: min(tileCap, limit))
             if result == .full { break }
             if result == .added { plan.pending[index] = false }
             plan.next += 1
@@ -898,7 +911,8 @@ actor MacFrameEncoder {
     }
 
     func encode(_ picture: HostPicture, sequence: UInt32, at now: TimeInterval = ProcessInfo.processInfo.systemUptime,
-                lastInput: TimeInterval? = nil, deltaLimit: Int? = nil, videoLimit: Int? = nil,
+                lastInput: TimeInterval? = nil, afterScroll: Bool = false,
+                deltaLimit: Int? = nil, videoLimit: Int? = nil,
                 earlyEdit: Bool = false) throws -> Encoded? {
         try Task.checkCancellation()
         let w = picture.image.width, h = picture.image.height
@@ -1082,7 +1096,7 @@ actor MacFrameEncoder {
                     return packet(.tiles, body: Data())
                 }
                 guard let batch = try nextRepair(bitmap, at: now, lastInput: lastInput,
-                                                 deltaLimit: deltaLimit) else { return nil }
+                                                 afterScroll: afterScroll, deltaLimit: deltaLimit) else { return nil }
                 commit(batch)
                 return packet(.tiles, body: batch.body, patches: batch.count, references: batch.references, isRepair: true)
             }

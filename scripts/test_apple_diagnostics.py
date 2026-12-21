@@ -523,12 +523,15 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
 
             def publish(value, check):
                 check()
-                text = "A中🙂<&>\n混排Z"
-                assert value.unicode == text.encode("utf-16-le") + bytes(2)
+                text = "A中🙂<&>\n\n  混排Z"
+                # RC22 normalizes only the native CF_UNICODETEXT buffer. HTML
+                # and its style runs must retain the original UTF-16 offsets.
+                native = text.replace("\n", "\r\n") if os.environ.get("HANDY_PC_RC22_FIXTURE") == "1" else text
+                assert value.unicode == native.encode("utf-16-le") + bytes(2)
                 header = dict(line.split(b":", 1) for line in value.html.split(b"\r\n")[:5])
                 fragment = value.html[int(header[b"StartFragment"]):int(header[b"EndFragment"])]
                 assert fragment.decode() == ('<span style="white-space:pre-wrap">A<b>中🙂</b>'
-                                             '<i><u>&lt;&amp;&gt;</u></i>\n<b><i><u>混排</u></i></b>Z</span>')
+                                             '<i><u>&lt;&amp;&gt;</u></i>\n\n  <b><i><u>混排</u></i></b>Z</span>')
                 assert int(header[b"EndHTML"]) == len(value.html) - 1
                 style_attempts.append(True)
                 if len(style_attempts) == 2:
@@ -624,7 +627,7 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
             expected.extend(["clipboard-v1"] * (4 if styled else 2))
             expected.extend(["files-v2"] * (local_files.verify() if local_files else 1))
             assert style_attempts == ([True, True] if styled else [])
-            assert synthetic_clipboard == ["LOOPBACK", "SYNTHETIC-CLIP"] + (["A中🙂<&>\n混排Z"] if styled else [])
+            assert synthetic_clipboard == ["LOOPBACK", "SYNTHETIC-CLIP"] + (["A中🙂<&>\n\n  混排Z"] if styled else [])
         expected.extend(session)
         if trace:
             trace.check_return()

@@ -246,7 +246,7 @@ def main():
                  "HANDY_NAMES_ROLE", "HANDY_NAMES_HOST_DIR", "HANDY_DEVICE_NAMES_FIXTURE",
                  "HANDY_GUEST_FIXTURE", "HANDY_GUEST_ROLE", "HANDY_PC_RC9_FIXTURE", "HANDY_PC_RC12_FIXTURE",
                  "HANDY_PC_RC14_FIXTURE", "HANDY_PC_RC16_FIXTURE", "HANDY_PC_CARET_FIXTURE",
-                 "HANDY_PC_RC19_FIXTURE", "HANDY_PC_RC20_FIXTURE",
+                 "HANDY_PC_RC19_FIXTURE", "HANDY_PC_RC20_FIXTURE", "HANDY_PC_RC22_FIXTURE",
                  "HANDY_TABS_HOST", "HANDY_TABS_VIEWER", "HANDY_LOCK_HOST", "HANDY_CARET_HOST", "HANDY_CARET_MODE"):
         os.environ.pop(flag, None)
     if styled:
@@ -295,6 +295,8 @@ def main():
                         reviewed = (REVIEWED_015_RC22 if args.rc15_22 else
                                     REVIEWED_015_RC21 if args.rc15_21 else REVIEWED_015_RC20)
                         os.environ["HANDY_PC_RC20_FIXTURE"] = "1"
+                        if reviewed == REVIEWED_015_RC22:
+                            os.environ["HANDY_PC_RC22_FIXTURE"] = "1"
                 os.environ["HANDY_PC_CARET_FIXTURE"] = "1"
             os.environ["HANDY_PC_RC12_FIXTURE"] = "1"
         elif args.pc_phase is not None:

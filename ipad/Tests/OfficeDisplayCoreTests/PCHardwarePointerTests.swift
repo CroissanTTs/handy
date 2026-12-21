@@ -76,6 +76,27 @@ final class PCHardwarePointerTests: XCTestCase {
         XCTAssertEqual(mouse.scroll(dx: 0, dy: 48), [])
     }
 
+    func testFineTrackpadFlushesTheOriginalAnchorButDiscreteWheelsRemainNotched() throws {
+        var mouse = try make()
+        mouse.beginScroll(at: point, continuous: true, fineScrolling: true)
+        XCTAssertEqual(mouse.scroll(dx: 0, dy: 2, at: 0),
+                       [.scrollAt(x: 200, y: 100, vertical: 10, horizontal: 0)])
+        XCTAssertEqual(mouse.scroll(dx: 3, dy: -1, at: 0.003), [])
+        XCTAssertEqual(mouse.scroll(dx: 0, dy: 0, at: 0.005, ending: true),
+                       [.scrollAt(x: 200, y: 100, vertical: -5, horizontal: 0)])
+        mouse.endScroll()
+        XCTAssertTrue(mouse.scroll(dx: 0, dy: 0, at: 0.02, ending: true).isEmpty)
+        mouse.beginScroll(at: point, continuous: true, fineScrolling: true)
+        XCTAssertEqual(mouse.scroll(dx: 3, dy: 0, at: 1),
+                       [.scrollAt(x: 200, y: 100, vertical: 0, horizontal: -15)])
+        XCTAssertTrue(mouse.scroll(dx: 2, dy: 0, at: 1.002).isEmpty)
+        XCTAssertTrue(mouse.cancel().isEmpty)
+        XCTAssertTrue(mouse.scroll(dx: 0, dy: 0, at: 1.005, ending: true).isEmpty)
+        mouse.beginScroll(at: point, continuous: false, fineScrolling: true)
+        XCTAssertEqual(mouse.scroll(dx: 0, dy: 1, at: 2),
+                       [.scrollAt(x: 200, y: 100, vertical: 120, horizontal: 0)])
+    }
+
     func testDiscreteWheelBoundsMagnitudeAndRejectsInvalidOrCompetingInput() throws {
         var mouse = try make()
         mouse.beginScroll(at: outside, continuous: false)

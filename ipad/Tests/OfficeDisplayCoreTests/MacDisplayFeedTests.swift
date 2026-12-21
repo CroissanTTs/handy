@@ -5,6 +5,27 @@ import XCTest
 @testable import OfficeDisplayCore
 
 final class MacDisplayFeedTests: XCTestCase {
+    func testCaptureRefusalSurvivesStreamTeardownWithoutConflatingDisplaySleep() throws {
+        guard #available(macOS 14, *) else { throw XCTSkip("Requires macOS 14") }
+        for code: SCStreamError.Code in [.userDeclined, .userStopped, .missingEntitlements] {
+            let error = NSError(domain: SCStreamError.errorDomain, code: code.rawValue)
+            XCTAssertTrue(MacCaptureRestriction.matches(error))
+            XCTAssertFalse(MacCaptureRestriction.matches(NSError(domain: "unrelated", code: code.rawValue)))
+            let samples = MacLatestSurface<Int>()
+            XCTAssertTrue(samples.offer(42))
+            samples.close(restricted: true)
+            samples.close()
+            XCTAssertThrowsError(try samples.take()) { XCTAssertTrue(MacCaptureRestriction.matches($0)) }
+            XCTAssertFalse(samples.offer(56))
+        }
+        XCTAssertFalse(MacCaptureRestriction.matches(CancellationError()))
+        XCTAssertFalse(MacCaptureRestriction.matches(NSError(domain: SCStreamError.errorDomain,
+                                                             code: SCStreamError.Code.failedToStart.rawValue)))
+        let asleep = MacLatestSurface<Int>()
+        asleep.close()
+        XCTAssertThrowsError(try asleep.take()) { XCTAssertTrue($0 is CancellationError) }
+    }
+
     func testOnlyNewestSurfaceSurvivesBackpressureAndNoLateCallbackCanReopen() throws {
         let samples = MacLatestSurface<Int>()
         XCTAssertNil(try samples.take())

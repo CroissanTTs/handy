@@ -182,7 +182,7 @@ enum MacPrivacyFrame {
         centered(label, y: 248, size: 32, color: .white)
         centered(hint, y: 207, size: 22, color: accent)
         guard let image = context.makeImage() else { throw PCDecoder.Failure.image }
-        return HostPicture(waitingScreen: image)
+        return HostPicture(waitingScreen: image, blocksInput: action == .permission)
     }
 }
 #endif

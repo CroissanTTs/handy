@@ -92,6 +92,8 @@ public final class MacReceiver {
     private var incoming: [UUID: (link: NWConnection, operation: Task<Void, Never>)] = [:]
     private var stopped = false
     private var ownership = MacInputOwnership()
+    /// Changes when consecutive mouse presses cannot belong to the same desktop controller.
+    public var pointerEpoch: UInt64 { ownership.pointerEpoch }
     private let allowDisplayPause: Bool
     private let onDisplayPause: (Bool) -> Void
     private let onDisplayWake: () -> Void
@@ -719,6 +721,7 @@ public final class MacReceiver {
 
     private func route(_ value: PCInput?, from owner: MacInputOwnership.Owner) {
         if let value {
+            guard !primary.coverBlocksInput else { return }
             if primary.protectedSource != nil {
                 guard owner == .primary, primaryHasPairedControl else { return }
                 // Login input has no path to the ordinary desktop handler, clipboard
@@ -907,11 +910,13 @@ private final class MacPeer {
     // even at the same size. A discarded speculative resize is not.
     private var pendingSourceState = false
     private var waitingScreenSent = false
+    private(set) var coverBlocksInput = false
     private var protectedUpdate = false
     private enum Resize: Equatable { case idle, resampling, awaiting(UInt32), awaitingInput(String) }
     private var resize = Resize.idle {
         didSet {
             if resize == .resampling {
+                frames.cancelScroll()
                 metrics.feedback.discardPending()
                 caret?.reset()
             }
@@ -974,7 +979,7 @@ private final class MacPeer {
     }
 
     var clipboardDisplay: NWConnection? {
-        guard clipboard, protectedSource == nil, !displayPaused, !needsResumeAck, allowInput, displayedSize != nil,
+        guard clipboard, !coverBlocksInput, protectedSource == nil, !displayPaused, !needsResumeAck, allowInput, displayedSize != nil,
               !split.enabled || (split.control && inputLink != nil) else { return nil }
         return active
     }
@@ -1008,6 +1013,7 @@ private final class MacPeer {
     }
 
     func replaceSource(_ source: MacReceiver.Capture?) {
+        frames.cancelScroll()
         caret?.reset()
         protectedSource = source
         pendingSourceState = hasDisplay && geometry != nil
@@ -1178,6 +1184,7 @@ private final class MacPeer {
         sentLogin = nil
         protectedUpdate = false
         waitingScreenSent = false
+        coverBlocksInput = false
         resize = .idle
         awaitingControllerPong = false
         lastRepairInterruption = nil
@@ -1819,7 +1826,7 @@ private final class MacPeer {
         // A native display mode change can keep every output pixel identical.
         // Still drain stale inputs and obtain a fresh full-frame acknowledgment.
         let sourceChanged = capturedSource != picture.captureGeometry ||
-            (geometry != nil && sentLogin != picture.loginSession)
+            (geometry != nil && (sentLogin != picture.loginSession || coverBlocksInput != picture.blocksInput))
         if let geometry, geometry != (w, h) || sourceChanged, resize == .idle {
             resize = .resampling
             event(.resizing(true))
@@ -1836,8 +1843,10 @@ private final class MacPeer {
         let owner = encoder
         let encoded: MacFrameEncoder.Encoded?
         do {
+            let afterScroll = frames.canRepairAfterScroll(at: captured, lastInput: lastRepairInterruption)
             encoded = try await owner.encode(picture, sequence: number, at: captured,
-                                             lastInput: lastRepairInterruption, deltaLimit: editLimit ?? frames.deltaLimit,
+                                             lastInput: lastRepairInterruption, afterScroll: afterScroll,
+                                             deltaLimit: editLimit ?? frames.deltaLimit,
                                              videoLimit: frames.videoLimit, earlyEdit: editLimit != nil)
         } catch is MacVideoEncoder.Dropped {
             guard owner === encoder, !Task.isCancelled, active === current, stage == .stream else { return }
@@ -1878,6 +1887,7 @@ private final class MacPeer {
                   "adapted": false, "reason": "disabled"])
         }
         sentLogin = protectedSource == nil ? nil : picture.loginSession
+        coverBlocksInput = picture.blocksInput
         waitingScreenSent = protectedSource != nil || picture.isWaitingScreen
         try write(encoded, to: current, number: number, started: started, now: now,
                   report: report || (encoded.early == .edit && metrics.earlyEditFrames == 1))

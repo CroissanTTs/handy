@@ -1346,8 +1346,8 @@ struct MobileControls<Stats: View, Sender: View>: View {
             surface = .desktop(width: frame.image.width, height: frame.image.height, stretch: stretch)
         } else { surface = .trackpad }
         return ZStack(alignment: .topTrailing) {
-            MobileTouchSurface(surface: surface, zoom: remote.desktopZoom,
-                               relativeTouches: true,
+            MobileTouchSurface(surface: surface, macTarget: remote.features?.macOS,
+                               zoom: remote.desktopZoom, relativeTouches: true,
                                zoomChanged: { remote.zoomFromTouch($0, generation: generation) },
                                send: remote.routedPadInput)
                 .id(generation)

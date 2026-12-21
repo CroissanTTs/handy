@@ -3,11 +3,28 @@ import Foundation
 import ScreenCaptureKit
 import VideoToolbox
 
+/// A positive preflight does not imply that a subsequent direct capture
+/// was accepted. Carry only this decision across the delegate boundary.
+public struct MacCaptureRestriction: Error {
+    public init() {}
+
+    public static func matches(_ error: Error) -> Bool {
+        if error is Self { return true }
+        let error = error as NSError
+        guard error.domain == SCStreamError.errorDomain else { return false }
+        switch SCStreamError.Code(rawValue: error.code) {
+        case .userDeclined, .userStopped, .missingEntitlements: return true
+        default: return false
+        }
+    }
+}
+
 /// Serial capture callbacks race the main-actor sampler. Keep one unconsumed
 /// surface, never a queue of historical frames or work items.
 final class MacLatestSurface<Surface>: @unchecked Sendable {
     private let lock = NSLock()
     private var closed = false
+    private var restricted = false
     private var pending: Surface?
 
     /// Only the first outstanding surface needs a wake-up.
@@ -22,14 +39,16 @@ final class MacLatestSurface<Surface>: @unchecked Sendable {
 
     func take() throws -> Surface? {
         try lock.withLock {
+            if restricted { throw MacCaptureRestriction() }
             guard !closed else { throw CancellationError() }
             defer { pending = nil }
             return pending
         }
     }
 
-    func close() {
+    func close(restricted: Bool = false) {
         lock.withLock {
+            self.restricted = self.restricted || restricted
             closed = true
             pending = nil
         }
@@ -48,14 +67,14 @@ private final class DisplayOutput: NSObject, SCStreamOutput, SCStreamDelegate, @
         self.changed = changed
     }
 
-    private func invalidate() {
-        samples.close()
+    private func invalidate(restricted: Bool = false) {
+        samples.close(restricted: restricted)
         // A protected viewer has no polling loop to detect an invalid frame.
         if notifyOnStop { DispatchQueue.main.async { [changed] in changed() } }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        invalidate()
+        invalidate(restricted: MacCaptureRestriction.matches(error))
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {

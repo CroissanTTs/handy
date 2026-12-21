@@ -17,6 +17,8 @@ struct MacInputOwnership {
     }
     private var presses = [Press]()
     private var dragOwner: Owner?
+    private var previousButtonOwner: Owner?
+    private(set) var pointerEpoch: UInt64 = 0
 
     mutating func accept(_ input: PCInput, from owner: Owner) -> PCInput? {
         let control: Control, down: Bool, up: PCInput
@@ -40,7 +42,11 @@ struct MacInputOwnership {
             guard index == nil else { return nil }
             let first = !presses.contains { $0.control == control }
             presses.append(Press(owner: owner, control: control, up: up))
-            if control.isButton { dragOwner = owner }
+            if control.isButton {
+                if previousButtonOwner != owner { pointerEpoch &+= 1 }
+                previousButtonOwner = owner
+                dragOwner = owner
+            }
             return first ? input : nil
         }
         guard let index else { return nil }
@@ -53,6 +59,12 @@ struct MacInputOwnership {
 
     /// A change of coordinate space invalidates both sets of held controls.
     mutating func release(_ owner: Owner? = nil) -> [PCInput] {
+        // Even a completed click must not combine with the next controller,
+        // a reconnected socket or the first input in a new coordinate space.
+        if owner == nil || owner == previousButtonOwner {
+            previousButtonOwner = nil
+            pointerEpoch &+= 1
+        }
         let pending = presses.reversed().filter { owner == nil || $0.owner == owner }
         return pending.compactMap { accept($0.up, from: $0.owner) }
     }

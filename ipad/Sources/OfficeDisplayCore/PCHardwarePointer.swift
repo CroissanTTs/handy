@@ -66,19 +66,20 @@ public struct PCHardwarePointer {
     }
 
     /// Pin the wheel to the image under the pointer when scrolling begins.
-    public mutating func beginScroll(at point: CGPoint, continuous: Bool) {
+    public mutating func beginScroll(at point: CGPoint, continuous: Bool, fineScrolling: Bool = false) {
         endScroll()
         guard button == nil else { return }
         anchor = viewport.pixel(at: point)
-        if continuous { motion = PCScrollMotion() }
+        if continuous { motion = PCScrollMotion(fine: fineScrolling) }
         last = nil
     }
 
-    public mutating func scroll(dx: CGFloat, dy: CGFloat) -> [PCInput] {
+    public mutating func scroll(dx: CGFloat, dy: CGFloat, at time: TimeInterval? = nil,
+                                ending: Bool = false) -> [PCInput] {
         guard let anchor, dx.isFinite, dy.isFinite else { return [] }
         let step: (v: Int, h: Int)?
         if motion != nil {
-            step = motion?.advance(dx: dx, dy: dy)
+            step = motion?.advance(dx: dx, dy: dy, at: time, ending: ending)
         } else {
             // UIKit delivers point translations even for a discrete wheel.
             // Keep a small detent and cap a large jump like touch scrolling.

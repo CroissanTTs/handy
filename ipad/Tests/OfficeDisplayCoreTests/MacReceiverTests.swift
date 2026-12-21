@@ -1,4 +1,5 @@
 #if os(macOS)
+import AppKit
 import Network
 import CryptoKit
 import XCTest
@@ -406,6 +407,7 @@ final class MacReceiverTests: XCTestCase {
         let done = expectation(description: "Reconnected with an independent viewer")
         let rc16 = ProcessInfo.processInfo.environment["HANDY_PC_RC16_FIXTURE"] == "1"
         var revision = 0, copyKeys = MacKeyState()
+        var desktopButtons = MacPointerButtons(), counts = [Int](), numbers = [Int64]()
         let selection = MacClipboardCopy { (revision, 17) }
         let board = MacClipboardAccess(read: {
             reads += 1
@@ -430,6 +432,17 @@ final class MacReceiverTests: XCTestCase {
             guard let event else { releases += 1; return }
             XCTAssertEqual(sessions, 1)
             inputs.append(event)
+            // Exercise Quartz and AppKit without system posting. Use a synthetic
+            // window and clock so scheduler jitter cannot cause a false failure.
+            if case .click(let x, let y, let button, let down) = event, let host {
+                let context = MacPointerButtons.Context(time: Double(counts.count) * 0.05, interval: 0.5,
+                                                        window: 42, epoch: host.pointerEpoch)
+                let point = CGPoint(x: x, y: y)
+                guard let edge = desktopButtons.change(button, down, at: point, context: down ? context : nil),
+                      let appKit = NSEvent(cgEvent: edge) else { return XCTFail("Missing button event") }
+                counts.append(appKit.clickCount)
+                numbers.append(edge.getIntegerValueField(.mouseEventNumber))
+            }
             if rc16, case .key(let code, let down) = event,
                let key = copyKeys.apply(code: code, down: down) {
                 selection.willPost(key)
@@ -473,7 +486,14 @@ final class MacReceiverTests: XCTestCase {
         XCTAssertEqual(acknowledgments, [1, 2])
         XCTAssertEqual(seen, hints ? [.tower, .tower] : [])
         let rc9 = ProcessInfo.processInfo.environment["HANDY_PC_RC9_FIXTURE"] == "1"
-        var expectedKeys: [PCInput] = [.click(37, 12, 1, true), .click(37, 12, 1, false), .text("更新🙂")]
+        let pair: [PCInput] = [.click(37, 12, 1, true), .click(37, 12, 1, false)]
+        var expectedKeys = (rc16 ? pair + pair + pair : pair) + [.text("更新🙂")]
+        XCTAssertEqual(counts, rc16 ? [1, 1, 2, 2, 3, 3] : [1, 1])
+        XCTAssertTrue(desktopButtons.pressed.isEmpty)
+        XCTAssertEqual(Set(numbers).count, rc16 ? 3 : 1)
+        XCTAssertTrue(zip(numbers, numbers.dropFirst()).enumerated().allSatisfy { index, pair in
+            (pair.0 == pair.1) == index.isMultiple(of: 2)
+        })
         if rc16 {
             for keys in [[91, 86], [91, 67], [17, 37], [17, 39], [91, 32]] {
                 expectedKeys += PCKeys.chord(keys)

@@ -20,6 +20,7 @@ struct ComputerPanelContent: View {
     @ObservedObject var remote: Remote
     let close: () -> Void
     @State private var editorID = UUID()
+    @AppStorage(PCScrollMode.preferenceKey) private var scrollMode = PCScrollMode.automatic
     #if os(macOS)
     @State private var editingShortcuts = false
     #endif
@@ -38,6 +39,17 @@ struct ComputerPanelContent: View {
         #if os(macOS)
         .frame(width: 480, height: 460)
         #endif
+    }
+
+    private var scrollPicker: some View {
+        Picker("双指滚动", selection: $scrollMode) {
+            Text("自动").tag(PCScrollMode.automatic)
+            Text("精细").tag(PCScrollMode.fine)
+            Text("整格").tag(PCScrollMode.notched)
+        }
+        .pickerStyle(.menu)
+        .accessibilityIdentifier("settings.scrollMode")
+        .handyHelp("自动模式连接 Mac 时使用精细滚动，连接 Windows 时使用整格。若应用对小幅滚动没有反应，请选整格。")
     }
 
     private var shortcutEditor: some View {
@@ -140,6 +152,9 @@ struct ComputerPanelContent: View {
                 }
             }
             Section("输入与操作") {
+                scrollPicker
+                Text("自动模式连接 Mac 时使用精细滚动，连接 Windows 时使用整格。小幅滚动没有反应时，请选整格。")
+                    .font(.footnote).foregroundStyle(palette.muted)
                 Toggle("键盘打开时允许操作桌面", isOn: $keyboardTouch)
                     .accessibilityIdentifier("settings.keyboardTouch")
                 Text("使用系统键盘或 Handy 键盘时，仍可点按、拖动、滚动和缩放。适用于本机连接的所有电脑。")
@@ -259,6 +274,7 @@ struct ComputerPanelContent: View {
                 .accessibilityIdentifier("connection.displayRate")
                 .handyHelp("只限制画面流量。实际速率可能短时超过上限，文件传输另计。")
             }
+            scrollPicker
             Toggle("短暂断线后自动重连", isOn: $remote.autoReconnect)
             Text("画面限速不包括文件传输。优先直连仅对当前地址生效。")
                 .font(.caption).foregroundStyle(palette.muted)
