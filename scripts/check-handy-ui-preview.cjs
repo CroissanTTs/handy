@@ -15,7 +15,7 @@ async function run(){
   page.setDefaultTimeout(6000)
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
   await page.goto(sheet)
-  assert.equal(await page.inputValue("#build"),"87")
+  assert.equal(await page.inputValue("#build"),"88")
   assert.equal(await page.inputValue("#suite"),"rc29a29")
   const routes75=['androidmac','pcmac','phone','pad','androidpc','macpc','phonepc','padpc']
   // RC 23 and Android 14 have their own history. Old hashes must still
@@ -37,7 +37,9 @@ async function run(){
   if(process.argv.length===2||process.argv.includes('--rc29')){
     const newBuilds=['87','87mac86','87mac85','87mac84','87mac83','87mac82','87mac81','87mac80','87mac79',
       '86mac87','85mac87','84mac87','83mac87','82mac87','81mac87','80mac87','79mac87','78mac87','75mac87']
-    const builds=[...appleBuilds,...newBuilds]
+    const layerBuilds=['88','88mac87','88mac86','88mac85','88mac84','88mac83','88mac82','88mac81','88mac80','88mac79',
+      '88mac78','87mac88','86mac88','85mac88','84mac88','82mac88','80mac88','78mac88','75mac88']
+    const builds=[...appleBuilds,...newBuilds,...layerBuilds]
     for(const build of builds){
       for(const route of routes75){
         const android=route.startsWith('android'),toWindows=route.endsWith('pc')
@@ -48,6 +50,9 @@ async function run(){
         for(const androidBuild of [25,26,27,28,29]){
           const {ids,key,version}=await openRelease(build,route,'rc29a'+androidBuild)
           assert.equal(new Set(ids).size,ids.length,key)
+          assert.equal(ids.includes('offer88'),!toWindows&&host>=88,key)
+          assert.equal(ids.includes('cursor88'),mobile&&controller>=88,key)
+          assert.equal(ids.includes('viewer88'),route==='macpc'&&controller>=88,key)
           assert.equal(ids.includes('send87'),!toWindows&&host>=87,key)
           assert.equal(ids.includes('retained87'),!android&&(route==='pcmac'||controller>=87),key)
           assert.equal(ids.includes('zoom87'),mobile||android&&androidBuild>=26,key)
@@ -65,6 +70,29 @@ async function run(){
         assert.equal(new Set(peerKeys).size,android?5:1,route)
       }
     }
+    // Only the endpoints in the current connection own a measurement.
+    for(const route of routes75){
+      const current=await openRelease('88',route,'')
+      const previous=await openRelease('87',route,'')
+      const macOnly=await openRelease('75mac88',route,'')
+      const mobileOnly=await openRelease('88mac79',route,'')
+      if(route==='androidpc')assert.equal(current.key,previous.key,route)
+      else assert.notEqual(current.key,previous.key,route)
+      if(['pcmac','androidmac','macpc'].includes(route))assert.equal(current.key,macOnly.key,route)
+      if(['phonepc','padpc'].includes(route))assert.equal(current.key,mobileOnly.key,route)
+      if(['phone','pad'].includes(route))assert.equal(new Set([current.key,macOnly.key,mobileOnly.key]).size,3,route)
+    }
+    await openRelease('88','pad','')
+    await page.click('[data-id=cursor88] [data-status=issue]')
+    await page.reload()
+    assert.match(await page.inputValue('#note'),/移动光标与落点　有问题/)
+    await openRelease('87','pad','')
+    assert.doesNotMatch(await page.inputValue('#note'),/移动光标与落点　有问题/)
+    await openRelease('88mac79','pad','')
+    assert.doesNotMatch(await page.inputValue('#note'),/移动光标与落点　有问题/)
+    await openRelease('88','pad','rc28a25')
+    assert.match(await page.inputValue('#note'),/移动光标与落点　有问题/)
+    await page.click('[data-id=cursor88] [data-status=pending]')
     // A new touch transition must never be scored from a previous Android release.
     for(const route of ['androidmac','androidpc']){
       const modern=await openRelease('87',route,'')
@@ -1368,7 +1396,7 @@ async function run(){
   await page.goto(pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href)
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
-  assert.equal(await page.inputValue("#build"),"87")
+  assert.equal(await page.inputValue("#build"),"88")
   assert.equal(await page.inputValue("#suite"),"rc29a29")
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{

@@ -2,6 +2,17 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
+## Apple 88 的光标和画面响应
+
+[iPad 控制 Windows](collaboration/handy-device-check.html#apple88-padpc-rc29a29) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple88-phone-rc29a29) · [Windows 控制 Mac](collaboration/handy-device-check.html#apple88-pcmac-rc29a29) · [Android 控制 Mac](collaboration/handy-device-check.html#apple88-androidmac-rc29a29) · [Mac 控制 Windows](collaboration/handy-device-check.html#apple88-macpc-rc29a29)
+
+[iPad 控制 Mac](collaboration/handy-device-check.html#apple88-pad-rc29a29) · [iPhone 控制 Windows](collaboration/handy-device-check.html#apple88-phonepc-rc29a29) · [Android 控制 Windows](collaboration/handy-device-check.html#apple88-androidpc-rc29a29)
+
+- 对照 Windows 0.15 RC 29 和 Android 0.15 RC 29。移动端从 iOS 和 iPadOS 15.0 起支持。已有预览版时仍用预览版覆盖，保留应用身份。新旧端可分开核对，例如[移动 75 与 Mac 88](collaboration/handy-device-check.html#apple75mac88-pad-rc29a29)和[移动 88 与 Mac 79](collaboration/handy-device-check.html#apple88mac79-pad-rc29a29)。
+- 在 Mac 控制 Windows 时，位图与光标在同一次图层更新中提交。改变窗口尺寸和桌面分辨率后，从测试页四角核对指针和点击落点。换到同分辨率的其他电脑时也要核对旧画面及时清除。[Mac 视图对照](collaboration/handy-frame-efficiency.md#mac-控制端的画面和光标)
+- 手机和平板独立更新光标，保留原有鼠标和触控方式。核对三档大小、关闭悬停后的本地移动、慢速反向和键盘展开。转屏和捏合缩放后，点按坐标应继续和画面对齐。[UIKit 检查](collaboration/handy-frame-efficiency.md#移动端指针与桌面刷新)
+- Mac 共享连续视频时，稳定接收到 60 Hz 新画面且传输和确认预算充足时可以提前取下一帧。保留带宽限制和低刷新率策略。独立合成供帧时输入到取帧 P95 的各轮均值为 41.39 毫秒，仍高于 30 毫秒。与 87 采用同步供帧的回环有不同的采样方式。实机需另外测总下行、面板刷新和输入到可见变化。[取帧对照](collaboration/handy-frame-efficiency.md#从画面发布到取走)
+
 ## Apple 87 的滚动与切换电脑
 
 [iPad 控制 Windows](collaboration/handy-device-check.html#apple87-padpc-rc29a29) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple87-phone-rc29a29) · [Windows 控制 Mac](collaboration/handy-device-check.html#apple87-pcmac-rc29a29) · [Android 控制 Mac](collaboration/handy-device-check.html#apple87-androidmac-rc29a29) · [Mac 控制 Windows](collaboration/handy-device-check.html#apple87-macpc-rc29a29)

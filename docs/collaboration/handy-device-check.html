@@ -109,6 +109,16 @@ footer{padding:20px 2px}
 <div class="title"><h1>真机功能验收</h1>
 <div class="selectors">
  <select id="build" aria-label="Apple 构建">
+ <option value="88">Apple 88</option>
+ <option value="88mac87">移动 88 · Mac 87</option><option value="88mac86">移动 88 · Mac 86</option>
+ <option value="88mac85">移动 88 · Mac 85</option><option value="88mac84">移动 88 · Mac 84</option>
+ <option value="88mac83">移动 88 · Mac 83</option><option value="88mac82">移动 88 · Mac 82</option>
+ <option value="88mac81">移动 88 · Mac 81</option><option value="88mac80">移动 88 · Mac 80</option>
+ <option value="88mac79">移动 88 · Mac 79</option><option value="88mac78">移动 88 · Mac 78</option>
+ <option value="87mac88">移动 87 · Mac 88</option><option value="86mac88">移动 86 · Mac 88</option>
+ <option value="85mac88">移动 85 · Mac 88</option><option value="84mac88">移动 84 · Mac 88</option>
+ <option value="82mac88">移动 82 · Mac 88</option><option value="80mac88">移动 80 · Mac 88</option>
+ <option value="78mac88">移动 78 · Mac 88</option><option value="75mac88">移动 75 · Mac 88</option>
  <option value="87">Apple 87</option>
  <option value="87mac86">移动 87 · Mac 86</option><option value="87mac85">移动 87 · Mac 85</option>
  <option value="87mac84">移动 87 · Mac 84</option><option value="87mac83">移动 87 · Mac 83</option>
@@ -814,6 +824,15 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
   ['revoke','停止与撤权',macHost&&hostBuild>=55?'机主停止接收，原会话应断开，配对仍在。重新接收后可重连。机主在设备列表取消配对，原会话应结束，再次连接需重新批准。':macHost?'机主点「停止接收并撤销授权」。重新共享后，旧目标仍能选，未批准前不能继续控制。':'在 Windows 接收端撤销这台设备的授权。旧会话应停止，未经重新确认不能再控制。',true]
  ]
  const extra=[
+ ...(macHost&&hostBuild>=88?[
+   ['offer88','连续画面与输入反馈','在可安全操作的测试页选择 60 帧，先连续滚动或播放全屏视频，再做有明确视觉反馈的输入。记录总下行峰值、实际显示帧率与输入到可见变化的 P95。切到 30 帧或限速后复查有无突发补帧。未测到实显时留为待测。']
+ ]:[]),
+ ...(appleMobile&&build>=88?[
+   ['cursor88','移动光标与落点','在测试画布上来回慢移。关闭悬停后单独移动本地光标，确认旧位置不会拉回光标。逐档改大小，转屏、缩放后点四角标记。切换电脑和收起键盘后检查偏移及残留。']
+ ]:[]),
+ ...(id==='macpc'&&build>=88?[
+   ['viewer88','Mac 画面与指针','在有边框和角标的测试页缩放窗口，连续移动光标并对照点击落点。切换分辨率和同尺寸的另一台电脑。恢复后确认画面、指针与目标设备一致，断开后无旧图残留。']
+ ]:[]),
  ...(macHost&&hostBuild>=87?[
    ['send87','固定侧栏与滚动换区','在一页有左右固定栏的测试文档上连续滚动正文。随即改变栏宽，改滚另一个区域，再停住。对比原图，确认侧栏、拼接处和新内容都没有错行或旧字。']
  ]:[]),
