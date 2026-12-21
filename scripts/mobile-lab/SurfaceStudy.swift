@@ -6,51 +6,15 @@ import Foundation
 
 // Synthetic capture buffers only. No SCStream, socket or global inputs.
 enum LabError: Error { case invalid, mismatch, thermal }
-@MainActor private var clock = 0.0
-@MainActor func labClock() -> Double { clock }
+@MainActor func labClock() -> Double { 0 }
+
+// This flag affects only the generated study copy of the encoder.
+enum LabVideo {
+    @TaskLocal static var ordinaryTiles = false
+}
 
 @main @MainActor
 private enum SurfaceStudy {
-    private static func canvas(_ w: Int, _ h: Int, _ space: CGColorSpace) throws -> CGContext {
-        let info = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue
-        guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
-                                      bytesPerRow: w * 4, space: space, bitmapInfo: info)
-        else { throw LabError.invalid }
-        return context
-    }
-
-    /// Use integral source pixels. The fixture never scales a page to fit
-    /// the test width, which would change the scroll detector's workload.
-    private static func surface(_ image: CGImage, width w: Int, height h: Int,
-                                space: CGColorSpace) throws -> MacDisplayRaster {
-        let properties = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary
-        var buffer: CVPixelBuffer?
-        guard CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_32BGRA, properties, &buffer) == kCVReturnSuccess,
-              let buffer, CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess
-        else { throw LabError.invalid }
-        do {
-            defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
-            let info = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
-            guard let base = CVPixelBufferGetBaseAddress(buffer),
-                  let context = CGContext(data: base, width: w, height: h, bitsPerComponent: 8,
-                                          bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: space,
-                                          bitmapInfo: info) else { throw LabError.invalid }
-            context.setBlendMode(.copy)
-            context.draw(image, in: CGRect(x: (w - image.width) / 2, y: (h - image.height) / 2,
-                                           width: image.width, height: image.height))
-            context.flush()
-        }
-        CVBufferSetAttachment(buffer, kCVImageBufferCGColorSpaceKey, space, .shouldPropagate)
-        let raster = try MacDisplayRaster(buffer: buffer, width: w, height: h)
-        let expected = try canvas(w, h, space), actual = try canvas(w, h, space)
-        expected.draw(raster.image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        guard try MacFrameEncoder.copyNativeBGRA(raster, into: actual),
-              let a = expected.data?.assumingMemoryBound(to: UInt32.self),
-              let b = actual.data?.assumingMemoryBound(to: UInt32.self) else { throw LabError.invalid }
-        for i in 0..<(w * h) where a[i] | 0xff00_0000 != b[i] { throw LabError.mismatch }
-        return raster
-    }
-
     private static func tick() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e6 }
 
     private static func trial(_ frames: [MacDisplayRaster], useStride: Bool, scene: String) async throws {
@@ -112,6 +76,7 @@ private enum SurfaceStudy {
         let denominator = Double(count)
         timings.sort()
         let row: [String: Any] = [
+            "ordinary_tiles": LabVideo.ordinaryTiles,
             "source": scene, "stride": useStride, "width": frames[0].image.width, "height": frames[0].image.height,
             "pitch": frames[0].image.bytesPerRow, "samples": count, "warmup": warmup,
             "video": videos, "scroll": scrolls, "unchanged": unchanged, "decoded": packets.count,
@@ -131,21 +96,15 @@ private enum SurfaceStudy {
     static func main() async {
         do {
             let args = CommandLine.arguments
-            guard args.count == 5, ["full60", "scroll60", "drag60"].contains(args[2]),
-                  let w = Int(args[3]), let h = Int(args[4]), (1280...1920).contains(w),
-                  (720...1080).contains(h), let space = CGColorSpace(name: CGColorSpace.sRGB)
-            else { throw LabError.invalid }
+            let compareTiles = args.count == 6 && args[2] == "scroll60" && args[5] == "--compare-scroll"
+            guard args.count == 5 || compareTiles, ["full60", "scroll60", "drag60"].contains(args[2]),
+                  let w = Int(args[3]), let h = Int(args[4]) else { throw LabError.invalid }
             let pictures = try Pictures(URL(fileURLWithPath: args[1]), args[2])
-            var frames = [MacDisplayRaster]()
-            for tick in 0...15 {
-                clock = tick == 0 ? 0 : (Double(tick) + 0.25) / 60
-                let frame = try autoreleasepool {
-                    try surface(pictures.capture().image, width: w, height: h, space: space)
+            let frames = try CaptureSeries(pictures, width: w, height: h).frames
+            for updated in [false, true, true, false] {
+                try await LabVideo.$ordinaryTiles.withValue(compareTiles && !updated) {
+                    try await trial(frames, useStride: compareTiles || updated, scene: args[2])
                 }
-                frames.append(frame)
-            }
-            for useStride in [false, true, true, false] {
-                try await trial(frames, useStride: useStride, scene: args[2])
             }
         } catch {
             fputs("Surface comparison failed: \(error)\n", stderr)

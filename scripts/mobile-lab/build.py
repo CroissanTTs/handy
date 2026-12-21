@@ -32,6 +32,13 @@ def compiler(sdk, target):
             '-j', '1', '-num-threads', '1', '-O', '-whole-module-optimization', '-parse-as-library']
 
 
+def with_tile_switch(body):
+    narrow = 'if !earlyEdit, !recentVideo, regions.count >= 12,'
+    if body.count(narrow) != 1:
+        raise ValueError('MacFrameEncoder narrow scroll policy changed')
+    return body.replace(narrow, 'if !LabVideo.ordinaryTiles, ' + narrow[3:])
+
+
 def mac(path, *, trial60=False, regions=False):
     if trial60 and regions:
         raise ValueError('Change only one variable at a time')
@@ -76,7 +83,9 @@ def mac(path, *, trial60=False, regions=False):
         if body.count(point) != 1:
             raise ValueError('MacFrameEncoder surface allocation changed')
         alternate = path/encoder.name
+        body = with_tile_switch(body)
         alternate.write_text(body.replace(point, '!LabVideo.copyVideo, ' + point))
+        sources.append(LAB/'CaptureSeries.swift')
         sources[sources.index(encoder)] = alternate
     # Build the shipping smooth preset separately. Keep the 30 Hz reference intact.
     binary = 'host60' if trial60 else ('host-regions' if regions else 'host')
@@ -204,9 +213,14 @@ if __name__ == '__main__':
         elif args.part in ('sink', 'region-sink'):
             sink(folder, regions=args.part == 'region-sink')
         elif args.part == 'surface':
-            subprocess.run([*compiler('macosx', 'macos14.0'), *sorted(CORE.glob('*.swift')),
+            encoder = CORE/'MacFrameEncoder.swift'
+            alternate = folder/'SurfaceEncoder.swift'
+            alternate.write_text(with_tile_switch(encoder.read_text()))
+            sources = sorted(CORE.glob('*.swift'))
+            sources[sources.index(encoder)] = alternate
+            subprocess.run([*compiler('macosx', 'macos14.0'), *sources,
                             '-import-objc-header', LAB/'ControllerUsage.h', LAB/'Pictures.swift',
-                            LAB/'SurfaceStudy.swift', '-o', folder/'surface'], check=True)
+                            LAB/'CaptureSeries.swift', LAB/'SurfaceStudy.swift', '-o', folder/'surface'], check=True)
         elif args.part == 'quality':
             subprocess.run([*compiler('macosx', 'macos14.0'), *sorted(CORE.glob('*.swift')),
                             LAB/'Pictures.swift', LAB/'WindowQuality.swift', '-o', folder/'quality'], check=True)

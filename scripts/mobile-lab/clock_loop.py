@@ -23,8 +23,32 @@ async def finish(process):
         raise
 
 
-async def measure(root, work, scene, regions='off', view=False, drop_one=False, refresh=None, eager=False, copy_video=False):
+CAPTURES = ('1280x720', '1366x768', '1512x982', '1663x1080', '1920x1080')
+
+
+def verify_capture(host, client, capture, policy):
+    if capture is None:
+        if 'capture' in host or 'capture' in client or policy != 'native':
+            raise ValueError('Unexpected synthetic capture')
+        return None
+    w, h = map(int, capture.split('x'))
+    actual = host.get('capture')
+    if (not isinstance(actual, dict) or actual.get('policy') != policy
+            or actual.get('width') != w or actual.get('height') != h
+            or type(actual.get('pitch')) is not int or not (w * 4 <= actual['pitch'] <= 4096 * 4)
+            or actual['pitch'] % 4 or client.get('capture') != [w, h]):
+        raise ValueError('Sender and controller did not agree on the capture comparison')
+    return actual
+
+
+async def measure(root, work, scene, regions='off', view=False, drop_one=False, refresh=None,
+                  eager=False, copy_video=False, *, capture=None, composite=False, ordinary_tiles=False):
     limit = controller_limit(scene, refresh, drop_one, eager=eager)
+    policy = 'composite' if composite else 'ordinary' if ordinary_tiles else 'native'
+    if capture is not None or composite or ordinary_tiles:
+        if (capture not in CAPTURES or scene not in MOTION or refresh != '60'
+                or copy_video or drop_one or eager or (ordinary_tiles and (composite or scene != 'scroll60'))):
+            raise ValueError('Choose one capture variable and a 60 fps controller for the synthetic motion scene')
     if copy_video and (scene not in MOTION or refresh not in ('auto', '60') or drop_one or eager):
         raise ValueError('Copy comparison requires a continuous smooth sender and uncapped controller')
     if drop_one and scene != 'full60':
@@ -39,6 +63,8 @@ async def measure(root, work, scene, regions='off', view=False, drop_one=False, 
         binary = 'host-regions'
     sink = 'clock-sink-regions' if regions in ('sink', 'both') else 'clock-sink'
     flags = ['--drop-one'] if drop_one else (['--copy-video'] if copy_video else [])
+    if capture:
+        flags = ['--capture', *capture.split('x'), policy]
     host = await asyncio.create_subprocess_exec(root/binary, work, scene, nonce, *flags)
     client = None
     try:
@@ -49,6 +75,8 @@ async def measure(root, work, scene, regions='off', view=False, drop_one=False, 
                    'LAB_LEAF': info['leaf'], 'LAB_PORT': str(link.local)}
             if limit is not None:
                 env['LAB_REFRESH_LIMIT'] = str(limit)
+                if capture:
+                    env['LAB_CAPTURE'] = capture
                 if eager:
                     env['LAB_EAGER_RGB'] = '1'
             if pointer:
@@ -67,6 +95,7 @@ async def measure(root, work, scene, regions='off', view=False, drop_one=False, 
     if host.returncode:
         raise RuntimeError('synthetic clock host failed')
     host_data, client_data = load(work/'host.json'), load(work/'sink.json')
+    receipt = verify_capture(host_data, client_data, capture, policy)
     if host_data.get('copy_video', False) is not copy_video:
         raise ValueError('Wrong sender binary or surface policy')
     if window:
@@ -87,6 +116,8 @@ async def measure(root, work, scene, regions='off', view=False, drop_one=False, 
     row.update(measurement='mac-headless' if limit is None else 'mac-controller-callback',
                ms_rtt=link.rtt, kbps_down=link.kbps,
                kbps_media=1024 if scene == 'weak' else 4096)
+    if receipt:
+        row['capture'] = receipt
     return row
 
 
@@ -103,6 +134,10 @@ if __name__ == '__main__':
                         help='30 fps controller only, convert every frame for comparison')
     parser.add_argument('--copy-video', action='store_true',
                         help='compare full-frame copying with the smooth sender video pool')
+    parser.add_argument('--capture', choices=CAPTURES, help='fixed synthetic source for a 60 fps controller')
+    control = parser.add_mutually_exclusive_group()
+    control.add_argument('--composite', action='store_true', help='omit source stride for the same capture')
+    control.add_argument('--ordinary-tiles', action='store_true', help='retain the prior narrow tile policy on scroll60')
     args = parser.parse_args()
     with (ROOT/'.tmp/mobile-lab.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -111,7 +146,8 @@ if __name__ == '__main__':
             raise ValueError('Finish the simulator run first')
         with tempfile.TemporaryDirectory(dir=folder, prefix='clock-') as directory:
             result = asyncio.run(measure(folder, Path(directory), args.scene, args.regions, args.view,
-                                         args.drop_one, args.controller_refresh, args.eager_rgb, args.copy_video))
+                                         args.drop_one, args.controller_refresh, args.eager_rgb, args.copy_video,
+                                         capture=args.capture, composite=args.composite, ordinary_tiles=args.ordinary_tiles))
         line = json.dumps(result)
         with (folder/'clock.jsonl').open('a') as f:
             print(line, file=f)

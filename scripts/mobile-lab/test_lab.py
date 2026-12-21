@@ -67,6 +67,42 @@ class Measurements(unittest.TestCase):
             with self.assertRaises(ValueError):
                 asyncio.run(measure(None, None, scene, refresh=refresh, drop_one=skip, copy_video=True))
 
+    def test_ordinary_tile_comparison_only_gates_one_narrow_scroll_guard(self):
+        from build import with_tile_switch
+        gate = 'if !earlyEdit, !recentVideo, regions.count >= 12,'
+        self.assertEqual(with_tile_switch("A\n" + gate + "\nB"),
+                         "A\nif !LabVideo.ordinaryTiles, " + gate[3:] + "\nB")
+        for invalid in ["", gate + gate]:
+            with self.assertRaises(ValueError):
+                with_tile_switch(invalid)
+
+    def test_capture_comparison_requires_only_the_requested_variable(self):
+        from clock_loop import measure
+        import asyncio
+        for case in [dict(capture="1366x768", refresh=None), dict(capture="1366x768", refresh="30"),
+                     dict(capture="1280x720", refresh="60", copy_video=True),
+                     dict(capture="1280x720", refresh="60", ordinary_tiles=True, composite=True),
+                     dict(capture="1x1", refresh="60"), dict(composite=True, refresh="60"),
+                     dict(ordinary_tiles=True, refresh="60")]:
+            with self.assertRaises(ValueError):
+                asyncio.run(measure(None, None, "scroll60", **case))
+        with self.assertRaises(ValueError):
+            asyncio.run(measure(None, None, "full60", capture="1366x768", refresh="60", ordinary_tiles=True))
+
+    def test_capture_receipt_must_match_both_peers_and_the_selected_policy(self):
+        from clock_loop import verify_capture
+        receipt = dict(width=1366, height=768, pitch=5504, policy="native")
+        host, client = dict(capture=receipt), dict(capture=[1366, 768])
+        self.assertEqual(verify_capture(host, client, "1366x768", "native"), receipt)
+        self.assertIsNone(verify_capture({}, {}, None, "native"))
+        for a, b, size, policy in [
+                (host, client, None, "native"), ({}, client, "1366x768", "native"),
+                (host, {}, "1366x768", "native"), (host, client, "1366x768", "composite"),
+                (host, client, "1280x720", "native"), (host, dict(capture=[1366, 720]), "1366x768", "native"),
+                (dict(capture={**receipt, "pitch": 1}), client, "1366x768", "native")]:
+            with self.assertRaises(ValueError):
+                verify_capture(a, b, size, policy)
+
     def test_controller_callback_rates_skip_only_coalesced_frames(self):
         from measures import controller_window
         times = [10, 11.5, 12, 12.5, 13, 13.6, 14]

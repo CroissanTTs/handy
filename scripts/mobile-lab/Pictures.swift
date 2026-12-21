@@ -175,7 +175,7 @@ final class Pictures {
         return HostPicture(image: image, cursor: pointer)
     }
 
-    private func render(_ tick: Int) throws -> CGImage {
+    func render(_ tick: Int) throws -> CGImage {
         let data = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue
         guard let context = CGContext(data: nil, width: 1920, height: 1080, bitsPerComponent: 8, bytesPerRow: 7680,
                                       space: color, bitmapInfo: data), let bytes = context.data else { throw LabError.invalid }

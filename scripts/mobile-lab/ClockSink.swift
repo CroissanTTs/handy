@@ -122,6 +122,11 @@ private struct ClockSink {
         var sentText = false, split = false, failed = false, finished = false
         var usage = [[UInt64]]()
         guard !WindowSink.eager || limit == .thirty else { throw LabError.invalid }
+        let spec = ProcessInfo.processInfo.environment["LAB_CAPTURE"]
+        let size = (spec ?? "1920x1080").split(separator: "x").compactMap { Int($0) }
+        guard size.count == 2, (1280...1920).contains(size[0]), (720...1080).contains(size[1]),
+              spec == nil || (limit.rawValue == 60 && spec == "\(size[0])x\(size[1])")
+        else { throw LabError.invalid }
         weak var sink: PCConnection?
         let client = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
                                   mode: .desktop, pair: false, strategy: .auto, rate: .kbps4096,
@@ -131,7 +136,7 @@ private struct ClockSink {
                 split = features.macOS && features.splitDesktop && features.splitInput && features.dictionaryTiles
             case .frame(let frame):
                 let time = labClock()
-                guard split, frame.image.width == 1920, frame.image.height == 1080,
+                guard split, frame.image.width == size[0], frame.image.height == size[1],
                       frame.includesPixels else { failed = true; return }
                 times.append(time)
                 sequences.append(frame.sequence)
@@ -159,10 +164,11 @@ private struct ClockSink {
         }
         guard finished, !failed, sentText, split else { throw LabError.invalid }
         let samples = WindowSink.controllerSamples()
-        try output(["times": times, "sequences": sequences, "split": split,
-                    "refresh_limit": limit.rawValue, "controller_decode": samples.all,
-                    "video_stages": samples.video, "eager_rgb": WindowSink.eager, "usage": usage],
-                   to: dir.appendingPathComponent("sink.json"))
+        var data: [String: Any] = ["times": times, "sequences": sequences, "split": split,
+                                   "refresh_limit": limit.rawValue, "controller_decode": samples.all,
+                                   "video_stages": samples.video, "eager_rgb": WindowSink.eager, "usage": usage]
+        if spec != nil { data["capture"] = size }
+        try output(data, to: dir.appendingPathComponent("sink.json"))
     }
 
     /// A real split PCSession carries only generated coordinates. The host

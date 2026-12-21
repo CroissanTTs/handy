@@ -5,6 +5,7 @@ import VideoToolbox
 #if HANDY_SMOOTH_LAB
 enum LabVideo {
     static let copyVideo = CommandLine.arguments.last == "--copy-video"
+    static let ordinaryTiles = CommandLine.arguments.last == "ordinary"
     // Submit all real pictures to the usual encoder except for the second
     // tick of the first full-screen video. The normal receiver handles its
     // completion, presentation ACKs, retries and bandwidth unchanged.
@@ -81,6 +82,7 @@ private final class HostProbe {
     let pictures: Pictures
     #if HANDY_SMOOTH_LAB
     let cadence = MacStreamCadence.smooth
+    var series: CaptureSeries?
     #else
     let cadence = MacStreamCadence.standard
     #endif
@@ -146,7 +148,12 @@ private final class HostProbe {
                 self.extraSamples += PacketProbe.starts.count - start
                 self.sampleAtPause = nil
             }
-        }, capture: { [unowned self] in try pictures.capture() },
+        }, capture: { [unowned self] in
+            #if HANDY_SMOOTH_LAB
+            if let series = self.series { return series.capture(at: labClock()) }
+            #endif
+            return try self.pictures.capture()
+        },
                                    input: { [weak self] in self?.apply($0) },
                                    event: { [weak self] in self?.receive($0) })
         receiver?.start()
@@ -245,6 +252,7 @@ private final class HostProbe {
         data["usage"] = PacketProbe.usage
         data["surfaces"] = PacketProbe.surfaces
         data["copy_video"] = LabVideo.copyVideo
+        if let series { data["capture"] = series.receipt }
         #endif
         if testingPaste {
             data["writes"] = writes
@@ -266,14 +274,22 @@ enum MobileLabHost {
         let paste = args.count == 5 && args[2] == "link" && args[4] == "--paste"
         #if HANDY_SMOOTH_LAB
         let copying = args.count == 5 && ["full60", "drag60", "scroll60"].contains(args[2]) && LabVideo.copyVideo
+        let capture = args.count == 8 && args[4] == "--capture" && ["full60", "drag60", "scroll60"].contains(args[2])
         #else
-        let copying = false
+        let copying = false, capture = false
         #endif
-        guard args.count == 4 || dropOne || paste || copying || ((5...6).contains(args.count) && args[4] == "--prepared-motion"),
+        guard args.count == 4 || dropOne || paste || copying || capture || ((5...6).contains(args.count) && args[4] == "--prepared-motion"),
               UUID(uuidString: args[3]) != nil else { throw LabError.invalid }
         let dir = URL(fileURLWithPath: args[1], isDirectory: true)
         let host = try HostProbe(dir, args[2], args[3])
-        if args.count >= 5 && !dropOne && !paste && !copying {
+        #if HANDY_SMOOTH_LAB
+        if capture {
+            guard let w = Int(args[5]), let h = Int(args[6]), args[7] != "ordinary" || args[2] == "scroll60"
+            else { throw LabError.invalid }
+            host.series = try CaptureSeries(host.pictures, width: w, height: h, policy: args[7])
+        }
+        #endif
+        if args.count >= 5 && !dropOne && !paste && !copying && !capture {
             try host.pictures.prepareMotion(height: args.count == 6 ? Int(args[5]) ?? 0 : 1080)
         }
         try host.start(paste: paste)
