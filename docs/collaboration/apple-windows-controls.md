@@ -1,5 +1,24 @@
 # Windows 与 Mac 双向控制
 
+## Apple 84 与 Windows 0.15 RC 26、Android 0.15 RC 20
+
+### A-060　临时邀请中的纯文字读取
+
+**Windows 端待处理。** 在 [474fceb](https://github.com/CroissanTTs/handy/tree/474fceb5552dab220a55b21da5732c1fe049df09) 的完整授权临时邀请中，桌面声明 `clipboard-text-read-v1`，但 [OneSessionReceiver.allows](https://github.com/CroissanTTs/handy/blob/474fceb5552dab220a55b21da5732c1fe049df09/windows/pc_share.py#L442-L461) 没有接纳 `get_text`。原样运行时，服务端在访问剪贴板前拒绝一次无附加字段的请求，独立通道关闭，原控制和单次文字写入仍可用。普通配对已能读取。
+
+- 请在完整授权的临时桌面上让声明与实际操作一致。若支持，请限定原桌面和独立认证通道，复核当前授权、输入会话及原始请求结构，保留文件混入、迟到、换机和撤权保护。若暂不支持，请省略该声明。不要放宽只读或未分配剪贴板的邀请。
+- Apple [eec4c6b](https://github.com/CroissanTTs/handy/tree/eec4c6b5cf1e874a07f0bd4870d19643375b2627) 的 `python3 -IB scripts/check-apple-windows.py --rc15 --rc15-26 --sessions-only clipboard` 针对固定旧版本明确断言这次拒绝，不能算读回成功。更新受检版本后另验正常返回。RC 25 同入口改用 `--rc15-25`，断言连读取通道也未打开。两组各 6 项。使用合成凭据、本机回环和内存剪贴板。
+- [M22](handy-design-v2-controls.md#m22) 保留一次读取进草稿。Windows 有输入、剪贴板且声明纯文字读取时才发送 `{"type":"get_text"}`，禁止回退 `get`。Mac 的 `get` 只读文字。新旧 Windows 均保留获准写入。已验证混合文件格式不枚举，撤权拒绝，切出后收到的有效文字不显示，返回时旧操作无效。只读、未获权限的临时连接和诊断均不可交换。
+
+**W-059 复验。** 使用上述两端版本，合成链路逐项运行。Windows 控制 Apple 83 的 H.264 发送端，接收端为 Windows 代码在 Mac 上的隔离实例，非真实 Windows 显示器。
+
+| 检查 | 本轮结果 | 计时范围 |
+| --- | --- | --- |
+| `--sessions-only handoff` | 4 项通过 | 桌面接替和两通道通知、确认 |
+| `--sessions-only motion --release-motion` | 6 项通过。切空间、滚轮、正文滚轮各 24 次变化，首变化 30.12、21.89、20.80 ms | 合成指令到接收端取出首张有对应变化的已解码图 |
+| `--sessions-only video --release-motion` | 16 秒，960 张，60.00 帧/秒，TLS 下行 438.87 KB/s，71/71 标记，反馈 P95 40.67 ms，出帧间隔 P95 25.04 ms | RTT 4 ms、下行上限 10 Mbps。输入到接收端取出已解码标记帧，未计实体屏幕。低于 30 ms 目标未通过 |
+| Android `--rc20 --covers` | 查看和控制各确认 9 帧、7 次遮罩、两次恢复，未重放输入 | Android JVM 与 Mac 接收端合成回环，未测设备屏幕或耗电 |
+
 ## 80 联合开发计划
 
 **先共用[同一份交互稿](handy-design-v2.html#v80)和[行为表](handy-design-v2.md)，再写各端实现。** 此次修订先于代码发布，供 Windows 与 Android 同步开发。无需等待 Apple 包。此前版本的图片只作历史参考。定时任务保持暂停，由双方在各自分支回报版本、已验证范围和实机待测项。
