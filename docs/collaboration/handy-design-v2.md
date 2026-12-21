@@ -1,8 +1,14 @@
 # Handy 交互设计 V2
 
-[**移动端逐控件表与原稿索引**](handy-design-v2-controls.md) · Apple 80–85 修订、入口、图形语义、热区、横竖屏与深浅主题。Android 共用本表，旧图中的状态和操作以新版控件表为准。
+[**移动端逐控件表与原稿索引**](handy-design-v2-controls.md) · Apple 80–86 修订、入口、图形语义、热区、横竖屏与深浅主题。Android 共用本表，旧图中的状态和操作以新版控件表为准。
 
 [**80 交互稿**](handy-design-v2.html#v80) · [接管](handy-design-v2.html#v80-busy) · [中断](handy-design-v2.html#v80-end) · [桌面动效](handy-design-v2.html#v80-live) · [键盘](handy-design-v2.html#v80-keys) · [协议与实施顺序](apple-windows-controls.md)
+
+## 86 临时访问与滚动
+
+- [M06 临时邀请](handy-design-v2-controls.md#m06)默认核对本次安全码。仅在本机保存过这台电脑的已验证身份时提供「机主已指定这台设备」。Apple 86 与 Windows RC 28 配套使用，开关每次进入默认关闭。指定身份只使用机主本次授予的范围。
+- [M24 文件页](handy-design-v2-controls.md#m24)在临时授权结束时清除旧目录和操作。普通配对仍可在网络恢复后刷新。Android RC 23 的授权和布局对照沿用同一份控件表。
+- 滚动沿用原手势和工具栏。画面复制及补清不能对远端桌面施加额外动画。按[实机检查页](handy-device-check.html#apple86-padpc-rc28a23)分别观察开始、连续、反向和停止后的显示，另记主机和控制端实际版本。
 
 ## 80 共用修订
 

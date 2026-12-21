@@ -15,15 +15,15 @@ async function run(){
   page.setDefaultTimeout(6000)
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
   await page.goto(sheet)
-  assert.equal(await page.inputValue("#build"),"85")
-  assert.equal(await page.inputValue("#suite"),"rc27a22")
+  assert.equal(await page.inputValue("#build"),"86")
+  assert.equal(await page.inputValue("#suite"),"rc28a23")
   const routes75=['androidmac','pcmac','phone','pad','androidpc','macpc','phonepc','padpc']
   // RC 23 and Android 14 have their own history. Old hashes must still
   // decode using the original schema, even after another build is selected.
   const openRelease = async(build,route,suite='rc23a14')=>{
     await page.goto(sheet+'#apple'+build+'-'+route+(suite?'-'+suite:''))
     const newest=Math.max(...build.split('mac').map(Number))
-    const expected=suite||(newest>=85?'rc27a22':newest>=84?'rc26a20':newest>=83?'rc25a17':newest>=81?'rc24a16':newest>=79?'rc23a14':'rc22a13')
+    const expected=suite||(newest>=86?'rc28a23':newest>=85?'rc27a22':newest>=84?'rc26a20':newest>=83?'rc25a17':newest>=81?'rc24a16':newest>=79?'rc23a14':'rc22a13')
     await page.waitForFunction(([b,r,s])=>$('build').value===b&&$('route').value===r&&$('suite').value===s,[build,route,expected])
     return page.evaluate(id=>({ids:[...document.querySelectorAll('#list [data-id]')].map(el=>el.dataset.id),
       key:storeKey(id),version:version(id),input:!$('inputModeField').hidden}),route)
@@ -32,7 +32,63 @@ async function run(){
     '82','82mac79','82mac80','82mac81','80mac82','78mac82','75mac82',
     '83','83mac79','83mac80','83mac81','83mac82','82mac83','80mac83','78mac83','75mac83',
     '84','84mac79','84mac80','84mac81','84mac82','84mac83','82mac84','80mac84','78mac84','75mac84',
-    '85','85mac79','85mac80','85mac81','85mac82','85mac83','85mac84','84mac85','83mac85','82mac85','80mac85','78mac85','75mac85']
+    '85','85mac79','85mac80','85mac81','85mac82','85mac83','85mac84','84mac85','83mac85','82mac85','80mac85','78mac85','75mac85',
+    '86','86mac85','86mac84','86mac83','86mac82','86mac81','86mac80','86mac79','85mac86','84mac86','83mac86','82mac86','81mac86','80mac86','79mac86','78mac86','75mac86']
+  // Compare actual endpoints. Android 22 to Mac keeps the RC 27 record.
+  // An Apple viewer on Windows RC 28 never inherits an RC 27 result.
+  for(const build of appleBuilds){
+    for(const route of routes75){
+      const android=route.startsWith('android'),toWindows=route.endsWith('pc')
+      const controller=Number(route==='macpc'?build.slice(-2):build.slice(0,2))
+      const host=Number(build.slice(-2))
+      const appleView=!android&&route!=='pcmac'&&controller>=86
+      const peerKeys=[]
+      for(const androidBuild of [22,23]){
+        const {ids,key,version}=await openRelease(build,route,'rc28a'+androidBuild)
+        assert.equal(new Set(ids).size,ids.length,key)
+        assert.equal(ids.includes('selected86'),toWindows&&appleView,key)
+        assert.equal(ids.includes('copy86'),appleView,key)
+        assert.equal(ids.includes('send86'),!toWindows&&host>=86,key)
+        assert.equal(ids.includes('visit85'),toWindows&&!android&&controller>=85,key)
+        assert.equal(ids.includes('selected21'),route==='androidpc',key)
+        assert.equal(ids.includes('keyboard22'),android,key)
+        assert.equal(ids.includes('scope23'),android&&androidBuild===23,key)
+        if(route.includes('pc'))assert(version.includes('Windows 0.15 RC 28'),version)
+        if(android)assert(version.includes('Android 0.15 RC '+androidBuild),version)
+        peerKeys.push(key)
+      }
+      assert.equal(peerKeys[0]===peerKeys[1],!android,route)
+    }
+  }
+  const invite=await openRelease('86mac79','padpc','')
+  assert.equal(await page.inputValue('#suite'),'rc28a23')
+  assert.match(await page.locator('[data-id=selected86]').innerText(),/机主已指定这台设备/)
+  await page.click('[data-id=selected86] [data-status=issue]')
+  await page.reload()
+  assert.match(await page.inputValue('#note'),/本次指定身份　有问题/)
+  assert.equal((await openRelease('86mac85','padpc','rc28a22')).key,invite.key)
+  assert.match(await page.inputValue('#note'),/本次指定身份　有问题/)
+  const unsupported=await openRelease('86mac79','padpc','rc27a22')
+  assert.notEqual(unsupported.key,invite.key)
+  assert(!unsupported.ids.includes('selected86')&&unsupported.ids.includes('copy86'))
+  assert.doesNotMatch(await page.inputValue('#note'),/本次指定身份/)
+  await openRelease('86','padpc','rc28a23')
+  await page.click('[data-id=selected86] [data-status=pending]')
+  const androidMac22=await openRelease('86','androidmac','rc28a22')
+  assert.equal((await openRelease('86','androidmac','rc27a22')).key,androidMac22.key)
+  assert.notEqual((await openRelease('86','androidpc','rc28a22')).key,
+                  (await openRelease('86','androidpc','rc27a22')).key)
+  await openRelease('86','androidmac','rc28a23')
+  await page.click('[data-id=scope23] [data-status=issue]')
+  await openRelease('86','androidmac','rc28a22')
+  assert.doesNotMatch(await page.inputValue('#note'),/重新授权用途/)
+  await openRelease('86','androidmac','rc28a23')
+  await page.reload()
+  assert.match(await page.inputValue('#note'),/重新授权用途　有问题/)
+  await page.click('[data-id=scope23] [data-status=pending]')
+  assert.deepEqual(bad,[])
+  console.log(2*appleBuilds.length*routes75.length+' RC 28 / Android 22 and 23 routes, selected visits, reauthorization, scroll and history checks passed')
+  if(process.argv.includes('--rc28'))return
   // Android 21 and 22 have the same RC 27 Windows peer. Keep the two
   // Android records distinct, but don't split Apple-to-Windows evidence.
   for(const build of appleBuilds){
@@ -1210,8 +1266,8 @@ async function run(){
   await page.goto(pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href)
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
-  assert.equal(await page.inputValue("#build"),"85")
-  assert.equal(await page.inputValue("#suite"),"rc27a22")
+  assert.equal(await page.inputValue("#build"),"86")
+  assert.equal(await page.inputValue("#suite"),"rc28a23")
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{
     await page.goto(sheet+'#apple'+build+'-'+route)
