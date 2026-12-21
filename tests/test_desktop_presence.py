@@ -284,9 +284,9 @@ def test_replacement_outranks_early_eof_or_generic_end_on_other_lane(
     side_input = receiver._side_input
     lanes, endings = set(), []
 
-    async def track(reader, writer, *args):
+    async def track(reader, writer, *args, **kwargs):
         lanes.add(writer)
-        return await side_input(reader, writer, *args)
+        return await side_input(reader, writer, *args, **kwargs)
 
     async def ordered(writer, lock, message, retiring=()):
         if message.get('type') == 'disconnect':
