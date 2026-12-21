@@ -1,5 +1,7 @@
 # 移动端桌面控件 · Android 对照与 Handy 77 实施规格
 
+**当前实现入口**　[Handy V2 移动端逐控件表](handy-design-v2-controls.md)列出 80–82 的页面、交互与原稿。此处保留 77 的矢量资源和历史测试基线，旧补丁只适用于标明的版本。
+
 [双端交互稿](handy-77.html) · [图标和状态](handy-77.html#kit) · [JSON 参数与测试向量](handy-77/session-ui.json) · [矢量母版](handy-77/controls.svg) · [Android 源码参考包](handy-77/android/README.md) · [联合开发计划](handy-77-plan.md) · [Apple 76 实现图](handy-design-v2.html#padbar)
 
 **Android 实施入口**　[八个文件的参考补丁](handy-77/android/rc13-session.patch) 与 [原生图标组件](handy-77/android/SessionArt77.java) 针对已经展开的 RC13 源码树。用 `python -B scripts/export-handy-77-android.py --bundle` 从这份规格导出图形和交接包。手机演示中的「键盘 V → 操作 → 返回」是 Android 保留原有功能的候选方案。iPad 一侧保留 76 的对照入口。

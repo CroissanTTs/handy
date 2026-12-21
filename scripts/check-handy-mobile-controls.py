@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Audit or export the mobile appendix of Handy V2. Reads the local checkout only."""
+import argparse
+from functools import lru_cache
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+DOCS = ROOT / 'docs' / 'collaboration'
+PAGE = DOCS / 'handy-design-v2-controls.md'
+GITHUB = 'https://github.com/CroissanTTs/handy/blob/'
+SOURCE = re.compile(re.escape(GITHUB) + r'([a-f0-9]{40})/((?:AppleApp/Handy|ipad/Sources/OfficeDisplayCore)/\w+\.swift)#L(\d+)-L(\d+)')
+ART = re.compile(r'\(handy-design-v2\.html#([\w-]+)\)')
+INTERACTIVE = {'v80', 'v80-busy', 'v80-end', 'v80-live', 'v80-keys'}
+DESKTOP = {'mac', 'narrow', 'tabs', 'transfer', 'approve', 'guest', 'wake'}
+FIELDS = ['label', 'icon', 'layout', 'availability', 'action', 'evidence']
+
+
+def check(condition, why):
+    if not condition:
+        raise ValueError(why)
+
+
+@lru_cache(maxsize=None)
+def line_count(commit, path):
+    source = subprocess.check_output(['git', 'show', f'{commit}:{path}'], cwd=ROOT)
+    return len(source.splitlines())
+
+
+def sources(cell):
+    refs = []
+    for link in cell.split(' · '):
+        match = re.fullmatch(r'\[([^]]+)\]\(([^)]+)\)', link)
+        check(match, f'Bad evidence link: {link}')
+        title, url = match.groups()
+        found = SOURCE.fullmatch(url)
+        check(found, f'Unexpected source URL: {url}')
+        commit, path, start, end = found.groups()
+        check(title == f'{Path(path).stem}:{start}–{end}', f'Label mismatch: {title}')
+        check(1 <= int(start) <= int(end) <= line_count(commit, path), f'Out of bounds: {title}')
+        refs.append(url)
+    return refs
+
+
+def palette(common):
+    # Read colors from the referenced implementation, not the current branch tip.
+    heading = common.split('## 键盘色值和质感', 1)[1]
+    commit, path = next((m[0], m[1]) for m in SOURCE.findall(heading) if m[1].endswith('/KeyboardPreferences.swift'))
+    src = subprocess.check_output(['git', 'show', f'{commit}:{path}'], cwd=ROOT).decode()
+    colors = []
+    for args in re.findall(r'KeyColors\((0x[0-9a-fx, ]+)\)', src):
+        values = [c.strip().replace('0x', '#').upper() for c in args.split(',')]
+        if len(values) == 1:
+            default = re.search(r'_ cap: UInt32 = (0x\w+), _ ink: UInt32 = (0x\w+)', src)
+            check(default, 'No default cap or ink')
+            values.extend(c.replace('0x', '#').upper() for c in default.groups())
+        colors.append(values + ['同主键'] * (5 - len(values)))
+    # Source begins with Pro and lists dark before light for classic.
+    keys = ['neoSilver', 'blush', 'citrus', 'indigo', 'sky', 'airSilver', 'starlight', 'midnight',
+            'graphite', 'classicLight', 'classicDark', 'cream', 'fogBlue', 'pine', 'lavender', 'carbon']
+    order = [1, 2, 3, 4, 5, 6, 7, 8, 0, 10, 9, 11, 12, 13, 14, 15]
+    table = [r for r in rows(heading) if r[0].startswith(('MacBook ', 'Windows '))]
+    check(len(table) == len(order) == len(colors), 'Palette count differs from Apple')
+    result = []
+    for item, key, i in zip(table, keys, order):
+        check(item[1:] == colors[i], f'Palette mismatch: {item[0]}')
+        result.append(dict(zip(('name', 'plate', 'cap', 'ink', 'alternate', 'special'), item), id=key))
+    return result
+
+
+def read_matrix(body, html):
+    sheets = json.loads(html.split('id="sheets">', 1)[1].split('</script>', 1)[0])
+    check(DESKTOP <= set(sheets), 'Missing Mac-only sheets')
+    for key in sheets:
+        check(re.fullmatch(r'[\w-]+', key), f'Unexpected sheet ID {key}')
+        with (DOCS / 'handy-design-v2' / (key + '.png')).open('rb') as file:
+            check(file.read(8) == b'\x89PNG\r\n\x1a\n', f'Not a PNG: {key}')
+    for key in INTERACTIVE:
+        check('href="#' + key + '"' in html, f'Missing interaction {key}')
+    check('(' + PAGE.name + ')' in (DOCS / 'handy-design-v2.md').read_text(encoding='utf-8'),
+          'Missing V2 link to controls')
+    for page in ('handy-77/session-ui.json', 'handy-77/controls.svg'):
+        check(('(' + page + ')') in body and (DOCS / page).is_file(), f'Missing {page}')
+    for link in re.findall(r'\[[^]]+:\d+–\d+\]\([^)]+\)', body):
+        sources(link)
+    index, details = body.split('## 操作表\n', 1)
+    common = index.split('## 原稿与实现索引', 1)[0]
+    layouts = {}
+    for cells in rows(common):
+        if cells[0] in ('目录、详情', '编辑、文件、弹窗', '过渡、桌面、浮层', '输入、键盘', '兼容'):
+            check(len(cells) == 5, 'Four viewport rules required')
+            for name in cells[0].split('、'):
+                layouts[name] = cells[1:]
+    check(len(layouts) == 11 and '浅色' in common and '深色' in common, 'Missing common variants')
+    pages = {}
+    art_used = set()
+    for cells in rows(index):
+        if not cells[0].startswith('[M'):
+            continue
+        check(len(cells) == 5, 'Malformed index row')
+        heading, entry, layout, art, evidence = cells
+        match = re.fullmatch(r'\[(M\d\d) (.+)\]\(#(m\d\d)\)', heading)
+        check(match, f'Bad page anchor: {heading}')
+        code, title, anchor = match.groups()
+        check(anchor == code.lower() and code == f'M{len(pages)+1:02d}', f'Bad order: {heading}')
+        check(layout in layouts, f'No viewport rules: {layout}')
+        pictures = ART.findall(art)
+        check(bool(pictures) or art == '无独立稿', f'Missing source art for {code}')
+        check(not DESKTOP.intersection(pictures), f'Desktop image assigned to {code}')
+        art_used.update(pictures)
+        pages[code] = dict(id=code, title=title, entry=entry, layout=layout, variants=layouts[layout],
+                           originals=pictures, evidence=sources(evidence), controls=[])
+    check(art_used == (set(sheets) - DESKTOP) | INTERACTIVE, 'Incomplete or unknown mobile artwork')
+    check(set(ART.findall(index)) == set(sheets) | INTERACTIVE, 'Incomplete original index')
+    sections = re.split(r'^### (M\d\d)$', details, flags=re.M)
+    check(sections[1::2] == list(pages), 'Page sections do not match the index')
+    for code, part in zip(sections[1::2], sections[2::2]):
+        page = pages[code]
+        check(part.lstrip().startswith('**' + page['title'] + '**'), f'Wrong header: {code}')
+        for cells in rows(part):
+            if cells[0] == '顺序与可见文案':
+                continue
+            check(len(cells) == len(FIELDS), f'Malformed control in {code}')
+            item = dict(zip(FIELDS, cells))
+            check(not re.fullmatch(r'[\W_]+', item['icon']), f'Icon needs a meaning in {code}')
+            item['evidence'] = sources(item['evidence'])
+            page['controls'].append(item)
+        check(page['controls'], f'No controls: {code}')
+    count = sum(len(item['controls']) for item in pages.values())
+    check(f'共 {len(pages)} 组，{count} 条控件' in index, 'Stale coverage count')
+    return dict(shared=common, palette=palette(common), pages=list(pages.values()))
+
+
+def rows(text):
+    for line in text.splitlines():
+        if not line.startswith('| ') or line.startswith('| ---'):
+            continue
+        check(line.endswith(' |'), f'Unterminated table: {line[:40]}')
+        cells = [value.strip() for value in line[1:-1].split('|')]
+        check(all(cells), f'Empty table column: {line[:40]}')
+        yield cells
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--json', action='store_true', help='emit UTF-8 JSON to stdout only')
+    parser.add_argument('--page', help='emit one page, e.g. M16 (implies --json)')
+    args = parser.parse_args()
+    report = read_matrix(PAGE.read_text(encoding='utf-8'), (DOCS / 'handy-design-v2.html').read_text(encoding='utf-8'))
+    if args.page:
+        report['pages'] = [p for p in report['pages'] if p['id'] == args.page.upper()]
+        if not report['pages']:
+            parser.error('unknown page')
+    if args.json or args.page:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        print(len(report['pages']), 'pages,', sum(len(p['controls']) for p in report['pages']),
+              'controls, all source ranges and originals verified')
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (ValueError, IndexError, StopIteration, OSError, subprocess.CalledProcessError) as error:
+        sys.exit(str(error))
