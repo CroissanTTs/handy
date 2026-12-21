@@ -89,3 +89,37 @@ Apple 82 继续使用 Baseline。本次临时比较普通 High 与 [VideoToolbox
 - Swift 接收端相关组执行 70 项，55 项通过，15 个对端入口跳过，零失败。Windows RC 24 实际传输代码在隔离 TLS 回环中另过 75 项，含正常及损坏视频、尺寸变化和回退后的读数。各组有重叠。
 - AppKit 的控制和统计测试通过。UIKit 在 Mac Catalyst 上按移动端布局测试，覆盖 18 组连接尺寸、5 档字号、5 次键盘与画面调节。额外核对 320 × 568、568 × 320、820 × 650 的诊断收起和展开。使用合成输入与测试画面。
 - 离线验收页对照 RC 24 与 Android RC 16 共 144 组组合，RC 23 与 RC 14 另 144 组。已核对历史链接、策略、跨版本记录、窄屏和缺少实显数据时的提示。此处的组合数仅指记录页覆盖范围。
+
+## Windows RC 25 与 Android RC 17 合成复验
+
+对应 W-057。固定 [Windows 与 Android 源码](https://github.com/CroissanTTs/handy/tree/58759630387dbbf4e7481a8314850c8ac1781264)、[对照说明](https://github.com/CroissanTTs/handy/blob/76209e511d86c8a6fc82c6026adbe4e3c3adea2f/docs/collaboration/windows-apple-rc25.md)和 [Apple 82](https://github.com/CroissanTTs/handy/tree/625bde40936541869c220cc50b3d611dd1af090d)。在 Apple d92096a 的两个脚本临时副本验证 76209e5 补丁可正反应用，按测试端点合入当前分支后逐字节比对。保留 81 的发送端改动、82 的诊断和 [V2 原稿与移动控件表](handy-design-v2-controls.md)。测试不接触真实桌面、键鼠、账号或配对。
+
+| 合成项目 | 结果 | 覆盖范围 |
+| --- | --- | --- |
+| 双向接管 | 4 项通过 | Swift 控制 Windows、原桌面与输入先后结束、Windows 控制 Mac |
+| 滚动与桌面切换 | 6 项通过 | 单步 2 项、连续动作 3 项、跨视口及未发帧指纹隔离 1 项 |
+| Windows 控制 Mac 视频 | 1 项通过 | 16 秒、1920 × 1080、模拟往返 4 ms、链路 10 Mbps、接收端单编解码工作线程 |
+| Android 控制 Mac | 通过 | RC 16 与 RC 17 的 20 个传输类相同。JVM 收到 3 种不同遮罩、仅查看样本和 2 次恢复。仅查看与控制的参考序列各确认 9 帧、8 次来源变化、7 帧遮罩、2 次恢复，没有过期输入 |
+
+| 24 步合成变化 | 收到的不同阶段 | 输入至首次取到变化 / ms | 相邻变化最大间隔 / ms | 末次变化 / ms | 输入至开始生成图像 / ms | 应用层下行 / B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 横向切换桌面 | 23 | 55.66 | 24.10 | 417.73 | 19.53 | 93,268 |
+| 滚动，标记在侧栏 | 24 | 18.61 | 17.11 | 390.67 | 0.11 | 17,825 |
+| 滚动，标记在正文 | 24 | 30.24 | 17.39 | 400.86 | 8.85 | 18,164 |
+
+横移收到阶段 1 后直接到 3，最终到达 24。合成测试校验阶段单调、终点和内容，不保证中间每帧都能显示。首次响应是单个样本。上述下行为应用层读数，与视频的 TLS 统计、Windows 发端单独计算的媒体字节分开。
+
+16 秒视频共取出 959 帧，59.94 帧/秒。输入标记 71/71，发出操作至取到带对应标记的画面 P95 为 40.49 ms，接收解码路径 P95 为 5.05 ms。取帧间隔 P95 为 25.57 ms，最长 27.87 ms。模拟链路 TLS 下行 439.33 KB/s。此轮反馈超过 30 ms，未测实屏。单次回环不能证明不同网络、设备、画质或供电条件下能同时达到三项指标。
+
+- 这个 Windows 消费端从接收队列同步取帧后确认，没有窗口合成和面板扫描。接收解码路径沿用旧计时区间，比 RC 25 详情中的 PyAV 调用范围更宽。两秒内的平均解码、转色和刷新等待不能相加当作操作反馈 P95。
+- Android RC 17 的真实设备统计使用近一秒最多 128 个成功输出，MediaCodec 入队至取出可含等待，纹理回调不等于最终显示。这里的 JVM 回环不执行 Android 系统渲染。
+- Apple 82 图层交付、接收回调和解码计时见上文。实屏验收仍需同一窗口采集总下行、显示更新和输入至可见响应。此次没有改动接收授权、协议或发布包。
+
+按以下顺序单独复验。PROVIDER 指 Windows 锁定清单指定、校验过摘要的本地 bcprov-jdk18on 1.85.2 包。
+
+```sh
+.venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-25 --sessions-only handoff
+.venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-25 --sessions-only motion --release-motion
+.venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-25 --sessions-only video --release-motion
+python3 -IB scripts/check-android-mac-lock.py --provider "$PROVIDER" --rc17 --covers
+```
