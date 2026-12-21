@@ -109,6 +109,10 @@ footer{padding:20px 2px}
 <div class="title"><h1>真机功能验收</h1>
 <div class="selectors">
  <select id="build" aria-label="Apple 构建">
+ <option value="82">Apple 82</option>
+ <option value="82mac81">移动 82 · Mac 81</option><option value="82mac80">移动 82 · Mac 80</option>
+ <option value="82mac79">移动 82 · Mac 79</option><option value="80mac82">移动 80 · Mac 82</option>
+ <option value="78mac82">移动 78 · Mac 82</option><option value="75mac82">移动 75 · Mac 82</option>
  <option value="80mac81">移动 80 · Mac 81</option>
  <option value="78mac81">移动 78 · Mac 81</option><option value="75mac81">移动 75 · Mac 81</option>
  <option value="74">Apple 74</option>
@@ -239,7 +243,24 @@ footer{padding:20px 2px}
 <label>屏幕实显（帧/秒）<input type="number" min="0" max="1000" step="0.01" id="videoPaint"></label>
 <label>操作回显 P95（ms）<input type="number" min="0" max="600000" step="0.01" id="videoResponse"></label>
 </div>
-<p>Apple 49 至 64 可从移动端统计页读取连续视频的图层数据。每次按一个观察时段填写，图层更新不能代替实显。实显只计屏幕实际显示的不同画面。回显从物理输入到可见变化。界面接收率和 TCP 往返单列。下载峰值取任意连续一秒。</p>
+<details id="receive82" hidden>
+<summary>详细诊断采样（可选）</summary>
+<p>在同一段全屏视频中抄录一次连续采样。H.264 均值只包括该次成功处理的视频帧。数值缺失或显示「&lt;0.1」时留空。这组数据只用于定位耗时，不参与达标判断。</p>
+<div class="metrics">
+<label>H.264 样本（帧）<input type="number" min="1" max="10000" step="1" id="videoSampleCount"></label>
+<label>解码均值（ms）<input type="number" min="0" max="600000" step="0.1" id="videoCodecMS"></label>
+<label>转色均值（ms）<input type="number" min="0" max="600000" step="0.1" id="videoColorMS"></label>
+</div>
+<div id="ticks82" hidden>
+<p>移动端只记图层统计同一轮的读数。等待刷新期间被替换的画面不计入完成等待的帧数。图层和解码的统计窗口分别计时。</p>
+<div class="metrics">
+<label>等刷新完成（帧）<input type="number" min="0" max="10000" step="1" id="videoHeld"></label>
+<label>等刷新最长（ms）<input type="number" min="0" max="100" step="0.1" id="videoWaitMS"></label>
+<label>等刷新时替换（帧）<input type="number" min="0" max="10000" step="1" id="videoReplaced"></label>
+</div>
+</div>
+</details>
+<p>支持图层统计的移动端可在详细诊断中读取连续视频数据。每次按一个观察时段填写，图层更新不能代替实显。实显只计屏幕实际显示的不同画面。回显从物理输入到可见变化。界面接收率和 TCP 往返单列。下载峰值取任意连续一秒。</p>
 <p id="motionHint" aria-live="polite"></p>
 </details>
 <details id="reference" hidden>
@@ -261,8 +282,11 @@ const $=id=>document.getElementById(id)
 const routes={phone:'iPhone → Mac',pad:'iPad → Mac',padpc:'iPad → Windows',phonepc:'iPhone → Windows',macpc:'Mac → Windows',pcmac:'Windows → Mac',androidpc:'Android → Windows',androidmac:'Android → Mac'}
 const statuses={pending:'未测',pass:'通过',issue:'有问题'}
 const baseMetrics={first:'首帧（ms）',recover:'恢复（ms）',width:'发送宽（px）',height:'发送高（px）'}
-const videoMetrics={videoSeconds:'视频时长（秒）',videoRTT:'TCP 往返（ms）',videoMean:'视频平均下载（KB/s）',
+const commonVideo={videoSeconds:'视频时长（秒）',videoRTT:'TCP 往返（ms）',videoMean:'视频平均下载（KB/s）',
  videoPeak:'一秒下载峰值（KB/s）',videoUI:'界面接收（帧/秒）',videoLayer:'视频图层（次/秒）',videoGap:'图层最长间隔（ms）',videoPaint:'屏幕实显（帧/秒）',videoResponse:'操作回显 P95（ms）'}
+const stageMetrics={videoSampleCount:'H.264 样本（帧）',videoCodecMS:'解码均值（ms）',videoColorMS:'转色均值（ms）'}
+const waitMetrics={videoHeld:'等刷新完成（帧）',videoWaitMS:'等刷新最长（ms）',videoReplaced:'等刷新时替换（帧）'}
+const videoMetrics={...commonVideo,...stageMetrics,...waitMetrics}
 const scrollMetrics={scrollStart:'起滚首条指令（ms）',scrollVisible:'起滚首个变化（ms）',scrollReverse:'反向首条指令（ms）',
  scrollBack:'反向首个变化（ms）',scrollClear:'停手至文字清晰（ms）',scrollGap:'持续滚动最长停帧（ms）'}
 const allMetrics={...baseMetrics,...scrollMetrics,...videoMetrics}
@@ -294,6 +318,13 @@ function buildKey(id,selection=$('build').value){
  if(id.startsWith('android'))return selection.slice(-2)
  if(!mixedBuild(selection)||id==='phone'||id==='pad')return selection
  return mobileRoute(id)?selection.slice(0,2):selection.slice(-2)
+}
+function receiveStages(id,selection=$('build').value){
+ return !id.startsWith('android')&&id!=='pcmac'&&Number(buildKey(id,selection).slice(0,2))>=82
+}
+function videoFields(id,selection){
+ if(!receiveStages(id,selection))return commonVideo
+ return id==='macpc'?{...commonVideo,...stageMetrics}:videoMetrics
 }
 function hasScrollInput(id,selection=$('build').value,rc23=suite23()){
  if(id.startsWith('android'))return rc23
@@ -656,6 +687,9 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
   ['revoke','停止与撤权',macHost&&hostBuild>=55?'机主停止接收，原会话应断开，配对仍在。重新接收后可重连。机主在设备列表取消配对，原会话应结束，再次连接需重新批准。':macHost?'机主点「停止接收并撤销授权」。重新共享后，旧目标仍能选，未批准前不能继续控制。':'在 Windows 接收端撤销这台设备的授权。旧会话应停止，未经重新确认不能再控制。',true]
  ]
  const extra=[
+ ...(receiveStages(id,selection)?[
+   ['stages82','区分解码与显示','播放测试视频，进入详细诊断。核对 H.264 成功帧数与每帧的解码、转色均值。'+(mobile?'观察等刷新时的最长等待和替换数，快速操作后核对画面仍跟手。':'')+'暂停、恢复或切换电脑后，确认不再沿用上次统计。实际显示和操作回显仍需单独测量。']
+ ]:[]),
  ...(rc21&&id.includes('pc')?[
   ['winLogin21','Windows 登录启动与自动接收','核对两个独立开关。只有机主主动选择启用时才验证下次登录和新版路径确认，并保留原设置。手动停止后不应自行恢复，不应代替机主授权或延续临时邀请。未实际登录时保留未测。']
  ]:[]),
@@ -827,11 +861,12 @@ function saved(key) {
    }
   }
   numbers(row,raw?.[id],baseMetrics)
-  numbers(row,raw?.[id],videoMetrics)
+  const video=videoFields(id,schema)
+  numbers(row,raw?.[id],video)
   row.modes={}
   for(const mode of ['auto','office','video']){
    row.modes[mode]={}
-   numbers(row.modes[mode],raw?.[id]?.modes?.[mode],{...videoMetrics,...scrollMetrics})
+   numbers(row.modes[mode],raw?.[id]?.modes?.[mode],{...video,...scrollMetrics})
    if(hasScrollInput(id,schema,rc>=23))for(const input of ['fine','notched']){
     const k=mode+'-'+input
     row.modes[k]={}
@@ -870,6 +905,7 @@ function timings(data,other){
  for(const [code,label] of Object.entries(allMetrics)){
   if(!hasScroll&&Object.prototype.hasOwnProperty.call(scrollMetrics,code))continue
   if(!hasVideo&&Object.prototype.hasOwnProperty.call(videoMetrics,code))continue
+  if((Object.prototype.hasOwnProperty.call(stageMetrics,code)||Object.prototype.hasOwnProperty.call(waitMetrics,code))&&data[code]==null&&other[code]==null)continue
   const row=body.insertRow()
   row.dataset.metric=code
   const name=document.createElement('th')
@@ -951,7 +987,7 @@ function report(changed=false){
   ...Object.entries(scrollMetrics).map(([k,label])=>label+'　'+(data[k]??'未测')),
   $('scrollHint').textContent,
   '全屏视频 · '+$('videoMode').selectedOptions[0].textContent,
-  ...Object.entries(videoMetrics).map(([k,label])=>label+'　'+(data[k]??'未测')),
+  ...Object.entries(videoFields(id)).map(([k,label])=>label+'　'+(data[k]??'未测')),
   $('motionHint').textContent,'性能另行验收']
  $('note').value=note.join('\n')
  compare()
@@ -1016,6 +1052,8 @@ function render(previousPeer=null){
    '在移动端核对目标，使用「显示与控制」和'+(latest?'「自动均衡」4096 kbps。':'「自动」。')+'测试图不能代替主屏幕验收。'
  }
  $('inputModeField').hidden=!hasScrollInput(id)
+ $('receive82').hidden=!receiveStages(id)
+ $('ticks82').hidden=$('receive82').hidden||id==='macpc'
  const fields=recording(id)
  for(const m of Object.keys(allMetrics))$(m).value=fields[m]??''
  const groups=steps(id)
@@ -1064,7 +1102,9 @@ function render(previousPeer=null){
 }
 for(const name of Object.keys(allMetrics))$(name).oninput=()=>{
  const el=$(name)
- const data=current($('route').value)
+ const id=$('route').value
+ if(Object.prototype.hasOwnProperty.call(videoMetrics,name)&&!Object.prototype.hasOwnProperty.call(videoFields(id),name))return
+ const data=current(id)
  const mode=Object.prototype.hasOwnProperty.call(scrollMetrics,name)?scrollKey($('route').value):
   Object.prototype.hasOwnProperty.call(videoMetrics,name)?$('videoMode').value:''
  const values=mode?data.modes[mode]:data

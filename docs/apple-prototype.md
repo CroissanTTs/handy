@@ -2,6 +2,16 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
+## Apple 82 的视频诊断
+
+[使用步骤、版本组合和验证记录](collaboration/handy-82.md)
+
+本轮沿用[同一份 V2](collaboration/handy-design-v2.html#v80-live)。iPhone 和 iPad 支持 15.0 及以上版本。Apple 82 作控制端时，在移动端点左上信号，再点「详细诊断」。Mac 在会话统计中查看。Windows RC 24 和 Android RC 16 沿用各自可观测的阶段。
+
+- 在 [iPad 控制 Mac](collaboration/handy-device-check.html#apple82-pad-rc24a16)、[iPhone 控制 Windows](collaboration/handy-device-check.html#apple82-phonepc-rc24a16)或 [Mac 控制 Windows](collaboration/handy-device-check.html#apple82-macpc-rc24a16)中，展开「全屏视频实测」下的「详细诊断采样」。只记录读数，避免填写真实地址、设备名或画面内容。
+- 仅升级控制端可对照[移动 82 与 Mac 79](collaboration/handy-device-check.html#apple82mac79-pad-rc24a16)、[移动 82 与 Mac 81](collaboration/handy-device-check.html#apple82mac81-pad-rc24a16)。只升级主机可用[移动 75 与 Mac 82](collaboration/handy-device-check.html#apple75mac82-pad-rc24a16)。旧控制端不能补测新读数。
+- 移动预览包用 `nice -n 19 python3 -IB scripts/build-mobile-local.py --check-devices preview --build 82` 预检。不会登记、配对、安装或启动实机。
+
 ## Mac 81 的滚动和桌面切换
 
 这轮更新 Mac 发送端。移动端仍使用已签名的 80，iPhone 和 iPad 的系统下限是 15.0。沿用[统一交互稿](collaboration/handy-design-v2.html#v80-live)。Windows RC 24、Android RC 16 对照同一组状态、动效和键盘规则。
@@ -40,8 +50,8 @@
 保留分版本签名导出，日常使用可以安装到当前用户的 `~/Applications/HandyMac.app`。从此位置启动，更新时复用相同路径。先运行只读检查，确认旧版不在使用中并正常退出后才安装。
 
 ```sh
-nice -n 19 python3 -IB scripts/install-mac-local.py --build 81
-nice -n 19 python3 -IB scripts/install-mac-local.py --build 81 --apply
+nice -n 19 python3 -IB scripts/install-mac-local.py --build 82
+nice -n 19 python3 -IB scripts/install-mac-local.py --build 82 --apply
 ```
 
 脚本仅处理本机签名的标准 Mac 包。它核对版本、应用标识、开发签名和签名要求，复核暂存副本后才替换，失败时尝试还原。它不会退出、启动应用或修改授权。遇到其他签名、降级、同号异包、正在使用的安装位置或符号链接时停止。旧的分版本目录和固定位置是两个独立副本，打开同一构建时单实例机制仍会激活已运行的版本。
@@ -484,6 +494,10 @@ nice -n 15 bash scripts/build-mac-local.sh
 - Mac 在低于 1024 kbps 时使用办公画面。起初已协商视频的连接可以调回高档恢复视频，解码或编码失败后本次保持办公画面。起初没有协商视频的连接需在连接前选择合适的画面策略与上限。
 
 ### 查看延迟与流量
+
+构建 82 把图像处理细分为两个本地阶段。最近一帧处理包含协议解析、解码、转色与必要的画布处理。在下行速率的同一采样周期内，另按成功的 H.264 画面计算 VideoToolbox 解码调用和转色输出的每帧平均耗时。后者包含像素缓冲区访问、颜色转换与生成图像。两项都已包含在本机处理时间内，样本数不含图块或光标。没有成功的视频样本时省略该行。切换设备、重置画面或暂停时清除上段统计。
+
+移动端另记录图层等待。两帧靠得很近时，后一帧有时会等到下一次刷新再交给图层。只保留一个候选画面。统计完成等待的帧数与最长等待，被较新帧替换的次数单列。没有等待或替换时省略该行。显示回调有单独的计时窗口，不能把这些数相加作为操作回显，也不能据此推断屏幕实显帧率。
 
 构建 47 会按实际画面和黑边位置调整横屏工具栏。工具栏能放下一行时也可能只显示两行网速。点网速仍可查看帧率。短横窗的空间更小时，快捷键和实体键移到第二行。要操作被挡住的区域，可点右上角箭头收起，再点「工具」恢复。
 
