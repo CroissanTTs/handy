@@ -50,6 +50,7 @@ public class DesktopKeyboardTest {
         }
     }
     private static void render(View view,String name) throws Exception {
+        MobileActionChecks.verify(view,name);
         String path=System.getProperty("handyTabletFrames");
         if(path==null)return;
         assertFalse(view.isAttachedToWindow());
@@ -567,6 +568,8 @@ public class DesktopKeyboardTest {
         click(page,"查看完整配列");layout(page,380,680);
         click(page,"左 Shift");assertTrue(key(page,"左 Shift").isSelected());
         click(page,"A");assertFalse(key(page,"左 Shift").isSelected());
+        assertEquals("Shift 键显示为符号",key(page,"⇧").getContentDescription());
+        assertEquals("Shift 键显示为英文",key(page,"shift").getContentDescription());
         render(page,"settings-layout");
         KeyboardSettings reopened=new KeyboardSettings(ui);
         layout(reopened,320,640);

@@ -28,6 +28,25 @@ import static org.junit.Assert.*;
 @Config(sdk=34,application=Application.class,qualifiers="sw390dp-w390dp-h844dp-port-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class MobileIconsUiTest {
+    @Test public void canDetectSymbolFallbackEvenWhenTheIconIsInTheApk() {
+        Activity context=Robolectric.buildActivity(Activity.class).get();
+        Button close=new Button(context);
+        close.setOnClickListener(v->{});
+        close.layout(0,0,44,44);
+        close.setContentDescription("收起键盘");
+        close.setText("⌄");
+        assertThrows(AssertionError.class,()->MobileActionChecks.verify(close,"symbol"));
+        close.setText("");
+        assertThrows(AssertionError.class,()->MobileActionChecks.verify(close,"missing vector"));
+        MobileIcons.icon(close,"keyboard.chevron.compact.down","收起键盘",23);
+        MobileActionChecks.verify(close,"vector");
+        close.setContentDescription(null);
+        assertThrows(AssertionError.class,()->MobileActionChecks.verify(close,"unlabelled"));
+        close.setContentDescription("收起键盘");
+        close.layout(0,0,44,30);
+        assertThrows(AssertionError.class,()->MobileActionChecks.verify(close,"short row"));
+    }
+
     private static void render(Bitmap image,String name) throws Exception {
         String path=System.getProperty("handyTabletFrames");
         if(path==null)return;

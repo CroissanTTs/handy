@@ -77,6 +77,7 @@ public class DesktopClipboardEditorTest {
             assertTrue(title,b.getWidth()>=44&&b.getHeight()>=44);
             if(b instanceof TextView t&&t.getText().length()>0)assertEquals(title,0,t.getLayout().getEllipsisCount(0));
         }
+        MobileActionChecks.verify(panel,name);
         String location=System.getProperty("handyTabletFrames");
         if(location==null)return;
         File folder=new File(location);if(!folder.isDirectory())assertTrue(folder.mkdirs());

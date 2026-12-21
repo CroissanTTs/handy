@@ -59,6 +59,7 @@ public class TabletUiTest {
         }
     }
     private static void render(View view,String name) throws Exception {
+        MobileActionChecks.verify(view,name);
         String path=System.getProperty("handyTabletFrames");
         if(path==null)return;
         assertFalse(view.isAttachedToWindow());

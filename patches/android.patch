@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..b535ef09e01ea0b6e518fbac32cb3210f72dd0b2 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..1c6faa71ea82b7a073a466592a2d88ce91a0f550 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,47 @@
@@ -58,8 +58,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..b535ef09e01ea0b6e518fbac32cb3210
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.15.0-rc.24"
-+        versionCode = 63
++        versionName "0.15.0-rc.25"
++        versionCode = 64
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -3784,10 +3784,10 @@ index 0000000000000000000000000000000000000000..e1c5da3f541fddfcba6be4595d18fd6e
 +}
 diff --git a/app/src/main/java/com/limelight/control/ComboEditor.java b/app/src/main/java/com/limelight/control/ComboEditor.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..7ef9f68b932c72bf6b06461a9896a3af3f6e74a4
+index 0000000000000000000000000000000000000000..63bd2568a678b0be335b25332f22fd484f7b99fd
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/ComboEditor.java
-@@ -0,0 +1,715 @@
+@@ -0,0 +1,717 @@
 +package com.limelight.control;
 +
 +import com.limelight.ui.HandyUi;
@@ -3858,6 +3858,7 @@ index 0000000000000000000000000000000000000000..7ef9f68b932c72bf6b06461a9896a3af
 +        name.setText(label);
 +        name.setContentDescription(single?"快捷键名称":"快捷操作名称");
 +        name.setBackground(null);
++        name.setMinHeight(dp(50));
 +        nameRow.addView(name,ui.weight(1,-2));
 +        Button hide=ui.button("",HandyUi.QUIET,this::finishName);
 +        hide.setTextColor(ui.accent);
@@ -3972,6 +3973,7 @@ index 0000000000000000000000000000000000000000..7ef9f68b932c72bf6b06461a9896a3af
 +        EditText input=new EditText(activity);
 +        HandyUi.of(activity).styleField(input);
 +        input.setSingleLine(true);input.setHint(hint);input.setTextSize(15);
++        input.setMinHeight(dp(46));
 +        input.setImeOptions(EditorInfo.IME_ACTION_DONE|EditorInfo.IME_FLAG_NO_EXTRACT_UI|EditorInfo.IME_FLAG_NO_FULLSCREEN);
 +        return input;
 +    }
@@ -15704,10 +15706,10 @@ index 0000000000000000000000000000000000000000..e2b9802a4376c8a435cbe1e56452f494
 +}
 diff --git a/app/src/main/java/com/limelight/control/InputDock.java b/app/src/main/java/com/limelight/control/InputDock.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..c46da0ee4cfc68777d7848beff260cff0c293f13
+index 0000000000000000000000000000000000000000..52b64c64b0c8e9d0435ea2c9d84567978e268ac8
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/InputDock.java
-@@ -0,0 +1,813 @@
+@@ -0,0 +1,815 @@
 +package com.limelight.control;
 +
 +import com.limelight.R;
@@ -15827,7 +15829,7 @@ index 0000000000000000000000000000000000000000..c46da0ee4cfc68777d7848beff260cff
 +            public void onDismiss(){park();}
 +            public void onError(String message){host.error(message);}
 +        });
-+        header.addView(ime,new LinearLayout.LayoutParams(0,dp(30),1));
++        header.addView(ime,new LinearLayout.LayoutParams(0,dp(44),1));
 +        hint=new TextView(activity);
 +        hint.setText("选词确认即发送");
 +        hint.setTextColor(HandyUi.of(activity).muted);
@@ -16437,7 +16439,7 @@ index 0000000000000000000000000000000000000000..c46da0ee4cfc68777d7848beff260cff
 +        // can consume the entire desktop. Use the adjacent space instead.
 +        side=shortHeight&&!textOnly;
 +        // Use both rows when the header, keys and padding actually fit.
-+        boolean oneLine=ready<dp(34)+keyHeight();
++        boolean oneLine=ready<dp(46)+keyHeight();
 +        int sideWidth=Math.min(room-dp(118),Math.max(dp(oneLine?510:408),Math.round(room*.53f)));
 +        int span=side?sideWidth:room;
 +        boolean inline=textOnly||desktop||parked|| (side?oneLine:(horizontal||room>=dp(540)));
@@ -16465,7 +16467,7 @@ index 0000000000000000000000000000000000000000..c46da0ee4cfc68777d7848beff260cff
 +                :span<dp(540)?dp(120):dp(148);
 +        if(side&&oneLine)headerWidth=Math.min(headerWidth,dp(78));
 +        boolean zoom=magnifier!=null&&magnifier.getVisibility()==View.VISIBLE;
-+        if(zoom&&inline)headerWidth=Math.max(dp(96),headerWidth);
++        if(zoom&&inline)headerWidth=Math.max(dp(60)+dp(44),headerWidth);
 +        label.setVisibility(inline&&(zoom||headerWidth<dp(90))?View.GONE:View.VISIBLE);
 +        if(inline&&headerWidth<=dp(92)) {
 +            label.setText(syncing?"同步":"实时");
@@ -16479,7 +16481,9 @@ index 0000000000000000000000000000000000000000..c46da0ee4cfc68777d7848beff260cff
 +            headerWidth=(zoom?dp(60):0)+1;
 +        }
 +        LinearLayout.LayoutParams editor=(LinearLayout.LayoutParams)ime.getLayoutParams();
-+        int editorHeight=desktop?1:dp(30);
++        // Only the remote-desktop proxy is non-interactive. The visible input
++        // area must accept a tap all the way to both edges of its row.
++        int editorHeight=desktop?1:dp(44);
 +        if(editor.height!=editorHeight) {
 +            editor.height=editorHeight;
 +            ime.setLayoutParams(editor);
@@ -16488,7 +16492,7 @@ index 0000000000000000000000000000000000000000..c46da0ee4cfc68777d7848beff260cff
 +        if(textOnly) {
 +            hint.setVisibility(View.GONE);
 +            label.setVisibility(View.GONE);
-+            header.setPadding(dp(8),dp(4),dp(8),dp(4));
++            header.setPadding(dp(8),0,dp(8),0);
 +            header.setLayoutParams(new LinearLayout.LayoutParams(0,dp(44),1));
 +            strip.setLayoutParams(new LinearLayout.LayoutParams(-2,dp(44)));
 +        } else {
@@ -16771,10 +16775,10 @@ index 0000000000000000000000000000000000000000..7942efaf33169a9f166bf47108107d32
 +}
 diff --git a/app/src/main/java/com/limelight/control/KeyboardSettings.java b/app/src/main/java/com/limelight/control/KeyboardSettings.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..84e6c2ca3b3f86a4058bbdbe9a6b83440662f859
+index 0000000000000000000000000000000000000000..9237ee68e505fa25a6938d05aaf46d56ec1ce775
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/KeyboardSettings.java
-@@ -0,0 +1,633 @@
+@@ -0,0 +1,635 @@
 +package com.limelight.control;
 +
 +import android.app.AlertDialog;
@@ -17021,7 +17025,8 @@ index 0000000000000000000000000000000000000000..84e6c2ca3b3f86a4058bbdbe9a6b8344
 +            heading(lettering,"键帽文字");
 +            note(lettering,"Shift 键");
 +            segments(lettering,new String[]{"按地区","⇧","shift"},options.shift.ordinal(),
-+                    index->choose(KeyboardOptions.SHIFT,KeyboardOptions.Shift.values()[index]));
++                    index->choose(KeyboardOptions.SHIFT,KeyboardOptions.Shift.values()[index]),
++                    "Shift 键按地区显示","Shift 键显示为符号","Shift 键显示为英文");
 +            ui.gap(lettering,4);
 +            Button edit=ui.button("自定义键帽文字",QUIET,this::editLabels);
 +            edit.setTextColor(ui.accent);
@@ -17086,13 +17091,14 @@ index 0000000000000000000000000000000000000000..84e6c2ca3b3f86a4058bbdbe9a6b8344
 +        prefs.edit().putString(key,choice.name()).apply();
 +        refresh();
 +    }
-+    private void segments(LinearLayout parent,String[] values,int selected,IntConsumer click) {
++    private void segments(LinearLayout parent,String[] values,int selected,IntConsumer click,String... descriptions) {
 +        LinearLayout row=ui.row();
 +        row.setBackground(ui.shape(ui.rail,14,0));
 +        ui.pad(row,4,4);
 +        for(int i=0;i<values.length;i++) {
 +            final int index=i;
 +            Button button=ui.button(values[i],QUIET,()->click.accept(index));
++            if(descriptions.length>0)button.setContentDescription(descriptions[i]);
 +            button.setSelected(i==selected);
 +            button.setBackground(ui.touch(i==selected?ui.panel:0,10,0));
 +            button.setTextColor(i==selected?ui.accent:ui.muted);
@@ -29918,10 +29924,10 @@ index 0000000000000000000000000000000000000000..ee1bf7c71ee8fd7df56735c4293784dd
 +}
 diff --git a/app/src/main/java/com/limelight/control/PcPairActivity.java b/app/src/main/java/com/limelight/control/PcPairActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..6227b9ace29be68d7f36e7e52fa0a8d9902598ec
+index 0000000000000000000000000000000000000000..a379ec0b8d64e63371b25c774c181bbb67baab15
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/PcPairActivity.java
-@@ -0,0 +1,771 @@
+@@ -0,0 +1,773 @@
 +package com.limelight.control;
 +
 +import com.limelight.ui.HandyUi;
@@ -30056,6 +30062,8 @@ index 0000000000000000000000000000000000000000..6227b9ace29be68d7f36e7e52fa0a8d9
 +        address.setHint("电脑名称或 IP 地址");address.setContentDescription("电脑名称或 IP 地址");address.setTextColor(theme.ink);
 +        address.setHintTextColor(theme.muted);address.setTextSize(16);
 +        address.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
++        // Single-line mode resets the height set by styleField to a line count.
++        address.setMinHeight(dp(46));
 +        address.setFilters(new InputFilter[]{new InputFilter.LengthFilter(300)});
 +        address.setImeOptions(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_EXTRACT_UI |
 +                EditorInfo.IME_FLAG_NO_FULLSCREEN);

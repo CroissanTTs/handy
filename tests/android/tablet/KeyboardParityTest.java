@@ -67,6 +67,7 @@ public class KeyboardParityTest {
         assertTrue(name,v.isEnabled()&&v.performClick());
     }
     private static void render(View view,String name) throws Exception {
+        MobileActionChecks.verify(view,name);
         String path=System.getProperty("handyTabletFrames");
         if(path==null)return;
         assertFalse(view.isAttachedToWindow());
@@ -134,6 +135,8 @@ public class KeyboardParityTest {
             assertTrue(collapse.getHeight()>=44 && collapse.getWidth()>=44);
             click(root,"虚拟键盘");layout(root,w,h);
             iconTool(root,"收起虚拟键盘",false);
+            View entry=required(root,"实时输入，拼音选词后发送");
+            assertTrue(entry.isClickable()&&entry.getHeight()>=44);
             View old=required(root,"收起虚拟键盘");
             render(root,"stream-"+w);
             click(root,"收起虚拟键盘");layout(root,w,h);
@@ -246,6 +249,7 @@ public class KeyboardParityTest {
         layout(page,w,h);
         assertNotNull(required(page,"收起键盘"));
         assertTrue(required(page,"完成").isEnabled());
+        assertTrue(name.getHeight()>=50);
         render(page,"shortcut"+suffix);
     }
 

@@ -1,12 +1,12 @@
-# Handy Windows RC 28 与 Android RC 24
+# Handy Windows RC 28 与 Android RC 25
 
-Windows 解压 `Handy-Windows-0.15.0-rc.28.zip`，在完整目录中打开 `Handy.exe`。Android 安装 `Handy-Android-0.15.0-rc.24.apk`。这次更新 Windows 的临时接收功能。Android 的 [临时邀请、键盘和文件面板](release-android-0.15.0-rc.24.md) 可以单独更新。
+Windows 解压 `Handy-Windows-0.15.0-rc.28.zip`，在完整目录中打开 `Handy.exe`。Android 安装 `Handy-Android-0.15.0-rc.25.apk`。这次更新 Windows 的临时接收功能。Android 的 [临时邀请、输入触控区和键盘](release-android-0.15.0-rc.25.md) 可以单独更新。
 
 ## 临时共享一台电脑
 
 1. 在 Windows 打开「共享本机」，选择临时共享，设置时长和允许的操作。若要传文件，单独选择可访问的位置和读写范围。
 2. 在 Android 打开「邀请与诊断 → 临时邀请」，选择仅显示、显示与控制或仅文件。双方第一次连接时，用「本次核对安全码」逐组核对。只有机主明确选中这台已配对设备时，才能使用已保存身份。
-3. 在 Apple 86 或 Android RC 24 中，如果机主指定了这台设备，可打开「机主已指定这台设备」并点「使用指定身份连接」。Apple 85 或更早版本请先关闭旧文件页，再用本次安全码。
+3. 在 Apple 86 或 Android RC 25 中，如果机主指定了这台设备，可打开「机主已指定这台设备」并点「使用指定身份连接」。Apple 85 或更早版本请先关闭旧文件页，再用本次安全码。
 4. 本次访问结束后，重新接受邀请才能继续临时访问。使用常用配对时，请从「我的电脑」重新进入。
 
 ## 访问范围

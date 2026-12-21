@@ -54,6 +54,7 @@ public class AppleControlsTest {
         }
     }
     private static void render(View root,String name) throws Exception {
+        MobileActionChecks.verify(root,name);
         String path=System.getProperty("handyTabletFrames");
         if(path==null)return;
         File dir=new File(path);
@@ -207,6 +208,9 @@ public class AppleControlsTest {
         dock.setAvailable(true);
         for(int[] size:new int[][]{{390,844},{844,390},{768,1024},{1024,768}}) {
             layout(root,size[0],size[1]);dock.keyboard();layout(root,size[0],size[1]);
+            View typing=button(root,"实时输入，拼音选词后发送");
+            assertTrue(typing.isClickable());
+            assertEquals(44,typing.getHeight());
             for(String name:List.of("语音输入","收起键盘")){
                 View v=button(root,name);assertEquals(44,v.getWidth());assertEquals(44,v.getHeight());
             }

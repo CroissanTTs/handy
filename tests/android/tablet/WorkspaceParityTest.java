@@ -128,6 +128,7 @@ public class WorkspaceParityTest {
     }
 
     private static void render(View view,String name)throws Exception {
+        MobileActionChecks.verify(view,name);
         String path=System.getProperty("handyTabletFrames");
         if (path==null) return;
         assertFalse(view.isAttachedToWindow());
@@ -667,6 +668,7 @@ public class WorkspaceParityTest {
             assertNotNull(address);
             address.setText(host);
             layout(root,390,844);
+            assertTrue("The address itself accepts touches throughout the 46 dp row",address.getHeight()>=46);
             assertNull(find(root,"已配对电脑"));
             String saved="机主已指定这台设备";
             android.widget.Switch toggle=(android.widget.Switch)required(root,saved);

@@ -55,6 +55,7 @@ public class SessionChromeParityTest {
         }
     }
     private static void render(View root,String name) throws Exception {
+        MobileActionChecks.verify(root,name);
         String path=System.getProperty("handyTabletFrames");
         if(path==null)return;
         File dir=new File(path);
