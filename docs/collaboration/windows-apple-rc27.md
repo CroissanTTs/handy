@@ -36,6 +36,16 @@
 - `tests/test_temporary_share.py -k temporary_text` 用模拟剪贴板测两种临时授权，覆盖读回原文、混入文件、越界参数、撤权、仅查看、未授权及通道隔离。
 - `tests/test_pc_clipboard_styled.py` 复查锁内撤权、无输入、换屏、旧读通道及聊天文字中包含的空白。接收器重启仍分别核对两种普通登录。
 
+## Apple 84 复测 · W-060
+
+在 `9808d8f` 测试副本单独应用 [Apple 84 测试补丁](../../patches/apple-84-interop.patch)，先用 `git apply --check` 检查。只涉及两个 Python 入口和两份测试，不改 Apple 产品。补丁固定 Windows RC 27 的 `7c6b4068b441bd0a94939c9a1edeee53ce788141` 和同一提交中的 Android RC 21。
+
+1. 使用 `python3 -IB scripts/check-apple-windows.py --rc15 --rc15-27 --sessions-only clipboard`。普通与完整临时授权应分别读回合成文字，临时桌面保持可控并通过独立通道写入。用 `--rc15-25` 与 `--rc15-26` 各对照一次。前者不打开读取通道，后者仍须复现临时授权拒读，三者均禁止回退到 `get`。
+2. 同一 Windows 版本分别使用 `--sessions-only handoff`、`--sessions-only motion --release-motion`、`--sessions-only video --release-motion`。请分开记录解码取帧与真正的屏幕呈现。
+3. Android 用 `scripts/check-android-mac-lock.py` 和已核对的本地 provider，指定 `--rc21 --covers`。请另核对本次核对安全码与指定身份的适用范围。
+
+本机用 Python 模拟控制端驱动 Apple 的主机侧 `exercise_guest` 断言，RC 25、26、27 三版分别通过，保留旧版拒绝行为。补丁正反应用、固定源码、Java 编译、23 组参数选择和 14 组无效组合拒绝已核对。Swift 客户端仍待 Mac 执行。
+
 ## 历史对照 · Apple 82
 
 Apple 82 的 `b06b5ac` 测试副本先应用 W-059 的 `patches/apple-82-interop.patch`，再应用增量 `patches/apple-82-visit-interop.patch`。两份补丁都只修改 Apple 的测试脚本。固定历史版本 `95f8cc69ce78d9e7f33863a605e3527365f3cb59` 用于 Android RC 21 及 Windows RC 27 预检，尚未修复 A-060。RC 21 的 20 个 Android 传输类中有 3 个文件变化，独立校验本次补丁与构建，保留 RC 19 和 RC 20 的一致性断言。Apple 84 无需应用这两份旧补丁。

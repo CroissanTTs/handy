@@ -182,6 +182,7 @@ def test_reviewed_source_list_matches_product_inputs():
             'patches/apple-81-interop.patch',
             'patches/apple-82-interop.patch',
             'patches/apple-82-visit-interop.patch',
+            'patches/apple-84-interop.patch',
             'docs/handy-design/DESIGN.md',
             'docs/collaboration/mobile-keyboard-75.md',
             'patches/apple-75-same-size-state.patch', 'tests/test_pc_mac_surfaces.py',
