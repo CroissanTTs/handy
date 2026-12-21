@@ -7,7 +7,7 @@
     "path": "docs/collaboration/handy-design-v2-controls.md",
     "sha256": "09f3bdc7834b77b86265697c00d4d3406ce68d47fccd524fb55edb5a0658d0ba"
   },
-  "android": "0.15.0-rc.19",
+  "android": "0.15.0-rc.20",
   "scope": "移动控制端，手机与平板横竖屏。逐项比对设计、源码和所覆盖的自动化场景。没有将模拟截图视作实机验证。",
   "states": {
     "aligned": "控件和交互对齐",
@@ -143,7 +143,7 @@
     {"page":"M17","row":4,"control":"配列与配色","state":"platform","evidence":"DesktopKeyboard.editAppearance 清空修饰键后打开配列与配色。小于 370 dp 用配色，有额外安卓操作且剩余不足 152 dp 时用带完整读屏名的 44 dp 调色盘。"},
     {"page":"M17","row":5,"control":"取消、单独发送","state":"aligned","evidence":"DesktopKeyboard.paint 选中修饰键后以取消、单独发送替代剪贴板操作。Pending.take 一次取出并清空。"},
     {"page":"M17","row":6,"control":"粘贴本机文字、剪贴板","state":"platform","evidence":"DesktopKeyboard 通过 44×44 本机粘贴和 58×44 剪贴板分开操作。InputDock 根据安卓宿主授权和能力控制可用状态，隐藏或失效的入口不能执行。"},
-    {"page":"M17","row":7,"control":"键帽","state":"aligned","evidence":"DesktopKeys 以 44 dp 行高、44–72 dp 单位宽排布。DesktopKeyCap 保留实际刻字和方向图形。最多四个修饰键，不支持的键透明度 36%，输入不等待动画。"},
+    {"page":"M17","row":7,"control":"键帽","state":"aligned","evidence":"DesktopKeys 以 44 dp 行高、44–72 dp 单位宽排布。DesktopKeyCap 为两类主机绘制四向箭头，Windows 空格键有字，Mac 留白。最多四个修饰键。设备不支持的键降至 36% 并禁用，按压动画不阻塞输入。"},
     {"page":"M18","row":1,"control":"虚拟键盘、配列与配色","state":"aligned","evidence":"KeyboardSettings.show 与会话入口共用本机设置，上限 620 dp，内容左右 16 dp。KeyboardOptions 分别保存 Windows、Mac，默认 86 键和中国大陆。"},
     {"page":"M18","row":2,"control":"平台、试按","state":"platform","evidence":"KeyboardSettings 按 480 dp 高度固定或滚动预览。保留 V2 的 13 键试按和二级配列的 Shift、A、C、V、回车，键高 52、最窄 44，标题标明产品与配色。"},
     {"page":"M18","row":3,"control":"键盘地区","state":"aligned","evidence":"KeyboardSettings.region 仅 Mac 显示五地区，香港另选英文、拼音、倉頡。DesktopKeyboard 按地区能力置灰，标识不改输入法。"},

@@ -147,10 +147,11 @@ public class WorkspaceParityTest {
         ExecutorService artwork=(ExecutorService)queue.get(null);
         String[] names={"工作室主机","MacBook Pro","随身笔记本","iMac"};
         String[] kinds={"tower","pro","laptop","imac"};
-        for (int[] size:new int[][]{{390,844},{390,844,1},{667,320},{844,390},{810,1080},{1080,810}}) {
+        for (int[] size:new int[][]{{390,844},{390,844,1},{667,320},{844,390},{810,1080},{1080,810},
+                {1180,820},{1180,820,1},{820,1180,1}}) {
             int w=size[0],h=size[1];
             String mode=w==810||w==667||size.length>2?"light":"dark";
-            String device=w==390?"phone":w==810?"pad":w<1000?"wide-"+w:"landscape";
+            String device=w==390?"phone":w==810?"pad":w==1180||w==820?"reference-"+w:w<1000?"wide-"+w:"landscape";
             Context app=context(w,h,1);
             // This detached configuration only changes the window. The real device model uses
             // application resources, so seed the physical model for each synthetic preview.
@@ -454,6 +455,51 @@ public class WorkspaceParityTest {
                     layout(page,width,740);
                     render(page,(expanded?"invite-":"add-")+width);
                 }
+            }
+        } finally {controller.pause().stop().destroy();}
+    }
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void savedPeerSheetsCanBeDismissedWithoutStartingOrChangingAConnection()throws Exception {
+        var controller=Robolectric.buildActivity(Activity.class).setup();
+        try {
+            Activity activity=controller.get();
+            HandyWorkspace home=new HandyWorkspace(activity,(action,pc,anchor)->fail(action));
+            var pin=new TabletUiTest.Token(35);
+            HandyDevices.remember(activity,pin,"tower");
+            PictureSettings.viewport(activity,pin,true);
+            var ctor=PcIdentity.class.getDeclaredConstructor(Context.class,String.class,
+                    java.security.cert.X509Certificate.class,org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters.class);
+            ctor.setAccessible(true);
+            String address="192.0.2.233";
+            // In memory only, no enrollment, network or persistent identity.
+            var peer=ctor.newInstance(activity,address,pin,
+                    new org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters(new byte[32],0));
+            Field peers=HandyWorkspace.class.getDeclaredField("pcPeers");
+            peers.setAccessible(true);
+            peers.set(home,List.of(new PcIdentity.Entry(peer)));
+            home.submit(List.of());
+            String label=OfficeTitles.name(activity,pin,address,address);
+            layout(home,390,844);
+            click(home,"选择 "+label+"，检测中");
+            click(home,"设备选项");
+            for(String action:List.of("重新授权","画面")) {
+                boolean authorization=action.equals("重新授权");
+                click(home,action);
+                View form=dialog();
+                required(form,authorization?"重新核对配对":"画面策略");
+                if(!authorization)required(form,"桌面分辨率");
+                AlertDialog current=ShadowAlertDialog.getLatestAlertDialog();
+                ViewGroup container=current.findViewById(android.R.id.custom);
+                View page=container.getChildAt(0);
+                current.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick();
+                ShadowLooper.idleMainLooper();
+                assertFalse(current.isShowing());
+                assertFalse(page.isAttachedToWindow());
+                page.setBackgroundColor(HandyUi.of(activity).panel);
+                layout(page,390,authorization?360:660);
+                render(page,authorization?"renew":"display");
+                org.robolectric.shadows.ShadowActivity shadow=org.robolectric.shadow.api.Shadow.extract(activity);
+                assertNull(shadow.getNextStartedActivity());
             }
         } finally {controller.pause().stop().destroy();}
     }

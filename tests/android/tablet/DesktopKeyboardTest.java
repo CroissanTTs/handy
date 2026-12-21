@@ -125,15 +125,34 @@ public class DesktopKeyboardTest {
         List<String> sent=new ArrayList<>();
         for(String variant:List.of("72","86","104","MAINLAND","US","UK","HONG_KONG","JAPAN")) {
             boolean mac=Character.isLetter(variant.charAt(0));
+            String finish=switch(variant) {
+                case "72" -> "FOG_BLUE";
+                case "86" -> "CLASSIC";
+                case "104" -> "CARBON";
+                case "UK" -> "BLUSH";
+                case "JAPAN" -> "CITRUS";
+                case "HONG_KONG" -> "INDIGO";
+                case "US" -> "MIDNIGHT";
+                default -> "GRAPHITE";
+            };
+            prefs.edit().putBoolean(KeyboardOptions.PRESS,!variant.equals("86")&&!variant.equals("MAINLAND"))
+                    .putString(mac?KeyboardOptions.MAC_FINISH:KeyboardOptions.PC_FINISH,finish).apply();
             if(mac)prefs.edit().putString(KeyboardOptions.REGION,variant).apply();
-            else prefs.edit().putInt(KeyboardOptions.SIZE,Integer.parseInt(variant))
-                    .putString(KeyboardOptions.PC_FINISH,"CARBON").apply();
+            else prefs.edit().putInt(KeyboardOptions.SIZE,Integer.parseInt(variant)).apply();
             DesktopKeyboard keyboard=new DesktopKeyboard(activity,keys->fail("preview must not type"));
             keyboard.open(mac,true);
+            if(mac)keyboard.regional(true);
             keyboard.clipboardActions(()->sent.add("local"),()->sent.add("remote"));
             keyboard.clipboardState(true,true,true);
-            int width=variant.equals("104")?1080:996;
-            layout(keyboard,width,314);
+            boolean compact=variant.equals("72");
+            int width=compact?810:1080;
+            layout(keyboard,width,compact?272:316);
+            KeyboardOptions options=new KeyboardOptions(HandyUi.of(activity),mac);
+            assertEquals(mac?"":"空格",options.legend("SPACE").main);
+            var arrow=DesktopKeyCap.class.getDeclaredField("direction");
+            arrow.setAccessible(true);
+            for(String name:List.of("←","↑","↓","→"))
+                assertNotNull(variant+name,arrow.get(key(board(keyboard),name)));
             View local=key(keyboard,"粘贴本机文字"),remote=key(keyboard,"剪贴板");
             assertEquals(44,local.getHeight());
             assertEquals(44,remote.getHeight());
@@ -148,9 +167,10 @@ public class DesktopKeyboardTest {
             assertNull(find(keyboard,"粘贴本机文字"));
             assertNull(find(keyboard,"剪贴板"));
             click(keyboard,"取消已选修饰键");
-            if(variant.equals("JAPAN")) {
-                click(keyboard,"导航与数字");layout(keyboard,width,314);
-                render(keyboard,"reference-japan-extra");
+            if(!variant.equals("104")) {
+                click(keyboard,mac?"导航与数字":compact?"功能与数字":"数字与菜单");
+                layout(keyboard,width,compact?272:316);
+                render(keyboard,"reference-"+variant.toLowerCase(java.util.Locale.ROOT)+"-extra");
             }
             keyboard.close();
         }

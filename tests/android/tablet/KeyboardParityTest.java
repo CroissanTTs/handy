@@ -128,6 +128,14 @@ public class KeyboardParityTest {
     @Config(qualifiers="sw620dp-w1024dp-h620dp-land-mdpi")
     public void landscapeTabletInputAndShortcutFrames() throws Exception {inputFrames(1024,620,"dark");}
 
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers="sw820dp-w1180dp-h820dp-land-mdpi")
+    public void referenceTabletUsesAnEmptyFavoritesArea() throws Exception {inputFrames(1180,820,"dark");}
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers="sw320dp-w667dp-h320dp-land-mdpi")
+    public void referenceShortPhoneUsesAnEmptyFavoritesArea() throws Exception {inputFrames(667,320,"dark");}
+
     private void inputFrames(int w,int h,String theme) throws Exception {
         OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
         HandyUi.preferences(activity).edit().putString("theme",theme).apply();
@@ -137,10 +145,13 @@ public class KeyboardParityTest {
         Commands commands=new Commands();
         InputDock dock=new InputDock(activity,host,commands);
         dock.tabletRail(true);dock.setAvailable(true);
-        dock.favorite("保存",()->fail("unexpected save"));
-        dock.favorite("切换窗口",()->fail("unexpected switch"));
+        if(w!=1180&&w!=667) {
+            dock.favorite("保存",()->fail("unexpected save"));
+            dock.favorite("切换窗口",()->fail("unexpected switch"));
+        }
         layout(host,w,h);
         dock.keyboard();layout(host,w,h);
+        if(w==1180||w==667)assertNull(find(host,"切换窗口"));
         iconTool(host,"收起键盘",false);
         render(host,"direct"+suffix);
         click(host,"收起键盘");layout(host,w,h);

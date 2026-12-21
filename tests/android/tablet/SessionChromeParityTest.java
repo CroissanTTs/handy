@@ -120,7 +120,8 @@ public class SessionChromeParityTest {
             View group=root.getChildAt(0);
             ViewGroup rail=(ViewGroup)root.getChildAt(1);
             for(int[] size:new int[][]{{390,844,0},{844,390,44},{320,568,44},{568,240,0},
-                    {280,220,0},{768,1024,44},{1024,768,0},{568,280,54}}) {
+                    {280,220,0},{768,1024,44},{1024,768,0},{568,280,54},
+                    {1180,820,0},{820,1180,0},{667,320,0}}) {
                 tools.reserve(size[2]);
                 layout(root,size[0],size[1]);
                 assertEquals(104,group.getWidth());
@@ -143,6 +144,8 @@ public class SessionChromeParityTest {
                     assertNotNull(((ImageView)slot.getChildAt(0)).getDrawable());
                     assertEquals(0xffffffff,((TextView)slot.getChildAt(1)).getCurrentTextColor());
                 }
+                if(size[0]==390||size[0]==768||size[0]==1180||size[0]==820||size[0]==667)
+                    render(root,"open-"+size[0]+"-"+theme);
                 click(rail,"收起工具栏");
                 layout(root,size[0],size[1]);
                 assertNull(find(root,"断开"));
@@ -206,6 +209,9 @@ public class SessionChromeParityTest {
         assertEquals(434,flyout(root).getHeight());
         assertEquals(44,required(root,"1440 × 1080 · 4∶3").getHeight());
         render(root,"resolution-320");
+        layout(root,1024,768);
+        assertEquals(316,flyout(root).getWidth());
+        render(root,"resolution-1024");
         old.performClick();
         assertEquals(1,clicks[0]);
         tools.close();

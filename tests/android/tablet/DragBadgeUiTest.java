@@ -94,6 +94,43 @@ public class DragBadgeUiTest {
         assertTrue("bubble fraction " + fraction, fraction >= .16 && fraction < .34);
     }
 
+    @Test @Config(sdk=34,qualifiers="sw390dp-w390dp-h820dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void badgeOnSyntheticCanvas() throws Exception {
+        badge.setDragging(true);
+        size(390,820);
+        TextView view=bubble();
+        checkPlacement(view);
+        assertEquals(108,view.getWidth());
+        assertEquals(42,view.getHeight());
+        // A horizontally scrolling single-line TextView resolves centre alignment
+        // during pre-draw, after the overlay positions it. Do not capture before it.
+        int left=view.getLeft(),top=view.getTop();
+        view.getViewTreeObserver().dispatchOnPreDraw();
+        android.graphics.Bitmap frame=android.graphics.Bitmap.createBitmap(390,820,android.graphics.Bitmap.Config.ARGB_8888);
+        try {
+            android.graphics.Canvas canvas=new android.graphics.Canvas(frame);
+            canvas.drawColor(0xff415064);
+            // Mirror the parent-to-child canvas transform, including TextView's scroll.
+            canvas.translate(left-view.getScrollX(),top-view.getScrollY());
+            view.draw(canvas);
+            int ink=0;
+            for(int y=top+5;y<top+37;y++)for(int x=left+18;x<left+90;x++)
+                if(android.graphics.Color.red(frame.getPixel(x,y))>170)ink++;
+            assertTrue("No badge text, ink="+ink+", baseline="+view.getBaseline()+
+                    ", scroll="+view.getScrollX()+"/"+view.getScrollY()+
+                    ", layout="+view.getLayout().getWidth()+", left="+view.getLayout().getLineLeft(0)+
+                    ", color="+Integer.toHexString(view.getCurrentTextColor()),ink>30);
+            String path=System.getProperty("handyTabletFrames");
+            if(path!=null) {
+                java.io.File dir=new java.io.File(path);
+                if(!dir.isDirectory())assertTrue(dir.mkdirs());
+                try(var output=new java.io.FileOutputStream(new java.io.File(dir,"drag-390.png"))) {
+                    assertTrue(frame.compress(android.graphics.Bitmap.CompressFormat.PNG,100,output));
+                }
+            }
+        } finally {frame.recycle();}
+    }
     @Test public void placementAndHitTesting() throws Exception {
         assertNull(bubble());
         badge.setDragging(true);

@@ -113,21 +113,26 @@ public final class LiveImeViewTest {
         Context context = new Context(); Receiver r = new Receiver();
         LiveImeView view = new LiveImeView(context,r);
         BaseInputConnection c = attach(view);
-        check(c.setComposingText("ni",1));
-        check(!view.requestPaste()); // rejected paste must preserve the live draft
         context.clipboard.data = new ClipData("q".repeat(16381)+"🙂");
         check(!c.performContextMenuAction(android.R.id.paste));
         context.clipboard.data = new ClipData("\n".repeat(16384));
         check(!c.performContextMenuAction(android.R.id.pasteAsPlainText));
         r.expect();
-        check(c.getEditable().toString().equals("ni"));
         context.clipboard.data = new ClipData("甲");
+        check(c.setComposingText("ni",1));
+        int before=context.clipboard.reads;
+        check(!view.requestPaste()&&!c.performContextMenuAction(android.R.id.paste));
+        check(context.clipboard.reads==before&&c.getEditable().toString().equals("ni"));
+        r.expect();
+        check(c.commitText("你",1));r.expect(":你");
         check(view.requestPaste());
         check(c.getEditable().length() == 0);
         check(!c.commitText("你",1) && !c.finishComposingText());
         r.expect(":甲");
         c = attach(view);
         check(c.commitText("ab",1) && c.setComposingRegion(0,2));
+        check(!c.performContextMenuAction(android.R.id.pasteAsPlainText));
+        check(c.finishComposingText());
         check(c.performContextMenuAction(android.R.id.pasteAsPlainText));
         check(!c.commitText("late",1));
         r.expect(":ab",":甲");
@@ -157,6 +162,10 @@ public final class LiveImeViewTest {
         for(int id:new int[]{android.R.id.paste,android.R.id.pasteAsPlainText}) {
             BaseInputConnection c=attach(view);
             check(c.setComposingText("pending",1));
+            check(!c.performContextMenuAction(id));
+            check(c.getEditable().toString().equals("pending"));
+            r.expect();
+            check(c.commitText("已选",1));r.expect(":已选");
             check(c.performContextMenuAction(id));
             check(!c.finishComposingText()&&!c.commitText("late",1)&&!c.performContextMenuAction(id));
             r.expect("paste");
@@ -314,9 +323,21 @@ public final class LiveImeViewTest {
         r.active = true;
         check(!current.commitText("晚到",1));
         current = attach(view);
+        // Transient hidden insets during rotation or redisplay keep this editor active.
+        view.onApplyWindowInsets(new WindowInsets(true));
+        view.onApplyWindowInsets(new WindowInsets(false));
+        view.onConfigurationChanged(new android.content.res.Configuration());
+        check(!view.flushImeCheck());
+        view.onApplyWindowInsets(new WindowInsets(true));
+        view.onApplyWindowInsets(new WindowInsets(false));
+        view.onApplyWindowInsets(new WindowInsets(true));
+        check(!view.flushImeCheck());
         view.onApplyWindowInsets(new WindowInsets(true));
         check(current.setComposingText("hidden",1));
         view.onApplyWindowInsets(new WindowInsets(false));
+        view.onApplyWindowInsets(new WindowInsets(false));
+        int dismissed=r.dismissals;
+        check(view.flushImeCheck() && r.dismissals==dismissed+1 && !view.flushImeCheck());
         check(!current.commitText("隐",1));
         r.expect();
         Build.VERSION.SDK_INT = 21;

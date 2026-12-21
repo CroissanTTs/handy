@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..dcb91ab105a782f70d6d2339f2c279f44f045633 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..ea7474f327f1a32fd762df4fc69db90d0b9a1b7b 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,47 @@
@@ -58,8 +58,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..dcb91ab105a782f70d6d2339f2c279f4
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.15.0-rc.19"
-+        versionCode = 58
++        versionName "0.15.0-rc.20"
++        versionCode = 59
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -7184,10 +7184,10 @@ index 0000000000000000000000000000000000000000..61183b2e406de224bd506940ac862584
 +}
 diff --git a/app/src/main/java/com/limelight/control/DesktopKeyCap.java b/app/src/main/java/com/limelight/control/DesktopKeyCap.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..c22a8eaac92fd7946758c15f8da6a39122c36a7c
+index 0000000000000000000000000000000000000000..d75b286480cc6325a611df358d670049625b48e1
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/DesktopKeyCap.java
-@@ -0,0 +1,260 @@
+@@ -0,0 +1,272 @@
 +package com.limelight.control;
 +
 +import android.animation.ValueAnimator;
@@ -7230,7 +7230,7 @@ index 0000000000000000000000000000000000000000..c22a8eaac92fd7946758c15f8da6a391
 +        fontScale=Math.min(1.2f,getResources().getConfiguration().fontScale);
 +        position=DesktopKeys.position(token);this.token=token;
 +        modifier=PanelInput.modifier(position);
-+        int arrow=mac?0:SessionArt77.direction(position);
++        int arrow=SessionArt77.direction(position);
 +        direction=arrow==0?null:getContext().getDrawable(arrow).mutate();
 +        legend=sample?new KeyboardOptions.Legend(token.equals("ENTER")?(mac?"return":"Enter"):token):
 +                options.legend(token);
@@ -7358,9 +7358,9 @@ index 0000000000000000000000000000000000000000..c22a8eaac92fd7946758c15f8da6a391
 +        } else if(legend.custom) {
 +            text(canvas,label,15,Paint.Align.CENTER,w,y);
 +        } else if(mac&&modifier!=0&&modifier!=1) {
-+            boolean right=token.startsWith("R");
-+            symbol(canvas,right?15:w-15,y-7);
-+            text(canvas,label,11,right?Paint.Align.LEFT:Paint.Align.RIGHT,w,y+8);
++            // The two lines share a centre, including the right-hand modifier keys.
++            symbol(canvas,w/2,y-7);
++            text(canvas,label,11,Paint.Align.CENTER,w,y+8);
 +        } else if(mac&&label.equals("⇧")) {
 +            shift(canvas,token.startsWith("R")?w-17:17,y);
 +        } else if(mac&&label.equals("⇪")) {
@@ -7379,22 +7379,34 @@ index 0000000000000000000000000000000000000000..c22a8eaac92fd7946758c15f8da6a391
 +            canvas.drawPath(glyph,paint);
 +        } else if(legend.upper!=null||legend.guide!=null) {
 +            Paint.Align side=mac?Paint.Align.CENTER:Paint.Align.LEFT;
-+            float area=legend.guide==null?w:w-12;
++            // Match the compact two-column legend: centre the entire group,
++            // then baseline the smaller regional guide just beside the key.
++            float area=w,guideOffset=0;
++            if(legend.guide!=null) {
++                paint.setTextSize(11*fontScale);
++                float guide=paint.measureText(legend.guide);
++                area-=guide+2;
++                paint.setTextSize((legend.upper==null?18:15)*fontScale);
++                float main=paint.measureText(label);
++                if(legend.upper!=null) {
++                    paint.setTextSize(12*fontScale);
++                    main=Math.max(main,paint.measureText(legend.upper));
++                }
++                guideOffset=Math.min(w/2-4-guide/2,(main+2)/2);
++            }
 +            if(legend.upper!=null)text(canvas,legend.upper,12,side,area,y-8);
 +            text(canvas,label,legend.upper==null?18:15,side,area,y+(legend.upper==null?0:7));
-+            if(legend.guide!=null)text(canvas,legend.guide,11,Paint.Align.RIGHT,w+1,y+8);
++            if(legend.guide!=null) {
++                canvas.translate(guideOffset,0);
++                text(canvas,legend.guide,11,Paint.Align.CENTER,w,y+8);
++            }
 +        } else if(mac&&(label.equals("⌫")||label.equals("⌦"))) {
-+            erase(canvas,w/2,y,token.equals("DELETE"));
++            erase(canvas,token.equals("BACKSPACE")?w-17:w/2,y,token.equals("DELETE"));
 +        } else if(direction!=null) {
 +            int px=Math.round(w/2f),py=Math.round(y);
 +            direction.setBounds(px-10,py-10,px+10,py+10);
 +            direction.setTint(paint.getColor());
 +            direction.draw(canvas);
-+        } else if(mac&&(token.equals("RIGHT")||token.equals("UP")||token.equals("LEFT")||token.equals("DOWN"))) {
-+            canvas.translate(w/2,y);
-+            canvas.rotate(token.equals("UP")?-90:token.equals("DOWN")?90:token.equals("LEFT")?180:0);
-+            glyph.rewind();glyph.moveTo(-4,-6);glyph.lineTo(5,0);glyph.lineTo(-4,6);glyph.close();
-+            canvas.drawPath(glyph,paint);
 +        } else if(!label.isEmpty()) {
 +            Paint.Align side=Paint.Align.CENTER;
 +            switch(token) {
@@ -16090,7 +16102,7 @@ index 0000000000000000000000000000000000000000..d8aaacc5bca4a880b4d98cb04758d4d9
 +}
 diff --git a/app/src/main/java/com/limelight/control/KeyboardOptions.java b/app/src/main/java/com/limelight/control/KeyboardOptions.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..f7fd3bc20277c90219e945602a66fae9c9d240ff
+index 0000000000000000000000000000000000000000..94438d4bf88eca1df79918186017f8da75860435
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/KeyboardOptions.java
 @@ -0,0 +1,240 @@
@@ -16237,7 +16249,7 @@ index 0000000000000000000000000000000000000000..f7fd3bc20277c90219e945602a66fae9
 +            case "CMD":case "RCMD":return new Legend("command","⌘",null,false);
 +            case "OPTION":case "ROPTION":return new Legend("option","⌥",null,false);
 +            case "CTRL":case "RCTRL":return mac?new Legend("control","⌃",null,false):new Legend("Ctrl");
-+            case "SPACE":return new Legend("");
++            case "SPACE":return new Legend(mac?"":"空格");
 +            case "ESC":return new Legend(mac?"esc":"Esc");
 +            case "DELETE":return new Legend(mac?"⌦":"Del");
 +            case "MENU":return new Legend("Menu");

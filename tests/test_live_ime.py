@@ -136,6 +136,7 @@ def test_live_ime_connection(tmp_path):
             public boolean isCtrlPressed(){return (mods&META_CTRL_ON)!=0;}public boolean isMetaPressed(){return (mods&META_META_ON)!=0;}
             public boolean isShiftPressed(){return (mods&META_SHIFT_ON)!=0;}public boolean isAltPressed(){return (mods&META_ALT_ON)!=0;}
         }''',
+        'content.res.Configuration': 'public class Configuration {}',
         'view.WindowInsets': '''public class WindowInsets {
             public static class Type {public static int ime(){return 1;}}
             boolean shown;public WindowInsets(boolean show){shown=show;}public boolean isVisible(int i){return shown;}
@@ -155,6 +156,21 @@ def test_live_ime_connection(tmp_path):
             public boolean requestFocus(){focus=true;onFocusChanged(true,0,null);return true;}
             public void clearFocus(){focus=false;onFocusChanged(false,0,null);}
             public void post(Runnable action){action.run();} public Object getWindowToken(){return this;}
+            private Runnable delayed;
+            public boolean postDelayed(Runnable action,long ms){
+                if(ms!=150||delayed!=null)throw new AssertionError("Expected one IME visibility check");
+                delayed=action;return true;
+            }
+            public boolean removeCallbacks(Runnable action){
+                if(action!=delayed)return false;
+                delayed=null;return true;
+            }
+            public boolean flushImeCheck(){
+                Runnable action=delayed;delayed=null;
+                if(action==null)return false;
+                action.run();return true;
+            }
+            protected void onConfigurationChanged(android.content.res.Configuration value){}
             public void invalidate(){} public boolean performClick(){return false;}
             protected void onMeasure(int a,int b){} protected void setMeasuredDimension(int w,int h){}
             public int getWidth(){return 300;} public int getHeight(){return 30;}
