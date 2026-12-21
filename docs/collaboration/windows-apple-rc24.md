@@ -77,7 +77,7 @@ Windows 对 Windows 回环，目标 60 Hz，注入 4 ms 往返延迟与 10 Mbps 
 
 ## 给 Mac 端的回环复验
 
-Apple 80 的 `9361c8a` 仍固定 Windows RC 23，W-054 的结束原因由测试脚本补入。请在含有 Apple `9361c8a`、Windows `f1f61ee` 及其历史的临时副本中审阅并应用 [联调补丁](../../patches/apple-80-interop.patch)。仅更改 Apple 端的三个测试脚本。原有固定版本的入口保留。
+Mac 端已经在 Apple 80 `9361c8a` 和 Windows `f1f61ee` 的隔离副本中完成 W-055。该次复验使用的[联调补丁](../../patches/apple-80-interop.patch)只更新三个测试脚本，保留旧版入口。已有这些脚本改动的分支无须重复应用。
 
 ```sh
 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-24 --sessions-only handoff
@@ -87,4 +87,24 @@ python3 -IB scripts/check-android-mac-lock.py --provider "$PROVIDER" --rc16 --co
 
 第一项要求 RC 24 自己协商 `desktop-end-v1`。测试只改变两条通道先后送达的顺序，不能替主机加能力、吃掉确认或补结束原因。反向用例检查暂停后的状态和占用提示，并确认被替换的一端停止重连。第二项保留 Apple 的合成滚动及桌面切换。第三项使用本地已锁定的 bcprov-jdk18on-1.85.2.jar。RC 15 和 RC 16 的 20 个传输类已逐个比对一致，选用 RC 16 执行。
 
-本侧已核验补丁正反应用、依赖摘要、Java 编译和 Windows 固定提交。上述三项涉及 Xcode 的结果仍待 Mac 侧回传。请只记录构建和测试汇总，保留真实画面、设备标识和配对信息在本机。
+本侧已核验补丁正反应用、依赖摘要、Java 编译和 Windows 固定提交。[Apple 80 第 153 版回执](https://github.com/CroissanTTs/handy/blob/6b831f1b611608d440f72cdacc8c4615c266580b/docs/collaboration/apple-status.json)确认双通道接管 4 项、滚动和桌面切换 3 项通过，Android RC 16 的三种遮罩、两次返回和两组权限回放通过。以上均为合成回环，实机手感与联合性能仍待验收。
+
+## A-059　六帧横移与静止修复
+
+在 Windows 源码根目录运行 `python -m tests.pc_switch_smoke`。使用 Apple 80 的两页条纹文档几何，另测 Windows 的密集文字文档。两页相差 37 像素的纵向偏移，先完成初始清晰修复，再连续横移六次，每次 104 像素，页间留黑 12 像素。两组使用相同的 1920 × 1080、自动策略、4096 kbps、60 Hz 档和 10 ms 模拟确认。唯一输入差别是首帧时刻是否有一次运动提示，后续帧不刷新这个时刻。
+
+五轮交替运行，表中为各列中位数。F 表示无损增量，H 表示 H.264。每包计入五字节媒体头，初始画面、输入和 TLS 不计。六帧预算取每帧传输字节数除以 512,000 B/s 与 1/60 秒中的较大值再求和。
+
+| 文档 | 运动提示 | 六帧类型 | 六帧字节 | 六帧预算 | 停稳修复字节 | 合计字节 |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| 条纹 | 无或有 | FFFFFF | 78,408 | 153.14 ms | 0 | 78,408 |
+| 密集文字 | 无 | FHHHHH | 136,232 | 299.86 ms | 147,567 | 283,799 |
+| 密集文字 | 有 | HHHHHH | 46,751 | 133.21 ms | 147,567 | 194,318 |
+
+条纹文档全程逐像素一致。密集文字两组均只启动一次 H.264，计入末尾修复后少传约 31.5%。以每帧全图 RGB 三通道绝对误差的均值衡量，六帧中的最大值从 12.533 变为 12.682（每通道 0–255）。两组停稳后逐像素一致。字体栅格化、编码器和机器负载会影响结果。预算不含采集、编解码、网络和显示耗时，不能据此推算实机帧率或延迟。
+
+## Apple 80 验收入口
+
+[验收页补丁](../../patches/apple-80-check.patch)基于 Apple `6b831f1`，只改验收页、配套离线检查和 `handy-80.md`。交互设计仍以 [Mac 提供的 V2 表](https://github.com/CroissanTTs/handy/blob/6b831f1b611608d440f72cdacc8c4615c266580b/docs/collaboration/handy-design-v2.md)为准。此补丁和新测量脚本为发布后配套资料，未修改已交付的两端安装包。
+
+在 Apple 临时副本应用补丁后运行 `node scripts/check-handy-ui-preview.cjs --rc24`，去掉末尾参数可覆盖旧版本。打开 `docs/collaboration/handy-device-check.html#apple80-pcmac-rc24a16` 查看 Windows 控制 Mac 的清单。无参数首页默认 RC 24 和 RC 16，原有带版本链接及历史记录保留。该页仅用于本机记录，未预填实机结果。请只回传构建和汇总，真实画面、设备标识和配对信息留在本机。

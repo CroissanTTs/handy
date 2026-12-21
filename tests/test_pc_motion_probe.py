@@ -5,11 +5,32 @@ from unittest.mock import patch
 import pytest
 from PIL import Image
 
+from tests.pc_switch_smoke import document, slides
 from tests.test_office_adaptive import noise
 from tests.test_office_delta import Decoder
 from windows.office_adaptive import AdaptiveEncoder, AdaptivePolicy, _VideoTileChange
 from windows.office_delta import FrameChange, TILE
 from windows.office_video import H264Encoder
+
+
+def test_desktop_slide_matches_apple_80_geometry():
+    frames = slides(document)
+    first = next(frames)
+    white, blue, black = (255, 255, 255), (0, 0, 255), (0, 0, 0)
+    assert first.size == (1920, 1080)
+    assert first.getpixel((4, 0)) == first.getpixel((83, 8)) == blue
+    assert first.getpixel((3, 0)) == white
+    # Each step introduces another 104 pixels, with a 12-pixel gutter.
+    for step in range(1, 7):
+        frame = next(frames)
+        edge = 1920 - 104 * step
+        assert frame.getpixel((edge - 1, 0)) == white
+        assert [frame.getpixel((edge + dx, 0)) for dx in range(12)] == [black] * 12
+        assert frame.getpixel((edge + 12, 0)) == white
+        assert frame.getpixel((edge + 16, 0)) == blue
+        assert frame.getpixel((edge + 95, 67)) == black
+        assert frame.getpixel((edge + 95, 65)) == white
+    assert next(frames, None) is None
 
 
 def pc(strategy='auto', rate=4096):
