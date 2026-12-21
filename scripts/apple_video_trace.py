@@ -64,6 +64,20 @@ class SurfaceClock:
             raise ValueError("Sample did not use the latest available surface")
         return self.offers[index][:2]
 
+    def warmup(self, submitted, anchor):
+        # The first three offers after the one-time clock shift always use
+        # the previous pacing. Report observed ages rather than the target.
+        warm = {}
+        for marker, _, _, start, *_ in submitted:
+            if marker:
+                break
+            tick, when = self.latest(marker, start)
+            if anchor < tick <= anchor + 3:
+                warm.setdefault(tick, (start - when) / MS)
+        if not anchor or len(warm) < 2:
+            raise ValueError("Insufficient surface warmup samples")
+        return median(warm.values())
+
     def delays(self, marker, injected, at, available):
         _, latest = self.latest(marker, at)
         first = self.first[marker]

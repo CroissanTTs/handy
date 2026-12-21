@@ -487,6 +487,173 @@ final class MacFrameWindowTests: XCTestCase {
                        0.021 + 4096 / 512_000.0, accuracy: 0.000001)
     }
 
+    func testOnlyStableSurfaceOffersCanAdvanceTheNextPaidVideoSlot() throws {
+        let period = 1.0 / 60
+        func deadline(age: TimeInterval = 0.008, interval: TimeInterval = 1 / 60,
+                      fresh: Bool = true, rate: Int = 4096, tiles: Bool = true, bytes: Int = 6000,
+                      priorBytes: Int = 512, captureTime: TimeInterval = 0.003) throws -> TimeInterval {
+            var w = MacFrameWindow(rateKbps: rate, pipelineVideo: true, pcTiles: tiles, cadence: .smooth)
+            let start = 1.0 + period
+            try w.sent(start: 1, now: 1.002, bytes: priorBytes, delta: false, video: true)
+            _ = w.written(1)
+            _ = try w.acknowledge(1, at: 1.007)
+            let remaining = w.remaining(at: 1.008)
+            for index in (0...4).reversed() {
+                w.noteDisplayChange(at: start - age - Double(index) * interval, surface: fresh)
+            }
+            XCTAssertEqual(w.remaining(at: 1.008), remaining)
+            try w.sent(start: start, now: start + captureTime, bytes: bytes, delta: false, video: true)
+            return w.remaining(at: start)
+        }
+
+        let shifted = try deadline()
+        XCTAssertLessThan(shifted, period - 0.001)
+        XCTAssertGreaterThanOrEqual(shifted, period - 0.003)
+        XCTAssertEqual(try deadline(fresh: false), period, accuracy: 1e-6)
+        XCTAssertEqual(try deadline(tiles: false), period, accuracy: 1e-6)
+        XCTAssertEqual(try deadline(interval: period / 2), period, accuracy: 1e-6)
+        XCTAssertEqual(try deadline(interval: period * 2), period, accuracy: 1e-6)
+        XCTAssertEqual(try deadline(age: 0.0005), period, accuracy: 1e-6)
+        XCTAssertEqual(try deadline(age: period + 0.002), period, accuracy: 1e-6)
+        XCTAssertEqual(try deadline(rate: 2048, bytes: 2000), period, accuracy: 1e-6)
+        // A surface can arrive during the encode, before the next deadline.
+        XCTAssertEqual(try deadline(age: -0.005, captureTime: 0.008), shifted, accuracy: 1e-6)
+        let almostDue = try deadline(bytes: 9100, priorBytes: 7600)
+        XCTAssertEqual(almostDue, 16700.0 / 512000 - period, accuracy: 1e-6)
+        XCTAssertEqual(try deadline(bytes: 18000), 18512.0 / 512000 - period, accuracy: 1e-6)
+    }
+
+    func testSurfaceClockCannotOutrunSixtyHertzOrOverrideViewerFeedback() throws {
+        let period = 1.0 / 60
+        func run(peer: Bool) throws -> TimeInterval {
+            var window = MacFrameWindow(pipelineVideo: true, pcTiles: true, cadence: .smooth)
+            var start = 1.0
+            var offer = start - 0.008
+            for n in 0..<180 {
+                // A slightly fast callback stream must not act as a faster frame cap.
+                while offer <= start + 0.004 {
+                    window.noteDisplayChange(at: offer, surface: true)
+                    offer += peer ? period : 0.016
+                }
+                try window.sent(start: start, now: start + 0.004, bytes: 5000, delta: false, video: true)
+                _ = window.written(window.sequence)
+                _ = try window.acknowledge(window.sequence, at: start + 0.009, refreshUS: peer ? 5500 : nil)
+                let interval = window.remaining(at: start)
+                XCTAssertGreaterThanOrEqual(interval, period - 0.003001)
+                if peer { XCTAssertEqual(interval, period, accuracy: 1e-6) }
+                start += interval
+                XCTAssertGreaterThanOrEqual(start + 1e-6, 1 + Double(n) * period)
+            }
+            return start
+        }
+        XCTAssertLessThan(try run(peer: false), 4 - 0.003)
+        XCTAssertEqual(try run(peer: true), 4, accuracy: 1e-6)
+    }
+
+    func testOnlyAStableSurfaceMayReleaseTheCurrentPaidVideoTimer() throws {
+        let period = 1.0 / 60, start = 1.0 + period
+        func ready(age: TimeInterval = 0.002, feedback: Int? = nil,
+                   bytes: Int = 5000, prior: Int = 512) throws -> MacFrameWindow {
+            var w = MacFrameWindow(pipelineVideo: true, pcTiles: true, cadence: .smooth)
+            try w.sent(start: 1, now: 1.003, bytes: prior, delta: false, video: true)
+            _ = w.written(1)
+            _ = try w.acknowledge(1, at: 1.007)
+            for index in (0...4).reversed() {
+                w.noteDisplayChange(at: start - age - Double(index) * period, surface: true)
+            }
+            try w.sent(start: start, now: start + 0.004, bytes: bytes, delta: false, video: true)
+            _ = w.written(2)
+            _ = try w.acknowledge(2, at: start + 0.009, refreshUS: feedback)
+            return w
+        }
+        let offer = start + period - 0.002
+        var w = try ready()
+        XCTAssertTrue(w.needsPreciseTimer)
+        XCTAssertGreaterThan(w.remaining(at: offer), 0)
+        XCTAssertTrue(w.noteDisplayChange(at: offer, surface: true, waitingForPace: true))
+        XCTAssertEqual(w.remaining(at: offer), 0)
+        XCTAssertFalse(w.noteDisplayChange(at: offer, surface: true, waitingForPace: true))
+
+        // No wake outside a pending timer, on input or on delayed viewer feedback.
+        for (surface, pacing, refresh) in [(true, false, nil), (false, true, nil), (true, true, 5300)] {
+            var copy = try ready(feedback: refresh)
+            let remaining = copy.remaining(at: offer)
+            XCTAssertFalse(copy.noteDisplayChange(at: offer, surface: surface, waitingForPace: pacing))
+            XCTAssertEqual(copy.remaining(at: offer), remaining)
+        }
+        var early = try ready(age: 0.006)
+        XCTAssertFalse(early.noteDisplayChange(at: start + period - 0.006, surface: true, waitingForPace: true))
+        var irregular = try ready(age: 0.008)
+        XCTAssertFalse(irregular.noteDisplayChange(at: start + period - 0.004, surface: true, waitingForPace: true))
+        var charged = try ready(bytes: 9100, prior: 7600)
+        XCTAssertFalse(charged.noteDisplayChange(at: offer, surface: true, waitingForPace: true))
+        XCTAssertGreaterThan(charged.remaining(at: offer), 0)
+        var retry = try ready()
+        _ = try retry.skipped(start: start + period, now: start + period + 0.001)
+        XCTAssertFalse(retry.noteDisplayChange(at: start + 2 * period - 0.002, surface: true, waitingForPace: true))
+    }
+
+    func testReleasedVideoClockKeepsFallbackAndCannotGainTwoFrames() throws {
+        let period = 1.0 / 60
+        for step in [period, 0.016] {
+            var w = MacFrameWindow(pipelineVideo: true, pcTiles: true, cadence: .smooth)
+            var start = 1.0, offer = 1.0 - 0.002, wakes = 0
+            for n in 0..<180 {
+                while offer <= start + 0.004 {
+                    w.noteDisplayChange(at: offer, surface: true)
+                    offer += step
+                }
+                try w.sent(start: start, now: start + 0.004, bytes: 5000, delta: false, video: true)
+                _ = w.written(w.sequence)
+                _ = try w.acknowledge(w.sequence, at: start + 0.008)
+                let fallback = start + w.remaining(at: start)
+                XCTAssertLessThanOrEqual(fallback - start, period + 0.001501)
+                var next = fallback
+                if offer < fallback {
+                    if w.noteDisplayChange(at: offer, surface: true, waitingForPace: true) {
+                        next = offer
+                        wakes += 1
+                        XCTAssertEqual(w.remaining(at: next), 0)
+                    }
+                    offer += step
+                }
+                XCTAssertGreaterThanOrEqual(next - start, period - 0.003001)
+                start = next
+                XCTAssertGreaterThanOrEqual(start + 1e-6, 1 + Double(n) * period)
+            }
+            if step == period { XCTAssertGreaterThan(wakes, 160) }
+        }
+    }
+
+    func testActiveWakeNeverCutsAcrossAnUnfinishedWriteOrLongPresentation() throws {
+        let period = 1.0 / 60
+        var w = MacFrameWindow(pipelineVideo: true, pcTiles: true, cadence: .smooth)
+        for n in 0...7 {
+            let start = 1 + Double(n) * period
+            w.noteDisplayChange(at: start - 0.002, surface: true)
+            try w.sent(start: start, now: start + 0.003, bytes: 5000, delta: false, video: true)
+            if n < 7 {
+                _ = w.written(w.sequence)
+                _ = try w.acknowledge(w.sequence, at: start + 0.009)
+            }
+        }
+        let offer = 1 + 8 * period - 0.002
+        XCTAssertGreaterThan(w.remaining(at: offer), 0)
+        var pending = w
+        XCTAssertFalse(pending.noteDisplayChange(at: offer, surface: true, waitingForPace: true))
+        _ = w.written(w.sequence)
+        XCTAssertTrue(w.noteDisplayChange(at: offer, surface: true, waitingForPace: true))
+        // The slow ACK arrives after the active slot. Even with a new series of
+        // regular offers, the next packet must not use the preceding hint.
+        _ = try w.acknowledge(w.sequence, at: offer + 0.040)
+        let next = offer + 3 * period
+        for n in 1...3 { w.noteDisplayChange(at: offer + Double(n) * period, surface: true) }
+        try w.sent(start: next, now: next + 0.003, bytes: 5000, delta: false, video: true)
+        _ = w.written(w.sequence)
+        XCTAssertFalse(w.needsPreciseTimer)
+        XCTAssertFalse(w.noteDisplayChange(at: next + period - 0.001, surface: true, waitingForPace: true))
+    }
+
     func testTightWakeAppliesOnlyDuringLightLiveSplitVideoOrSmallDelta() throws {
         func prepared(hz: MacStreamCadence = .smooth, rate: Int = 4096, split: Bool = true,
                       video: Bool = true, lag: TimeInterval = 0.012, bytes: Int = 6000) throws -> MacFrameWindow {

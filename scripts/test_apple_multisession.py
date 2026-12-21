@@ -465,6 +465,12 @@ def test_windows_motion_mac(tmp_path, monkeypatch, gesture):
             if os.environ.get("HANDY_PC_VIDEO_CLOCK") == "1":
                 clock = SurfaceClock(json.loads((tmp_path / "offers.json").read_text()))
                 snapshots = json.loads((tmp_path / "costs.json").read_text())
+                mode = "timer" if os.environ.get("HANDY_PC_TIMER_ONLY") == "1" else "surface"
+                if target := os.environ.get("HANDY_PC_SOURCE_AGE_MS"):
+                    anchor = json.loads((tmp_path / "anchor.json").read_text())
+                    initial = clock.warmup(submitted, anchor)
+                    print(f"video16 target_ms={target} warm_age_ms={initial:.2f}", flush=True)
+                print(f"video16 pacing={mode}", flush=True)
                 print(clock.report(submitted, observed, snapshots), flush=True)
             rows = feedback_rows(submitted, receipts, clock=clock)
             print(summarize(rows), flush=True)

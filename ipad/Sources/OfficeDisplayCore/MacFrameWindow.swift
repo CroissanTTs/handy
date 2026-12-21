@@ -23,6 +23,7 @@ struct MacFrameWindow {
         private var last: TimeInterval?
         private var eligible: TimeInterval = 0
         private var adjustmentUS = 0
+        var hasFeedback: Bool { last != nil }
 
         mutating func reset() {
             samples.removeAll(keepingCapacity: true)
@@ -67,6 +68,62 @@ struct MacFrameWindow {
         }
     }
     private var phase = DisplayPhase()
+
+    // ScreenCaptureKit and the sender may both run at 60 Hz but wake at
+    // different points in the interval. Track only actual surface offers.
+    // A mouse event or an idle wake tells us nothing about display phase.
+    private struct SurfacePhase {
+        private var latest: TimeInterval?
+        private var regular = 0
+        private var floor: TimeInterval?
+        private var releaseAfter: TimeInterval?
+        private var woke = false
+
+        mutating func wake(at now: TimeInterval) -> Bool {
+            guard regular == 4, let releaseAfter, now >= releaseAfter else { return false }
+            self.releaseAfter = nil
+            woke = true
+            return true
+        }
+
+        mutating func cancelWake() {
+            releaseAfter = nil
+            woke = false
+        }
+
+        mutating func observe(_ now: TimeInterval) {
+            if let latest, (0.015...0.0185).contains(now - latest) {
+                regular = min(regular + 1, 4)
+            } else {
+                regular = 0
+            }
+            latest = now
+        }
+
+        mutating func next(start: TimeInterval, now: TimeInterval, period: TimeInterval,
+                           deadline: TimeInterval, paid: TimeInterval, align: Bool) -> TimeInterval {
+            // Move the clock forward by one period for each picture. No
+            // continuous video group can gain more than one picture overall.
+            let bound = max(start, (floor ?? (start - period)) + period)
+            floor = bound
+            let released = woke
+            cancelWake()
+            guard align, regular == 4, let latest, latest <= now, latest > start - period else {
+                return deadline
+            }
+            // If a newer image arrived during compression it is already the
+            // next source. Allow for jitter and avoid a large one-frame jump.
+            let target = (latest > start ? latest : latest + period) + 0.0015
+            let limit = max(bound, start + period * 2 / 3, paid, deadline - 0.003)
+            releaseAfter = limit
+            // If a real offer beat the timer, leave room for the next
+            // callback. A missing offer still has a bounded fallback.
+            if released && target > deadline { return min(target, deadline + 0.0015) }
+            guard deadline - target > 0.0005 else { return deadline }
+            return min(deadline, max(limit, target))
+        }
+    }
+    private var surfacePhase = SurfacePhase()
 
     private struct Flight {
         let number: UInt32
@@ -145,6 +202,7 @@ struct MacFrameWindow {
         bytesPerSecond = rate.rawValue * 125
         cancelScroll()
         phase.reset()
+        surfacePhase = SurfacePhase()
         videoPaidThrough = nil
         moving = false
         retryAnchor = nil
@@ -267,13 +325,25 @@ struct MacFrameWindow {
         return true
     }
 
-    /// A live source has a new frame. Only the speculative idle sleep may be shortened.
-    /// A notification for an old frame or an outstanding byte charge cannot buy a new slot.
+    /// Only a completed capture can release a paid, active video timer.
+    /// Input or display invalidation alone may interrupt speculative idle sleep.
     @discardableResult
-    mutating func noteDisplayChange(at now: TimeInterval) -> Bool {
+    mutating func noteDisplayChange(at now: TimeInterval, surface: Bool = false,
+                                    waitingForPace: Bool = false) -> Bool {
         // A callback may arrive while the encoder compares an older image.
         // Keep only its time so an unchanged sample cannot swallow this wake.
-        if cadence == .smooth { lastChange = now }
+        if cadence == .smooth {
+            lastChange = now
+            if surface && pcTiles && bytesPerSecond >= 4096 * 125 {
+                surfacePhase.observe(now)
+                if waitingForPace, canSample, needsPreciseTimer, !phase.hasFeedback,
+                   now < earliest, pending.isEmpty || now >= lastStart + spacing,
+                   surfacePhase.wake(at: now) {
+                    earliest = now
+                    return true
+                }
+            }
+        }
         guard let idleStart, now >= idleStart, canSample,
               pending.isEmpty || (cadence == .smooth && pipelineVideo) else { return false }
         let next = max(idleStart + 1 / Double(cadence.rawValue), now)
@@ -386,6 +456,7 @@ struct MacFrameWindow {
         // A duplicate can be retried at the source's actual deadline.
         // Preserve the original clock for a successful H retry. The same
         // slip bound and byte ledger still apply to the next capture.
+        let retrying = retryAnchor != nil
         let scheduled = pipelined ? (retryAnchor ?? earliest) : earliest
         retryAnchor = nil
         let slip = start - scheduled
@@ -403,6 +474,12 @@ struct MacFrameWindow {
         if !pipelined { phase.reset() }
         let delay = lightVideo && onTime && paid <= anchor + period ? phase.take(at: now) : 0
         earliest = max(anchor + period + delay, paid)
+        if pcTiles && pipelined && cadence == .smooth && bytesPerSecond >= 4096 * 125 {
+            earliest = surfacePhase.next(start: start, now: now, period: period, deadline: earliest, paid: paid,
+                                         align: lightVideo && onTime && !retrying && !phase.hasFeedback && delay == 0)
+        } else {
+            surfacePhase = SurfacePhase()
+        }
         let allowCursor = early != nil || (!video && draining && charge >= 0.125)
         nextCursor = allowCursor ? now + cursorInterval : nil
         if early == .cursor, edit.requested != nil, edit.bytes >= 40, edit.attempts > 0 {
@@ -433,6 +510,7 @@ struct MacFrameWindow {
         guard canSample, lastActivity != nil else { throw MacHostIdentity.Failure.protocolError }
         nextCursor = nil
         retryAnchor = nil
+        surfacePhase.cancelWake()
         edit = EditPlan()
         // At a change of direction several source ticks can land on the
         // same integer pixel. Only a recent split 60 Hz video may poll for
@@ -473,6 +551,7 @@ struct MacFrameWindow {
         idleStart = pending.isEmpty || (cadence == .smooth && pipelineVideo) ? start : nil
         videoPaidThrough = nil
         phase.reset()
+        surfacePhase = SurfacePhase()
         earliest = start + 0.125
         // Capture and encode suspend. Preserve an input received after the
         // sampled image was taken even if that image turned out unchanged.
@@ -527,6 +606,7 @@ struct MacFrameWindow {
         }
         videoBase = .none
         phase.reset()
+        surfacePhase = SurfacePhase()
         videoPaidThrough = nil
         moving = false
         retryAnchor = nil

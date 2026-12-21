@@ -196,6 +196,13 @@ public final class MacReceiver {
         primary.displayChanged()
     }
 
+    /// Only the current capture feed should report completed display surfaces.
+    /// Observe the source rhythm without forcing another capture or bypassing ACKs.
+    public func surfaceAvailable() {
+        guard !stopped, allowDisplay else { return }
+        primary.displayChanged(surface: true)
+    }
+
     public func start() {
         listener.stateUpdateHandler = { [weak self] state in
             MainActor.assumeIsolated {
@@ -1160,9 +1167,12 @@ private final class MacPeer {
         send(reply, final: true)
     }
 
-    func displayChanged() {
+    func displayChanged(surface: Bool = false) {
         guard stage == .stream, !displayPaused, !waitingForInput else { return }
-        let interrupted = frames.noteDisplayChange(at: ProcessInfo.processInfo.systemUptime)
+        let fresh = surface && protectedSource == nil && !needsResumeAck && resize == .idle && pendingQuality == nil
+        let interrupted = frames.noteDisplayChange(at: ProcessInfo.processInfo.systemUptime, surface: fresh,
+                                                   waitingForPace: pacingTimer != nil)
+        if interrupted && fresh { pacingTimer?.cancel() }
         if protectedSource != nil { protectedUpdate = true }
         if interrupted || protectedUpdate { idleTimer?.cancel() }
     }

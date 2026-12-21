@@ -73,6 +73,9 @@ final class MacPairingTests: XCTestCase {
     /// Rendering is lazy so a missed tick cannot queue work or full-size images.
     @MainActor
     private final class VideoClock {
+        private let aligned = ProcessInfo.processInfo.environment["HANDY_PC_TIMER_ONLY"] != "1"
+        private let offset = Int(ProcessInfo.processInfo.environment["HANDY_PC_SOURCE_AGE_MS"] ?? "")
+        private(set) var anchor = 0
         private var timer: DispatchSourceTimer?
         private var tick = 0
         private var marker = 0
@@ -101,7 +104,12 @@ final class MacPairingTests: XCTestCase {
             let wake = picture != nil
             picture = nil
             // Match the capture feed. An outstanding offer is replaced in place.
-            if wake { host.receiver.displayChanged() }
+            if wake {
+                if aligned && (offset == nil || (anchor > 0 && tick > anchor + 3)) {
+                    host.receiver.surfaceAvailable()
+                }
+                else { host.receiver.displayChanged() }
+            }
         }
 
         func take(_ host: Host) throws -> HostPicture {
@@ -120,6 +128,13 @@ final class MacPairingTests: XCTestCase {
                 source.activate()
             }
             let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+            if let offset, anchor == 0, tick >= 60, marker == 0 {
+                // Move the producer once in warm-up. Never adjust its clock
+                // from the measured sender or from the input stream.
+                anchor = tick
+                timer?.schedule(deadline: .now() + .nanoseconds(16_666_667 - offset * 1_000_000),
+                                repeating: .nanoseconds(16_666_667), leeway: .microseconds(100))
+            }
             if (marker == 1 && costs.isEmpty) || (marker == 71 && costs.count == 1) {
                 costs.append([UInt64(tick), start] + usage())
             }
@@ -2114,6 +2129,8 @@ final class MacPairingTests: XCTestCase {
         #if HANDY_VIDEO_TIMING
         if let videoClock {
             videoClock.stop()
+            try JSONEncoder().encode(videoClock.anchor).write(
+                to: root.appendingPathComponent("anchor.json"), options: .atomic)
             try JSONEncoder().encode(videoClock.costs).write(
                 to: root.appendingPathComponent("costs.json"), options: .atomic)
             try JSONEncoder().encode(videoClock.offers).write(

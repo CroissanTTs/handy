@@ -50,6 +50,7 @@ struct MacEntryCheck {
             if reportListeningImmediately { setup?.event(.listening(OfficeWire.port)) }
         }
         func displayChanged() {}
+        func surfaceAvailable() {}
         func stop() { stops += 1 }
         func inviteController() { invites += 1; setup?.event(.companion(.waiting)) }
         func revokeClipboard() {}

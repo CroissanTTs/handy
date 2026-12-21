@@ -480,6 +480,15 @@ nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc
 - `advance` 最多扣去新图已经可用、前帧编码已提交之后的空档。`fresh_p95` 逐个匹配输入扣除该值后排序。与 `serial_p95` 一样，这是保留其余阶段耗时的假设，不是实测优化。
 - `host` 在首次取到第 1 和第 71 个标记时读两次发送进程计数。分母是两次读取之间接收端取到的不同源编号数，含起点、不含终点。CPU、进程能量和指令数含测试绘制。能量或性能核占比缺失时记为 `unavailable`。这不包含整机和面板功耗。
 
+`--display-clock` 默认将每次新画面通知交给采样器。加 `--timer-only` 时保留同一个画面源和闲置唤醒，关闭按画面到达时刻校准的路径。合成程序单独读取这个参数，正式应用没有实验开关。可在预热的第 60 次发布后把画面发布时刻偏移一次。三档 `--source-age-ms` 可选 3、8、13，不能用于真实设备或其他测试。
+
+```sh
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-29 --sessions-only video --release-motion --display-clock --source-age-ms 8 --timer-only
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-29 --sessions-only video --release-motion --display-clock --source-age-ms 8
+```
+
+复测时逐条运行，两两交替。两种方式均让最初三次发布使用旧节奏，`warm_age_ms` 是这三张画面实际取用时间减去各自发布时间的中位数。少于两张则检查失败。比较时核对实际起始差距，不能仅按参数认定条件相同。测量期不再移动画面源的时钟。
+
 ## 按需转色与接收进程开销
 
 在 Mac 项目根目录运行。仅使用合成视频、内存中的临时身份和回环，不启动模拟器。在同一份临时二进制里控制变量，按 A、B、B、A 顺序逐条执行，持续高负载时先停止。A 只关闭延后转色，不改变刷新上限或编码器。参数 `--eager-rgb` 只在本实验的 30 帧控制端路径生效，不进入发布包。

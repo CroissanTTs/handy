@@ -31,6 +31,7 @@ protocol MacListener: AnyObject {
     func forget(_ key: String) throws
     func start()
     func displayChanged()
+    func surfaceAvailable()
     func refreshDesktop()
     func lockForStatus()
     func protectDesktop(capture: @escaping MacReceiver.Capture) -> Bool
@@ -1534,7 +1535,7 @@ final class MacSharingSession: ObservableObject {
                     let source = try MacDisplayFeed(filter: filter, width: width, height: height,
                                                     cadence: cadence) { [weak self] in
                         guard let self, self.activeFeed?.id == id, self.captureSession == session else { return }
-                        self.receiver?.displayChanged()
+                        self.receiver?.surfaceAvailable()
                     }
                     activeFeed = (id, scope, source)
                     do {

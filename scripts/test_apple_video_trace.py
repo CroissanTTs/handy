@@ -116,6 +116,17 @@ def test_host_cost_counts_distinct_source_ticks_and_checks_counter_order():
             host_cost([start, end], missing)
 
 
+def test_offset_comparison_uses_actual_warmup_picks_before_alignment():
+    from scripts.apple_video_trace import SurfaceClock
+    offers = [[tick, tick * 17 * MS, 0] for tick in range(58, 67)]
+    clock = SurfaceClock(offers)
+    frames = [[0, tick, 0, (tick * 17 + age)*MS, 0, 0, 4000]
+              for tick, age in [(60, 2), (61, 7), (62, 8), (63, 10), (64, 1), (65, 1)]]
+    assert clock.warmup(frames, 60) == 8
+    with pytest.raises(ValueError):
+        clock.warmup(frames, 65)
+
+
 def test_budget_recomputes_each_input_before_ranking_and_includes_equality():
     rows = [dict(feedback=39, sample=10, room=9), dict(feedback=35, sample=4, room=4)]
     report = scheduling_bounds(rows)
