@@ -4,6 +4,33 @@ import XCTest
 @testable import OfficeDisplayCore
 
 final class PCRecoveryTests: XCTestCase {
+    func testDesktopEndOnlyAfterExactCapabilityAndOneAuthenticatedMainAcknowledgement() throws {
+        for mode in PCMode.allCases {
+            XCTAssertNil(try PCDesktopEnd.acknowledgement(mode: mode, capabilities: nil))
+            XCTAssertNil(try PCDesktopEnd.acknowledgement(mode: mode, capabilities: ["input", "desktop-end-v2"]))
+            let notice = try PCDesktopEnd.acknowledgement(mode: mode, capabilities: ["desktop-end-v1"])
+            XCTAssertEqual(notice != nil, mode.displays)
+            guard let notice else { continue }
+            XCTAssertEqual(try OfficeWire.header(notice.prefix(5)).kind, .json)
+            let body = Data(notice.dropFirst(5))
+            var state = MacSplitState()
+            for invalid in [#"{"type":"desktop_end_support","extra":null}"#,
+                            #"{"type":"desktop_end_support","type":"desktop_end_support"}"#,
+                            #"{"type":"desktop_end_support","capability":"desktop-end-v1"}"#,
+                            #"{"type":"wrong"}"#] {
+                XCTAssertFalse(state.confirmDesktopEnd(Data(invalid.utf8), fromInput: false, ready: true))
+            }
+            XCTAssertFalse(state.confirmDesktopEnd(body, fromInput: true, ready: true))
+            XCTAssertFalse(state.confirmDesktopEnd(body, fromInput: false, ready: false))
+            XCTAssertFalse(state.reportsDesktopEnd)
+            XCTAssertTrue(state.confirmDesktopEnd(body, fromInput: false, ready: true))
+            XCTAssertFalse(state.confirmDesktopEnd(body, fromInput: false, ready: true))
+            XCTAssertTrue(state.reportsDesktopEnd)
+            XCTAssertEqual(state.phase, .legacy)
+            XCTAssertFalse(state.control)
+        }
+    }
+
     func testTerminalInterruptionUsesOnlyVerifiedCodesAndNeverReplaysTakeover() {
         XCTAssertEqual(PCInterruptionReason.remote("desktop_replaced"), .replaced)
         XCTAssertEqual(PCInterruptionReason.remote("access_revoked"), .accessChanged)

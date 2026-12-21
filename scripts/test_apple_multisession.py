@@ -50,6 +50,56 @@ def verified_child(case, **environment):
 
 @pytest.mark.skipif(os.environ.get("HANDY_PC_RC20_FIXTURE") != "1", reason="Requires desktop-release-v1")
 def test_swift_handoff_windows(service):
+    run_swift_handoff(service)
+
+
+@pytest.mark.skipif(os.environ.get("HANDY_PC_RC20_FIXTURE") != "1", reason="Requires split release")
+@pytest.mark.parametrize("first", ["desktop", "input"])
+def test_swift_handoff_end_order(service, monkeypatch, first):
+    """Simulate W-054 on the disposable legacy service. Never patch installed peers."""
+    import asyncio
+
+    receiver = service[0]
+    original_read, original_write = receiver._read, receiver._write
+    advertised, acknowledgements, order = [], [], []
+    input_lanes = set()
+    main_readers = set()
+
+    async def read(reader):
+        value = await original_read(reader)
+        if value["type"] == "config" and value.get("role") == "display":
+            main_readers.add(reader)
+        if value["type"] == "desktop_end_support":
+            assert advertised and not acknowledgements and value == {"type": "desktop_end_support"}
+            assert reader in main_readers
+            acknowledgements.append(reader)
+            # The original service has no handler for this one-way notification.
+            return await original_read(reader)
+        return value
+
+    async def write(writer, lock, kind, value, *args, **kwargs):
+        if kind == b"J":
+            if value["type"] == "ready" and not advertised:
+                advertised.append(writer)
+                value = dict(value, capabilities=[*value["capabilities"], "desktop-end-v1"])
+            elif value["type"] == "input_ready":
+                input_lanes.add(writer)
+            elif value["type"] == "disconnect":
+                lane = "input" if writer in input_lanes else "desktop"
+                assert len(acknowledgements) == 1
+                if lane != first:
+                    await asyncio.sleep(.06)
+                order.append(lane)
+                value = dict(value, reason="desktop_replaced")
+        return await original_write(writer, lock, kind, value, *args, **kwargs)
+
+    monkeypatch.setattr(receiver, "_read", read)
+    monkeypatch.setattr(receiver, "_write", write)
+    run_swift_handoff(service, opted_in=True)
+    assert len(acknowledgements) == 1 and order[0] == first
+
+
+def run_swift_handoff(service, opted_in=False):
     from windows.pc_pairing import Access
 
     receiver, _, _, captures, targets, _, folder = service
@@ -66,6 +116,7 @@ def test_swift_handoff_windows(service):
         (folder / name).touch(exist_ok=False)
 
     with verified_child("WindowsDesktopTests.testSwiftViewerHandsOffWindowsDesktop",
+                        HANDY_TEST_END_OFFERED="1" if opted_in else "0",
                         HANDY_TEST_DIR=str(folder), HANDY_TEST_PORT=str(receiver.port)) as wait:
         proof = folder / "synthetic-check"
         for _ in range(2):

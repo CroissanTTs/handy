@@ -1190,7 +1190,7 @@ def test_windows_mac_edit(mac_edit_host, tmp_path, monkeypatch, rate):
     with peer.connect("adaptive-v3") as channel:
         channel.send(configuration("office", rate=rate))
         assert channel.receive("ready")["capabilities"] == [
-            "input", "keyboard-104-v1", "mac-regional-keys-v1", "reconfigure", "display-pause-v1"
+            "input", "keyboard-104-v1", "mac-regional-keys-v1", "reconfigure", "display-pause-v1", "desktop-end-v1"
         ]
         assert channel.receive("state")["width"] == 1920
         kind, body = channel.packet()
@@ -1230,7 +1230,7 @@ def test_windows_mac_preview(mac_preview_host, tmp_path, monkeypatch, rate):
     arrivals = []
     with peer.connect("adaptive-v3") as channel:
         channel.send(configuration("office", rate=rate))
-        assert channel.receive("ready")["capabilities"] == ["reconfigure", "display-pause-v1"]
+        assert channel.receive("ready")["capabilities"] == ["reconfigure", "display-pause-v1", "desktop-end-v1"]
         assert channel.receive("state")["width"] == 4095
         for expected in (1, 2, 3):
             kind, body = channel.packet()
@@ -1280,7 +1280,8 @@ def test_windows_mac_video(mac_video_host, tmp_path, monkeypatch, strategy, enab
         first_video = 2 if strategy == "auto" else 1
         ready = channel.receive("ready")
         assert ready["platform"] == "macos"
-        assert ready["capabilities"] == ["reconfigure", "display-pause-v1"] + (["h264"] if expect_video else [])
+        assert ready["capabilities"] == (["reconfigure", "display-pause-v1"] +
+                                         (["h264"] if expect_video else []) + ["desktop-end-v1"])
         assert channel.receive("state")["width"] == 321
         # Failure on the last motion still needs a fresh JPEG before any repair.
         repair = 7 if reject_at == 5 else 6
@@ -1376,7 +1377,7 @@ def test_windows_mac_live_video(mac_video_host, tmp_path, monkeypatch):
     peer = synthetic_viewer(mac_video_host, tmp_path, monkeypatch)
     with peer.connect("adaptive-v3") as channel:
         channel.send(configuration("video", rate=4096))
-        assert channel.receive("ready")["capabilities"] == ["reconfigure", "display-pause-v1", "h264"]
+        assert channel.receive("ready")["capabilities"] == ["reconfigure", "display-pause-v1", "h264", "desktop-end-v1"]
         assert channel.receive("state")["width"] == 321
         changes = {2: (2048, "video"), 3: (512, "office"), 4: (4096, "video")}
         for sequence, expected in enumerate((b"V", b"H", b"H", b"V", b"H", b"H", b"F"), 1):

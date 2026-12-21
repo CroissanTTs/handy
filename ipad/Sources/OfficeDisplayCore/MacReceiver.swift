@@ -1193,13 +1193,25 @@ private final class MacPeer {
     }
 
     func endForRelease() {
-        guard stage == .stream else { return }
-        let message = ["type": "disconnect", "reason": "desktop_replaced"]
-        if let inputLink, let data = try? OfficeWire.message(message) {
-            inputLink.send(content: data, completion: .contentProcessed { _ in })
-        }
+        guard stage == .stream, let link = active else { return }
+        var message = ["type": "disconnect"]
+        if split.reportsDesktopEnd { message["reason"] = PCDesktopEnd.replaced }
+        guard let packet = try? OfficeWire.message(message) else { return close() }
+        // Refuse further input immediately. The first completed write must
+        // not cancel a pending notice on the other socket. Bound the drain
+        // even when a viewer stops reading its media or disappears.
+        stage = .closing
+        endNameSession()
         timeout(0.8)
-        send(message, final: true)
+        let sent = DispatchGroup()
+        for target in [link, inputLink].compactMap({ $0 }) {
+            sent.enter()
+            target.send(content: packet, completion: .contentProcessed { _ in sent.leave() })
+        }
+        sent.notify(queue: .main) { [weak self, weak link] in
+            guard let self, let link, self.active === link else { return }
+            self.close()
+        }
     }
 
     func close() {
@@ -1411,6 +1423,11 @@ private final class MacPeer {
             nextFrame()
         case .stream, .controller:
             if r.type == "stop" { return close() }
+            if r.type == PCDesktopEnd.support {
+                guard split.confirmDesktopEnd(data, fromInput: isInput, ready: stage == .stream && geometry != nil)
+                else { throw invalid }
+                return
+            }
             if r.type == "display_pause" {
                 guard stage == .stream, allowDisplayPause, geometry != nil, !isInput,
                       !split.control || inputLink != nil else { throw invalid }
@@ -1575,6 +1592,7 @@ private final class MacPeer {
             if allowDisplayPause { result.append(PCDisplayPause.capability) }
             if advertisedVideo { result.append("h264") }
             if offersDisplayPhase { result.append(OfficeWire.displayPhaseCapability) }
+            result.append(PCDesktopEnd.capability)
         }
         return result
     }

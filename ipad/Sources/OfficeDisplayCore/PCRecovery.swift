@@ -2,6 +2,27 @@ import Foundation
 import Network
 import Security
 
+/// Negotiated on the authenticated desktop only. This is a notification
+/// preference, independent of identity, input grants and release authority.
+enum PCDesktopEnd {
+    static let capability = "desktop-end-v1"
+    static let support = "desktop_end_support"
+    static let replaced = "desktop_replaced"
+
+    static func acknowledgement(mode: PCMode, capabilities: [String]?) throws -> Data? {
+        guard mode.displays, capabilities?.contains(capability) == true else { return nil }
+        return try OfficeWire.jsonPacket(["type": support])
+    }
+
+    static func exactSupport(_ bytes: Data) -> Bool {
+        // JSONDecoder coalesces duplicate keys. Neither literal in this
+        // single-field object can contain a comma, including in escaped form.
+        guard !bytes.contains(0x2C),
+              let object = try? JSONDecoder().decode([String: String].self, from: bytes) else { return false }
+        return object == ["type": support]
+    }
+}
+
 /// Optional, privacy-preserving detail on a signed desktop refusal. An
 /// unknown value is treated like a legacy -3, never a request to re-pair.
 public enum PCDesktopConflict: String, Sendable {
@@ -42,7 +63,7 @@ public enum PCInterruptionReason: Equatable, Sendable {
 
     static func remote(_ value: String?) -> Self {
         switch value {
-        case "desktop_replaced": return .replaced
+        case PCDesktopEnd.replaced: return .replaced
         case "access_revoked": return .accessChanged
         default: return .hostEnded
         }

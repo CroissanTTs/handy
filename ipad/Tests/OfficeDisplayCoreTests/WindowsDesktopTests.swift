@@ -38,6 +38,8 @@ final class WindowsDesktopTests: XCTestCase {
             default: break
             }
         }
+        var endedReasons = [PCInterruptionReason]()
+        first.onInterruption = { endedReasons.append($0) }
         first.start()
         defer { first.stop() }
         try await wait("owner frame") { visible }
@@ -100,6 +102,8 @@ final class WindowsDesktopTests: XCTestCase {
         try await wait("replacement") { delivered }
         replacement.input(.text("replacement"))
         try await marker("received")
+        let optedIn = ProcessInfo.processInfo.environment["HANDY_TEST_END_OFFERED"] == "1"
+        XCTAssertEqual(endedReasons, [optedIn ? .replaced : .hostEnded])
     }
 
     @MainActor

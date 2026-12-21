@@ -16,7 +16,7 @@ final class MacSplitStateTests: XCTestCase {
             XCTAssertTrue(gate.accepts(input,fromInput: true))
             XCTAssertFalse(gate.accepts(input,fromInput: false))
         }
-        for media in ["config","video_error","ack"] {
+        for media in ["config","video_error","ack","desktop_end_support"] {
             XCTAssertTrue(gate.accepts(media,fromInput: false))
             XCTAssertFalse(gate.accepts(media,fromInput: true))
         }

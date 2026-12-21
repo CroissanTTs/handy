@@ -341,7 +341,8 @@ def main():
                 archive.extract(entry, peer, filter="data")
         if args.low_load_interop or args.sessions_only == "motion":
             limit_interop_codecs(peer, reviewed)
-            os.environ["HANDY_PC_MOTION_FIXTURE"] = "1"
+            if args.rc15_23:
+                os.environ["HANDY_PC_MOTION_FIXTURE"] = "1"
         (peer / "tests/__init__.py").touch()
         sys.path[:0] = [str(peer), str(ROOT)]
         from tests import pc_synthetic_host, test_office_server, test_office_session_v3

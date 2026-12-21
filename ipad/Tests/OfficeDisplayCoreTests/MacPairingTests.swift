@@ -248,6 +248,7 @@ final class MacPairingTests: XCTestCase {
             }
             XCTAssertEqual(reply["type"] as? String, "ready")
             let capabilities = try XCTUnwrap(reply["capabilities"] as? [String])
+            XCTAssertEqual(capabilities.contains("desktop-end-v1"), mode.displays)
             XCTAssertEqual(capabilities.contains("input"), input)
             XCTAssertEqual(capabilities.contains(PCKeys.fullCapability), input && mode.displays)
             XCTAssertEqual(capabilities.contains("mac-regional-keys-v1"), input && mode.displays)
@@ -521,6 +522,55 @@ final class MacPairingTests: XCTestCase {
         XCTAssertNotEqual(update.sequence, desktop.sequence)
         XCTAssertFalse(host.changing)
         try await screen.send(OfficeWire.displayAck(update.sequence, refreshUS: nil))
+    }
+
+    @MainActor
+    func testDesktopEndOptInIsPerConnectionAndReachesBothLanes() async throws {
+        let host = try Host(), owner = Host.Key(), next = Host.Key()
+        try await host.listen()
+        defer { host.receiver.stop() }
+        try await host.pair(next)
+        try await host.pair(owner)
+        for confirmed in [false, true, false] {
+            let (main, screen, _) = try await host.prove(owner, .splitDesktop)
+            defer { main.cancel() }
+            try await screen.send(PCMode.desktop.configuration(split: true))
+            let ready = try await host.read(screen)
+            let capabilities = try XCTUnwrap(ready["capabilities"] as? [String])
+            XCTAssertEqual(capabilities.filter { $0 == "desktop-end-v1" }.count, 1)
+            if confirmed { try await screen.message(["type": "desktop_end_support"]) }
+            let (side, input, _) = try await host.prove(owner, .splitInput, parent: XCTUnwrap(host.splitParent))
+            defer { side.cancel() }
+            let bound = try await host.read(input)
+            XCTAssertEqual(bound["type"] as? String, "input_ready")
+            try await screen.send(PCDisplayPause.packet(true))
+            var paused = false
+            for _ in 0..<10 {
+                let header = try OfficeWire.header(await screen.read(5, timeout: 3))
+                var payload = Data()
+                while payload.count < header.payloadBytes {
+                    payload += try await screen.read(min(65536, header.payloadBytes - payload.count), timeout: 3)
+                }
+                guard header.kind == .json else { continue }
+                let fields = try JSONSerialization.jsonObject(with: payload) as? [String: Any]
+                if fields?["type"] as? String == "display_paused" {
+                    paused = try PCDisplayPause.value(payload, reply: true)
+                    break
+                }
+                XCTAssertTrue(["state", "status", "ping"].contains(fields?["type"] as? String ?? ""))
+            }
+            XCTAssertTrue(paused)
+            let offer = try await host.conflict(next)
+            XCTAssertTrue(offer.mayRelease)
+            var expected = ["type": "disconnect"]
+            if confirmed { expected["reason"] = "desktop_replaced" }
+            try await host.release(offer, next)
+            for stream in [screen, input] {
+                let values = try await host.read(stream)
+                XCTAssertEqual(values as? [String: String], expected)
+            }
+        }
+        XCTAssertEqual(host.reviews, 2)
     }
 
     @MainActor

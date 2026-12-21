@@ -12,6 +12,7 @@ struct MacSplitState: Equatable {
         case bound
     }
     private(set) var phase: Phase
+    private(set) var reportsDesktopEnd = false
     init(parent: String? = nil) {
         phase = parent.map(Phase.configuring) ?? .legacy
     }
@@ -40,10 +41,15 @@ struct MacSplitState: Equatable {
         phase = .bound
         return true
     }
+    mutating func confirmDesktopEnd(_ data: Data, fromInput: Bool, ready: Bool) -> Bool {
+        guard ready, !fromInput, !reportsDesktopEnd, PCDesktopEnd.exactSupport(data) else { return false }
+        reportsDesktopEnd = true
+        return true
+    }
     func accepts(_ type: String, fromInput: Bool) -> Bool {
         if fromInput && phase != .bound { return false }
         switch type {
-        case "ack", "config", "video_error", "display_pause": return !fromInput
+        case "ack", "config", "video_error", "display_pause", PCDesktopEnd.support: return !fromInput
         case "stop", "pong": return true
         case "move_abs", "pointer_button", "pointer_wheel", "move", "wheel", "button", "key", "text":
             return fromInput ? phase == .bound : phase == .legacy

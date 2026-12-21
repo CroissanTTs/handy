@@ -995,6 +995,12 @@ public final class PCSession {
                                           splitMode: split ? mode : nil, dictionary: mediaStream.dictionary,
                                           deviceKind: hints ? value.device_kind?.kind : nil, hints: hints)
             guard mode.displays || features.input else { return finish("对方只允许查看，请选择显示模式") }
+            // Only this transition consumes a first authenticated ready. No
+            // reply or round trip is required before binding the input lane.
+            if let packet = try PCDesktopEnd.acknowledgement(mode: mode, capabilities: value.capabilities) {
+                write(packet, lane: .desktop)
+                guard stage == .ready else { return }
+            }
             firstFrameDeadline = .now() + .seconds(limits.firstFrame)
             if features.splitInput { try bindInput(features) }
             else { accept(features) }
