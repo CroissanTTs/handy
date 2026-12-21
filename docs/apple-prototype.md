@@ -32,8 +32,8 @@
 保留分版本签名导出，日常使用可以安装到当前用户的 `~/Applications/HandyMac.app`。从此位置启动，更新时复用相同路径。先运行只读检查，确认旧版不在使用中并正常退出后才安装。
 
 ```sh
-nice -n 19 python3 -IB scripts/install-mac-local.py --build 78
-nice -n 19 python3 -IB scripts/install-mac-local.py --build 78 --apply
+nice -n 19 python3 -IB scripts/install-mac-local.py --build 80
+nice -n 19 python3 -IB scripts/install-mac-local.py --build 80 --apply
 ```
 
 脚本仅处理本机签名的标准 Mac 包。它核对版本、应用标识、开发签名和签名要求，复核暂存副本后才替换，失败时尝试还原。它不会退出、启动应用或修改授权。遇到其他签名、降级、同号异包、正在使用的安装位置或符号链接时停止。旧的分版本目录和固定位置是两个独立副本，打开同一构建时单实例机制仍会激活已运行的版本。
