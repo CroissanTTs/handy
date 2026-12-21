@@ -178,6 +178,7 @@ def test_reviewed_source_list_matches_product_inputs():
             'docs/collaboration/windows-apple-android-rc28.md', 'docs/release-android-0.15.0-rc.28.md',
             'docs/collaboration/windows-apple-android-rc29.md', 'docs/release-android-0.15.0-rc.29.md',
             'docs/collaboration/android-v2-controls.json', 'tests/test_android_v2_controls.py',
+            'scripts/check_mobile_design.py', 'tests/test_check_mobile_design.py',
             'tests/android/tablet/AppleControlsTest.java',
             'tests/android/tablet/DesktopClipboardEditorTest.java', 'tests/android/tablet/KeyboardParityTest.java',
             'tests/android/tablet/MobileActionChecks.java',

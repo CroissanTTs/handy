@@ -11,6 +11,19 @@
 
 RC 27 起 M09.2、M11.3、M12.4、M14.1 需归入已对齐。加上 35 项平台差异，每行都要在 [Apple 的 39 项处理表](https://github.com/CroissanTTs/handy/blob/78b8124b3f7e21aa0b9334ba3ff99212d110ad91/docs/collaboration/handy-design-v2.md#android-rc-25-与-apple-86) 中恰好出现一次。RC 26 沿用原来的 39 项历史判断。RC 29 对照 87 候选稿，补齐 M26.6 至 M26.12。之前版本的报告会列出这 7 条新增项。
 
+## 在 Android 一侧检查后续设计变化
+
+[本地核对脚本](../../scripts/check_mobile_design.py) 从当前工作区的 [Android 记录](android-v2-controls.json) 取出已对照的 Apple 版本。在含两端历史的 Git 仓库运行。脚本只读本地文件和 Git 对象，不拉取代码、不切换分支，也不会运行对方的程序。第二条命令可以用已下载的提交号代替分支名。
+
+```sh
+python -X utf8 -IB scripts/check_mobile_design.py
+python -X utf8 -IB scripts/check_mobile_design.py --apple origin/codex/apple
+```
+
+核对文案、图标、布局、显示条件、操作和依据。按页码和行号区分新增、移除和修改。移动界面代码、设备图、品牌资源或共用稿有变化时会列出文件，供人工判断。若改了界面但未附对应的逐控件表或原图，请向 Apple 端索取。不要仅凭文件变化改动 Android 的交互。
+
+退出码 0 表示引用匹配，指定候选时没有待复核差异。1 表示有待复核内容。2 表示资料缺失、格式变化或本地核对记录有误。仍需用 Android 的界面测试和对应设备验证实际渲染及输入。
+
 ## 在 Mac 复核
 
 在已有两端提交记录的本地仓库检查补丁能否应用。新脚本若已具备对应参数可直接运行检查。保留后续修改，不要为应用补丁回退版本。
