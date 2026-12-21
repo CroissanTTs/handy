@@ -444,6 +444,19 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
               pacing.submit(10, at: 2.032) == 10 else {
             throw Failure(detail: "Display cadence queued extra images or reported a stale refresh")
         }
+        let first = pacing.takeWait()
+        guard first.completed == 1, first.replaced == 2, abs(first.longestMS - 1) < 0.001,
+              first.summary == "等刷新 1 帧 · 最长 1.0 ms · 替换 2 帧",
+              pacing.takeWait().summary == nil, abs(steady.takeWait().longestMS - 3) < 0.001 else {
+            throw Failure(detail: "Late video pairs lost a completed wait or counted a superseded image")
+        }
+        var stalled = VideoRefresh<Int>()
+        _ = stalled.tick(at: 0, interval: period)
+        _ = stalled.submit(1, at: 0.005)
+        _ = stalled.submit(2, at: 0.014)
+        guard stalled.tick(at: 1, interval: period) == 2, stalled.takeWait().summary == nil else {
+            throw Failure(detail: "Counted a suspended interval as an active display wait")
+        }
     }
 
     private static func checkInvitationAndRouting() throws {
@@ -1105,8 +1118,13 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         stats.sent = 150
         stats.rates = PCSessionRates(interval: 1.25, receivedBytes: 612000, sentBytes: 150,
                                      mediaBytes: 580000, decodedFrames: 36, acceptedFrames: 35)
+        stats.codec = "H.264"
+        stats.frames = 36
+        stats.rates?.video = .init(samples: 33, decodeMS: 4.62, conversionMS: 0.48)
         stats.transport.record(seconds: 0.021, input: false)
         peer.fixtureEvent(.metrics(stats))
+        peer.displayFrames.layerReading = .init(framesPerSecond: 58, longestGapMS: 33.33,
+                                                wait: .init(completed: 6, replaced: 1, longestMS: 2.3))
         try pictureSamples(defaults, peer, selection, frozen)
         guard peer.pausedPicture == nil, peer.canInput, peer.keyboardDock == .collapsed,
               peer.desktopZoom == zoom, sink.resolutions == [.tablet] else {
@@ -1211,21 +1229,30 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 throw Failure(detail: "Shortcut list or fixed actions misplaced \(rows)")
             }
         }
-        for open in [false, true] {
-            let signal = TabletSignalDetails(remote: peer, size: size, anchor: PCMobileStage.signal, close: {},
-                                            diagnostics: { Desktop(remote: peer).statistics }, revealing: open)
-            let metrics = try sample(open ? "diagnostics" : "signal", size,
-                                     ZStack(alignment: .topLeading) {
-                                         Image(decorative: picture.image, scale: 1).resizable().scaledToFit()
-                                             .frame(width: size.width, height: size.height).background(Color.black)
-                                         signal
-                                     })
-            guard let title = metrics["signalHeader"], let toggle = metrics["signalToggle"],
-                  title.insetBy(dx: -1, dy: -1).contains(toggle),
-                  let panel = metrics["signalSummary"], panel.maxY <= size.height,
-                  (metrics["signalDiagnostics"] != nil) == open,
-                  open ? panel.height > 230 : panel.height < 230 else {
-                throw Failure(detail: "Diagnosis toggle or height \(metrics)")
+        for (suffix, area) in [("", size), ("-narrow", phone), ("-wide", CGSize(width: 568, height: 320))] {
+            for open in [false, true] {
+                let signal = TabletSignalDetails(remote: peer, size: area, anchor: PCMobileStage.signal, close: {},
+                                                 diagnostics: { Desktop(remote: peer).statistics }, revealing: open)
+                let metrics = try sample((open ? "diagnostics" : "signal") + suffix, area,
+                                         ZStack(alignment: .topLeading) {
+                                             Image(decorative: picture.image, scale: 1).resizable().scaledToFit()
+                                                 .frame(width: area.width, height: area.height).background(Color.black)
+                                             signal
+                                         })
+                guard let title = metrics["signalHeader"], let toggle = metrics["signalToggle"],
+                      title.insetBy(dx: -1, dy: -1).contains(toggle),
+                      let panel = metrics["signalSummary"], panel.maxY <= area.height,
+                      panel.minX >= 0, panel.maxX <= area.width,
+                      (metrics["signalDiagnostics"] != nil) == open,
+                      (metrics["videoStages"] != nil) == open, (metrics["videoLayerWait"] != nil) == open,
+                      open ? panel.height > 230 : panel.height < 230 else {
+                    throw Failure(detail: "Diagnosis toggle, video readings or height \(metrics)")
+                }
+                for key in ["videoStages", "videoLayerWait"] {
+                    if let label = metrics[key], label.minX < panel.minX - 1 || label.maxX > panel.maxX + 1 {
+                        throw Failure(detail: "Video timing label overflow at \(area)")
+                    }
+                }
             }
         }
         let idle = Remote(preferences: defaults)

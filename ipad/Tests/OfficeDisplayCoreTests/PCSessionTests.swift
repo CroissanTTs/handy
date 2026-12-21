@@ -257,6 +257,11 @@ final class PCSessionTests: XCTestCase {
         let expected: [UInt32] = damage == "1" ? [1, 6] : [1, 2, 3, 4, 5, 6]
         var seen = [UInt32]()
         var fallback = false
+        // Hold exactly one ordinary ACK through a rate boundary. The peer
+        // waits for that ACK before sending another access unit, so no
+        // timing sleeps or user screen activity are needed.
+        let measure: UInt32 = damage == "1" ? 1 : 5
+        var sampled = false
         weak var viewer: PCSession?
         let session = PCSession(identity: key, mode: .desktop, pair: false, strategy: .auto) { event in
             switch event {
@@ -264,13 +269,23 @@ final class PCSessionTests: XCTestCase {
                 seen.append(frame.sequence)
                 XCTAssertEqual(frame.image.width, frame.sequence < 4 ? 1280 : 321)
                 XCTAssertEqual(frame.image.height, frame.sequence < 4 ? 720 : 181)
-                viewer?.presented(frame.sequence)
+                if frame.sequence != measure { viewer?.presented(frame.sequence) }
                 if frame.sequence == 6 { repaired.fulfill() }
-            case .metrics(let metrics): fallback = metrics.videoFallback
+            case .metrics(let metrics):
+                fallback = metrics.videoFallback
+                if fallback { XCTAssertNil(metrics.rates?.video) }
+                if !sampled, seen.last == measure, let video = metrics.rates?.video {
+                    XCTAssertTrue((1...(measure == 1 ? 1 : 2)).contains(video.samples))
+                    XCTAssertGreaterThan(video.decodeMS, 0)
+                    XCTAssertGreaterThan(video.conversionMS, 0)
+                    sampled = true
+                    viewer?.presented(measure)
+                }
             case .closed(let reason):
                 XCTAssertEqual(reason, "已断开")
                 XCTAssertEqual(seen, expected)
                 XCTAssertEqual(fallback, damage == "1")
+                XCTAssertTrue(sampled)
                 closed.fulfill()
             default: break
             }

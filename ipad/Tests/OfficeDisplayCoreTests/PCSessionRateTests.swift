@@ -2,6 +2,43 @@ import XCTest
 @testable import OfficeDisplayCore
 
 final class PCSessionRateTests: XCTestCase {
+    func testVideoCostsUseSuccessfulPicturesOnlyAndStayWithinOneRateSample() throws {
+        var meter = PCSessionRateMeter()
+        var metrics = PCMetrics()
+        meter.recordVideo(.init(decode: 0.30, conversion: 0.60))
+        XCTAssertTrue(meter.begin(metrics, accepted: 0, at: 10))
+        metrics.frames += 6 // Four other packets were tiles or cursor updates.
+        meter.recordVideo(.init(decode: 0.001, conversion: 0.00025))
+        meter.recordVideo(.init(decode: 0.005, conversion: 0.00075))
+        XCTAssertNil(meter.sample(metrics, accepted: 6, at: 10))
+        let video = try XCTUnwrap(meter.sample(metrics, accepted: 6, at: 11.3)?.video)
+        XCTAssertEqual(video.samples, 2)
+        XCTAssertEqual(video.decodeMS, 3, accuracy: 0.000001)
+        XCTAssertEqual(video.conversionMS, 0.5, accuracy: 0.000001)
+        let idle = try XCTUnwrap(meter.sample(metrics, accepted: 6, at: 12.3))
+        XCTAssertTrue(idle.isIdle)
+        XCTAssertNil(idle.video)
+        XCTAssertFalse(meter.active)
+    }
+
+    func testDiscardedDisplayDoesNotCarryDecodeCostsToNewGeometry() throws {
+        var meter = PCSessionRateMeter()
+        var metrics = PCMetrics()
+        XCTAssertTrue(meter.begin(metrics, accepted: 0, at: 0))
+        meter.recordVideo(.init(decode: 0.25, conversion: 0.5))
+        metrics.frames += 1
+        meter.discardVideo()
+        meter.recordVideo(.init(decode: 0.002, conversion: 0.0004))
+        metrics.frames += 1
+        let sample = try XCTUnwrap(meter.sample(metrics, accepted: 1, at: 1))
+        let video = try XCTUnwrap(sample.video)
+        XCTAssertEqual(sample.decodedFrames, 2)
+        XCTAssertEqual(sample.acceptedFrames, 1)
+        XCTAssertEqual(video.samples, 1)
+        XCTAssertEqual(video.decodeMS, 2, accuracy: 0.000001)
+        XCTAssertEqual(video.conversionMS, 0.4, accuracy: 0.000001)
+    }
+
     func testPictureRateExcludesCursorOnlyCallbacksAcrossIntervals() throws {
         var meter = PCSessionRateMeter()
         let metrics = PCMetrics()

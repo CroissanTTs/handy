@@ -603,7 +603,12 @@ public final class PCSession {
     private func invalidateDisplay() throws {
         interactive = false
         presentation.invalidate()
+        meter.discardVideo()
         metrics.hostVideo = nil
+        if metrics.rates?.video != nil {
+            metrics.rates?.video = nil
+            report()
+        }
         firstMediaHeader = nil
         metrics.feedback.discardPending()
         let data = try releases()
@@ -1090,6 +1095,7 @@ public final class PCSession {
         metrics.codec = kind == .h264 ? "H.264" : (kind == .visual ? "JPEG" : "图块")
         let now = ProcessInfo.processInfo.systemUptime
         metrics.decodeMS = Int((now - began) * 1000)
+        if kind == .h264, let timing = mediaStream.videoTiming { meter.recordVideo(timing) }
         metrics.frames += 1
         if metrics.frames == 1 { metrics.firstFrameMS = Int((now - started) * 1000) }
         try presentation.decoded(frame.sequence, at: now, includesPixels: frame.includesPixels)

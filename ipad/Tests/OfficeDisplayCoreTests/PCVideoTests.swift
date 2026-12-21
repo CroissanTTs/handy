@@ -388,6 +388,23 @@ final class PCVideoTests: XCTestCase {
         XCTAssertThrowsError(try PCDecoder().decode(.h264, missingHeaders))
     }
 
+    func testEachDecodedVideoPictureHasLocalStageDurationsOnlyUntilReset() throws {
+        let media = PCMediaStream(video: true)
+        let payload = try Data(wire(packets()[0]).dropFirst(5))
+        XCTAssertNil(media.videoTiming)
+        for _ in 0..<2 {
+            guard case .frame = try media.consume(.h264, payload, geometry: (1280, 720)) else {
+                return XCTFail("No video picture")
+            }
+            let timing = try XCTUnwrap(media.videoTiming)
+            XCTAssertGreaterThanOrEqual(timing.decode, 0)
+            XCTAssertGreaterThanOrEqual(timing.conversion, 0)
+            XCTAssertGreaterThan(timing.decode + timing.conversion, 0)
+            media.discardDisplay()
+            XCTAssertNil(media.videoTiming)
+        }
+    }
+
     func testDamagedPredictionAsksOnceAndWaitsForCanvasReset() throws {
         let payloads = try packets().map { try Data(wire($0).dropFirst(5)) }
         let media = PCMediaStream(video: true)
@@ -398,6 +415,7 @@ final class PCVideoTests: XCTestCase {
         guard case .repair = try media.consume(.h264, payloads[1].dropLast(), geometry: (1280, 720))
         else { return XCTFail("Must request video_error") }
         XCTAssertNil(media.hardwareVideo)
+        XCTAssertNil(media.videoTiming)
         for packet in payloads[2...4] {
             guard case .waiting = try media.consume(.h264, packet, geometry: (321, 181))
             else { return XCTFail("No ACK for stale video") }

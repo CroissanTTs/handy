@@ -1071,6 +1071,16 @@ struct DesktopTimingLabels {
     let pictureRTT: String?
     let processing: String
     let actions: String?
+    private let sample: PCSessionRates.Video?
+
+    // Format only for expanded diagnostics. The floating signal uses the RTT alone.
+    var video: String? {
+        guard let sample else { return nil }
+        func cost(_ ms: Double) -> String {
+            ms < 0.05 ? "<0.1 ms" : String(format: "%.1f ms", locale: Locale(identifier: "en_US_POSIX"), ms)
+        }
+        return "H.264 \(sample.samples) 帧均值 · 解码 \(cost(sample.decodeMS)) · 转色 \(cost(sample.conversionMS))"
+    }
 
     init(_ metrics: PCMetrics, splitInput: Bool) {
         func time(_ ms: Double?) -> String {
@@ -1083,7 +1093,9 @@ struct DesktopTimingLabels {
         network = splitInput ? "TCP 往返 · 画面 \(primary) · 输入 \(time(metrics.transport.inputMS))"
                              : "TCP 往返 \(primary)"
         let encoded = metrics.reportedEncodeMS.map { "\($0) ms" } ?? "—"
-        processing = "编码 \(encoded) · 解码 \(metrics.decodeMS) ms"
+        sample = metrics.requestedRate == nil || metrics.videoFallback ? nil : metrics.rates?.video
+        let local = metrics.codec == "H.264" ? "最近一帧处理" : "解码"
+        processing = "编码 \(encoded) · \(local) \(metrics.decodeMS) ms"
         let value = metrics.feedback
         if metrics.requestedRate != nil, value.count > 0 {
             actions = "本机操作至界面收到新画面（估算）\n" +
@@ -1165,8 +1177,23 @@ struct VideoLayerRate {
     struct Reading {
         let framesPerSecond: Double
         let longestGapMS: Double
+        var wait = Wait()
     }
 
+    /// Count only pictures held for a later tick, independently of frame ACKs.
+    struct Wait {
+        var completed = 0
+        var replaced = 0
+        var longestMS = 0.0
+
+        var summary: String? {
+            guard completed > 0 else { return replaced > 0 ? "等刷新时替换 \(replaced) 帧" : nil }
+            return String(format: "等刷新 %d 帧 · 最长 %.1f ms · 替换 %d 帧",
+                          locale: Locale(identifier: "en_US_POSIX"), completed, longestMS, replaced)
+        }
+    }
+
+    private(set) var restarted = false
     private var start: CFTimeInterval = 0
     private var lastTick: CFTimeInterval?
     private var lastChange: CFTimeInterval = 0
@@ -1179,7 +1206,9 @@ struct VideoLayerRate {
             lastTick = now
             previous = serial
         }
+        restarted = false
         guard let tick = lastTick, now > tick, now - tick <= 0.10 else {
+            restarted = true
             start = now
             lastChange = now
             changes = 0
@@ -1214,15 +1243,22 @@ struct VideoRefresh<Value> {
 
     private var painted = false
     private var flushedAtTick = false
-    private var pending: Value?
+    private var pending: (value: Value, at: CFTimeInterval)?
+    private var wait = VideoLayerRate.Wait()
+
+    mutating func takeWait() -> VideoLayerRate.Wait {
+        defer { wait = .init() }
+        return wait
+    }
 
     mutating func submit(_ value: Value, at now: CFTimeInterval, immediate: Bool = false) -> Value? {
+        if pending != nil { wait.replaced += 1 }
         // Once the previous pair has been separated, give the next
         // complete picture the current refresh if there is time. Holding
         // every arrival near the edge adds a whole tick indefinitely.
         let margin = flushedAtTick ? 0.0015 : 0.005
         if !immediate, painted, let next, (0...margin).contains(next - now) {
-            pending = value
+            pending = (value, now)
             return nil
         }
         pending = nil
@@ -1237,8 +1273,13 @@ struct VideoRefresh<Value> {
         next = (0.006...0.019).contains(interval) ? now + interval : nil
         painted = pending != nil
         flushedAtTick = painted
-        defer { pending = nil }
-        return pending
+        guard let item = pending else { return nil }
+        pending = nil
+        if (0...0.10).contains(now - item.at) {
+            wait.completed += 1
+            wait.longestMS = max(wait.longestMS, (now - item.at) * 1000)
+        }
+        return item.value
     }
 }
 
@@ -1279,8 +1320,12 @@ private struct DesktopBitmap: UIViewRepresentable {
         private func refresh(_ link: CADisplayLink) {
             guard clock === link else { return }
             let now = CACurrentMediaTime()
-            if let sample = observed.observe(paintSerial, at: now) {
+            if var sample = observed.observe(paintSerial, at: now) {
+                sample.wait = pacing.takeWait()
                 source?.layerReading = sample
+            } else if observed.restarted {
+                _ = pacing.takeWait()
+                source?.layerReading = nil
             }
             if let image = pacing.tick(at: now, interval: link.targetTimestamp - link.timestamp) {
                 paint(image)
@@ -2158,6 +2203,11 @@ struct Desktop: View {
                         .font(.caption.monospacedDigit())
                         .accessibilityIdentifier("desktop.videoLayerRates")
                         .handyHelp("统计刷新回调之间更换的视频画面，无法测量物理屏幕延迟")
+                    if let wait = sample.wait.summary {
+                        Text(verbatim: wait).font(.caption.monospacedDigit())
+                            .accessibilityIdentifier("desktop.videoLayerWait")
+                            .measuredForLayoutCheck("videoLayerWait")
+                    }
                 }
                 #endif
                 Text("收 \(m.received) B · 发 \(m.sent) B · 待发 \(m.pendingWrites)")
@@ -2222,6 +2272,13 @@ struct Desktop: View {
                     if m.frames > 0 {
                         Text(verbatim: "首帧解码完成 \(m.firstFrameMS) ms · 已解码 \(m.frames) 帧\n\(timing.processing)")
                             .font(.caption.monospacedDigit())
+                    }
+                    if let video = timing.video {
+                        Text(verbatim: video).font(.caption.monospacedDigit())
+                            .accessibilityIdentifier("desktop.videoStages")
+                            #if os(iOS)
+                            .measuredForLayoutCheck("videoStages")
+                            #endif
                     }
                     let p = m.presentation
                     let wait = p.waitMS.map { "\($0) ms" } ?? "—"

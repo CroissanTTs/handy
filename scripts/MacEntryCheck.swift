@@ -1519,8 +1519,15 @@ struct MacEntryCheck {
               timing.actions?.contains("左键 — · 右键 75 ms") == true,
               timing.actions?.contains("键盘 — · 滚动 —") == true,
               timing.processing == "编码 0 ms · 解码 0 ms" else { throw Failure("Mixed timing labels") }
+        guard timing.video == nil else { throw Failure("Unmeasured video costs must stay hidden") }
+        metrics.rates?.video = .init(samples: 42, decodeMS: 3.502, conversionMS: 0.48)
+        let video = DesktopTimingLabels(metrics, splitInput: true)
+        guard video.video == "H.264 42 帧均值 · 解码 3.5 ms · 转色 0.5 ms" else {
+            throw Failure("Video processing and transport timings were mixed")
+        }
         metrics.requestedRate = nil
         let withoutScreen = DesktopTimingLabels(metrics, splitInput: false)
+        guard withoutScreen.video == nil else { throw Failure("Video timing leaked to control-only mode") }
         guard withoutScreen.actions == nil, withoutScreen.network == "TCP 往返 32 ms" else {
             throw Failure("Control-only connection showed display feedback")
         }

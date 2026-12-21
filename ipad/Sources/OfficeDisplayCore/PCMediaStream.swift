@@ -13,6 +13,7 @@ final class PCMediaStream {
     let dictionary: Bool
     let regions: Bool
     var hardwareVideo: Bool? { decoder.hardwareVideo }
+    var videoTiming: PCVideoFrameTiming? { decoder.video?.timing }
 
     init(video: Bool, dictionary: Bool = false, regions: Bool = false) {
         self.video = video

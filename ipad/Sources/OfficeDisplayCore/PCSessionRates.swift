@@ -8,6 +8,15 @@ public struct PCSessionRates: Sendable {
     public let decodedFrames, acceptedFrames: Int
     public internal(set) var cursorOnlyFrames = 0
 
+    /// Per-picture means over successfully decoded AVC pictures in this sample.
+    /// These stages are part of processing, not extra network or presentation time.
+    public struct Video: Sendable {
+        public let samples: Int
+        public let decodeMS, conversionMS: Double
+    }
+
+    public internal(set) var video: Video?
+
     public var receivedBytesPerSecond: Double { Double(receivedBytes) / interval }
     public var sentBytesPerSecond: Double { Double(sentBytes) / interval }
     public var mediaBytesPerSecond: Double { Double(mediaBytes) / interval }
@@ -39,6 +48,23 @@ struct PCSessionRateMeter {
     }
 
     private var start: Snapshot?
+    private var pictures = 0
+    private var decode: TimeInterval = 0
+    private var conversion: TimeInterval = 0
+
+    mutating func recordVideo(_ timing: PCVideoFrameTiming) {
+        guard active else { return }
+        pictures += 1
+        decode += timing.decode
+        conversion += timing.conversion
+    }
+
+    mutating func discardVideo() {
+        pictures = 0
+        decode = 0
+        conversion = 0
+    }
+
     var active: Bool { start != nil }
 
     mutating func begin(_ metrics: PCMetrics, accepted: Int, cursorOnly: Int = 0, at time: TimeInterval) -> Bool {
@@ -51,10 +77,15 @@ struct PCSessionRateMeter {
         guard let previous = start else { return nil }
         let elapsed = time - previous.time
         guard elapsed.isFinite, elapsed > 0 else { return nil }
-        let result = PCSessionRates(interval: elapsed,
+        var result = PCSessionRates(interval: elapsed,
             receivedBytes: metrics.received - previous.received, sentBytes: metrics.sent - previous.sent,
             mediaBytes: metrics.mediaReceived - previous.media, decodedFrames: metrics.frames - previous.decoded,
             acceptedFrames: accepted - previous.accepted, cursorOnlyFrames: cursorOnly - previous.cursorOnly)
+        if pictures > 0 {
+            let scale = 1_000 / Double(pictures)
+            result.video = .init(samples: pictures, decodeMS: decode * scale, conversionMS: conversion * scale)
+            discardVideo()
+        }
         start = result.isIdle ? nil : Snapshot(metrics, accepted: accepted, cursorOnly: cursorOnly, at: time)
         return result
     }

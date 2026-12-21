@@ -143,7 +143,14 @@ final class PCVideoRasters {
     }
 }
 
+/// Local wall time spent inside the synchronous decoder and pixel conversion.
+/// Excludes sample setup, parameter inspection, and any subsequent compositing.
+struct PCVideoFrameTiming {
+    let decode, conversion: TimeInterval
+}
+
 final class PCVideoDecoder {
+    private(set) var timing: PCVideoFrameTiming?
     private let rasters: PCVideoRasters?
     private let format: CMVideoFormatDescription
     private let session: VTDecompressionSession
@@ -227,10 +234,13 @@ final class PCVideoDecoder {
               let sample else { throw invalid }
         // With neither asynchronous nor temporal processing enabled, the callback finishes before return.
         var pixels: CVPixelBuffer?
+        let clock = ProcessInfo.processInfo
+        let start = clock.systemUptime
         let status = VTDecompressionSessionDecodeFrame(session, sampleBuffer: sample, flags: [],
                                                        infoFlagsOut: nil) { result, _, image, _, _ in
             if result == noErr { pixels = image }
         }
+        let decoded = clock.systemUptime
         guard status == noErr, let pixels,
               CVPixelBufferGetWidth(pixels) == width + width % 2,
               CVPixelBufferGetHeight(pixels) == height + height % 2 else { throw invalid }
@@ -242,7 +252,10 @@ final class PCVideoDecoder {
             }
             if copied == noErr { hardware = property?.takeRetainedValue() as? Bool }
         }
-        return try rgb(pixels)
+        let converting = clock.systemUptime
+        let result = try rgb(pixels)
+        timing = PCVideoFrameTiming(decode: decoded - start, conversion: clock.systemUptime - converting)
+        return result
     }
 
     private func rgb(_ pixels: CVPixelBuffer) throws -> CGImage {
