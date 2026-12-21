@@ -13,6 +13,15 @@ extension PCHostVideoStatus {
 }
 
 #if HANDY_ENTRY_CHECK && (targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && HANDY_LINK_CHECK))
+// Keep the same (32, 32) desktop marker reachable after rotation.
+// Drive the real group placement to its bottom-left stop in the fixture only.
+extension PCFloatingPlacement {
+    static var markerPlacement: Self {
+        let phone = CGSize(width: 750, height: 382)
+        return Self().movingGroup(by: CGSize(width: 0, height: phone.height), in: phone).snapped(in: phone)
+    }
+}
+
 // One process, one temporary identity. Never consult or mutate Keychain.
 enum MemoryStore: ClientDeviceStore {
     static let key = Curve25519.Signing.PrivateKey()

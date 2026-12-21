@@ -9,7 +9,7 @@ private struct SyntheticDesktop: View {
     let size: CGSize
 
     var body: some View {
-        Desktop(remote: remote)
+        Desktop(remote: remote, floatingPlacement: .markerPlacement)
             .environment(\.sizeCategory, .large)
             .environment(\.horizontalSizeClass, size.width < 600 ? .compact : .regular)
             .environment(\.verticalSizeClass, size.height < 400 ? .compact : .regular)
@@ -78,7 +78,7 @@ final class HiddenLink {
 
     // Sample only the hidden fixture. Never treat this as a display timestamp.
     private func marker(_ channel: Int, in root: UIView) async throws {
-        try await wait("corner \(channel) at \(Int(root.bounds.width))") {
+        try await wait("corner \(channel) at \(Int(root.bounds.width)), sample \(colors.count + 1)") {
             root.layoutIfNeeded()
             guard root.window === self.window,
                   let sample = UIKitLayoutCheck.sampleCorner(in: root, floating: true) else { return false }

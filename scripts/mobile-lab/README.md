@@ -80,11 +80,19 @@ nice -n 15 .venv/apple/bin/python -I -B scripts/check-mobile-layout.py --link
 3. 在快捷键面板打开时中断两个通道。恢复后检查原面板已关闭、缩放位置保留，已验证的常用设备可以继续输入。试用旧回调，任何多余事件都会使测试失败。发送测试文字和右键，回显应变绿。
 4. 正常断开，在同一进程内新建客户端模型。核对目标自动带回、没有自行拨号。主动连接后沿用本次内存身份，检查无需重复配对。发送测试文字和左键，回显应变红。
 
+手机横屏可用区域为 750 × 382 点时，默认的信号按钮会挡住远端桌面坐标 `(32, 32)`。布局检查先验证该处由按钮接收触摸，再把按钮吸附到左下角，确认蓝色标记可见并能触达桌面。隐藏窗口和模拟器的 `link` 场景使用同一吸附位置，其他场景和正式应用保留默认位置。
+
 每组必须只有一次核对和配对、三次画面会话、三次点按、三次文字，七次指定颜色检查依次为蓝、红、红、红、绿、绿、红。计数由主机与客户端独立记录。缺少确认、触摸目标不对或错误输入都会失败。该检查没有真实手势注入、系统旋转、钥匙串读取或物理屏幕刷新采样。结果单独报告，不写入模拟器的性能数据。
 
 ### 在同一界面核对 Windows 连接
 
-在 Mac 上也可用[已审阅的 Windows 0.14 RC 1 源码](https://github.com/CroissanTTs/handy/tree/ef2c2379d98ee92e85c36351428efea0b45bd22d)代替 Mac 测试主机。先结束上面的检查，确认本地已有固定版本的 Git 对象和跨端回环依赖，再单独执行。
+Apple 86 联调使用 [Windows 0.15 RC 28 源码](https://github.com/CroissanTTs/handy/tree/ac743af50371ebc77309192acd7fcf355cb800b8)。下列命令在隔离副本中使用一个编解码工作线程，依次检查只看权限、手机和平板的恢复、快捷键、移动与粘贴。只将结果用于功能验收。
+
+```sh
+nice -n 19 .venv/apple/bin/python -I -B scripts/check-apple-windows.py --rc15-link --rc15-28 --low-load-interop
+```
+
+如需回归旧版，在 Mac 上也可用[已审阅的 Windows 0.14 RC 1 源码](https://github.com/CroissanTTs/handy/tree/ef2c2379d98ee92e85c36351428efea0b45bd22d)代替 Mac 测试主机。先结束上面的检查，确认本地已有固定版本的 Git 对象和跨端回环依赖，再单独执行。
 
 ```sh
 nice -n 15 .venv/apple/bin/python -I -B scripts/check-apple-windows.py --rc14-link

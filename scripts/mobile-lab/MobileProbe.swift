@@ -472,8 +472,9 @@ private struct ProbeView: View {
     @ObservedObject var remote: Remote
     var body: some View {
         ZStack {
-            if remote.ready || remote.pausedPicture != nil { Desktop(remote: remote) }
-            else { Color.black }
+            if remote.ready || remote.pausedPicture != nil {
+                Desktop(remote: remote, floatingPlacement: probe.name == "link" ? .markerPlacement : .init())
+            } else { Color.black }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(ProbeAnchor { probe.anchor = $0 })

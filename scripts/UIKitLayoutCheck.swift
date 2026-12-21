@@ -3136,6 +3136,16 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         try checkMobileHandoff(size: CGSize(width: 390, height: 844))
         try checkMobileHandoff(size: CGSize(width: 667, height: 320))
         try checkTabletKeyboardViewport()
+        // The phone link fixture rotates through this exact viewport.
+        // Check the default obstruction and the normal bottom-left snap.
+        let phone = CGSize(width: 750, height: 382)
+        let movedGroup = PCFloatingPlacement().movingGroup(by: CGSize(width: 0, height: phone.height),
+                                                          in: phone).snapped(in: phone)
+        for location in [PCFloatingPlacement(), movedGroup] {
+            try measure(phone, .desktop, production: true, expectedToolbar: (164, true, true, false),
+                        collapsed: true, floating: true, placement: location)
+        }
+        print("Phone landscape marker protected by the top signal and reachable after moving it")
         for (w, h) in [(320, 568), (390, 844), (667, 320), (844, 390), (640, 820), (736, 476)] {
             let size = CGSize(width: w, height: h)
             for collapsed in [true, false] {
@@ -3511,6 +3521,22 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                     }
                     if size.width != 736 {
                         try saveSample(options.rawValue, size: size, root: root, container: container)
+                    }
+                } else if size == CGSize(width: 750, height: 382) {
+                    guard let viewport = DesktopViewport(desktopWidth: 1920, desktopHeight: 1080, in: bounds),
+                          let target = viewport.position(x: 32, y: 32),
+                          let hit = root.hitTest(target, with: nil) else {
+                        throw Failure(detail: "Missing landscape marker target")
+                    }
+                    let covered = placement == PCFloatingPlacement()
+                    guard signal.contains(target) == covered, (hit === canvas) == !covered else {
+                        throw Failure(detail: "Landscape signal forwarded a touch or left a blocked marker")
+                    }
+                    if !covered {
+                        guard let sample = sampleCorner(in: root, floating: true),
+                              sample.rgb[2] > 155, sample.rgb[0] < 95, sample.rgb[1] < 95 else {
+                            throw Failure(detail: "Moved landscape signal still covers the blue marker")
+                        }
                     }
                 } else if placement != PCFloatingPlacement() {
                     for rect in [PCMobileStage.signal, PCMobileStage.handle(in: size)] {
