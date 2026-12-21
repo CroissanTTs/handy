@@ -470,3 +470,18 @@ nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" full60 --controller-refresh 3
 - `newer_decode_lead_ms` 在每次交付序号 N 时对照 N+1 完成解码的时刻。若后者更早，记录次数、领先超过 4 ms 的次数与最大差值。它能发现交付间隔稳定但画面滞后一帧的情况。解码完成时转色可能尚未执行，不能把计数直接当成屏幕丢帧。
 - `receiver_usage` 只在第一帧回调后满 2 秒和 18 秒的首次回调各读取一次接收进程自身的计数，按这两次之间实际回调数归一化。与主机首包起算的窗口有边界差异，另记时长和回调数。CPU 时间为进程用户态与内核态合计。能量采用 `RUSAGE_INFO_V6` 的 `ri_energy_nj` 差值，无法读取或不增长时省略。只用同档、相同场景与接近的 CPU 调度分布比较，不外推整机或移动设备功耗。
 - 使用 `--controller-refresh auto` 或 `--controller-refresh 60` 做回归。两种模式不应出现推迟转色。可把 `full60` 换成 `drag60` 或 `scroll60`。结果保留在本轮私有目录的 `clock.jsonl`，详见[实测与限制](../../docs/collaboration/handy-frame-efficiency.md)。
+
+## 采集行宽与发送进程开销
+
+Mac 上的 `surface` 用合成图生成固定的 BGRA 表面，运行同一个编码器，切换是否提供采集行宽。逐项执行，复用已生成的 `portable` 目录可跳过前两步。无需屏幕录制、联网、模拟器或真实设备。下方用滚动举例。
+
+```sh
+folder=$(nice -n 19 .venv/apple/bin/python -B scripts/mobile-lab/build.py new)
+nice -n 19 .venv/apple/bin/python -B scripts/mobile-lab/build.py portable "$folder"
+nice -n 19 .venv/apple/bin/python -B scripts/mobile-lab/build.py surface "$folder"
+nice -n 19 "$folder/surface" "$folder" scroll60 1663 1080
+```
+
+- 场景还可以用 `drag60`、`full60`。宽 1280–1920，高 720–1080，取中心矩形原始像素。1920 × 1080 是两种输入都能使用紧密排列行的对照。先检查 `pitch` 是否大于 `width × 4`。
+- 依次输出四行 JSON，`stride` 为关、开、开、关。每行先预热 12 帧，记录随后 120 个采样点的进程 CPU 时间、指令数、能耗和性能核周期占比。P50 和 P95 只覆盖编码调用。遇到系统严重热压力时停止。
+- 预先核对未压缩画面。在计量结束后逐帧解码，连预热一起核对 `decoded`、`pixels` 和 `wire_bytes_including_warmup`。硬件视频可能仅 `stream` 不同。比较同一程序中的两种行宽路径，后续编码策略变化需要另行比较。详见[测量及局限](../../docs/collaboration/handy-frame-efficiency.md#apple-86-的采集行宽)。
