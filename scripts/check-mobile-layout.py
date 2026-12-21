@@ -14,6 +14,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--link", action="store_true", help="run synthetic loopback pairing and recovery instead")
     suite = parser.add_mutually_exclusive_group()
+    suite.add_argument("--motion-only", action="store_true", help="reverse local controls on a synthetic desktop")
     suite.add_argument("--home-only", action="store_true", help="run the connection layouts only")
     suite.add_argument("--tablet-only", action="store_true", help="run the tablet session layouts only")
     suite.add_argument("--keys-only", action="store_true", help="measure the live shortcut keyboard only")
@@ -25,9 +26,10 @@ def main():
     args = parser.parse_args()
     if args.paste_only and not args.link:
         parser.error("--paste-only requires --link")
-    if args.link and (args.home_only or args.tablet_only or args.keys_only or args.names_only or args.appearance_only or args.home_samples):
+    if args.link and (args.motion_only or args.home_only or args.tablet_only or args.keys_only
+                      or args.names_only or args.appearance_only or args.home_samples):
         parser.error("run network and layout fixtures separately")
-    if (args.names_only or args.appearance_only) and args.home_samples:
+    if (args.motion_only or args.names_only or args.appearance_only) and args.home_samples:
         parser.error("the selected check does not export home samples")
     if sys.platform != "darwin":
         raise SystemExit("Requires Xcode on a Mac")
@@ -47,6 +49,9 @@ def main():
         if args.link:
             from hidden import run_suite
             run_suite(binary, paste_only=args.paste_only)
+            return
+        if args.motion_only:
+            subprocess.run([binary, "--motion-only"], check=True, timeout=45)
             return
         if args.appearance_only or not (args.names_only or args.keys_only or args.tablet_only or args.home_samples):
             suite_id = str(uuid.uuid4())

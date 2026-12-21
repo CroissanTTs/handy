@@ -103,7 +103,8 @@ def catalyst(*, link):
                 "-I", support / "usr/include", "-L", support / "usr/lib"]
     core = sorted(Path("ipad/Sources/OfficeDisplayCore").glob("*.swift"))
     sources = sorted(Path("AppleApp/Handy").glob("*.swift"))
-    harness = ["scripts/touch-ui/FileFixture.swift", "scripts/UIKitLayoutCheck.swift"]
+    harness = ["scripts/touch-ui/FileFixture.swift", "scripts/touch-ui/MotionFixture.swift",
+               "scripts/UIKitLayoutCheck.swift"]
     if link:
         harness += ["-D", "HANDY_LINK_CHECK", "scripts/mobile-lab/LabShared.swift",
                     "scripts/mobile-lab/HiddenLink.swift"]

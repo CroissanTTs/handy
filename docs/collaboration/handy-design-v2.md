@@ -140,6 +140,9 @@ Android 以补丁内的 Java 类为定位点，行号均相对于固定版本的
 3. 分别用 [常用授权](handy-design-v2.html#approve) 和 [临时访问](handy-design-v2.html#guest) 对照主机展示范围。测试目录只使用合成文件。核对先文件、先桌面、只读、拒绝与撤权。隐私替代画面不能作为已经支持系统登录界面的证据。
 4. Apple 端基线保留 iOS 与 iPadOS 15。回传平台、版本、界面编号、尺寸、是否通过和差异原因。测试材料不得带真实桌面、凭据、设备资料或剪贴板内容。功能和性能另按[联合验收口径](handy-reference-study.md)记录。
 5. 本次离线验证覆盖 64 张图与可达入口、172 个热区的重叠与边界、四组功能栏的五种窗口宽高、目录、搜索、放大和自包含文件。Apple 实现测试还会核对实际图像矩形和触控层。[移动端回归 · UIKitLayoutCheck.swift:2830–2893](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/scripts/UIKitLayoutCheck.swift#L2830-L2893) · [桌面端回归 · MacEntryCheck.swift:3012–3164](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/scripts/MacEntryCheck.swift#L3012-L3164)。仍须单独检验 iPadOS 15 实机输入法和系统权限，不能由离屏结果代替。
+6. 在[桌面动效](handy-design-v2.html#v80-live)快速展开、收起、再展开工具栏，点「画面」再换「鼠标」，关闭后点信号。展开和收起期间，不能把点击发到按钮背后的远端。面板关完应立即能操作原位置。放大后重复，检查新视频帧能直接替换，缩放和光标不跟随控件动画移动。最后在两台合成设备间切换，旧页面的输入回调应失效。普通和减弱动态效果分别验证。
+
+Mac 可单独运行 `nice -n 19 python3 -IB scripts/check-mobile-layout.py --motion-only`。这个[移动端检查](../../scripts/touch-ui/MotionFixture.swift)通过隐藏的 Catalyst 窗口调用实际工具栏动作，以合成画面检查四种横竖屏尺寸的布局、命中区域、图层和动画开关。测试内注入两种动效偏好，不修改系统设置。它不测量真机屏幕上的动画帧率。
 
 在仓库根目录依次执行下列命令。界面检查使用本机可解析的 `playwright-core` 与 Chromium，可用 `HANDY_CHROMIUM` 指定已安装的浏览器可执行文件。检查时离线启动独立无头浏览器，无需连接任何真实设备。
 

@@ -264,6 +264,19 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             try pairedNames(args[2], id: id)
             return
         }
+        if args.contains("--motion-only") {
+            try checkPageSwitching()
+            try checkMobileHandoff(size: CGSize(width: 390, height: 844))
+            try checkMobileHandoff()
+            for (w, h) in [(320, 568), (568, 320), (820, 1180), (1180, 820)] {
+                for reduced in [true, false] {
+                    try measure(CGSize(width: w, height: h), .desktop, production: true,
+                                collapsed: true, floating: true, motion: RailMotionFixture(reduced: reduced))
+                }
+            }
+            print("UIKit motion: 4 sizes, both motion policies, reversals and protected contacts passed")
+            return
+        }
         if CommandLine.arguments.contains("--keys-only") {
             try checkKeyboardTouchPreference()
             try checkDesktopPaste()
@@ -3256,7 +3269,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                                 expectedToolbar: (status: CGFloat, keys: Bool, picture: Bool, clipboard: Bool)? = nil,
                                 category: ContentSizeCategory = .large, collapsed: Bool = false,
                                 floating: Bool = false, placement: PCFloatingPlacement = PCFloatingPlacement(),
-                                options: TabletRailPage? = nil) throws {
+                                options: TabletRailPage? = nil, motion: RailMotionFixture? = nil) throws {
         let bounds = CGRect(origin: .zero, size: size)
         let container = UIWindow(frame: bounds)
         let suite = "HandyLayoutCheck." + UUID().uuidString
@@ -3310,11 +3323,18 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         let workspace = ControllerWorkspace(initial: remote)
         remote.busy = true
         workspace.synchronize(workspace.current.id)
+        if motion != nil {
+            sink.edits = []
+            let zoom = DesktopZoom(scale: 1.6, center: CGPoint(x: 0.35, y: 0.6))
+            remote.zoomFromTouch(zoom, generation: remote.inputGeneration)
+            guard remote.desktopZoom == zoom else { throw Failure(detail: "No zoom in motion fixture") }
+        }
         // Exercise the hardware-key opt-in on the non-production toolbar matrix.
         if !production { prefs.set(true, forKey: "handy.mobile.showHardware") }
         let overlay = Desktop(remote: remote, floatingExpanded: !collapsed,
                               expanded: !collapsed, floatingPlacement: placement, checkMobileLayout: !production)
             .environment(\.railSample, options)
+            .environment(\.motionFixture, motion)
             .defaultAppStorage(prefs)
             .environment(\.handySessions, workspace)
             .environment(\.colorScheme, size.width > size.height ? .dark : .light)
@@ -3376,6 +3396,42 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 editors.removeAll()
                 collect(root)
             }
+        }
+        if let motion {
+            let stale = remote.routedInput
+            try motion.exercise(root: root, remote: remote, placement: placement)
+            stale(.text("old control"))
+            let current = remote.routedInput
+            current(.text("current"))
+            guard sink.edits == [.text("current")], sink.releases > 0, sink.stops == 0,
+                  sink.backgroundTransitions.isEmpty, sink.choices.isEmpty, sink.changes.isEmpty,
+                  sink.resolutions.isEmpty else { throw Failure(detail: "Local animation changed remote state") }
+
+            // Page switching must also invalidate callbacks from the now parked canvas.
+            let first = workspace.current.id
+            workspace.showDevices()
+            let next = workspace.current.remote
+            guard remote.isParked, next !== remote else { throw Failure(detail: "First page not parked") }
+            let other = LayoutInput()
+            other.edits = []
+            next.attachFixture(other, host: "second.invalid")
+            next.features = try PCFeatures(platform: "macos", capabilities: ["input", "input-v1"], splitMode: .desktop)
+            let secondImage = UIGraphicsImageRenderer(size: CGSize(width: 192, height: 108)).image { _ in }
+            guard let bitmap = secondImage.cgImage else { throw Failure(detail: "Missing second picture") }
+            next.frame = PCFrame(sequence: 1, image: bitmap, x: 0, y: 0, visible: true)
+            next.ready = true
+            next.busy = true
+            workspace.synchronize(workspace.current.id)
+            current(.text("parked"))
+            let second = next.routedInput
+            second(.text("second"))
+            workspace.select(first)
+            second(.text("old page"))
+            current(.text("stale after resume"))
+            guard next.isParked, !remote.isParked, sink.edits == [.text("current")],
+                  other.edits == [.text("second")], sink.stops == 0, other.stops == 0
+            else { throw Failure(detail: "Input crossed a page switch") }
+            return
         }
         if floating {
             let group = placement.groupRect(in: size)

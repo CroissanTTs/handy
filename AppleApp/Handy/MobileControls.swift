@@ -503,7 +503,13 @@ struct MobileControls<Stats: View, Sender: View>: View {
         }
     }
 
+    #if HANDY_ENTRY_CHECK && targetEnvironment(macCatalyst)
+    @Environment(\.motionFixture) private var motionFixture
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    private var reduceMotion: Bool { motionFixture?.reduced ?? systemReduceMotion }
+    #else
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #endif
     @State private var groupStart: PCFloatingPlacement?
     @State private var handleStart: PCFloatingPlacement?
     @GestureState private var moving = false
@@ -755,6 +761,14 @@ struct MobileControls<Stats: View, Sender: View>: View {
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         #if HANDY_ENTRY_CHECK
         .onAppear { if let railSample { toolPanel = railSample } }
+        #if targetEnvironment(macCatalyst)
+        .onAppear {
+            motionFixture?.actions = .init(toggle: toggleRail, select: selectTool,
+                                           showSignal: showSignal, hideSignal: hideSignal)
+        }
+        .onDisappear { motionFixture?.actions = nil }
+        .transaction { if $0.animation != nil { motionFixture?.animated = true } }
+        #endif
         #endif
         .onChange(of: moving) { active in
             if !active { settleGroup(in: size); handleStart = nil }
