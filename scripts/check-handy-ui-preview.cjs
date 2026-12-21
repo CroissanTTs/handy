@@ -18,6 +18,82 @@ async function run(){
   assert.equal(await page.inputValue("#build"),"74")
   assert.equal(await page.inputValue("#suite"),"rc22a13")
   const routes75=['androidmac','pcmac','phone','pad','androidpc','macpc','phonepc','padpc']
+  // RC 23 and Android 14 have their own history. Old hashes must still
+  // decode using the original schema, even after another build is selected.
+  const openRelease = async(build,route,suite='rc23a14')=>{
+    await page.goto(sheet+'#apple'+build+'-'+route+(suite?'-'+suite:''))
+    const expected=suite||(build.endsWith('79')?'rc23a14':'rc22a13')
+    await page.waitForFunction(([b,r,s])=>$('build').value===b&&$('route').value===r&&$('suite').value===s,[build,route,expected])
+    return page.evaluate(id=>({ids:[...document.querySelectorAll('#list [data-id]')].map(el=>el.dataset.id),
+      key:storeKey(id),version:version(id),input:!$('inputModeField').hidden}),route)
+  }
+  for(const build of ['77','78','78mac79','75mac79']){
+    for(const route of routes75){
+      const {ids,key,version,input}=await openRelease(build,route)
+      const android=route.startsWith('android'),host=['phone','pad','pcmac','androidmac'].includes(route)
+      const mac=Number(build.slice(-2)), mobile=Number(build.slice(0,2))
+      assert.equal(ids.length,new Set(ids).size,'duplicate '+build+route)
+      assert.equal(ids.includes('click78'),host&&mac>=78,key)
+      assert.equal(ids.includes('home79'),host&&mac>=79,key)
+      assert.equal(ids.includes('space79'),route==='pcmac'&&mac>=79,key)
+      assert.equal(ids.includes('grant23'),route.endsWith('pc'),key)
+      for(const id of ['start23','androidKeys23','dock23'])assert.equal(ids.includes(id),android,key)
+      assert(!ids.includes('androidKeys22'))
+      assert.equal(input,android||route==='macpc'&&mac>=78||route!=='pcmac'&&route!=='macpc'&&mobile>=78,key)
+      assert.equal(ids.includes('scroll78'),input,key)
+      if(route.includes('pc'))assert(version.includes('Windows 0.15 RC 23'),version)
+      if(android)assert(version.includes('Android 0.15 RC 14'),version)
+      if(route==='pad'&&mac===79)assert.equal(version,'iPad '+mobile+' · Mac 79')
+      if(route==='pcmac'&&mac===79)assert.equal(key,'handy-check-w23a14-79-pcmac')
+    }
+  }
+  const pc78=await openRelease('78','pcmac')
+  assert.equal(pc78.key,'handy-check-w23a14-78-pcmac')
+  await page.click('[data-id=click78] [data-status=pass]')
+  const passState=id=>page.getAttribute('[data-id='+id+'] [data-status=pass]','aria-pressed')
+  await openRelease('78','pcmac','rc22a13')
+  assert.equal(await passState('click78'),'false')
+  await openRelease('78mac79','pcmac')
+  assert.equal(await passState('click78'),'false')
+  await page.click('[data-id=space79] [data-status=pass]')
+  await openRelease('78','pcmac')
+  await page.reload()
+  assert.equal(await passState('click78'),'true')
+  await openRelease('75mac79','pcmac')
+  assert.equal(await passState('space79'),'true') // Same Mac and Windows, no mobile peer.
+  await openRelease('75mac79','pcmac','rc22a13')
+  assert.equal(await passState('space79'),'false')
+  const first=await openRelease('78','androidmac')
+  if(!await page.isVisible('#scrollMode'))await page.click('#scrollDetails > summary')
+  await page.selectOption('#scrollMode','office')
+  for(const [mode,value] of [['fine','47'],['notched','196']]){
+    await page.selectOption('#inputMode',mode)
+    await page.fill('#scrollStart',value)
+    await page.click('[data-id=start23] [data-status=pass]')
+  }
+  for(const suffix of ['rc22a13','']){
+    const old=await openRelease('78','androidmac',suffix)
+    assert(!old.input&&old.ids.includes('androidKeys22')&&!old.ids.includes('start23'))
+    assert.notEqual(old.key,first.key)
+    assert.equal(await page.inputValue('#scrollStart'),'')
+  }
+  await openRelease('78mac79','androidmac','')
+  assert.equal(await page.inputValue('#scrollStart'),'')
+  await openRelease('78','androidmac')
+  await page.reload()
+  if(!await page.isVisible('#scrollMode'))await page.click('#scrollDetails > summary')
+  await page.selectOption('#scrollMode','office')
+  for(const [mode,value] of [['fine','47'],['notched','196'],['auto','']]){
+    await page.selectOption('#inputMode',mode)
+    assert.equal(await page.inputValue('#scrollStart'),value)
+  }
+  assert.equal(await page.getAttribute('[data-id=start23] [data-status=pass]','aria-pressed'),'true')
+  await page.evaluate(()=>localStorage.clear())
+  await page.goto(sheet)
+  await page.reload()
+  assert.deepEqual(bad,[])
+  console.log('32 RC 23 / Android 14 routes, Mac 79 access, scroll choices and history isolation passed')
+  if(process.argv.includes('--rc23'))return
   const candidates=['76','76mac74','76mac75','74mac76','75mac76','77','75mac77','78','75mac78','78mac77','77mac78']
   for(const build of candidates){
     assert.equal(await page.locator('#build option[value="'+build+'"]').count(),1,build)
