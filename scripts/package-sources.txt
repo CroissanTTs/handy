@@ -56,6 +56,7 @@ docs/collaboration/windows-apple-android-rc25.md
 docs/collaboration/windows-apple-android-rc26.md
 docs/collaboration/windows-apple-android-rc27.md
 docs/collaboration/windows-apple-android-rc28.md
+docs/collaboration/windows-apple-android-rc29.md
 docs/collaboration/windows-apple-check-86.md
 docs/collaboration/android-v2-controls.json
 docs/collaboration/handy-click-check.html
@@ -164,6 +165,7 @@ docs/release-android-0.15.0-rc.25.md
 docs/release-android-0.15.0-rc.26.md
 docs/release-android-0.15.0-rc.27.md
 docs/release-android-0.15.0-rc.28.md
+docs/release-android-0.15.0-rc.29.md
 docs/release-0.2.0.md
 docs/release-0.3.0.md
 docs/release-0.3.1.md
@@ -227,6 +229,7 @@ tests/android/tablet/DesktopKeyboardTest.java
 tests/android/tablet/DesktopClipboardEditorTest.java
 tests/android/tablet/KeyboardParityTest.java
 tests/android/tablet/MobileActionChecks.java
+tests/android/tablet/MobileWindowRangeTest.java
 tests/android/tablet/MobileIconsUiTest.java
 tests/android/tablet/SessionChromeParityTest.java
 tests/android/tablet/WorkspaceParityTest.java

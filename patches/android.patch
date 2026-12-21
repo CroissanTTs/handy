@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..7a5419e6e30bfa23fbf330aa3d77aa265ea49e3e 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..3684e217c96140435c3e073ae268f5c4a353e174 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,47 @@
@@ -58,8 +58,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..7a5419e6e30bfa23fbf330aa3d77aa26
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.15.0-rc.28"
-+        versionCode = 67
++        versionName "0.15.0-rc.29"
++        versionCode = 68
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -8698,10 +8698,10 @@ index 0000000000000000000000000000000000000000..c764774d58ede3fa2232681fedfa1a96
 +}
 diff --git a/app/src/main/java/com/limelight/control/DesktopViewport.java b/app/src/main/java/com/limelight/control/DesktopViewport.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..5155fd3d278e014e23ed3ab0bb06b9fba6103144
+index 0000000000000000000000000000000000000000..2b36e71d4c3efbdfc1e2ff028b5d7ce1430da9e5
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/DesktopViewport.java
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,163 @@
 +package com.limelight.control;
 +
 +/**
@@ -8796,6 +8796,21 @@ index 0000000000000000000000000000000000000000..5155fd3d278e014e23ed3ab0bb06b9fb
 +    }
 +
 +    void reading(float scale, float x, float y) { place(scale / fit, x, y); }
++
++    // Derive every move from the same source point. A finger leaving or
++    // joining creates a new baseline, and reversing past a zoom limit keeps
++    // the desktop point under the midpoint rather than compounding deltas.
++    boolean localGesture(DesktopViewport base,float startX,float startY,float x,float y,float ratio) {
++        if(base==null||width<=0||width!=base.width||height!=base.height||
++                viewWidth!=base.viewWidth||viewHeight!=base.viewHeight||
++                !Float.isFinite(ratio)||ratio<=0||!Float.isFinite(startX)||!Float.isFinite(startY)||
++                !Float.isFinite(x)||!Float.isFinite(y))return false;
++        // A crop already beyond 4x may be panned or reduced, never enlarged further.
++        float limit=Math.max(4f,Math.min(factor,base.factor));
++        float next=Math.max(1f,Math.min(limit,base.factor*ratio));
++        float relative=next/base.factor;
++        return place(next,x+(base.left-startX)*relative,y+(base.top-startY)*relative);
++    }
 +
 +    void beginPinch() { anchored = false; }
 +
@@ -19069,10 +19084,10 @@ index 0000000000000000000000000000000000000000..f0951bcf64f285b0528970fdef22b5bb
 +}
 diff --git a/app/src/main/java/com/limelight/control/LocalZoomDialog.java b/app/src/main/java/com/limelight/control/LocalZoomDialog.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..68c4cb3f7f7f512f2cc36d819705e312148b0a6b
+index 0000000000000000000000000000000000000000..07a9a3906cb91229e432e84d6edfcfa92365a8d2
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/LocalZoomDialog.java
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,257 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -19093,13 +19108,22 @@ index 0000000000000000000000000000000000000000..68c4cb3f7f7f512f2cc36d819705e312
 +
 +import com.limelight.ui.HandyUi;
 +
-+/** A separate, modal window. Only the local desktop view receives pan and pinch. */
++/** A separate, modal window. Only the local viewport receives pan and pinch. */
 +final class LocalZoomDialog extends Dialog {
 +    private final OfficeDesktopView desktop;
 +    private final View chrome;
 +    private final Button locate, minus, plus;
 +    private final TextView percent;
 +    private final int[] start=new int[2], end=new int[2];
++    private final ScrollView sheet;
++    private final DesktopViewport baseline=new DesktopViewport();
++    private final float minimumSpan;
++    private float firstX,firstY,span;
++    private int fingers;
++    private boolean contact,anchored;
++    private final View.OnLayoutChangeListener boundsChanged=(v,l,t,r,b,ol,ot,or,ob)->{
++        if(l!=ol||t!=ot||r!=or||b!=ob)cancelGesture();
++    };
 +    private int cursorX=-1,cursorY=-1,last=-1;
 +    private float priorAlpha;
 +    private boolean active;
@@ -19109,6 +19133,7 @@ index 0000000000000000000000000000000000000000..68c4cb3f7f7f512f2cc36d819705e312
 +        this.desktop=desktop;
 +        this.chrome=chrome;
 +        HandyUi ui=HandyUi.of(activity);
++        minimumSpan=4f*activity.getResources().getDisplayMetrics().density;
 +        Window window=getWindow();
 +        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
 +        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
@@ -19118,11 +19143,13 @@ index 0000000000000000000000000000000000000000..68c4cb3f7f7f512f2cc36d819705e312
 +        layer.setMotionEventSplittingEnabled(false);
 +        layer.setFitsSystemWindows(true);
 +        layer.setOnTouchListener(this::gesture);
++        layer.addOnLayoutChangeListener(boundsChanged);
 +
 +        LinearLayout panel=ui.column();
 +        panel.setBackground(ui.shape(ui.menu,16,ui.border));
 +        panel.setPadding(ui.dp(8),ui.dp(8),ui.dp(8),ui.dp(4));
 +        panel.setClickable(true); // Empty space between actions must not pan.
++        panel.setMotionEventSplittingEnabled(false);
 +        LinearLayout header=ui.row();
 +        TextView hint=ui.label("本机查看 · 单指平移，双指缩放",12,ui.second,false);
 +        hint.setGravity(Gravity.CENTER);
@@ -19130,8 +19157,9 @@ index 0000000000000000000000000000000000000000..68c4cb3f7f7f512f2cc36d819705e312
 +            hint.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_BALANCED);
 +        header.addView(hint,ui.weight(1,-2));
 +        locate=tool(ui,"scope","定位光标",()->{
-+            if(active) {desktop.centerZoom(cursorX,cursorY);refresh();}
++            if(active) {cancelGesture();desktop.centerZoom(cursorX,cursorY);refresh();}
 +        });
++        locate.setTextColor(ui.accent);
 +        locate.setVisibility(View.GONE);
 +        LinearLayout.LayoutParams spot=ui.box(44,44);
 +        spot.setMarginStart(ui.dp(4));
@@ -19145,7 +19173,7 @@ index 0000000000000000000000000000000000000000..68c4cb3f7f7f512f2cc36d819705e312
 +        scales.addView(minus,ui.box(44,44));
 +        ui.gap(scales,2);
 +        percent=ui.label("100%",15,ui.ink,false);
-+        percent.setTypeface(Typeface.MONOSPACE);
++        percent.setTypeface(Typeface.MONOSPACE,Typeface.BOLD);
 +        percent.setGravity(Gravity.CENTER);
 +        percent.setMinWidth(Math.max(ui.dp(48),(int)Math.ceil(percent.getPaint().measureText("100%"))));
 +        scales.addView(percent,ui.box(-2,44));
@@ -19158,8 +19186,9 @@ index 0000000000000000000000000000000000000000..68c4cb3f7f7f512f2cc36d819705e312
 +        finish.addView(reset,ui.box(-2,44));
 +        ui.gap(finish,2);
 +        Button done=ui.button("完成",HandyUi.PRIMARY,()->{if(active)dismiss();});
-+        done.setMinWidth(ui.dp(56));
-+        finish.addView(done,ui.box(-2,44));
++        done.setMinWidth(ui.dp(58));
++        done.setBackground(ui.touch(ui.accent,23,0));
++        finish.addView(done,ui.box(-2,46));
 +        // A narrow split screen or large font gets two rows instead of smaller targets.
 +        LinearLayout actions=new LinearLayout(activity) {
 +            @Override protected void onMeasure(int w,int h) {
@@ -19178,14 +19207,16 @@ index 0000000000000000000000000000000000000000..68c4cb3f7f7f512f2cc36d819705e312
 +        panel.setGravity(Gravity.CENTER_HORIZONTAL);
 +        // Measure the wrapped hint at its final width. Otherwise a weighted TextView
 +        // can be narrowed after height measurement, clipping its last line.
-+        ScrollView sheet=new ScrollView(activity) {
++        sheet=new ScrollView(activity) {
 +            @Override protected void onMeasure(int w,int h) {
-+                int width=ui.dp(260);
++                int width=ui.dp(262);
 +                if(MeasureSpec.getMode(w)!=MeasureSpec.UNSPECIFIED)width=Math.min(width,MeasureSpec.getSize(w));
 +                super.onMeasure(MeasureSpec.makeMeasureSpec(width,MeasureSpec.EXACTLY),h);
 +            }
 +        };
 +        sheet.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
++        sheet.setMotionEventSplittingEnabled(false);
++        sheet.addOnLayoutChangeListener(boundsChanged);
 +        sheet.addView(panel,new ScrollView.LayoutParams(-1,-2));
 +        FrameLayout.LayoutParams where=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.END);
 +        where.setMargins(ui.dp(6),ui.dp(6),ui.dp(6),ui.dp(6));
@@ -19206,6 +19237,8 @@ index 0000000000000000000000000000000000000000..68c4cb3f7f7f512f2cc36d819705e312
 +        priorAlpha=chrome.getAlpha();
 +        chrome.setAlpha(0f);
 +        active=true;
++        cancelGesture();
++        desktop.addOnLayoutChangeListener(boundsChanged);
 +        desktop.browsing(true);
 +        refresh();
 +    }
@@ -19213,6 +19246,8 @@ index 0000000000000000000000000000000000000000..68c4cb3f7f7f512f2cc36d819705e312
 +    @Override protected void onStop() {
 +        if(active) {
 +            active=false;
++            cancelGesture();
++            desktop.removeOnLayoutChangeListener(boundsChanged);
 +            desktop.browsing(false);
 +            chrome.setAlpha(priorAlpha);
 +        }
@@ -19221,11 +19256,15 @@ index 0000000000000000000000000000000000000000..68c4cb3f7f7f512f2cc36d819705e312
 +
 +    void cursor(int x,int y) {
 +        cursorX=x;cursorY=y;
-+        locate.setVisibility(desktop.viewport().containsPixel(x,y)?View.VISIBLE:View.GONE);
++        int visibility=desktop.viewport().containsPixel(x,y)?View.VISIBLE:View.GONE;
++        if(visibility!=locate.getVisibility()) {
++            cancelGesture();
++            locate.setVisibility(visibility);
++        }
 +    }
 +
 +    private void step(float delta) {
-+        if(active){desktop.zoomStep(delta);refresh();}
++        if(active){cancelGesture();desktop.zoomStep(delta);refresh();}
 +    }
 +
 +    private void refresh() {
@@ -19236,16 +19275,73 @@ index 0000000000000000000000000000000000000000..68c4cb3f7f7f512f2cc36d819705e312
 +        plus.setEnabled(scale<4f);
 +    }
 +
++    private void cancelGesture() {
++        contact=false;
++        fingers=0;
++        anchored=false;
++    }
++
++    @Override public void onWindowFocusChanged(boolean focused) {
++        super.onWindowFocusChanged(focused);
++        if(!focused)cancelGesture();
++    }
++
++    /** No remote input callback or desktop click handler is attached here.
++     * A second finger may start over the sheet after the first finger was
++     * captured by this layer. Check every contact against the live bounds. */
 +    private boolean gesture(View layer,MotionEvent event) {
-+        if(!active)return true;
++        int action=event.getActionMasked();
++        if(!active||!desktop.canBrowse()||action==MotionEvent.ACTION_CANCEL||
++                action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_OUTSIDE) {
++            cancelGesture();
++            return true;
++        }
++        if(action==MotionEvent.ACTION_DOWN) {
++            cancelGesture();
++            contact=true;
++        }
++        if(!contact)return true;
++        boolean lifting=action==MotionEvent.ACTION_POINTER_UP;
++        boolean joining=action==MotionEvent.ACTION_POINTER_DOWN;
++        if(action!=MotionEvent.ACTION_DOWN&&!joining&&!lifting&&action!=MotionEvent.ACTION_MOVE)return true;
 +        layer.getLocationOnScreen(start);
 +        desktop.getLocationOnScreen(end);
-+        MotionEvent local=MotionEvent.obtain(event);
-+        try {
-+            local.offsetLocation(start[0]-end[0],start[1]-end[1]);
-+            desktop.onTouchEvent(local);
-+        } finally {local.recycle();}
-+        refresh();
++        int dx=start[0]-end[0],dy=start[1]-end[1];
++        float x=0,y=0,x2=0,y2=0;
++        int count=0;
++        for(int i=0;i<event.getPointerCount();i++) {
++            if(lifting&&i==event.getActionIndex())continue;
++            float u=event.getX(i),v=event.getY(i);
++            if(!Float.isFinite(u)||!Float.isFinite(v)||
++                    (u>=sheet.getLeft()&&u<sheet.getRight()&&v>=sheet.getTop()&&v<sheet.getBottom())||
++                    u+dx<0||u+dx>=desktop.getWidth()||v+dy<0||v+dy>=desktop.getHeight()) {
++                cancelGesture();
++                return true;
++            }
++            if(count==0) {x=u+dx;y=v+dy;}
++            else if(count==1) {x2=u+dx;y2=v+dy;}
++            count++;
++        }
++        if(action!=MotionEvent.ACTION_MOVE||fingers!=count) {
++            fingers=count;
++            anchored=false;
++        }
++        if(count<1||count>2)return true;
++        float distance=1f;
++        if(count==2) {
++            distance=(float)Math.hypot(x2-x,y2-y);
++            if(distance<minimumSpan)return true;
++            x=(x+x2)*.5f;
++            y=(y+y2)*.5f;
++        }
++        if(!anchored) {
++            baseline.copyFrom(desktop.viewport());
++            firstX=x;firstY=y;span=distance;
++            anchored=true;
++        } else {
++            desktop.localGesture(baseline,firstX,firstY,x,y,distance/span);
++            refresh();
++        }
 +        return true;
 +    }
 +}
@@ -21193,10 +21289,10 @@ index 0000000000000000000000000000000000000000..90c0e5a18f0cd6fefffee32f3cb60983
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeActivity.java b/app/src/main/java/com/limelight/control/OfficeActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..80c4d266d3807c7c45cb9a576d7ba6b802d968b9
+index 0000000000000000000000000000000000000000..3b44e39a2e3ce9da3836dbe3ec80d4804fe76657
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeActivity.java
-@@ -0,0 +1,2699 @@
+@@ -0,0 +1,2700 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -22219,6 +22315,7 @@ index 0000000000000000000000000000000000000000..80c4d266d3807c7c45cb9a576d7ba6b8
 +                !controllerOnly&&purpose==Purpose.DISPLAY&&host.display&&host.firstRendered&&resumed&&
 +                !backgroundPaused&&!host.awaitingPicture&&!host.awaitingState&&!host.pcRecovering&&
 +                !openingFiles&&!visitingFiles&&!permissionPause&&switchTarget==null&&!isFinishing()&&
++                (panel==null||!panel.isEditing())&&
 +                chrome!=null&&chrome.getVisibility()==View.VISIBLE&&desktop!=null&&desktop.canBrowse()&&localZoom==null;
 +    }
 +    private void addLocalZoom(java.util.List<String> labels,java.util.List<Runnable> commands) {
@@ -26006,10 +26103,10 @@ index 0000000000000000000000000000000000000000..3c1b457e5028dde8fc28081edb791181
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeDesktopView.java b/app/src/main/java/com/limelight/control/OfficeDesktopView.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..ad1b29516c57dc9e218d6638a865dafbeabc0933
+index 0000000000000000000000000000000000000000..879147b12798677c4c1110b9421ec924054b76a1
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeDesktopView.java
-@@ -0,0 +1,643 @@
+@@ -0,0 +1,646 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -26153,6 +26250,9 @@ index 0000000000000000000000000000000000000000..ad1b29516c57dc9e218d6638a865dafb
 +        // A pinch begun before a change of input mode must never resume afterwards.
 +        beginPinch();
 +        if(value&&manual.factor()==1f&&manual.adjustZoom(2f))changed();
++    }
++    void localGesture(DesktopViewport base,float startX,float startY,float x,float y,float ratio) {
++        if(browsing&&canBrowse()&&manual.localGesture(base,startX,startY,x,y,ratio))changed();
 +    }
 +    void zoomStep(float delta) {
 +        if(browsing&&manual.adjustZoom(manual.factor()+delta))changed();

@@ -11,6 +11,7 @@ import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.Menu;
 import android.view.MenuItem;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -64,6 +65,7 @@ public class SessionChromeParityTest {
         try(FileOutputStream out=new FileOutputStream(new File(dir,"session-"+name+".png"))) {
             Canvas canvas=new Canvas(frame);
             canvas.drawColor(0xff415064);
+            if(name.startsWith("zoom87-"))drawZoomReference(canvas);
             root.draw(canvas);
             assertTrue(frame.compress(Bitmap.CompressFormat.PNG,100,out));
         } finally {frame.recycle();}
@@ -257,6 +259,227 @@ public class SessionChromeParityTest {
         pan(desktop,android.view.MotionEvent.ACTION_MOVE,130,200);
         assertEquals(before+30,desktop.viewport().left(),.01f);
         desktop.close();
+    }
+
+    private static void contacts(View root,int action,int change,float... xy) {
+        int count=xy.length/2;
+        android.view.MotionEvent.PointerProperties[] props=new android.view.MotionEvent.PointerProperties[count];
+        android.view.MotionEvent.PointerCoords[] coords=new android.view.MotionEvent.PointerCoords[count];
+        for(int i=0;i<count;i++) {
+            props[i]=new android.view.MotionEvent.PointerProperties();
+            props[i].id=i;
+            props[i].toolType=android.view.MotionEvent.TOOL_TYPE_FINGER;
+            coords[i]=new android.view.MotionEvent.PointerCoords();
+            coords[i].x=xy[i*2];coords[i].y=xy[i*2+1];coords[i].pressure=1;
+        }
+        long now=SystemClock.uptimeMillis();
+        int type=action|(change<<android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT);
+        android.view.MotionEvent e=android.view.MotionEvent.obtain(now-20,now,type,count,props,coords,
+                0,0,1,1,0,0,InputDevice.SOURCE_TOUCHSCREEN,0);
+        try {root.dispatchTouchEvent(e);} finally {e.recycle();}
+    }
+
+    @Test public void pairedZoomAnchorsAtFourPointsAndRebasesAfterAFingerLeaves() {
+        Activity a=Robolectric.buildActivity(Activity.class).setup().get();
+        OfficeDesktopView desktop=new OfficeDesktopView(a);
+        desktop.setDesktopSize(1920,1080);
+        layout(desktop,844,390);
+        LocalZoomDialog d=new LocalZoomDialog(a,desktop,new FrameLayout(a));
+        d.show();
+        View root=d.findViewById(android.R.id.content);
+        layout(root,844,390);
+        try {
+            DesktopViewport v=desktop.viewport();
+            contacts(root,MotionEvent.ACTION_DOWN,0,421,195);
+            contacts(root,MotionEvent.ACTION_POINTER_DOWN,1,421,195,423,195);
+            contacts(root,MotionEvent.ACTION_MOVE,0,420,195,424,195);
+            assertEquals("first valid pair is a baseline",2,v.factor(),.001f);
+            contacts(root,MotionEvent.ACTION_MOVE,0,419,195,425,195);
+            assertEquals("six points from four",3,v.factor(),.001f);
+            assertEquals(422,v.screenX(960),.1f);
+            contacts(root,MotionEvent.ACTION_MOVE,0,398,209,478,209);
+            assertEquals(4,v.factor(),.001f);
+            assertEquals(438,v.screenX(960),.1f);
+            contacts(root,MotionEvent.ACTION_MOVE,0,435.5f,209,440.5f,209);
+            assertEquals("return after hitting limit",2.5f,v.factor(),.001f);
+            assertEquals(438,v.screenX(960),.1f);
+            float x=v.left();
+            contacts(root,MotionEvent.ACTION_POINTER_UP,1,435.5f,209,440.5f,209);
+            contacts(root,MotionEvent.ACTION_MOVE,0,450.5f,209);
+            assertEquals(x+15,v.left(),.05f);
+            contacts(root,MotionEvent.ACTION_CANCEL,0,450.5f,209);
+            contacts(root,MotionEvent.ACTION_MOVE,0,490,209);
+            assertEquals(x+15,v.left(),.05f);
+        } finally {d.dismiss();desktop.close();}
+    }
+
+    @Test public void localZoomPanelSpacesAndOverlappingContactsCannotPanOrClickTheDesktop() {
+        Activity a=Robolectric.buildActivity(Activity.class).setup().get();
+        OfficeDesktopView desktop=new OfficeDesktopView(a);
+        desktop.setDesktopSize(1920,1080);
+        layout(desktop,844,390);
+        int[] clicks={0};
+        desktop.setOnClickListener(v->clicks[0]++);
+        LocalZoomDialog d=new LocalZoomDialog(a,desktop,new FrameLayout(a));
+        d.show();
+        View root=d.findViewById(android.R.id.content);
+        layout(root,844,390);
+        try {
+            DesktopViewport v=desktop.viewport();
+            float x=v.left();
+            pan(root,MotionEvent.ACTION_DOWN,580,10);
+            pan(root,MotionEvent.ACTION_MOVE,505,30);
+            pan(root,MotionEvent.ACTION_UP,505,30);
+            assertEquals("empty margin inside the sheet",x,v.left(),.01f);
+            pan(root,MotionEvent.ACTION_DOWN,530,45);
+            pan(root,MotionEvent.ACTION_MOVE,608,45);
+            pan(root,MotionEvent.ACTION_MOVE,500,65);
+            pan(root,MotionEvent.ACTION_UP,500,65);
+            assertEquals("do not resume a contact crossing a reserved area",x,v.left(),.01f);
+            contacts(root,MotionEvent.ACTION_DOWN,0,100,220);
+            contacts(root,MotionEvent.ACTION_POINTER_DOWN,1,100,220,650,50);
+            contacts(root,MotionEvent.ACTION_MOVE,0,80,210,710,55);
+            contacts(root,MotionEvent.ACTION_POINTER_UP,1,80,210,710,55);
+            pan(root,MotionEvent.ACTION_MOVE,120,240);
+            pan(root,MotionEvent.ACTION_UP,120,240);
+            assertEquals("a second contact on the panel cannot start a pinch",2,v.factor(),.001f);
+            assertEquals(x,v.left(),.01f);
+            pan(root,MotionEvent.ACTION_DOWN,120,240);
+            pan(root,MotionEvent.ACTION_UP,120,240);
+            assertEquals("no desktop click callback while browsing",0,clicks[0]);
+        } finally {d.dismiss();desktop.close();}
+    }
+
+    @Test public void localZoomRequiresFreshContactWhenTheReticleOrWindowMoves() {
+        Activity a=Robolectric.buildActivity(Activity.class).setup().get();
+        OfficeDesktopView desktop=new OfficeDesktopView(a);
+        desktop.setDesktopSize(1920,1080);
+        layout(desktop,844,390);
+        LocalZoomDialog d=new LocalZoomDialog(a,desktop,new FrameLayout(a));
+        d.show();
+        View root=d.findViewById(android.R.id.content);
+        layout(root,844,390);
+        try {
+            DesktopViewport v=desktop.viewport();
+            float x=v.left();
+            pan(root,MotionEvent.ACTION_DOWN,45,180);
+            d.cursor(440,320);
+            layout(root,844,390);
+            pan(root,MotionEvent.ACTION_MOVE,85,180);
+            assertEquals("taller reserved rectangle cancels movement",x,v.left(),.01f);
+            pan(root,MotionEvent.ACTION_UP,85,180);
+            pan(root,MotionEvent.ACTION_DOWN,45,180);
+            d.cursor(455,335);
+            pan(root,MotionEvent.ACTION_MOVE,80,180);
+            assertEquals("ordinary cursor updates do not cancel",x+35,v.left(),.01f);
+            d.cursor(-1,-1);
+            layout(root,844,390);
+            pan(root,MotionEvent.ACTION_MOVE,110,180);
+            assertEquals(x+35,v.left(),.01f);
+            pan(root,MotionEvent.ACTION_UP,110,180);
+            pan(root,MotionEvent.ACTION_DOWN,30,160);
+            layout(root,720,340);
+            pan(root,MotionEvent.ACTION_MOVE,90,160);
+            assertEquals("rotated or resized window",x+35,v.left(),.01f);
+            pan(root,MotionEvent.ACTION_UP,90,160);
+            pan(root,MotionEvent.ACTION_DOWN,40,180);
+            pan(root,MotionEvent.ACTION_MOVE,60,180);
+            assertEquals(x+55,v.left(),.01f);
+        } finally {d.dismiss();desktop.close();}
+    }
+
+    /** Generated 16:9 reference under the live Android panel. No captured pixels. */
+    private static void drawZoomReference(Canvas c) {
+        int w=c.getWidth(),h=c.getHeight();
+        float fit=Math.min(w/1920f,h/1080f);
+        float left=(w-1920*fit)*.5f,top=(h-1080*fit)*.5f;
+        c.drawColor(0xff000000);
+        c.save();
+        c.clipRect(left,top,w-left,h-top);
+        c.drawColor(0xff172532);
+        android.graphics.Paint ink=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        ink.setColor(0xff32404b);
+        ink.setStrokeWidth(Math.max(1f,fit*4));
+        for(int i=0;i<=20;i++) {
+            c.drawLine(left+i*192*fit,top,left+i*192*fit,h-top,ink);
+            c.drawLine(left,top+i*144*fit,w-left,top+i*144*fit,ink);
+        }
+        ink.setColor(0xffffb468);
+        ink.setStrokeWidth(Math.max(1,fit*8));
+        c.drawRect(left,top,w-left,top+Math.max(1,fit*5),ink);
+        ink.setTextAlign(android.graphics.Paint.Align.CENTER);
+        ink.setTextSize(88*fit);
+        ink.setColor(0xfffbfbfb);
+        c.drawText("合成桌面   1920 × 1080",w*.5f,h*.5f-20*fit,ink);
+        ink.setTextSize(54*fit);
+        c.drawText("仅核对布局，读数为示例",w*.5f,h*.5f+92*fit,ink);
+        c.restore();
+    }
+
+    @Test public void localZoomPreservesAndCanReduceAnExistingHigherAndroidMagnification() {
+        Activity a=Robolectric.buildActivity(Activity.class).setup().get();
+        OfficeDesktopView desktop=new OfficeDesktopView(a);
+        desktop.setDesktopSize(1920,1080);
+        layout(desktop,844,390);
+        desktop.beginPinch();
+        desktop.pinch(422,195,422,195,6f);
+        LocalZoomDialog dialog=new LocalZoomDialog(a,desktop,new FrameLayout(a));
+        dialog.show();
+        View root=dialog.findViewById(android.R.id.content);
+        layout(root,844,390);
+        try {
+            DesktopViewport v=desktop.viewport();
+            assertEquals(6f,v.factor(),.001f);
+            assertFalse(required(root,"放大").isEnabled());
+            float x=v.left();
+            pan(root,MotionEvent.ACTION_DOWN,100,200);
+            pan(root,MotionEvent.ACTION_MOVE,120,200);
+            pan(root,MotionEvent.ACTION_UP,120,200);
+            assertEquals(x+20,v.left(),.05f);
+            assertEquals(6f,v.factor(),.001f);
+            click(root,"缩小");
+            assertEquals(5.5f,v.factor(),.001f);
+            contacts(root,MotionEvent.ACTION_DOWN,0,300,210);
+            contacts(root,MotionEvent.ACTION_POINTER_DOWN,1,300,210,500,210);
+            contacts(root,MotionEvent.ACTION_MOVE,0,200,210,600,210);
+            assertEquals(5.5f,v.factor(),.001f);
+            contacts(root,MotionEvent.ACTION_MOVE,0,350,210,450,210);
+            assertEquals(2.75f,v.factor(),.001f);
+            contacts(root,MotionEvent.ACTION_MOVE,0,200,210,600,210);
+            assertEquals(4f,v.factor(),.001f);
+            click(root,"完成");
+            assertEquals(4f,v.factor(),.001f);
+        } finally {dialog.dismiss();desktop.close();}
+    }
+
+    @Test public void localZoomMatchesApple87ReferenceStates() throws Exception {
+        for(int[] size:new int[][]{{390,844},{844,390},{820,1180},{1180,820},{320,568}}) {
+            int w=size[0],h=size[1];
+            boolean cursor=w==390||w==1180;
+            Activity a=Robolectric.buildActivity(Activity.class).setup().get();
+            HandyUi.preferences(a).edit().putString("theme",w==390||w==820?"light":"dark").apply();
+            OfficeDesktopView desktop=new OfficeDesktopView(a);
+            desktop.setDesktopSize(1920,1080);
+            layout(desktop,w,h);
+            LocalZoomDialog dialog=new LocalZoomDialog(a,desktop,new FrameLayout(a));
+            dialog.show();
+            try {
+                View root=dialog.findViewById(android.R.id.content);
+                if(cursor)dialog.cursor(972,431);
+                layout(root,w,h);
+                View section=(View)required(root,"本机查看 · 单指平移，双指缩放").getParent().getParent();
+                android.graphics.Rect bounds=new android.graphics.Rect(0,0,section.getWidth(),section.getHeight());
+                ((ViewGroup)root).offsetDescendantRectToMyCoords(section,bounds);
+                assertEquals(w-6,bounds.right);
+                assertEquals(6,bounds.top);
+                assertEquals(262,bounds.width());
+                assertEquals(cursor,find(root,"定位光标")!=null);
+                assertEquals(58,required(root,"完成").getWidth());
+                assertEquals(46,required(root,"完成").getHeight());
+                assertEquals(cursor?104:75,bounds.height(),3);
+                render(root,"zoom87-"+w);
+            } finally {dialog.dismiss();desktop.close();}
+        }
     }
 
     private static int optionIndex(AlertDialog d,String name) {

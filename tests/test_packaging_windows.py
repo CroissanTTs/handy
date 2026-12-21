@@ -176,10 +176,12 @@ def test_reviewed_source_list_matches_product_inputs():
             'docs/collaboration/windows-apple-android-rc26.md', 'docs/release-android-0.15.0-rc.26.md',
             'docs/collaboration/windows-apple-android-rc27.md', 'docs/release-android-0.15.0-rc.27.md',
             'docs/collaboration/windows-apple-android-rc28.md', 'docs/release-android-0.15.0-rc.28.md',
+            'docs/collaboration/windows-apple-android-rc29.md', 'docs/release-android-0.15.0-rc.29.md',
             'docs/collaboration/android-v2-controls.json', 'tests/test_android_v2_controls.py',
             'tests/android/tablet/AppleControlsTest.java',
             'tests/android/tablet/DesktopClipboardEditorTest.java', 'tests/android/tablet/KeyboardParityTest.java',
             'tests/android/tablet/MobileActionChecks.java',
+            'tests/android/tablet/MobileWindowRangeTest.java',
             'tests/android/tablet/MobileIconsUiTest.java', 'tests/android/tablet/SessionChromeParityTest.java',
             'tests/android/tablet/WorkspaceParityTest.java', 'tests/android/tablet/WorkspaceProbeSmokeTest.java',
             'windows/pc_presence_ui.py', 'windows/pc_notice_ui.py',
@@ -281,7 +283,7 @@ def test_names_and_transport_compatibility():
     assert release.product_name(release.BUILD, True)+'.zip' in intro
     assert release.android_filename(release.BUILD) in intro
     assert release.BUILD == '0.15.0-rc.29'
-    assert release.ANDROID_BUILD == '0.15.0-rc.28'
+    assert release.ANDROID_BUILD == '0.15.0-rc.29'
     assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.29'
     assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.29'
     with pytest.raises(TypeError):

@@ -2,12 +2,12 @@
   "format": 1,
   "reference": {
     "repo": "CroissanTTs/handy",
-    "revision": "74bde8f506e01db64f75cbdb724748fa1465d479",
-    "build": 86,
+    "revision": "78b8124b3f7e21aa0b9334ba3ff99212d110ad91",
+    "build": 87,
     "path": "docs/collaboration/handy-design-v2-controls.md",
-    "sha256": "e24d0d358e69bade261fd46371c04c6869662e1ca255735ba55a0e251f4ff7ca"
+    "sha256": "c4d47f28b907207d20eec8387deebfbd5f6152495ff9e66e5a55d01e0a309edc"
   },
-  "android": "0.15.0-rc.28",
+  "android": "0.15.0-rc.29",
   "scope": "移动控制端，手机与平板横竖屏。逐项比对设计、源码和所覆盖的自动化场景。没有将模拟截图视作实机验证。",
   "states": {
     "aligned": "控件和交互对齐",
@@ -15,7 +15,7 @@
     "pending": "尚待处理"
   },
   "summary": {
-    "aligned": 115,
+    "aligned": 122,
     "platform": 35,
     "pending": 0
   },
@@ -45,7 +45,7 @@
     {"page":"M23","title":"语音","items":4},
     {"page":"M24","title":"文件位置与目录","items":8},
     {"page":"M25","title":"上传、下载与结果","items":5},
-    {"page":"M26","title":"非桌面模式与兼容入口","items":5}
+    {"page":"M26","title":"非桌面模式与兼容入口","items":12}
   ],
   "controls": [
     {"page":"M01","row":1,"control":"我的电脑、设置","state":"aligned","evidence":"HandyWorkspace.buildDirectory、reflowDirectory 按窗口切换标记、齿轮位置和内边距，设置完成恢复目录。"},
@@ -195,8 +195,15 @@
     {"page":"M25","row":5,"control":"传输结果、关闭","state":"aligned","evidence":"FileTransferActivity.showReceipts 区分已保存、回执未确认、失败、已取消和未开始，可重看，撤权清除旧结果。"},
     {"page":"M26","row":1,"control":"显示与控制、仅显示","state":"aligned","evidence":"OfficeActivity 首帧与输入就绪分开，OfficeToolbar 只读不显示鼠标、输入和外接键，临时访问不触发正式桌面恢复。"},
     {"page":"M26","row":2,"control":"仅控制、纯文字输入","state":"aligned","evidence":"OfficeActivity、InputDock 和 ControlPanel 在纯文字模式保留整行可点的 44 dp 输入区、麦克风与收起。停止订阅画面，禁止远端退格、修饰键及物理键转发。"},
-    {"page":"M26","row":3,"control":"兼容工具、全屏、工具栏","state":"platform","evidence":"OfficeToolbar 仅在小窗口、特大字号、临时或非桌面等条件使用兼容栏。平板头高 48、把手 44 × 60，窄屏固定操作使用带读屏名的独立图形，宽屏恢复图文。纯鼠标、纯文字和双向剪贴板保留实时状态，连接状态柱形区分显示与隐藏。旧串流入口的键盘折叠也改用同一键盘图形和 44 dp 热区。 LocalZoomDialog 参照 Apple 86 兼容查看面板，定位光标、缩小、放大与调整入口均有矢量图标。普通悬浮栏长按画面进入本机选项，兼容工具从画面进入。"},
+    {"page":"M26","row":3,"control":"兼容工具、全屏、工具栏","state":"platform","evidence":"OfficeToolbar 仅在小窗口、特大字号、临时或非桌面等条件使用兼容栏。平板头高 48、把手 44 × 60，窄屏固定操作使用带读屏名的独立图形，宽屏恢复图文。纯鼠标、纯文字和双向剪贴板保留实时状态，连接状态柱形区分显示与隐藏。旧串流入口的键盘折叠也改用同一键盘图形和 44 dp 热区。 LocalZoomDialog 参照 Apple 87 兼容查看面板，定位光标、缩小、放大与调整入口均有矢量图标。普通悬浮栏长按画面进入本机选项，兼容工具从画面进入。"},
     {"page":"M26","row":4,"control":"兼容快捷键","state":"aligned","evidence":"ControlPanel 兼容按键面板支持左右修饰键暂存、清空和单独发送，按下一键后逆序释放，折叠或失去输入权限清空。"},
-    {"page":"M26","row":5,"control":"触控手势说明","state":"aligned","evidence":"SessionOverlay 按鼠标、直接触控和本机浏览提供手势说明。TrackpadTouch 与 TabletSessionTools 处理失焦释放及浮层触点隔离。"}
+    {"page":"M26","row":5,"control":"触控手势说明","state":"aligned","evidence":"SessionOverlay 按鼠标、直接触控和本机浏览提供手势说明。TrackpadTouch 与 TabletSessionTools 处理失焦释放及浮层触点隔离。"},
+    {"page":"M26","row":6,"control":"放大画面、调整缩放","state":"aligned","evidence":"OfficeActivity 对照前台会话、首帧和当前输入状态。沿用兼容工具和画面选单，普通浮栏不加常驻按钮。适配大小时从 2 倍开始，已放大时保留原倍率。"},
+    {"page":"M26","row":7,"control":"本机查看 · 单指平移，双指缩放","state":"aligned","evidence":"LocalZoomDialog 位于右上角，外距 6 dp、宽度上限 262 dp、圆角 16 dp。窄屏可换行。采用 Android 主题的面板底色和强调色。"},
+    {"page":"M26","row":8,"control":"定位光标","state":"aligned","evidence":"有有效光标时显示准星。OfficeDesktopView 按像素中心在本机定位，倍率至少 2 倍，保留已放大的画面。仅显示时也能定位。"},
+    {"page":"M26","row":9,"control":"缩小、百分比、放大","state":"aligned","evidence":"放大镜按钮、等宽百分比和半倍步进。1 倍禁用缩小，达到 4 倍禁用放大。兼容更高的已有倍率，不强制裁成 4 倍。捏合保留连续倍率。"},
+    {"page":"M26","row":10,"control":"还原","state":"aligned","evidence":"本机查看中始终提供还原。回到 1 倍居中并关闭面板。M14 的还原画面仅在放大后出现。"},
+    {"page":"M26","row":11,"control":"完成","state":"aligned","evidence":"实心强调色按钮保留本次位置与倍率并收起。显隐恢复先前状态。失去前台、画面尺寸变化或退出会话时清理临时操作。"},
+    {"page":"M26","row":12,"control":"本机平移与捏合","state":"aligned","evidence":"LocalZoomDialog 与 DesktopViewport.localGesture 只更新本机视口。双指初始间距至少 4 dp，按双指中心定位。手指数切换重建基准，滑进工具区、触点取消或布局变化后需要重新按下。"}
   ]
 }

@@ -505,7 +505,7 @@ public final class OfficeActivityLifecycleTest {
         sources.compute("com/limelight/control/SessionOverlay.java",(key,s)->s.replace(
                 "public class SessionOverlay {","public class SessionOverlay {int pictures;void receivedFrame(){pictures++;}"));
         sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace(
-                "public class ControlPanel {","public class ControlPanel {boolean canEditClipboard(){return false;} void openClipboard(){throw new AssertionError();}"));
+                "public class ControlPanel {","public class ControlPanel {boolean zoomEditing; boolean isEditing(){return zoomEditing;} boolean canEditClipboard(){return false;} void openClipboard(){throw new AssertionError();}"));
         sources.compute("com/limelight/control/OfficeToolbar.java",(key,s)->s.replace("public void enter()","""
             void afterDialog(android.widget.Button button){}
             boolean rail;
@@ -1430,6 +1430,16 @@ public final class OfficeActivityLifecycleTest {
                                 "Android pointer extras remain reachable from settings");
                         int zoomIndex=advanced.indexOf("浏览与缩放");
                         check(zoomIndex>=0,"the ordinary picture settings offer local zoom");
+                        local.zoomEditing=true;
+                        android.app.AlertDialog.choose(zoomIndex);
+                        check(get(tablet,"localZoom")==null,"stale zoom command cannot obscure a new editor");
+                        tablet.showTabletSettings();
+                        check(!java.util.Arrays.asList(android.app.AlertDialog.options).contains("浏览与缩放"),
+                                "editing and action panels must not offer local zoom");
+                        local.zoomEditing=false;
+                        tablet.showTabletSettings();
+                        zoomIndex=java.util.Arrays.asList(android.app.AlertDialog.options).indexOf("浏览与缩放");
+                        check(zoomIndex>=0,"return to the desktop restores local zoom");
                         int beforeBrowse=link.inputs.size();
                         android.app.AlertDialog.choose(zoomIndex);
                         LocalZoomDialog crop=(LocalZoomDialog)get(tablet,"localZoom");
