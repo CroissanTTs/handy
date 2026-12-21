@@ -1427,7 +1427,7 @@ struct PausedDesktop: View {
         .task {
             // A quick foreground refresh can finish before any HUD is necessary.
             do { try await Task.sleep(nanoseconds: 140_000_000) } catch { return }
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) { revealing = true }
+            withAnimation(HandyMotion.selection(reduceMotion)) { revealing = true }
         }
         .accessibilityIdentifier("desktop.resuming")
     }
