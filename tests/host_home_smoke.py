@@ -81,6 +81,46 @@ class PrivateDialog(tk.Toplevel):
         self.grabbed = False
 
 
+def first_grant(home, root):
+    from windows.pc_pairing import Access, WINDOWS_NAME_PREFIX
+
+    all_allowed = Access(control=True, files=True, clipboard=True)
+    for device in ('Handy Android v2', 'Handy Apple', WINDOWS_NAME_PREFIX + 'W' * 47):
+        dialog = PrivateDialog(root)
+        try:
+            form = home.approval(dialog, dict(
+                name=device, address='192.0.2.22', check='0000 0000 0000', previous_access=None
+            ), lambda _: None)
+            dialog.deiconify()
+            root.update()
+            assert form.access() == all_allowed and form.file_mode() == 'write'
+            assert form.allow_visit and not form.temporary.get()
+            def bounds():
+                root.update()
+                assert form.confirm.winfo_ismapped()
+                return (dialog.winfo_width(), dialog.winfo_height(), form.confirm.winfo_rootx(),
+                        form.confirm.winfo_rooty())
+            initial = bounds()
+            for index, mode in enumerate(('write', 'read', 'transfer')):
+                form.scope.current(index)
+                form.changed()
+                assert bounds() == initial, (initial, bounds(), mode)
+                assert form.file_mode() == mode and form.scope.winfo_ismapped()
+            form.temporary.set(True)
+            form.changed()
+            assert bounds() == initial, (initial, bounds(), 'temporary')
+            assert form.access() == Access(control=True) and not form.scope.winfo_ismapped()
+            assert form.confirm['text'] == '仅允许本次'
+            form.temporary.set(False)
+            form.changed()
+            assert form.access() == all_allowed and form.file_mode() == 'transfer'
+            form.view_only()
+            assert bounds() == initial, (initial, bounds(), 'view only')
+            assert form.access() == Access() and not form.scope.winfo_ismapped()
+        finally:
+            dialog.destroy()
+
+
 def approvals(app, name):
     from windows.pc_pairing import Access
     pc = dict(id='pc-example', name='设计室 Mac', address='192.0.2.22',
@@ -91,6 +131,7 @@ def approvals(app, name):
     with patch.object(tk, 'Toplevel', PrivateDialog), patch.object(root, 'after_cancel'), \
             patch.object(app, 'on_tray_action'), patch.object(app, 'allow_request') as allow, \
             patch.object(app, 'reject_request') as reject, patch.object(tk.Misc, 'focus_set'):
+        first_grant(app.home, root)
         app.home.select(0)
         app.seen_requests.update([pc['id'], phone['id']])
         app.update_requests([legacy, pc, phone])

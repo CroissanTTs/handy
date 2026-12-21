@@ -29,10 +29,12 @@ patches/apple-73-mobile-check.patch
 patches/apple-75-same-size-state.patch
 patches/apple-75-mobile-check.patch
 patches/apple-77-double-click.patch
+patches/apple-78-device-check.patch
 docs/collaboration/mobile-appearance-73.md
 docs/collaboration/windows-apple-rc20.md
 docs/collaboration/windows-apple-rc21.md
 docs/collaboration/windows-apple-rc22.md
+docs/collaboration/windows-apple-rc23.md
 docs/collaboration/mobile-keyboard-75.md
 docs/collaboration/windows-apple-rc9.md
 docs/collaboration/windows-bonjour.md
@@ -47,6 +49,7 @@ docs/files-v2.md
 docs/handy-check.md
 docs/handy-pc.md
 docs/handy-ui.md
+docs/handy-design/DESIGN.md
 docs/handy-design/LICENSE
 docs/handy-design/NOTICE.txt
 docs/handy-design/tokens.json
@@ -122,6 +125,7 @@ docs/release-0.15.0-rc.19.md
 docs/release-0.15.0-rc.20.md
 docs/release-0.15.0-rc.21.md
 docs/release-0.15.0-rc.22.md
+docs/release-0.15.0-rc.23.md
 docs/release-android-0.15.0-rc.11.md
 docs/release-0.2.0.md
 docs/release-0.3.0.md
@@ -299,6 +303,7 @@ tests/pc_device_page_smoke.py
 tests/pc_shortcut_smoke.py
 tests/pc_performance_smoke.py
 tests/pc_scroll_smoke.py
+tests/pc_wheel_controls.py
 tests/pc_region_probe.py
 tests/pc_sessions_window_smoke.py
 tests/pc_share_window_smoke.py
@@ -396,6 +401,7 @@ tests/test_pc_apple_conflicts.py
 tests/test_pc_apple_connection.py
 tests/test_pc_apple_keys.py
 tests/test_pc_approval.py
+tests/test_device_grants.py
 tests/test_pc_avc_recovery.py
 tests/test_pc_browser.py
 tests/test_pc_capabilities.py

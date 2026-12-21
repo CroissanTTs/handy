@@ -376,7 +376,7 @@ final class HandyInputProbe {
             int[] origin=new int[2];
             root.getLocationInWindow(origin);
             float x=a.exactCenterX()-origin[0],y=a.exactCenterY()-origin[1];
-            float r=Math.min(a.width()*.09f,getDp(30)),dx=getDp(16),dy=getDp(16);
+            float r=Math.min(a.width()*.09f,getDp(30)),dx=getDp(16),dy=getDp(25);
             output.putString("geometry",a.toShortString()+" / "+b.toShortString());
             if(a.height()<dy*2||a.width()<getDp(100))throw new IllegalStateException("No usable preview");
             // One tap, a hold and drag, parallel scroll, then a local pinch.
@@ -452,11 +452,12 @@ final class HandyInputProbe {
         railTap("C",true);
         railTap("SHIFT",true);
         railTap("取消已选修饰键",false);
-        railTap("数字与导航",false);
+        railTap("扩展",false);
         railTap("NUM7",true);
         railTap("NUMENTER",true);
-        railTap("RCTRL",true);
+        if(mac)railTap("RCTRL",true);
         railTap("主键盘",false);
+        if(!mac)railTap("RCTRL",true);
         railTap("A",true);
         if(!pointer.isEmpty()) {
             typingGestures(true,false);
@@ -570,6 +571,48 @@ final class HandyInputProbe {
         });
     }
 
+    // Observe synthetic surfaces by generation, never by recognizing their contents.
+    // Do not ACK or force a drawing pass. The host waits for the production ACK.
+    void macCovers(boolean only) throws Exception {
+        Object[] identity={null};
+        if(!only)onUi("waitingForInput",()->{
+            Object s=get(activity,"session");
+            if(s==null || !(boolean)get(s,"firstRendered"))return false;
+            if((boolean)get(s,"controlsEnabled") || ((View)get(activity,"chrome")).isShown()
+                    || !((View)get(activity,"connectionScreen")).isShown())
+                throw new IllegalStateException("Input toolbar appeared too early");
+            output.putBoolean("heldForInput",true);
+            return true;
+        });
+        for(int index=1;index<=9;index++) {
+            final int seq=index;
+            if(seq>1)onUi("retire"+seq,()->{
+                Object s=get(activity,"session");
+                if(s!=identity[0])throw new IllegalStateException("Desktop changed");
+                if(!(boolean)get(s,"awaitingPicture")||(long)get(s,"latestBitmapSequence")!=-1)return false;
+                return get(get(activity,"desktop"),"desktop")==null &&
+                       !(boolean)get(s,"controlsEnabled") && get(s,"still")==null;
+            });
+            onUi("surface"+seq,()->{
+                Object s=get(activity,"session");
+                if(s==null||!activity.hasWindowFocus())return false;
+                if(identity[0]==null)identity[0]=s;
+                if(s!=identity[0]||(boolean)get(s,"closed"))throw new IllegalStateException("Different session");
+                if((long)get(s,"latestBitmapSequence")!=seq || !(boolean)get(s,"firstRendered")
+                        || (boolean)get(s,"awaitingPicture"))return false;
+                boolean enabled=(boolean)get(s,"controlsEnabled");
+                if(only && enabled)throw new IllegalStateException("Unexpected input");
+                android.graphics.Bitmap image=(android.graphics.Bitmap)get(get(activity,"desktop"),"desktop");
+                return (only||enabled) && image!=null && !image.isRecycled()
+                        && image.getWidth()==(seq==9?1280:960) && image.getHeight()==(seq==9?720:540)
+                        && ((View)get(activity,"chrome")).isShown();
+            });
+        }
+        output.putInt("surfaces",9);
+        output.putInt("retired",8);
+        output.putBoolean("readOnly",only);
+    }
+
     // Only the isolated, re-signed test app uses this fixture. Observe natural
     // Android draws. Never force redraws, request screenshots or send an ACK.
     @SuppressWarnings("unchecked")
@@ -622,13 +665,15 @@ final class HandyInputProbe {
         });
         long begin=SystemClock.uptimeMillis();
         for(int n=0;n<moves;n++) {
-            long wait=begin+n*(slow?85:16)-SystemClock.uptimeMillis();
+            long wait=begin+n*(slow?85:17)-SystemClock.uptimeMillis();
             if(wait>0)SystemClock.sleep(wait);
             final int step=n;
             float dy=first?24:slow?14+n*5:12+3*(reverse&&n>19?38-n:n);
-            float current=y+(dy+.125f)*density;
+            float current=y+(dy+(first?.125f:0))*density;
             onUi("scrollMove",()->{
-                int dt=Math.max(2,(int)(SystemClock.uptimeMillis()-stamp[4]));
+                // Deterministic motion timestamps. Measure draw and stop times
+                // against the actual monotonic clock, including UI scheduling.
+                int dt=2+step*(slow?85:17);
                 if(step==0)stamp[0]=System.nanoTime();
                 if(step==moves-1)stamp[1]=System.nanoTime();
                 touch(surface,stamp[4],dt,MotionEvent.ACTION_MOVE,0,x,current,b,current);

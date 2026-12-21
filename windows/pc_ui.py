@@ -148,6 +148,38 @@ def scroll_when_needed(content):
     content.configure(yscrollcommand=viewport)
 
 
+class _PeerTable(ttk.Treeview):
+    """Accumulate partial detents locally, without changing forwarded wheel input."""
+    _wheel_delta = 0
+
+    def __init__(self, parent, **kwargs):
+        super().__init__(parent, **kwargs)
+        if self.tk.call('tk', 'windowingsystem') == 'win32':
+            self.bind('<MouseWheel>', self.wheel)
+            for event in ('<Leave>', '<FocusOut>', '<Unmap>'):
+                self.bind(event, self.reset_wheel, add='+')
+
+    def reset_wheel(self, event=None):
+        self._wheel_delta = 0
+
+    def delete(self, *items):
+        self.reset_wheel()
+        return super().delete(*items)
+
+    def wheel(self, event):
+        if event.state & 1:  # Preserve the native Shift + wheel binding.
+            self.reset_wheel()
+            return
+        self._wheel_delta += event.delta
+        # Tcl's integer division rounds small negative deltas down to -1.
+        # Truncate towards zero and carry the signed remainder on both sides.
+        rows = int(self._wheel_delta / 120)
+        if rows:
+            self._wheel_delta -= rows * 120
+            self.yview_scroll(-rows, 'units')
+        return 'break'
+
+
 def table(parent, names, headings):
     t = _theme(parent)
     style = t.style
@@ -160,7 +192,7 @@ def table(parent, names, headings):
     style.map('Peers.Treeview', background=[('selected', TINT)], foreground=[('selected', TEXT)])
     frame = tk.Frame(parent, bg=CARD)
     frame.pack(fill='both', expand=True, pady=(0, 12))
-    listing = ttk.Treeview(frame, columns=names, show='headings', style='Peers.Treeview', height=6)
+    listing = _PeerTable(frame, columns=names, show='headings', style='Peers.Treeview', height=6)
     scroll_when_needed(listing)
     for index, (name, title) in enumerate(zip(names, headings)):
         listing.heading(name, text=title, anchor='w')
@@ -217,10 +249,16 @@ def launch(task):
 
 class AccessForm:
     """Local approval only. No field is populated from a remote request."""
-    def __init__(self, parent, access=None, *, limit=None):
+    FILE_MODES = ('write', 'read', 'transfer')
+    FILE_LABELS = ('本机磁盘 · 读写', '本机磁盘 · 只读', '仅传输目录')
+
+    def __init__(self, parent, access=None, *, limit=None, first=False, allow_visit=False, grant=None):
         access = access or pc_pairing.Access()
-        self.limit = limit
-        self.confirm = None
+        self.first, self.limit, self.grant = first, limit, grant
+        self.allow_visit = first and allow_visit and limit is None
+        self.temporary = tk.BooleanVar(parent, False)
+        self.confirm = self.description = self.scope = None
+        self._saved_files = None
         self.flags = {}
         self.panel = tk.Frame(parent, bg=CARD, padx=14, pady=10)
         self.panel.pack(fill='x', pady=(10, 0))
@@ -229,11 +267,19 @@ class AccessForm:
         for key, label in (
             ('view', '共享主屏幕'),
             ('control', '允许键鼠、文字输入与显示适配'),
-            ('files', '文件传输（访问磁盘需单独授权）'),
+            ('files', '文件传输'),
             ('clipboard', '允许桌面连接期间读写剪贴板（含文件）'),
         ):
             value = self.flags[key] = tk.BooleanVar(parent, getattr(access, key))
-            item = tk.Checkbutton(self.panel, text=label, variable=value, command=self.changed,
+            row = self.panel
+            if first and key == 'files':
+                row = tk.Frame(self.panel, bg=CARD)
+                row.pack(fill='x', pady=2)
+                self.scope = ttk.Combobox(row, values=self.FILE_LABELS, width=18, state='readonly')
+                self.scope.current(0)
+                self.scope.bind('<<ComboboxSelected>>', lambda _: self.changed())
+                self.scope.bind('<MouseWheel>', lambda _: 'break')
+            item = tk.Checkbutton(row, text=label, variable=value, command=self.changed,
                                   fg=TEXT, bg=CARD, activeforeground=MINT, activebackground=CARD,
                                   disabledforeground=v.MUTED, selectcolor=BG, font=('Microsoft YaHei UI', -14),
                                   anchor='w', padx=0, pady=3, highlightthickness=0)
@@ -242,29 +288,99 @@ class AccessForm:
                 item.config(state='disabled')
             if key == 'clipboard':
                 self.clipboard = item
+            if key == 'files':
+                self.files = item
+            if key == 'control':
+                self.control = item
+        if self.allow_visit:
+            tk.Frame(self.panel, bg=LINE, height=1).pack(fill='x', pady=6)
+            tk.Checkbutton(self.panel, text='本次连接不授权文件系统', variable=self.temporary,
+                           command=self.changed, fg=TEXT, bg=CARD, activeforeground=MINT,
+                           activebackground=CARD, selectcolor=BG, font=(FONT, -14),
+                           anchor='w', padx=0, pady=3, highlightthickness=0).pack(fill='x')
         self.changed()
+
+    def file_mode(self):
+        if (self.scope is None or self.temporary.get() or
+                not all(self.flags[key].get() for key in ('view', 'control', 'files'))):
+            return 'transfer'
+        choice = self.scope.current()
+        if choice not in (0, 1, 2):
+            raise ValueError('请选择文件访问范围')
+        return self.FILE_MODES[choice]
 
     def view_only(self):
         if self.limit is None or self.limit.view:
             for key, value in self.flags.items():
                 value.set(key == 'view')
+            if self.temporary.get():
+                self._saved_files = (False, False)
             self.changed()
 
     def changed(self):
         values = self.flags
+        temporary = self.temporary.get()
+        if temporary:
+            if self._saved_files is None:
+                self._saved_files = values['files'].get(), values['clipboard'].get()
+            values['files'].set(False)
+        elif self._saved_files is not None:
+            files, clipboard = self._saved_files
+            self._saved_files = None
+            values['files'].set(files)
+            values['clipboard'].set(clipboard)
+        full = self.first and values['view'].get() and values['control'].get()
+        file_scope = '仅传输目录'
+        if self.grant:
+            file_scope = '本机磁盘 · ' + ('读写' if self.grant.writable else '只读')
+            if self.grant.deadline is not None:
+                file_scope += ' · 限时授权不延长'
+        elif not self.first and self.limit is None:
+            file_scope = '磁盘范围由「设备与权限」管理'
+        self.control.config(text='允许键鼠与文字输入' if temporary else '允许键鼠、文字输入与显示适配')
+        if self.scope is not None:
+            if full and values['files'].get():
+                self.scope.configure(state='readonly')
+                self.scope.pack(side='right', before=self.files)
+            else:
+                self.scope.configure(state='disabled')
+                self.scope.pack_forget()
+        label = '文件传输' if full else '文件传输（' + file_scope + '）'
+        self.files.config(text='文件传输（本次关闭）' if temporary else label,
+                          state='disabled' if temporary or (self.limit and not self.limit.files) else 'normal')
         enabled = ((self.limit is None or self.limit.clipboard)
                    and all(values[key].get() for key in ('view', 'control', 'files')))
         if not enabled:
             values['clipboard'].set(False)
         self.clipboard.config(state='normal' if enabled else 'disabled')
-        if self.confirm is not None:
-            self.confirm.state(['!disabled' if any(v.get() for v in values.values()) else 'disabled'])
         try:
-            self.summary.config(text='授权范围    ' + self.access().summary(), fg=MINT)
-        except ValueError:
-            self.summary.config(text='请选择至少一项权限', fg=v.RED)
+            if self.description is not None:
+                note = '记住这台设备，撤销前可按所选权限直接连接。'
+                if temporary:
+                    note = '不保存配对，不开放文件、剪贴板或第二控制器。最多 15 分钟，断开即结束。'
+                elif values['files'].get():
+                    note += {
+                        'write': '可浏览本机账户可访问的磁盘（含移动盘和隐藏文件），可下载和上传新文件。',
+                        'read': '仅可浏览和下载本机账户可访问的文件，含移动盘和隐藏文件。',
+                        'transfer': '仅可在快捷传输目录收发文件。',
+                    }[self.file_mode()]
+                self.description.config(text=note)
+            title = '临时访问 · 最多 15 分钟' if temporary else '授权范围'
+            self.summary.config(text=title + '    ' + self.access().summary(), fg=MINT)
+            valid = True
+        except ValueError as error:
+            self.summary.config(text=str(error), fg=v.RED)
+            valid = False
+        if self.confirm is not None:
+            self.confirm.state(['!disabled' if valid else 'disabled'])
+            if self.allow_visit:
+                self.confirm.config(text='仅允许本次' if temporary else '允许连接')
 
     def access(self):
+        if self.temporary.get():
+            if not self.allow_visit or not self.flags['view'].get():
+                raise ValueError('本次访问需要共享主屏幕')
+            return pc_pairing.Access(control=self.flags['control'].get())
         return pc_pairing.Access(**{key: v.get() for key, v in self.flags.items()})
 
 

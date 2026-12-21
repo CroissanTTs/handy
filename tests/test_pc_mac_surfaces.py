@@ -138,7 +138,8 @@ def test_five_surfaces_keep_one_desktop_and_only_current_input(tmp_path, size, p
 
 
 @pytest.mark.parametrize("flush", [False, True], ids=["single-batch", "individual-edges"])
-def test_mac_double_click_keeps_two_positioned_pairs_without_extra_events(tmp_path, flush):
+@pytest.mark.parametrize("clicks", [1, 2, 3], ids=["single", "double", "triple"])
+def test_mac_click_series_preserves_positioned_pairs_without_extra_events(tmp_path, flush, clicks):
     _, view, _ = session(tmp_path)
     desk = view.desktop
     split(desk)
@@ -150,12 +151,12 @@ def test_mac_double_click_keeps_two_positioned_pairs_without_extra_events(tmp_pa
         desk._take_media()
         point = SimpleNamespace(x=16, y=38)
         actual = []
-        for down in (True, False, True, False):
+        for down in (True, False) * clicks:
             view.click(point, 1, down)
             if flush:
                 actual.extend(desk._take_commands())
         actual.extend(desk._take_commands())
-        assert actual == [DRAG, dict(DRAG, down=False)] * 2
+        assert actual == [DRAG, dict(DRAG, down=False)] * clicks
         assert not view.controls.buttons and not desk._held
         assert not desk._take_media()
 
@@ -264,3 +265,50 @@ def test_viewer_never_opens_an_input_channel_on_replacement(tmp_path):
             assert take() == [dict(type='ack', sequence=seq)]
 
     display(tmp_path, script, control=False)
+
+
+def replay_mac_covers(folder):
+    """Use the same fixed Apple image hashes as the Android loopback probe."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from tests.office_input_probe import cover_frames
+    from tests.test_pc_viewer_pause import display
+
+    samples = cover_frames(folder)
+    assert len(samples) == 9
+    for control in (False, True):
+        completed = []
+
+        def script(desk, take):
+            for seq, (width, height, jpeg) in enumerate(samples, 1):
+                last = desk.input_generation
+                yield b'J', state((width, height))
+                assert desk.waiting_for_frame
+                if seq > 1:
+                    assert last != desk.input_generation
+                    assert not desk.send_actions([text('stale')], generation=last)
+                    assert not desk.presented(seq-1)
+                desk.send(DRAG)
+                assert not take()
+                yield b'V', VIDEO_HEADER.pack(1, 3, seq, width, height, 0, 0, 0, len(jpeg)) + jpeg
+                current, image, _ = desk.frames.get(timeout=3)
+                assert current == seq and image.size == (width, height)
+                with Image.open(BytesIO(jpeg)) as reference:
+                    assert image.convert('RGB').tobytes() == reference.convert('RGB').tobytes()
+                assert desk.presented(seq)
+                assert take() == [dict(type='ack', sequence=seq)]
+                completed.append(seq)
+
+        with TemporaryDirectory(prefix="handy-mac-covers-") as private:
+            display(Path(private), script, control=control)
+        assert completed == list(range(1, 10))
+        print(f"control={control}, 9 exact decodes/ACKs, 8 replacements, no stale input")
+
+
+if __name__ == '__main__':
+    import argparse
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser(description=replay_mac_covers.__doc__)
+    parser.add_argument('--mac-covers', required=True, type=Path)
+    replay_mac_covers(parser.parse_args().mac_covers)

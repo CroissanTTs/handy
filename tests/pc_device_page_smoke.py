@@ -1,4 +1,4 @@
-"""Offline Apple 72–74 verification. Use only a fresh, disposable browser context."""
+"""Offline Apple 72–78 verification. Use only a fresh, disposable browser context."""
 import argparse
 from pathlib import Path
 
@@ -209,7 +209,71 @@ def verify_mobile13(page):
     verify_mobile12(page)
 
 
-def run(path, channel=None, mobile11=False, mobile12=False, mobile13=False):
+def verify_mobile14(page):
+    page.set_default_timeout(4000)
+    build, route, suite = (page.locator('#'+name) for name in ('build','route','suite'))
+    if build.input_value() == '74':
+        # Upstream keeps its Apple 74 landing page. The Windows bundle
+        # opens directly on Mac 78. Both accept the same explicit links.
+        page.goto(page.url.split('#')[0]+'#apple78-pcmac-rc23a14')
+        page.reload()
+    assert build.input_value() == '78' and suite.input_value() == 'rc23a14'
+    page.locator('#scrollDetails summary').click()
+    directions = ('phone','pad','padpc','phonepc','macpc','pcmac','androidpc','androidmac')
+    base = page.url.split('#')[0]
+    for apple in ('78','77mac78','78mac77'):
+        build.select_option(apple)
+        suite.select_option('rc22a13')
+        previous = {name: page.evaluate('n=>storeKey(n)',name) for name in directions}
+        suite.select_option('rc23a14')
+        for name in directions:
+            route.select_option(name)
+            assert page.url.endswith(f'#apple{apple}-{name}-rc23a14'), page.url
+            key, label = page.evaluate('n=>[storeKey(n),version(n)]',name)
+            android = name.startswith('android')
+            assert (key != previous[name]) == (name not in ('phone','pad')), key
+            assert ('w23a14' in key) == (name not in ('phone','pad')), key
+            assert ('Windows 0.15 RC 23' in label) == ('pc' in name), label
+            assert ('Android 0.15 RC 14' in label) == android, label
+            rows = page.locator('#list [data-id]').evaluate_all('a=>a.map(n=>n.dataset.id)')
+            assert len(rows) == len(set(rows)) and 'androidKeys22' not in rows
+            for item in ('androidTouch13','start23','androidKeys23','dock23'):
+                assert (item in rows) == android, (apple,name,item)
+            assert ('grant23' in rows) == name.endswith('pc')
+            mac_host = name in ('phone','pad','pcmac','androidmac')
+            assert ('click78' in rows) == (mac_host and apple.endswith('78')), (apple,name)
+            source = apple.endswith('78') if name == 'macpc' else apple.startswith('78')
+            scroll = android or (name != 'pcmac' and source)
+            assert ('scroll78' in rows) == scroll, (apple,name)
+            assert page.locator('#inputModeField').is_visible() == scroll
+            for w,h in ((390,844),(844,390),(1024,768),(768,1024)):
+                page.set_viewport_size(dict(width=w,height=h))
+                assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), (name,w)
+    route.select_option('androidpc')
+    item = page.locator('[data-id="androidKeys23"] [data-status="pass"]')
+    item.click()
+    page.locator('#inputMode').select_option('fine')
+    assert page.evaluate("scrollKey('androidpc').endsWith('-fine')")
+    page.reload()
+    assert item.get_attribute('aria-pressed') == 'true'
+    suite.select_option('rc22a13')
+    page.locator('#scrollDetails summary').click()
+    assert not item.count() and not page.locator('#inputModeField').is_visible()
+    assert page.locator('[data-id="androidKeys22"]').count() == 1
+    suite.select_option('rc23a14')
+    assert item.get_attribute('aria-pressed') == 'true'
+    route.select_option('androidmac')
+    assert item.get_attribute('aria-pressed') == 'false'
+    page.goto(base+'#apple78-pcmac-rc22a13')
+    page.reload()
+    assert route.input_value() == 'pcmac' and suite.input_value() == 'rc22a13'
+    assert page.locator('[data-id="click78"]').count() == 1
+    page.goto(base+'#apple74-androidpc-rc22a13')
+    page.reload()
+    verify_mobile13(page)
+
+
+def run(path, channel=None, mobile11=False, mobile12=False, mobile13=False, mobile14=False):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True, **({'channel': channel} if channel else {}))
         try:
@@ -218,7 +282,9 @@ def run(path, channel=None, mobile11=False, mobile12=False, mobile13=False):
             page.on('pageerror', lambda e: errors.append(str(e)))
             page.on('request', lambda r: outside.append(r.url) if not r.url.startswith('file:') else None)
             page.goto(path.resolve(strict=True).as_uri())
-            if mobile13:
+            if mobile14:
+                verify_mobile14(page)
+            elif mobile13:
                 verify_mobile13(page)
             elif mobile12:
                 verify_mobile12(page)
@@ -227,7 +293,7 @@ def run(path, channel=None, mobile11=False, mobile12=False, mobile13=False):
             else:
                 verify(page)
             assert not errors and not outside, (errors, outside)
-            print(('56 routes, 208 layouts' if mobile13 else '32 routes, 112 layouts' if mobile12 else '16 routes, 48 layouts' if mobile11 else '8 routes, 24 layouts') +
+            print(('80 routes, 304 layouts' if mobile14 else '56 routes, 208 layouts' if mobile13 else '32 routes, 112 layouts' if mobile12 else '16 routes, 48 layouts' if mobile11 else '8 routes, 24 layouts') +
                   ', old links, scoped local results, no network')
         finally:
             browser.close()
@@ -240,5 +306,6 @@ if __name__ == '__main__':
     parser.add_argument('--mobile11', action='store_true', help='Verify the Apple 73 + Android RC 11 candidate')
     parser.add_argument('--mobile12', action='store_true', help='Verify the Apple 74 + Windows RC 22 + Android RC 12 candidate')
     parser.add_argument('--mobile13', action='store_true', help='Verify Apple 74/75 and the Android RC 13 overlay')
+    parser.add_argument('--mobile14', action='store_true', help='Verify Apple 78 + Windows RC 23 + Android RC 14')
     args = parser.parse_args()
-    run(args.page, args.channel, args.mobile11, args.mobile12, args.mobile13)
+    run(args.page, args.channel, args.mobile11, args.mobile12, args.mobile13, args.mobile14)

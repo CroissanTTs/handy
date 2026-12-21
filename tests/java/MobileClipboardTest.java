@@ -258,7 +258,44 @@ public final class MobileClipboardTest implements MobileClipboard.Listener {
         os.reading=null;allowed=true;
         check(bridge.start());os.notifyChange();check(texts.isEmpty());bridge.stop();
     }
+    private void explicitPaste() {
+        OfficeConnection office=new OfficeConnection();
+        int[] resets={0};
+        Runnable paste=()->LocalPaste.paste(phone,office,()->allowed,()->resets[0]++);
+        os.copy(plain("synthetic-secret"));
+        office.allowed=false;paste.run();office.allowed=true;
+        allowed=false;paste.run();allowed=true;
+        phone.focused=false;paste.run();phone.focused=true;
+        phone.destroyed=true;paste.run();phone.destroyed=false;
+        os.denied=true;paste.run();os.denied=false;
+        os.describing=()->allowed=false;paste.run();os.describing=null;allowed=true;
+        os.copy(marked(ClipDescription.EXTRA_IS_SENSITIVE,true));paste.run();
+        os.copy(marked(ClipDescription.EXTRA_IS_REMOTE_DEVICE,true));paste.run();
+        check(os.reads==0&&office.sent.isEmpty()&&resets[0]==0);
+        ClipData first=plain("old");os.copy(first);
+        os.reading=()->os.copy(plain("new"));paste.run();
+        check(first.item.bodyReads==0);
+        os.reading=()->phone.focused=false;paste.run();
+        check(os.data.item.bodyReads==0);
+        os.reading=null;phone.focused=true;
+        for(String bad:new String[]{"","\0","\ud800","界".repeat(5462),"a".repeat(16381)+"🙂","\n".repeat(16372)}) {
+            os.copy(plain(bad));paste.run();
+        }
+        ClipData linked=plain("label");linked.item.uri=new Object();os.copy(linked);paste.run();
+        check(office.sent.isEmpty()&&resets[0]==0&&os.hook==null);
+        for(String exact:new String[]{"  甲  乙\r\n\n\n\t丙  \r\n丁　e\u0301🙂\n\n","🙂".repeat(4096),"\n".repeat(16371)+" "}) {
+            os.copy(rich(exact,"<b>synthetic-secret</b>"));int before=os.reads;paste.run();
+            check(os.reads==before+1&&os.data.item.bodyReads==1&&office.sent.remove(0).equals(exact));
+            check(office.current.getAsBoolean());phone.focused=false;check(!office.current.getAsBoolean());phone.focused=true;
+        }
+        Build.VERSION.SDK_INT=23;
+        os.copy(plain("old Android"));paste.run();check(office.sent.remove(0).equals("old Android"));
+        Build.VERSION.SDK_INT=37;
+        LocalPaste.paste(phone,office,()->allowed,()->allowed=false);
+        check(resets[0]==4&&office.sent.isEmpty()&&os.hook==null&&os.writes==0);
+    }
     public static void main(String[] args) {
+        new MobileClipboardTest().explicitPaste();
         new MobileClipboardTest().changes();
         new MobileClipboardTest().protection();
         new MobileClipboardTest().incoming();
@@ -266,5 +303,19 @@ public final class MobileClipboardTest implements MobileClipboard.Listener {
         new MobileClipboardTest().returnWindow();
         new MobileClipboardTest().returnRace();
         System.out.println("Mobile clipboard synthetic checks passed");
+    }
+}
+
+/** Only the foreground snapshot is exercised here. The authenticated writer
+ * and receipts are covered by PcConfirmedPasteTest on its private loopback. */
+final class OfficeConnection {
+    boolean allowed=true;
+    final List<String> sent=new ArrayList<>();
+    java.util.function.BooleanSupplier current;
+    boolean canPasteLocal(){return allowed;}
+    void pasteLocal(String text,java.util.function.Consumer<Runnable> main,
+                    java.util.function.BooleanSupplier focused,java.util.function.Consumer<String> error) {
+        if(!allowed||!focused.getAsBoolean())throw new AssertionError("inactive paste");
+        sent.add(text);current=focused;
     }
 }

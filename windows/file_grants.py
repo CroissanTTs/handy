@@ -1,4 +1,5 @@
 """Host-selected file access. Each file connection holds one immutable generation."""
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 import threading
@@ -233,18 +234,38 @@ class RememberedGrants(FileGrants):
         self._retry = False
         self.unavailable = False
 
+    @contextmanager
+    def first_pair(self, public, *, writable):
+        """Stage host-bound disk access before publishing a new trusted identity."""
+        with self._lock:
+            if self._retry or self.unavailable:
+                raise PermissionError('请先核对本机的文件授权记录')
+            principal = identity(public)
+            entries = policy.read(self.data)
+            name = policy.key(principal)
+            if name in entries:
+                raise PermissionError('旧的文件授权仍存在，请先核对或收回')
+            anchor = policy.binding(policy.host_fingerprint(self.data), principal, '')
+            policy.write(self.data, {**entries, name: policy.record(anchor, writable)})
+            try:
+                yield
+            except BaseException:
+                # The public key is still unpaired. Do not leave an orphaned rule.
+                policy.write(self.data, entries)
+                raise
+
     def _sync(self):
-        # Temporary phone scopes also belong to one pairing. Replacing a
+        # Timed scopes also belong to one pairing. Replacing a
         # saved pairing must retire these tickets even if its key is reused.
         timed = {k: g for k, g in self._active.items() if not g.serial}
-        restored = {k: g for k, g in timed.items() if k[0] == 'pc'}
+        restored = {}
         try:
             saved = {} if self._retry else policy.read(self.data)
-            if saved or len(restored) < len(timed):
-                wanted = set(saved) | {policy.key(k) for k in timed if k[0] == 'mobile'}
+            if saved or timed:
+                wanted = set(saved) | {policy.key(k) for k in timed}
                 for device in _devices(self, wanted=wanted):
                     key = identity(device.cert)
-                    if key[0] == 'mobile' and key in timed and timed[key].anchor == device.anchor:
+                    if key in timed and timed[key].anchor == device.anchor:
                         restored[key] = timed[key]
                     value = saved.get(policy.key(key))
                     if not device.anchor or not value or value['binding'] != device.anchor:
@@ -334,9 +355,7 @@ def authorize_device(receiver, device, *, writable, seconds=900):
         if isinstance(cert, bytes):
             if device.lease:
                 device.lease.check(refresh=True)
-            lease = receiver.pc_pairs.lease(cert)
-            if not lease.access.files:
-                raise PermissionError('该设备尚未获得文件权限')
+            lease = receiver.pc_pairs.file_limit(cert)
         elif _device(receiver, cert) != device:
             raise PermissionError('配对已变更')
         receiver.file_grants.allow(cert, writable=writable, seconds=seconds, lease=lease,

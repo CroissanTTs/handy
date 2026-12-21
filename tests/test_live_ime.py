@@ -10,6 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 CONTROL = ROOT / 'android/app/src/main/java/com/limelight/control'
 CORE = [CONTROL / (name + '.java') for name in ('Macro', 'PanelInput', 'LiveIme')]
+VIEW = [*CORE, CONTROL / 'PasteShortcut.java', CONTROL / 'LiveImeView.java']
 
 
 def java_tool(name):
@@ -49,7 +50,7 @@ def test_live_ime_android_sdk(tmp_path):
     for api in ('android-37.0', 'android-37', 'android-36', 'android-35'):
         jar = platforms / api / 'android.jar'
         if jar.is_file():
-            compile_java(tmp_path, [*CORE, CONTROL / 'LiveImeView.java'], ['-cp', jar])
+            compile_java(tmp_path, VIEW, ['-cp', jar])
             return
     pytest.skip("No local Android 35+ SDK")
 
@@ -119,18 +120,21 @@ def test_live_ime_connection(tmp_path):
                 KEYCODE_ESCAPE=111,KEYCODE_DPAD_LEFT=21,KEYCODE_DPAD_RIGHT=22,KEYCODE_DPAD_UP=19,
                 KEYCODE_DPAD_DOWN=20,KEYCODE_MOVE_HOME=122,KEYCODE_MOVE_END=123,KEYCODE_PAGE_UP=92,
                 KEYCODE_PAGE_DOWN=93,KEYCODE_SPACE=62,KEYCODE_F1=131,KEYCODE_F12=142,KEYCODE_A=29,
-                KEYCODE_Z=54,KEYCODE_0=7,KEYCODE_9=16,KEYCODE_PASTE=279,KEYCODE_BACK=4;
+                KEYCODE_V=50,KEYCODE_Z=54,KEYCODE_0=7,KEYCODE_9=16,KEYCODE_PASTE=279,KEYCODE_BACK=4,
+                META_CTRL_ON=4096,META_META_ON=65536,META_SHIFT_ON=1,META_ALT_ON=2;
+            public int mods;public boolean canceled;
             int action,code,unicode,repeat;String text;static long clock;long time=++clock;
             public KeyEvent(int a,int c,int u,int r){action=a;code=c;unicode=u;repeat=r;}
             public KeyEvent(String s){action=ACTION_MULTIPLE;text=s;}
             public static boolean isModifierKey(int code){return false;}
-            public int getAction(){return action;} public boolean isCanceled(){return false;}
+            public int getAction(){return action;} public boolean isCanceled(){return canceled;}
             public int getKeyCode(){return code;} public int getUnicodeChar(){return unicode;}
             public int getRepeatCount(){return repeat;} public String getCharacters(){return text;}
             public long getDownTime(){return time;} public long getEventTime(){return time;}
             public int getDeviceId(){return 1;}
-            public boolean isCtrlPressed(){return false;}public boolean isMetaPressed(){return false;}
-            public boolean isShiftPressed(){return false;}public boolean isAltPressed(){return false;}
+            public boolean hasModifiers(int mask){return mods==mask;}public boolean hasNoModifiers(){return mods==0;}
+            public boolean isCtrlPressed(){return (mods&META_CTRL_ON)!=0;}public boolean isMetaPressed(){return (mods&META_META_ON)!=0;}
+            public boolean isShiftPressed(){return (mods&META_SHIFT_ON)!=0;}public boolean isAltPressed(){return (mods&META_ALT_ON)!=0;}
         }''',
         'view.WindowInsets': '''public class WindowInsets {
             public static class Type {public static int ime(){return 1;}}
@@ -226,7 +230,7 @@ def test_live_ime_connection(tmp_path):
         target = tmp_path / (simple + '.java')
         target.write_text(f'package {package};\n{source}', encoding='utf-8')
         stubs.append(target)
-    compile_java(tmp_path, [*CORE, CONTROL / 'LiveImeView.java', *stubs,
+    compile_java(tmp_path, [*VIEW, *stubs,
                             ROOT / 'tests/java/LiveImeViewTest.java'])
     subprocess.run([java_tool('java'), '-cp', tmp_path, 'com.limelight.control.LiveImeViewTest'],
                    cwd=ROOT, check=True, timeout=20)

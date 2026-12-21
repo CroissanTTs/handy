@@ -1,9 +1,51 @@
 """Validate the loopback lab's units and the causal feedback markers."""
 import io
+from types import SimpleNamespace
 
 from PIL import Image
 
 from tests.pc_scroll_smoke import SIZE, TEXT, Trial, mark, peak_kb, p95, read_mark
+
+
+def test_relative_and_positioned_wheel_keep_exact_signed_native_records():
+    from tests.pc_wheel_controls import TRACES, streams
+
+    traces = list(streams())
+    assert len(traces) == 2 * len(TRACES)
+    for trace, steps, sizes in traces:
+        assert steps == [int(trace[-2:]) * x for x in TRACES[trace[:-2]]]
+        assert 0 < sizes[0] < sizes[1]
+
+
+def test_peer_wheel_accumulates_identically_in_both_directions_and_discards_stale_remainders():
+    from windows.pc_ui import _PeerTable
+
+    for sign in (1, -1):
+        rows = []
+        view = _PeerTable.__new__(_PeerTable)
+        view.yview_scroll = lambda n, mode: rows.append((n, mode))
+
+        def send(delta, state=0):
+            return view.wheel(SimpleNamespace(delta=sign*delta, state=state))
+
+        for _ in range(11):
+            assert send(10) == 'break'
+        assert not rows
+        send(10)
+        assert rows == [(-sign, 'units')]
+        send(-60)
+        send(60)
+        send(-240)
+        assert rows[-1] == (2*sign, 'units')
+        send(100)
+        view.reset_wheel()
+        send(20)
+        assert send(120, 1) is None
+        assert len(rows) == 2
+        send(100)
+        assert len(rows) == 2
+        send(140)
+        assert rows[-1] == (-2*sign, 'units')
 
 
 def test_any_one_second_tls_window_is_half_open_and_decimal():

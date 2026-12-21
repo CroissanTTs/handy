@@ -144,6 +144,7 @@ def run():
                 dialog, form = app.approval_window, app.pc_access
                 assert gate.is_set() and dialog and form
                 assert form.access() == (pairs.require(tablet.public) if old else ALL)
+                assert not form.temporary.get()
                 assert pairs.devices().get(tablet.public.hex()) == old
                 if old:
                     assert form.access() == VIEW
@@ -290,10 +291,11 @@ def run():
         fresh = _Tablet(fixture)
         pair(fresh, ALL)
         with screen(fresh, expected=ALL):
-            assert not runtime.file_grants.entries()
+            entry, = runtime.file_grants.entries()
+            assert entry[0] == ('pc', fresh.public) and entry[1].writable and entry[2] is None
             assert receiver.pc_input_status.counts() == (0, 0, 0)
         assert not errors
-        print('First normal approval offers four rights, no disk grant, ready advertises input, files and clipboard')
+        print('First reviewed desktop includes host-bound disk access, input, files and clipboard')
 
 
 if __name__ == '__main__':

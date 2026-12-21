@@ -23,7 +23,8 @@ MEDIA_PONG_INTERVAL = 3.0
 INPUT_FENCE_TIMEOUT = 15.0
 MEDIA_COMMANDS = frozenset(('ack', 'pong', 'video_error', 'stop', 'config', 'display_pause'))
 RETIRE_DECODER = object()
-CONTROL_FEATURES = frozenset(('input', 'input-v1', 'display-mode', 'viewport', 'clipboard-v1', 'ime-caret-v1', pc_keymap.EXTENDED_MAC))
+CONTROL_FEATURES = frozenset(('input', 'input-v1', 'display-mode', 'viewport', 'clipboard-v1', 'ime-caret-v1',
+                              pc_keymap.EXTENDED_MAC, pc_keymap.REGIONAL_MAC))
 
 
 def configuration(strategy='auto', adapt=False, rate=4096):
@@ -122,6 +123,8 @@ class ReceiverFeatures:
         if not self._request_control and name in CONTROL_FEATURES:
             return False
         if name == pc_keymap.EXTENDED_MAC and (self.platform != 'macos' or not self.supports('input')):
+            return False
+        if name == pc_keymap.REGIONAL_MAC and not self.supports(pc_keymap.EXTENDED_MAC):
             return False
         if self.features is not None:
             return name in self.features
@@ -514,6 +517,9 @@ class Desktop:
             if action not in MEDIA_COMMANDS:
                 if self._opening or self._input_error or self.waiting_for_frame or not self.receiver.supports('input'):
                     return
+                if (action == 'key' and event.get('code') in pc_keymap.REGIONAL_POSITIONS
+                        and not self.receiver.supports(pc_keymap.REGIONAL_MAC)):
+                    return
             self._enqueue(event)
 
     def _suspended(self):
@@ -647,7 +653,10 @@ class Desktop:
                 # The visual keyboard also offers physical positions (e.g.
                 # right Ctrl, punctuation and keypad Enter). They must be
                 # named keys supported by this particular destination.
-                if not 1 <= code <= 254 and code not in pc_keymap.key_names(self.receiver.platform):
+                if code in pc_keymap.REGIONAL_POSITIONS:
+                    if not self.receiver.supports(pc_keymap.REGIONAL_MAC):
+                        return False
+                elif not 1 <= code <= 254 and code not in pc_keymap.key_names(self.receiver.platform):
                     return False
                 if (pc_keymap.canonical(code) in pc_keymap.LEGACY_UNAVAILABLE
                         and pc_keymap.legacy_mac(self.receiver)):

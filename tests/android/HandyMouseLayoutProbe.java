@@ -78,7 +78,7 @@ final class HandyMouseLayoutProbe {
                 insetFrame.removeView(root);
                 root.setVisibility(View.VISIBLE);
             });
-            for(int[] size:new int[][]{{530,290},{600,320},{850,450},{482,218}}) {
+            for(int[] size:new int[][]{{530,290},{600,320},{850,450},{482,218},{508,827}}) {
                 drawSize(size[0]+"x"+size[1],dp(size[0]),dp(size[1]));
             }
             drawSize("1280x720",1280,720);
@@ -180,7 +180,12 @@ final class HandyMouseLayoutProbe {
             if(box.width()<dp(48)||box.height()<dp(48)||box.left<0||box.top<0||
                     box.right>root.getWidth()||box.bottom>root.getHeight())
                 throw new IllegalStateException("Control clipped");
-            for(Rect other:targets)if(Rect.intersects(other,box))throw new IllegalStateException("Controls overlap");
+            for(Rect other:targets)if(Rect.intersects(other,box)){
+                // Report only generated layout coordinates and child indices.
+                output.putString("geometry",root.getWidth()+"x"+root.getHeight()+" "+
+                        targets.indexOf(other)+"="+other.toShortString()+" "+targets.size()+"="+box.toShortString());
+                throw new IllegalStateException("Controls overlap");
+            }
             targets.add(box);
             if(item instanceof Button) {
                 Button button=(Button)item;

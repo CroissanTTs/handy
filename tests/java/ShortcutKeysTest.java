@@ -11,9 +11,64 @@ public final class ShortcutKeysTest {
         try {action.run();throw new AssertionError("expected rejection");}
         catch(IllegalArgumentException ok) {}
     }
+    private static Set<Integer> checkPage(DesktopKeys.Layout deck,int min) {
+        Set<Integer> positions=new TreeSet<>();
+        for(DesktopKeys.Slot slot:deck.keys) {
+            eq(slot.left>=0&&slot.right<=deck.width&&slot.top>=0&&slot.bottom<=deck.height,true);
+            eq(slot.right-slot.left>=min&&slot.bottom-slot.top>=min,true);
+            eq(positions.add(slot.position),true);
+            for(DesktopKeys.Slot peer:deck.keys)if(slot!=peer)
+                eq(slot.left<peer.right&&peer.left<slot.right&&slot.top<peer.bottom&&peer.top<slot.bottom,false);
+        }
+        return positions;
+    }
+    private static void checkLayouts(boolean mac,Set<Integer> standard) {
+        for(DesktopKeys.Region region:DesktopKeys.Region.values()) {
+            Set<Integer> extras=new TreeSet<>();
+            if(mac&&region==DesktopKeys.Region.UK)extras.add(0x156);
+            if(mac&&region==DesktopKeys.Region.JAPAN)extras.addAll(List.of(0x17d,0x173,0x17b,0x179));
+            Set<Integer> expected=new TreeSet<>(standard);
+            expected.addAll(extras);
+            for(int size:new int[]{72,86,104})for(float density:new float[]{1,1.25f,2.625f,3.5f}) {
+                int min=Math.round(44*density),max=Math.round(72*density),pad=Math.round(3*density);
+                for(int dp:new int[]{280,320,390,640,768,995,996,1024,1366,2048}) {
+                    int width=Math.round(dp*density);
+                    DesktopKeys.Layout main=new DesktopKeys.Layout(mac,false,width,min,max,pad,size,region);
+                    DesktopKeys.Layout more=new DesktopKeys.Layout(mac,true,width,min,max,pad,size,region);
+                    Set<Integer> page=checkPage(main,min),additional=checkPage(more,min);
+                    eq(main.height,min*(!mac&&size==72?5:6));
+                    if(dp>=320)eq(more.width,width);
+                    eq(Collections.disjoint(page,additional),true);
+                    if(mac) {
+                        eq(page.containsAll(extras),true);
+                        eq(additional.contains(0x19d),true);
+                        eq(additional.contains(0x129),region==DesktopKeys.Region.JAPAN);
+                        eq(additional.contains(0x1b8),region==DesktopKeys.Region.JAPAN);
+                        for(DesktopKeys.Slot key:main.keys)if(key.name.equals("ENTER"))
+                            eq(key.bottom-key.top,extras.isEmpty()?min:min*2);
+                    } else {
+                        eq(page.size(),size);
+                        eq(additional.size(),104-size);
+                        eq(page.contains(0x1dd),size!=86);
+                        eq(page.contains(0x13b),size!=72);
+                        eq(page.contains(0x19c),size==104);
+                        for(String token:List.of("LEFT","RIGHT","UP","DOWN","INSERT","DELETE","HOME","END",
+                                "PAGEUP","PAGEDOWN","CTRL","RCTRL","SHIFT","RSHIFT","WIN","RWIN","ALT","RALT"))
+                            eq(page.contains(DesktopKeys.position(token)),true);
+                    }
+                    page.addAll(additional);
+                    eq(page,expected);
+                }
+            }
+        }
+    }
     public static void main(String[] args) {
         Set<Integer> contract=new TreeSet<>();
         for(String arg:args)contract.add(Integer.parseInt(arg));
+        for(int width:new int[]{320,1366}) {
+            eq(new DesktopKeys.Layout(false,false,width,44,72,3).keys.size(),86);
+            eq(new DesktopKeys.Layout(false,true,width,44,72,3).keys.size(),18);
+        }
         for(boolean mac:new boolean[]{false,true}) {
             Set<Integer> positions=new TreeSet<>(),editorKeys=new TreeSet<>();
             for(boolean extra:new boolean[]{false,true}) {
@@ -26,27 +81,7 @@ public final class ShortcutKeysTest {
             for(int i=0;i<ShortcutKeys.PAGES.length;i++)
                 for(String[] row:ShortcutKeys.rows(i,mac))for(String token:row)editorKeys.add(DesktopKeys.position(token));
             eq(positions.size(),104);eq(editorKeys,positions);
-            for(float density:new float[]{1,1.25f,2.625f,3.5f}) {
-                int min=Math.round(44*density),pad=Math.round(3*density);
-                for(int dp:new int[]{280,320,390,640,768,995,996,1024,1366,2048}) {
-                    int width=Math.round(dp*density);
-                    Set<Integer> union=new TreeSet<>();
-                    for(boolean extra:new boolean[]{false,true}) {
-                        DesktopKeys.Layout deck=new DesktopKeys.Layout(mac,extra,width,min,Math.round(72*density),pad);
-                        if(extra&&dp>=320)eq(deck.width,width);
-                        if(!extra&&!mac&&2*width>=45*min+4*pad)eq(deck.keys.size(),104);
-                        Set<Integer> single=new TreeSet<>();
-                        for(DesktopKeys.Slot slot:deck.keys) {
-                            eq(slot.left>=0&&slot.right<=deck.width&&slot.top>=0&&slot.bottom<=deck.height,true);
-                            eq(slot.right-slot.left>=min&&slot.bottom-slot.top>=min,true);
-                            eq(single.add(slot.position),true);union.add(slot.position);
-                            for(DesktopKeys.Slot peer:deck.keys)if(slot!=peer)
-                                eq(slot.left<peer.right&&peer.left<slot.right&&slot.top<peer.bottom&&peer.top<slot.bottom,false);
-                        }
-                    }
-                    eq(positions,union);
-                }
-            }
+            checkLayouts(mac,positions);
             if(!contract.isEmpty())eq(positions,contract);
             eq(DesktopKeys.position("NUMENTER"),0x19c);
             eq(DesktopKeys.position("ENTER"),0x11c);
@@ -59,8 +94,8 @@ public final class ShortcutKeysTest {
         // shortcut editor above must keep covering the same wire positions.
         eq(Arrays.asList(DesktopKeys.rows(true,false)[5]),
                 List.of("CTRL","OPTION","CMD","SPACE","RCMD","ROPTION","LEFT","DOWN","RIGHT"));
-        eq(Arrays.asList(DesktopKeys.rows(false,false)[5]).subList(0,8),
-                List.of("CTRL","WIN","ALT","SPACE","RALT","RWIN","MENU","RCTRL"));
+        eq(Arrays.asList(DesktopKeys.rows(false,false)[5]).subList(0,7),
+                List.of("CTRL","WIN","ALT","SPACE","RALT","RWIN","RCTRL"));
         String key=ShortcutKeys.pick("","SPACE");
         eq(ShortcutKeys.pick(key,"CMD"),"CMD+SPACE");
         eq(ShortcutKeys.pick("cmd+space","K"),"CMD+K");

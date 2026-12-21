@@ -2,11 +2,14 @@
 import argparse
 import asyncio
 import base64
+import hashlib
+import io
 import json
 from pathlib import Path
 import re
 import struct
 import tempfile
+import time
 
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
@@ -184,12 +187,10 @@ def check(host, info):
 
 def scroll_target(host, pattern):
     from tests.pc_scroll_smoke import Trial
-    # 4 dp of slop, then six high-resolution wheel units per dp.
-    # The first sample is 1/8 dp beyond the step to avoid density rounding.
-    # The carried 0.75 unit makes the first reverse step -17.25, truncated
-    # toward zero. Subsequent reverse steps carry the remaining -0.25 unit.
-    deltas = {'first': [120], 'slow': [60]+[30]*13, 'fast': [48]+[18]*38,
-              'reverse': [48]+[18]*19+[-17]+[-18]*18}[pattern]
+    # Automatic on Windows uses one 24 dp notch. In fine mode the very
+    # first event includes the complete distance used to establish intent.
+    deltas = {'first': [120], 'slow': [70]+[25]*13, 'fast': [60]+[15]*38,
+              'reverse': [60]+[15]*19+[-15]*19}[pattern]
     scene = Trial(1, 0, 4, 10000)
     host.link = scene.link
     host.capture_factory = lambda: scene
@@ -262,7 +263,9 @@ def check_side_rail(host, info, mac, pointer):
     if pointer:
         buttons = [(e['button'], e['down']) for e in mouse if e['type'] == 'button']
         wheel = [e['vertical'] for e in mouse if e['type'] == 'wheel']
-        if (buttons != [(1, True), (1, False)] * 4 or len(wheel) != 2 or min(wheel) <= 0
+        # At 25 dp a known Mac gets a precise delta and Windows a full notch.
+        if (buttons != [(1, True), (1, False)] * 4 or len(wheel) != 2
+                or not all(123 <= delta <= 127 if mac else delta == 120 for delta in wheel)
                 or not any(e['type'] == 'move_abs' for e in mouse)):
             raise RuntimeError(f'Bad synthetic {pointer} input: buttons={buttons[:12]}, wheel={wheel[:6]}')
     # Preserve physical scan codes including the extended Enter and right
@@ -276,9 +279,97 @@ def check_side_rail(host, info, mac, pointer):
                 key_events=len(keys), committed=len(''.join(text)), linefeeds=134, acks=len(host.feedback))
 
 
+def cover_frames(folder):
+    """Pinned synthetic Apple samples only. Never read a whole directory or take a screenshot."""
+    from PIL import Image
+    samples = {
+        'wake': '6dc4cdabd5b103728a9cd6b7bb24c88a6d4695bcf8d0914414693f5aa235964d',
+        'wakeOnly': '57caa06495f80d30fc7a388507c36bc946d57e7d0176b52ab303de9565368179',
+        'preparing': 'f49a830e12d8bd9e5520c15953a136dacee2587571c218d71f51795b4ba85067',
+        'permission': '02c442b1f47a05a6ccd7cc61849a700be5f009b46ecb6f5c349d19912ce04d53',
+        'restricted': '0ebfff5e1f88d1045d9d3ff9687ecd0d0a01f5bfa59e23f557feccd2d4e5953e',
+        'retry': '229714a73f40202fafe1856f023fdad71cfa19a0dda920c70551321afe522679',
+        'restoring': 'd925a54fbbbf59a206fb3904ca2727a193c91049c9b03d70e9d0a128207375f5',
+    }
+    frames = []
+    for name, digest in samples.items():
+        path = folder / f'cover-{name}.jpg'
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024*1024:
+            raise ValueError('Expected Apple 77 cover')
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError('Unrecognized cover')
+        frames.append((960, 540, data))
+    for width, height in ((960, 540), (1280, 720)):
+        buf = io.BytesIO()
+        Image.new('RGB', (width, height), (42, 95, 117)).save(buf, 'JPEG')
+        frames.append((width, height, buf.getvalue()))
+    return frames
+
+
+class CoverFixture(InputFixture):
+    """Mac-style surface changes on the normal PC handshake, with no OS input."""
+    def __init__(self, root, covers):
+        super().__init__(root)
+        self.frames = cover_frames(covers)
+        self.timeline = []
+
+    async def _write(self, writer, lock, typ, value, *args, **kwargs):
+        if typ == b'J' and value.get('type') == 'input_ready':
+            # The late lane intentionally waits for the production media ACK.
+            deadline = time.perf_counter() + 6
+            while not self.feedback:
+                if time.perf_counter() >= deadline:
+                    raise TimeoutError('Media failed to progress before input')
+                await asyncio.sleep(.01)
+            await asyncio.sleep(.60)
+        await super()._write(writer, lock, typ, value, *args, **kwargs)
+        if typ == b'J' and value.get('type') in ('ready', 'input_ready', 'state'):
+            self.timeline.append((value['type'], time.perf_counter()))
+
+    async def _frames_v2(self, writer, lock, encoder, closing, ready, view):
+        from windows.office_adaptive import VIDEO_HEADER
+        view.feedback = encoder.policy
+        if view.pause is None:
+            raise ValueError('Need a desktop with display pause')
+        caps = dict(view.pc_ready, platform='macos')
+        await self._write(writer, lock, b'J', dict(type='ready', width=960, height=540, fps_limit=60,
+                          tile=64, codec='adaptive-v4', **caps),
+                          queued=view.split.announced.set if view.split else None)
+        for seq, (width, height, data) in enumerate(self.frames, 1):
+            view.mode = dict(width=width, height=height, adapted=False, reason='disabled')
+            view.pause.displaying = True
+            await self._write(writer, lock, b'J', dict(type='state', display=True, **view.mode))
+            # Give the UI observer an interval in which no old bitmap may remain.
+            await asyncio.sleep(.45)
+            body = VIDEO_HEADER.pack(1, 3, seq, width, height, 0, 0, 0, len(data)) + data
+
+            def queued():
+                encoder.policy.sent(seq, len(body)+5)
+                ready.set()
+
+            await self._write(writer, lock, b'V', body, queued=queued, timing=dict(budget_wait=0., drain=0.))
+            while seq in self.issued and not closing.is_set():
+                await asyncio.sleep(.01)
+            if closing.is_set():
+                return
+            if seq == 1 and view.split:
+                await asyncio.wait_for(view.split.bound.wait(), timeout=6)
+            await asyncio.sleep(1.1 if seq == 1 else .55)
+        await closing.wait()
+
+    def timings(self):
+        if not self.timeline:
+            return {}
+        base = self.timeline[0][1]
+        return dict(first_ack_ms=round((self.feedback[0][0]-base)*1000) if self.feedback else None,
+                    input_sent_ms=next((round((t-base)*1000) for label,t in self.timeline
+                                        if label=='input_ready'), None), acks=len(self.feedback))
+
+
 def run(lab, *, rotate=False, rail_only=False, view_only=False, scroll=None, refresh=0,
-        keyboard=None, pointer=None, stored=False):
-    if view_only and not rail_only:
+        keyboard=None, pointer=None, stored=False, covers=None):
+    if view_only and not (rail_only or covers):
         raise ValueError('View-only verification requires the isolated rotation scenario.')
     if lab.execute('shell','getprop','ro.boot.qemu.avd_name') not in ('HandyPure013', 'HandyPerf014'):
         raise ValueError('Requires a disposable HandyPure013 or HandyPerf014 emulator.')
@@ -293,11 +384,11 @@ def run(lab, *, rotate=False, rail_only=False, view_only=False, scroll=None, ref
                                                               serialization.NoEncryption()))
         public = base64.b64encode(cert.public_bytes(encoding.DER)).decode('ascii')
         peer = {}
-        host = InputFixture(root, mac_keyboard=keyboard == 'mac')
+        host = CoverFixture(root, covers) if covers else InputFixture(root, mac_keyboard=keyboard == 'mac')
         if scroll:
             setup = scroll_target(host, scroll)
         try:
-            if keyboard == 'mac':
+            if keyboard == 'mac' or covers:
                 # Mac controllers use PC authentication. A platform field in
                 # the legacy mobile handshake should be rejected, not ignored.
                 host.fixture_alpn = pc_pairing.PC_SPLIT_ALPN
@@ -305,7 +396,7 @@ def run(lab, *, rotate=False, rail_only=False, view_only=False, scroll=None, ref
                 if not re.fullmatch(r'[a-f0-9]{64}', client):
                     raise ValueError('Invalid synthetic peer.')
                 peer['testPcPublic'] = client
-                host.pc_pairs._store({}, client, 'AVD fixture', pc_pairing.Access(control=True))
+                host.pc_pairs._store({}, client, 'AVD fixture', pc_pairing.Access(control=not view_only))
             else:
                 der = base64.b64decode(lab.instrument('identity')['testPublic'], validate=True)
                 client = x509.load_der_x509_certificate(der)
@@ -318,7 +409,10 @@ def run(lab, *, rotate=False, rail_only=False, view_only=False, scroll=None, ref
                 raise RuntimeError('Loopback unavailable.')
             lab.execute('reverse','--no-rebind',OFFICE,'tcp:'+str(host.port))
             try:
-                if scroll:
+                if covers:
+                    info = lab.instrument('media', mode=4, macCovers='true', readonly=str(view_only).lower(),
+                                          hostTestPublic=public, **peer)
+                elif scroll:
                     info = lab.instrument('scroll', mode=0, pattern=scroll, refresh=refresh, target=setup[2],
                                           hostTestPublic=public)
                 else:
@@ -327,6 +421,8 @@ def run(lab, *, rotate=False, rail_only=False, view_only=False, scroll=None, ref
                                           readonly=str(view_only).lower(), rotate=str(rotate).lower(),
                                           hostTestPublic=public, **peer, **touch)
             except RuntimeError as exc:
+                if covers:
+                    raise RuntimeError(f'{exc} view_only={view_only} {host.timings()} {host.events[:8]}') from None
                 raise RuntimeError(f'{exc}  Phases: {host.events[:8]}') from None
             finally:
                 lab.execute('reverse','--remove',OFFICE)
@@ -336,6 +432,17 @@ def run(lab, *, rotate=False, rail_only=False, view_only=False, scroll=None, ref
             finally:
                 if peer and lab.instrument('pcForget', **peer).get('removed') != 'true':
                     raise RuntimeError('Temporary keyboard identity not removed.')
+        if covers:
+            expected = ['adaptive-v4'] if view_only else ['adaptive-v4', 'input-v1']
+            if (info.get('surfaces') != '9' or info.get('retired') != '8' or host.channels != expected
+                    or (not view_only and info.get('heldForInput') != 'true')
+                    or info.get('readOnly') != str(view_only).lower() or host.modes != [True]
+                    or [seq for _, seq, *_ in host.feedback] != list(range(1,10))
+                    or host.keys.events or host.mouse_packets or host.attempts):
+                raise RuntimeError(f'Cover check failed, view only={view_only}, lanes={host.channels}, '
+                                   f'ACK count={len(host.feedback)}')
+            return dict(view_only=view_only, surfaces=9, retired=8, **host.timings(),
+                        channels=host.channels, inputs=0)
         if scroll:
             return scroll_receipt(host, info, setup, scroll, refresh)
         if (rotate or rail_only) and info.get('rotation') != 'true':
@@ -375,9 +482,9 @@ def check_layouts(lab):
         except (RuntimeError, KeyError, ValueError) as error:
             raise RuntimeError(f'Home layout {width}x{height} dp: {error}') from error
     mouse = lab.instrument('mouseLayout')
-    if mouse.get('mouseLayouts') != '30':
+    if mouse.get('mouseLayouts') != '35':
         raise RuntimeError('Incomplete mouse layout matrix.')
-    return dict(homeLayouts=len(sizes), taps=taps, mouseLayouts=30)
+    return dict(homeLayouts=len(sizes), taps=taps, mouseLayouts=35)
 
 
 if __name__ == '__main__':
@@ -393,12 +500,15 @@ if __name__ == '__main__':
                           help='Fresh test copy only. Verify desktop gestures with both keyboards, peers and modes')
     rotation.add_argument('--scroll', choices=('first','slow','fast','reverse','all'),
                           help='Send two-finger gestures through the installed synthetic desktop')
+    rotation.add_argument('--mac-covers', type=Path, help='Apple 77 synthetic cover folder, both desktop roles')
     parser.add_argument('--refresh', type=int, choices=(0,30,60), default=0)
     parser.add_argument('--layouts', action='store_true', help='Also cover home and mouse layout sizes at 340 dpi.')
     args = parser.parse_args()
     lab = Lab(args.serial, args.port)
     results = check_layouts(lab) if args.layouts else {}
-    if args.scroll:
+    if args.mac_covers:
+        results['covers'] = [run(lab, covers=args.mac_covers, view_only=only) for only in (True, False)]
+    elif args.scroll:
         patterns = ['first','slow','fast','reverse'] if args.scroll == 'all' else [args.scroll]
         results['scroll'] = [run(lab, scroll=pattern, refresh=args.refresh) for pattern in patterns]
     elif args.rotation_only:

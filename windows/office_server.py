@@ -1038,6 +1038,7 @@ class OfficeReceiver:
 
     def stop(self):
         with self._lifecycle:
+            self.pc_pairs.end_visit()
             self.file_grants.disconnect()
             self.clipboard_grants.revoke(forget=False)
             if self._reservation is not None:
@@ -1268,9 +1269,18 @@ class OfficeReceiver:
             pass
         return not (reader.at_eof() or reader.exception() is not None or writer.is_closing())
 
+    def approve_visit(self, token, access):
+        # A checked regular review is restricted to one primary display.
+        # Do not displace an existing viewer or invite a second controller.
+        with self._claim_lock, pc_pairing.LOCK:
+            if self._active or self._collaborators or self.pc_pairs.temporary_guest:
+                self.pc_pairs.decide(token, False)
+                return False
+            return self.pc_pairs.decide(token, True, access=access, temporary=True)
+
     def _desktop_reason(self):
         # The caller holds both the slot and pairing locks, on the host loop.
-        if not self.display_release_timeout or self.pc_pairs.temporary_guest:
+        if not self.display_release_timeout or self.pc_pairs.temporary_guest or self.pc_pairs.visit():
             return 'temporary_access'
         if self.reviewing_files() or self.pc_pairs.reviews():
             return 'approval_pending'
@@ -1579,6 +1589,7 @@ class OfficeReceiver:
         active_desktop = None
         notified = False
         transfer = False
+        visit = None
         mobile_session = split = split_control = None
         version3 = False
         closing = asyncio.Event()
@@ -1641,13 +1652,18 @@ class OfficeReceiver:
                     address = writer.get_extra_info('peername')[0].removeprefix('::ffff:')
                     accepted = await self.pc_pairs.request(auth, address, reader)
                     result = self.pc_pairs.pairing_result(auth['name'], accepted)
-                    await self._write(writer, lock, b'J', result)
+                    try:
+                        await self._write(writer, lock, b'J', result)
+                    except BaseException:
+                        if isinstance(accepted, pc_pairing.TemporaryDesktop):
+                            self.pc_pairs.end_visit(accepted)
+                        raise
                     writer.close()
                     await _timed(writer.wait_closed(), 2)
                     return
                 # A borrowed channel must not fall back to pre-existing rights
                 # when regular sharing resumes at the same address and port.
-                if self.pc_pairs.requires_invitation(auth['name']):
+                if self.pc_pairs.requires_invitation(auth['name']) and not self.pc_pairs.visit():
                     raise _SessionError(-4, 'Temporary sharing required')
             has_codec = pc or fields == {'type', 'cert', 'signature', 'codec'}
             if name_channel and not has_codec:
@@ -1690,11 +1706,13 @@ class OfficeReceiver:
                     elif files and auth['codec'] == 'files-v2':
                         challenge += '\nfiles-v2'
                     key.verify(signature, challenge.encode('ascii'), padding.PKCS1v15(), hashes.SHA256())
-                lease = self.pc_pairs.lease(cert) if pc else None
+                lease = self.pc_pairs.channel_lease(cert, auth['name'], auth['codec']) if pc else None
                 if not pc:
                     self._authorize(cert)
                 if pc:
                     access = self._session_access(lease)
+                    if isinstance(lease, pc_pairing.TemporaryDesktop):
+                        visit = lease
                 if pc and ((files and not access.files) or (side and not (access.view and access.control))):
                     raise PermissionError()
             except Exception as exc:
@@ -1709,6 +1727,10 @@ class OfficeReceiver:
                 return
             if side:
                 stage = 'split_input'
+                if visit:
+                    primary = self._split_sessions.get(auth['session'])
+                    if not primary or primary.view.pc_lease is not visit:
+                        raise _SessionError(-4, 'Temporary desktop changed')
                 notified = await self._side_input(reader, writer, lock, cert, auth['session'])
                 return
             if paste or edit:
@@ -1840,22 +1862,29 @@ class OfficeReceiver:
                 except PermissionError as exc:
                     raise _SessionError(-4, 'Authorization revoked') from exc
             if pc:
+                if visit and (configuration['role'] != 'display' or not configuration['display']):
+                    raise _SessionError(-2, 'Temporary access requires a primary desktop')
                 if not (access.control if configuration['role'] == 'controller' else access.view):
                     raise _SessionError(-2, 'Permission not granted')
                 if version4:
                     split_control = split_control and access.control
-                if not access.control or not self.allow_remote_resize or split_control is False:
+                if not access.control or visit or not self.allow_remote_resize or split_control is False:
                     configuration['adapt'] = False
                     configuration.pop('display_target', None)
             # The old Android PC parser accepts exactly type/code/reason and
             # knows no disconnect. A signed label may only suppress this
             # extension. It never establishes identity or confers authority.
-            release_capable = pc and auth['name'] != 'Handy Android'
+            release_capable = pc and not visit and auth['name'] != 'Handy Android'
             conflict = None
             with self._claim_lock:
+                current_visit = self.pc_pairs.visit()
+                if visit and (current_visit is not visit or visit.claimed or self._collaborators):
+                    raise _SessionError(-4, 'Temporary desktop unavailable')
                 if self._active or (not version3 and self._collaborators):
                     raise _SessionError(-3, 'Office session already active')
-                if (pc and version3 and self._viewer is not None and configuration['role'] == 'display'
+                if current_visit and not visit:
+                    conflict = dict(type='error', code=-3, reason='temporary_access')
+                elif (pc and version3 and self._viewer is not None and configuration['role'] == 'display'
                         and configuration['display']):
                     conflict = self._desktop_conflict(
                         lease, release_capable and access.control and split_control is not False)
@@ -1869,6 +1898,8 @@ class OfficeReceiver:
                         self._release_desktop.clear()
                     if role == 'display':
                         self._viewer = claim
+                        if visit:
+                            visit.claimed = True
                         if owner is not None:
                             self._viewer_release = (owner, loop, threading.Event())
                         if pc:
@@ -1902,7 +1933,7 @@ class OfficeReceiver:
                         features.extend(('files-v1', 'files-v2'))
                     if not controller:
                         features.append('reconfigure')
-                        if access.control and self.allow_remote_resize and split_control is not False:
+                        if access.control and not visit and self.allow_remote_resize and split_control is not False:
                             features.extend(['display-mode', 'viewport'])
                         features.append('h264')
                         if access.clipboard and split_control is not False:
@@ -1917,7 +1948,7 @@ class OfficeReceiver:
                                                else partial(self._authorize, cert))
                 if hints:
                     view.pc_ready['device_kind'] = device_profiles.local_kind()
-                    if self.remember_device_hints and isinstance(client_kind, str):
+                    if self.remember_device_hints and not visit and isinstance(client_kind, str):
                         identity = 'pc:' + cert.hex() if pc else 'mobile:' + cert.fingerprint(hashes.SHA256()).hex()
                         device_profiles.remember(self.data, identity, client_kind, background=True)
                 view.spatial = spatial
@@ -1958,7 +1989,8 @@ class OfficeReceiver:
                                          mobile_tiles=version4 and not pc, dict_tiles=version4 and dict_tiles,
                                          regions=regions, mobile_60=mobile_60)
             stage = 'session'
-            self._name_sessions[claim] = ((cert, address), ready, closing)
+            if not visit:
+                self._name_sessions[claim] = ((cert, address), ready, closing)
             media = (self._controller_frames(writer,lock,closing,ready,view) if controller else
                      self._frames_v2(writer, lock, encoder, closing, ready, view) if view else
                      self._frames(writer, lock, capture, encoder, closing, ready))
@@ -2021,6 +2053,8 @@ class OfficeReceiver:
                     pass
         finally:
             closing.set()
+            if claimed and visit:
+                self.pc_pairs.end_visit(visit)
             if transfer:
                 self._release_transfers -= 1
             if active_desktop is not None and self._release_desktop is active_desktop:
@@ -2125,7 +2159,8 @@ class OfficeReceiver:
                 if view.split_control is not None:
                     value, _ = _split_config(value, view.split_control)
                 value = _view_config(value,view.version3,view.config.get('role'),view.spatial)
-                if worker is None or (view.pc_lease is not None and not self.allow_remote_resize):
+                if (worker is None or isinstance(view.pc_lease, pc_pairing.TemporaryDesktop)
+                        or (view.pc_lease is not None and not self.allow_remote_resize)):
                     value['adapt'] = False
                     value.pop('display_target', None)
             elif video_error:
@@ -2696,7 +2731,9 @@ class OfficeReceiver:
 
     async def _revocation(self, cert, worker, check=None, *, lease=None):
         while True:
-            await asyncio.sleep(1)
+            wait = min(1, max(0, lease.deadline - time.monotonic())) if isinstance(
+                lease, pc_pairing.TemporaryDesktop) else 1
+            await asyncio.sleep(wait)
             try:
                 if lease is not None:
                     lease.check(refresh=True)

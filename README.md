@@ -2,11 +2,13 @@
 
 用手机操作电脑，在平板上看桌面，或在另一台电脑上切换多个已连接的桌面。Handy 直接连接双方设备，局域网内无需注册账号或搭建中转服务器。已有虚拟局域网也可使用，链路是否经过中继由该网络决定。
 
-**Windows 0.15.0-rc.22 · Android 0.15.0-rc.13**　Windows 主程序为 `Handy.exe`。新设备首次使用安全码申请常规配对时，机主可以在画面、键鼠、文件和剪贴板四项预选权限中取消不需要的项目。已有记录保持原权限。只帮一次忙时，选择[临时共享与临时访问](docs/release-0.15.0-rc.9.md)。默认 7 分钟、仅显示。
+**Windows 0.15.0-rc.23 · Android 0.15.0-rc.14**　Windows 主程序为 `Handy.exe`。新电脑通过安全码首次常规配对时，预选画面、键鼠、文件和剪贴板。文件默认可读写本机账户有权访问的磁盘，允许上传新文件。请先核对设备和范围，按需改为只读、仅传输目录或关闭。升级本身不扩大已有设备的权限。
 
-**[Android](docs/collaboration/mobile-keyboard-75.md)**　在「设置 → 输入与操作」选择键盘打开时能否操作桌面，默认关闭。电脑键盘按目标切换 Mac 和 Windows 布局。侧栏可以旋转本机画面，「仅显示」也能用。在「设置 → 外观 → 应用图标」预览并应用六款桌面图标。
+**[Windows 控制 Mac](docs/collaboration/windows-apple-rc23.md)**　请在被控 Mac 使用构建 78 或后续版本。早期 Mac 接收端会把双击当成两次单击。无需更换 Windows 鼠标映射。
 
-**[Windows 与 Android](docs/release-0.15.0-rc.22.md)**　改善固定帧率下的画面节奏和多行粘贴。Mac 通知切换画面来源时，即使尺寸相同，也会等新画面显示后再开放控制。
+**[Android](docs/release-0.15.0-rc.23.md)**　在「设置 → 输入与操作」中选择 Windows 86、104、72 键或 Mac 地区键帽，按键下沉特效默认关闭。当前电脑的收藏快捷键与键盘共用可折叠功能栏。侧栏可直接旋转画面，「仅显示」也能用。在「设置 → 外观 → 应用图标」可选择六种颜色。
+
+**[Windows 与 Android](docs/release-0.15.0-rc.23.md)**　首次核对页勾选「本次连接不授权文件系统」后，只允许本次桌面访问，最多 15 分钟。若要指定地址、时长或仅开放文件，请从「共享本机」进入[临时共享](docs/release-0.15.0-rc.9.md)。
 
 **[iPhone 与 iPad](docs/collaboration/mobile-appearance-73.md)**　Apple 分支构建 74 已加入「跟随系统、浅色、深色」。在「设置 → 本机与连接 → 界面外观」选择。主屏幕图标由系统控制。
 
@@ -26,7 +28,7 @@
 
 **手机与平板**　Android 在「电脑、文件、快捷操作、设置」之间切换。连接 Mac 或 Handy PC 可以单独选择[画面策略](docs/release-0.15.0-rc.3.md)。iPhone 与 iPad 的最低部署目标为 15.0。Apple 端的独立开发进度见 [Apple 协作状态](https://github.com/CroissanTTs/handy/blob/codex/apple/docs/collaboration/apple-status.json)。[工作台与手势](docs/release-0.15.0-rc.2.md) · [iPad 直连 Windows](docs/ipad-handoff.md)
 
-[本版说明](docs/release-0.15.0-rc.22.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
+[本版说明](docs/release-0.15.0-rc.23.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
 
 在 0.12 的 1080p 合成代码页中，固定光标，图标每秒变化 30 次，Windows 到 Android 模拟器的加密下行由 **55.98 降至 24.51 kB/s**。另一次混合测试中，小窗和全屏视频每秒确认 29.89 和 29.67 次，媒体流量约为 407 和 427 kB/s。这些是[特定负载下的实测值](docs/performance-012.md)，实际用量取决于内容、链路和设备。
 
@@ -63,6 +65,7 @@ Windows 控制 Mac 时，左右 Ctrl 保持 Control，Win 对应 ⌘，Alt 对�
 
 ### 3. 操作与退出
 
+- **双指滚动**　在安卓桌面的「鼠标 → 双指滚动」选择自动、精细或整格。自动连接 Mac 时使用精细滚动，Windows 和未识别主机使用整格。小幅拖动没有反馈时可手动选择精细。
 - **鼠标和缩放**　在右侧「鼠标」中选择鼠标模式和光标大小。单指滑动移动光标，轻点左击，双击连点。双指轻触右击，平行上下滑动滚屏，张开或合拢只缩放手机画面。按稳约 180 毫秒后移动，出现「拖拽中」时才开始拖动。设备和系统允许时会轻振一次。在「画面」中可切到浏览模式平移画面，或点「重置本机画面缩放」回到全图。
 - **横屏与工具栏**　手机进入桌面默认横屏。点右侧「旋转」可直接切换横竖屏，在「画面 → 设置」可恢复「跟随设备旋转」。点信号看流量，按住信号或切换电脑按钮一起拖动。工具栏收起时点箭头展开。文件传输在设备详情中。
 - **手机输入**　先点电脑上的编辑位置，再展开「输入」。手机选词确认后即输入。键盘上方有编辑、电脑键盘和语音入口。想先修改、保留格式或追加语音，请用批量输出。可在快捷操作中分组编辑 Windows 与 Mac 的按键，最后统一保存。
@@ -116,7 +119,7 @@ Android 状态卡显示最近一秒的画面更新、操作或画面心跳往返
 
 ## 文件与权限
 
-- **在被控电脑设置一次**　打开 Windows 完整版的「设备与权限」，选中已配对的设备，核对名称和身份摘要。在「文件访问」一行选择「全部文件 · 只读」或「全部文件 · 读写」并确认。需要 15、30 或 60 分钟的限时授权时用页面底部的「文件访问」。若该电脑的文件传输已关闭，可先在同一页点「开启文件传输」。
+- **调整已配对设备的范围**　已在首次核对时开放磁盘的设备可直接使用。要更改范围，打开 Windows 完整版的「设备与权限」，选中已配对的设备，核对名称和身份摘要。在「文件访问」一行选择「全部文件 · 只读」或「全部文件 · 读写」并确认。需要 15、30 或 60 分钟的限时授权时用页面底部的「文件访问」。若该电脑的文件传输已关闭，可先在同一页点「开启文件传输」。
 - **在控制端直接打开**　Android 或 Windows 打开「文件传输」，从已开放的磁盘选择目录和多个文件下载。上传时先选本机文件，进入被控电脑的目标目录，再点「上传到这里」。已打开的页面在权限变化后点「刷新」或「刷新位置」。
 - **收回磁盘权限**　回到「文件访问」，选择设备并点「收回所选」。仍有文件传输权限的设备可继续收发传输目录中的文件。Windows 默认位置为 `%LOCALAPPDATA%\LANRemote\Transfers`。Windows 临时共享在「本次权限」中单独设置范围，Mac 在「共享此 Mac」中设置。
 - 目录、上传和下载分别使用独立的 TLS 连接，数据与画面、操作分开。使用 Handy 的 files-v2 协议，无需架设 FTP 或 SFTP 服务。上传同名文件自动编号，完成后核对 SHA-256。详见[路径限制和旧版回退](docs/files-v2.md)。
@@ -177,7 +180,7 @@ $python = ".\.venv\Scripts\python.exe"
 .\scripts\package.ps1 -Python $python -WindowsOnly
 ```
 
-Windows 只生成 `dist\Handy-Windows-0.15.0-rc.22.zip` 及其解压目录。需要 Windows 离线语音时，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再为打包命令增加 `-Voice`。旧脚本 `package-handy-pc.py` 也会构建同一份 Windows 包，已有同版本产物时会停止，避免覆盖。
+Windows 只生成 `dist\Handy-Windows-0.15.0-rc.23.zip` 及其解压目录。需要 Windows 离线语音时，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再为打包命令增加 `-Voice`。旧脚本 `package-handy-pc.py` 也会构建同一份 Windows 包，已有同版本产物时会停止，避免覆盖。
 
 </details>
 

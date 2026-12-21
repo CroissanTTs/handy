@@ -95,16 +95,15 @@ final class HandySessionsProbe {
             await("start",()->home.hasWindowFocus()&&count()==0);
             Object a=start("alpha",false);
             await("firstInput",()->(boolean)get(a,"controlsEnabled"));
-            tap("tabsA","会话");
+            tap("tabsA","切换电脑或添加连接");
             tap("parkA","返回设备列表");
             await("parked",()->home.hasWindowFocus()&&count()==1&&get(a,"video")==null&&
                     ((java.lang.ref.WeakReference<?>)get(a,"owner")).get()==null);
             long paused=SystemClock.elapsedRealtime();
             Object b=start("beta",true);
             if(ui(()->(boolean)get(b,"controlsEnabled")))throw new IllegalStateException("View only");
-            // View-only landscape puts the toolbar behind its edge handle.
-            ui(()->{click(canvas.getWindow().getDecorView(),"展开桌面工具栏");return null;});
-            tap("tabsB","会话");
+            // The switcher lives beside signal strength, even when the tools are folded.
+            tap("tabsB","切换电脑或添加连接");
             out.putString("stage","heartbeat");
             SystemClock.sleep(Math.max(0,paused+15400-SystemClock.elapsedRealtime()));
             desktop=lab.addMonitor(PKG+"OfficeActivity",null,false);
@@ -113,7 +112,7 @@ final class HandySessionsProbe {
             if(canvas==null)throw new IllegalStateException("Missing previous viewer");
             await("resumed",()->presented()&&count()==1&&get(canvas,"session")==a&&
                     (boolean)get(a,"controlsEnabled")&&!(boolean)get(b,"closed"));
-            tap("tabsAgain","会话");
+            tap("tabsAgain","切换电脑或添加连接");
             tap("closeBackground","关闭后台");
             await("onlyA",()->count()==0&&(boolean)get(b,"closed")&&!(boolean)get(a,"closed"));
             tap("exitA","返回设备列表");

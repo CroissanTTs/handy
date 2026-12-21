@@ -44,7 +44,8 @@ def mobile_clipboard_platform(tmp_path):
         'content.Context': 'public class Context {public static final String CLIPBOARD_SERVICE="clipboard";}',
         'app.Activity': '''import android.content.*;public class Activity extends Context {
             public ClipboardManager os=new ClipboardManager();
-            public Runnable queued; public boolean destroyed,finishing;
+            public Runnable queued; public boolean destroyed,finishing,focused=true;
+            public boolean hasWindowFocus(){return focused;}
             public void runOnUiThread(Runnable work){queued=work;}
             public Object getSystemService(String service){return os;}
             public boolean isFinishing(){return finishing;}public boolean isDestroyed(){return destroyed;}
@@ -138,6 +139,18 @@ def mobile_clipboard_platform(tmp_path):
 
 
 def test_mobile_clipboard_offline(tmp_path):
-    compile_java(tmp_path,[*mobile_clipboard_platform(tmp_path), ROOT / 'tests/java/MobileClipboardTest.java'])
+    toast = tmp_path / 'Toast.java'
+    toast.write_text('''package android.widget;
+        public class Toast {
+            public static final int LENGTH_SHORT=0;
+            public static Toast makeText(android.content.Context c,String message,int length){
+                if(message.contains("synthetic-secret"))throw new AssertionError("text leaked");
+                return new Toast();
+            }
+            public void show(){}
+        }''', encoding='utf8')
+    compile_java(tmp_path,[*mobile_clipboard_platform(tmp_path), toast, CONTROL / 'LocalPaste.java',
+                           CONTROL / 'Macro.java', CONTROL / 'PanelInput.java',
+                           ROOT / 'tests/java/MobileClipboardTest.java'])
     subprocess.run([java_tool('java'), '-cp', tmp_path, 'com.limelight.control.MobileClipboardTest'],
                    cwd=ROOT, check=True, timeout=20)

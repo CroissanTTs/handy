@@ -16,11 +16,13 @@ public final class LiveImeViewTest {
     private static void check(boolean ok) { if (!ok) throw new AssertionError(); }
     private static final class Receiver implements LiveImeView.Listener {
         boolean active = true;
+        Runnable paste;
         int errors, dismissals;
         final List<String> sent = new ArrayList<>();
         public boolean active() { return active; }
         public void key(String key) { sent.add(key); }
         public void text(String value) { sent.add(":"+value); }
+        public Runnable systemPaste() {return paste;}
         public void onError(String message) { errors++; }
         public void onDismiss() { dismissals++; }
         void expect(String... values) {
@@ -141,6 +143,109 @@ public final class LiveImeViewTest {
         check(c.commitText("乙",1)); r.expect(":乙");
         view.close();
     }
+    private static KeyEvent hardware(int code,int mods,int repeat) {
+        KeyEvent event=new KeyEvent(KeyEvent.ACTION_DOWN,code,0,repeat);
+        event.mods=mods;
+        return event;
+    }
+    private static void confirmedDesktop() {
+        Context context=new Context();
+        Receiver r=new Receiver();
+        LiveImeView view=new LiveImeView(context,r);
+        context.clipboard.data=new ClipData("never read through the legacy editor");
+        r.paste=()->{r.sent.add("paste");view.resetContext();};
+        for(int id:new int[]{android.R.id.paste,android.R.id.pasteAsPlainText}) {
+            BaseInputConnection c=attach(view);
+            check(c.setComposingText("pending",1));
+            check(c.performContextMenuAction(id));
+            check(!c.finishComposingText()&&!c.commitText("late",1)&&!c.performContextMenuAction(id));
+            r.expect("paste");
+        }
+        for(int mod:new int[]{0,KeyEvent.META_CTRL_ON,KeyEvent.META_META_ON}) {
+            BaseInputConnection c=attach(view);
+            int code=mod==0?KeyEvent.KEYCODE_PASTE:KeyEvent.KEYCODE_V;
+            KeyEvent down=hardware(code,mod,0);
+            check(c.sendKeyEvent(down));
+            check(view.onKeyDown(code,down)); // same physical key via the other route
+            check(view.onKeyDown(code,hardware(code,mod,1)));
+            KeyEvent cancelled=hardware(code,mod,0);cancelled.canceled=true;
+            check(view.onKeyDown(code,cancelled));
+            KeyEvent up=new KeyEvent(KeyEvent.ACTION_UP,code,0,0);up.mods=mod;
+            check(view.onKeyUp(code,up));
+            r.expect("paste");
+            check(!c.commitText("late",1));
+        }
+        BaseInputConnection c=attach(view);
+        check(c.sendKeyEvent(hardware(KeyEvent.KEYCODE_V,KeyEvent.META_CTRL_ON|KeyEvent.META_SHIFT_ON,0)));
+        check(c.sendKeyEvent(hardware(KeyEvent.KEYCODE_V,KeyEvent.META_META_ON|KeyEvent.META_SHIFT_ON,0)));
+        check(c.sendKeyEvent(hardware(KeyEvent.KEYCODE_V,KeyEvent.META_CTRL_ON|KeyEvent.META_ALT_ON,0)));
+        check(c.sendKeyEvent(hardware(KeyEvent.KEYCODE_V,KeyEvent.META_CTRL_ON|KeyEvent.META_META_ON,0)));
+        r.expect("CTRL+SHIFT+V","META+SHIFT+V","CTRL+ALT+V","CTRL+META+V");
+        check(view.sendKey("CTRL+V")); // labelled remote paste
+        r.expect("CTRL+V");
+        c=attach(view);
+        check(c.commitText("  甲 \n\n β\t🙂  ",1));
+        r.expect(":  甲 \n\n β\t🙂  ");
+        r.paste=()->r.errors++; // denied by the session, never fall through to old paste or key
+        check(c.performContextMenuAction(android.R.id.paste));
+        check(c.sendKeyEvent(hardware(KeyEvent.KEYCODE_V,KeyEvent.META_META_ON,0)));
+        check(context.clipboard.reads==0&&r.errors==2);
+        r.expect();
+        view.close();
+        check(!c.performContextMenuAction(android.R.id.paste)&&r.errors==2);
+    }
+    private static void pasteChords() {
+        for(boolean mac:new boolean[]{true,false}) {
+            String target=mac?"CMD+V":"CTRL+V";
+            String other=mac?"CTRL+V":"CMD+V";
+            for(String mod:mac?new String[]{"CMD","RCMD","META","COMMAND","WIN","RWIN"}:
+                    new String[]{"CTRL","CONTROL","RCTRL"}) {
+                check(PasteShortcut.saved(mac,Macro.parse("按键 "+mod+"+V")));
+                check(PasteShortcut.saved(mac,Macro.parse("key "+mod.toLowerCase(java.util.Locale.ROOT)+"+v")));
+                check(!PasteShortcut.saved(mac,Macro.parse("key "+mod+"+SHIFT+V")));
+            }
+            for(int mod:mac?new int[]{91,92}:new int[]{0x11d,0x19d}) {
+                check(PasteShortcut.target(mac,new int[]{mod,0x12f}));
+                check(!PasteShortcut.target(!mac,new int[]{mod,0x12f}));
+                check(!PasteShortcut.target(mac,new int[]{mod,0x136,0x12f}));
+                check(!PasteShortcut.target(mac,new int[]{mod,0x12e}));
+            }
+            check(!PasteShortcut.saved(mac,Macro.parse("key "+other)));
+            check(!PasteShortcut.saved(mac,Macro.parse("key "+target+"\nwait 1")));
+            check(!PasteShortcut.saved(mac,Macro.parse("text "+target)));
+            check(!PasteShortcut.saved(mac,Macro.parse("key V")));
+        }
+        for(int mod:new int[]{91,92,0x11d,0x19d}) {
+            List<Integer> events=new ArrayList<>();
+            PasteShortcut.Forwarding keys=new PasteShortcut.Forwarding((code,down)->events.add(down?code:-code));
+            keys.key(mod,true);
+            check(keys.paste(hardware(0,0,0),0x12f));
+            check(!keys.paste(hardware(0,KeyEvent.META_SHIFT_ON,0),0x12f));
+            keys.consume();keys.key(mod,false);
+            check(events.isEmpty());
+            keys.key(mod,true);keys.key(0x12e,true);keys.key(0x12e,false);keys.consume();
+            check(events.equals(List.of(mod,0x12e,-0x12e,-mod)));
+            events.clear();
+            keys.key(0x12e,true);keys.key(0x12e,false);keys.key(mod,false);
+            check(events.equals(List.of(mod,0x12e,-0x12e,-mod)));
+            events.clear();
+            keys.key(mod,true);keys.key(0x136,true);
+            check(!keys.paste(hardware(KeyEvent.KEYCODE_V,
+                    PanelInput.modifier(mod)==2?KeyEvent.META_CTRL_ON:KeyEvent.META_META_ON,0),0x12f));
+            keys.key(0x12f,true);
+            keys.key(0x12f,false);keys.key(0x136,false);keys.key(mod,false);
+            check(events.equals(List.of(mod,0x136,0x12f,-0x12f,-0x136,-mod)));
+            events.clear();
+            keys.key(mod,true);keys.reset();keys.key(mod,false);check(events.isEmpty());
+            keys.key(mod,true);keys.key(mod,false);check(events.equals(List.of(mod,-mod)));
+            events.clear();
+            int second=mod==91||mod==92?0x11d:91;
+            keys.key(mod,true);keys.key(second,true);
+            check(!keys.paste(hardware(0,0,0),0x12f));
+            keys.key(second,false);keys.key(mod,false);
+            check(events.equals(List.of(mod,second,-second,-mod)));
+        }
+    }
     private static void keys() {
         Context context = new Context(); Receiver r = new Receiver();
         LiveImeView view = new LiveImeView(context,r);
@@ -223,7 +328,7 @@ public final class LiveImeViewTest {
         current.closeConnection();check(current.frameworkCloses==0); r.expect();
     }
     public static void main(String[] args) {
-        edits(); pasteConnection(); keys(); stale();
+        edits(); pasteConnection(); confirmedDesktop(); pasteChords(); keys(); stale();
         System.out.println("Live IME connection and focus checks passed");
     }
 }

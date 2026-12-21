@@ -37,7 +37,96 @@ public final class TrackpadInputTest {
         catch (AssertionError error) { failed++; System.out.println("FAIL " + name + ": " + error.getMessage()); }
     }
 
+    // Same paths as Apple's handy-78-scroll.json. Exercise the actual touch
+    // resolver (including density-independent movement), not a timing model.
+    private static void trace(int hz,int speed,boolean fine,boolean lateral,boolean direct) {
+        Pad p=new Pad(); p.input.setFullScreen(true);
+        p.input.setDesktopScroll(fine);
+        int[] targets={0};
+        if(direct)p.input.setDirect((x,y)->{targets[0]++;return x==90&&y==200;});
+        p.input.begin(7,40,200,0); p.addSecond(40,200,140,200,0);
+        int turn=112*hz/speed,first=0,reverse=0,packets=0,units=0,early=0,total=0;
+        for(int tick=1;tick<=2*turn;tick++){
+            float d=(float)Math.min(tick,2*turn-tick)*speed/hz;
+            float dx=lateral?d:0,dy=lateral?0:d;
+            long time=Math.round(1000.0*tick/hz);
+            p.two(40+dx,200+dy,140+dx,200+dy,time);
+            if(tick==2*turn)p.input.end(time);
+            for(String event:p.events){
+                String[] words=event.split(" ");
+                check(words[0].equals("scroll")&&"0".equals(words[lateral?1:2]),"unexpected "+event);
+                int delta=lateral?-Integer.parseInt(words[2]):Integer.parseInt(words[1]);
+                check(delta!=0 && (delta>0)==(tick<=turn) && Math.abs(delta)<=480,"wrong direction "+event);
+                if(!fine)check(delta%120==0,"fractional detent");
+                if(first==0)first=tick;
+                if(delta>0){
+                    if(tick*4<=hz)early++;
+                    packets++; units+=delta;
+                }else if(reverse==0)reverse=tick-turn;
+                total+=delta;
+            }
+            p.events.clear();
+        }
+        check(p.zooms.isEmpty()&&targets[0]==(direct?1:0),"pinch or target moved");
+        int expectedFirst=((fine?8:24)*hz+speed-1)/speed;
+        check(first==expectedFirst&&reverse>0&&total==0,"missing start, reversal or return");
+        int index=Integer.numberOfTrailingZeros(speed/60);
+        if(fine) {
+            check(packets==new int[]{105,53,27,14,7}[index],"fine packet count "+packets);
+            check(early==new int[]{8,12,14,14,7}[index],"first quarter "+early);
+            check(units==(hz>60&&speed==960?520:560),"wrong fine distance");
+            check(reverse==(hz==240&&speed==960?3:hz/60),"wrong fine reversal");
+        }else{
+            check(units==480&&packets==4&&reverse==(40*hz+speed-1)/speed,"wrong notches");
+        }
+        if(!lateral&&!direct)System.out.printf(java.util.Locale.ROOT,
+            "A052 %s %d %d %.1f %.1f %d %d %d%n",fine?"fine":"notched",hz,speed,
+            first*1000.0/hz,reverse*1000.0/hz,early,packets,units);
+    }
+
     public static void main(String[] args) {
+        test("PC gestures follow the 15 Apple 78 reference paths on either axis",()->{
+            for(int hz:new int[]{60,120,240}) for(int speed:new int[]{60,120,240,480,960})
+                for(boolean fine:new boolean[]{false,true}) for(boolean x:new boolean[]{false,true})
+                    for(boolean direct:new boolean[]{false,true})trace(hz,speed,fine,x,direct);
+        });
+        test("fine scroll retains a short stroke, flushes on lift but drops cancellation and mode changes",()->{
+            for(int which=0;which<5;which++){
+                Pad p=new Pad(); p.input.setFullScreen(true);p.input.setDesktopScroll(true);
+                p.input.begin(7,40,200,0);p.addSecond(40,200,140,200,0);
+                p.two(40,208,140,208,33);p.expect("scroll 40 0");
+                p.two(40,212,140,212,36);p.expect();
+                if(which==0){p.input.end(38);p.expect("scroll 20 0");}
+                if(which==1){
+                    p.input.changePointers(new int[]{7},new float[]{40},new float[]{212},38);
+                    p.expect("scroll 20 0");p.input.end(40);
+                }
+                if(which==2)p.input.cancelAll();
+                if(which==3)p.input.setDesktopScroll(false);
+                if(which==4)p.input.setReady(false);
+                p.input.end(80);p.expect();
+            }
+        });
+        test("a 12 dp stroke targets exactly once in fine mode, never before a detent",()->{
+            for(boolean fine:new boolean[]{false,true}) {
+                Pad p=new Pad(); p.input.setFullScreen(true);p.input.setDesktopScroll(fine);
+                p.input.setDirect((x,y)->{p.events.add("target");return true;});
+                p.input.begin(7,40,200,0);p.addSecond(40,200,140,200,0);
+                p.two(40,212,140,212,16);
+                p.input.end(32);
+                if(fine)p.expect("target","scroll 60 0");
+                else p.expect();
+            }
+        });
+        test("PC scrolling keeps pinch local, reorders fingers and caps abrupt jumps",()->{
+            Pad p=new Pad();p.input.setFullScreen(true);p.input.setDesktopScroll(true);
+            p.input.begin(7,40,200,0);p.addSecond(40,200,140,200,0);
+            p.two(10,200,170,200,16);p.two(20,220,180,220,32);
+            p.input.end(48);p.expect(); check(!p.zooms.isEmpty(),"pinch was sent to host");
+            p.input.begin(7,40,200,60);p.addSecond(40,200,140,200,60);
+            p.input.move(new int[]{8,7},new float[]{140,40},new float[]{410,410},80);
+            p.two(40,410,140,410,110);p.input.end(120);p.expect("scroll 480 0");
+        });
         test("a sustained eight-dp per second glide wins over a 180 ms hold and reverses exactly",()->{
             for(int sign:new int[]{1,-1}) for(int hz:new int[]{15,30,60,120}){
                 Pad p=new Pad();p.input.setFullScreen(true);
@@ -119,6 +208,25 @@ public final class TrackpadInputTest {
             p.two(0,8,100,8,30); p.expect("scroll 24 0");
             p.two(0,24,100,24,40); p.expect("scroll 96 0");
             p.two(0,4,100,4,50); p.input.end(60); p.expect("scroll -120 0");
+        });
+        test("A-052: 60 Hz, 120 dp per second, turn at 112 dp without a pause", () -> {
+            for (int sign : new int[]{1, -1}) {
+                Pad p=new Pad(); p.input.setFullScreen(true);
+                p.input.begin(7,40,200,0); p.addSecond(40,200,140,200,0);
+                int forward=0, back=0, signed=0;
+                for(int i=1;i<=112;i++) {
+                    int y=200+2*sign*Math.min(i,112-i);
+                    p.two(40,y,140,y,Math.round(i*1000.0/60));
+                    if(i<4){p.expect();continue;}
+                    int amount=sign*(i==4?24:i<=56?12:-12);
+                    p.expect("scroll "+amount+" 0");
+                    if(i<=56)forward++;else back++;
+                    signed+=amount;
+                }
+                check(forward==53 && back==56 && signed==-sign*24, "only the initial 4 dp slop is consumed");
+                p.one(40,200,1870);p.input.end(1880);p.input.advanceTime(2080);p.expect();
+                check(p.zooms.isEmpty(),"parallel directions must not zoom");
+            }
         });
         test("asymmetric pinch owns focus, midpoint drift and both lifts without host input", () -> {
             Pad p=new Pad(); p.input.setFullScreen(true);

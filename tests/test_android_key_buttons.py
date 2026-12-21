@@ -6,7 +6,7 @@ from tests.test_live_ime import CONTROL, ROOT, compile_java, java_tool
 
 
 def test_button_keyboard(tmp_path):
-    compile_java(tmp_path, [CONTROL / (name + '.java') for name in ('Macro', 'PanelInput', 'ShortcutKeys', 'DesktopKeys')]
+    compile_java(tmp_path, [CONTROL / (name + '.java') for name in ('Macro', 'PanelInput', 'ShortcutKeys', 'RegionalKey', 'DesktopKeys')]
                  + [ROOT / 'tests/java/ShortcutKeysTest.java'])
     manifest = json.loads((ROOT / 'docs/protocol/pc-physical-keys-v2.json').read_text(encoding='utf-8'))
     positions = [str(wire) for wire, _ in manifest['positions']]

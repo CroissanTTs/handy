@@ -193,6 +193,33 @@ def test_extended_capability_does_not_grant_control_on_a_display_link():
         km.EXTENDED_MAC)
 
 
+@pytest.mark.parametrize('target,codec,permissions,want', [
+    ('macos', 'adaptive-v3', ('input', 'keyboard-104-v1', 'mac-regional-keys-v1'), True),
+    ('macos', 'adaptive-v4', ('input', 'input-v1', 'keyboard-104-v1', 'mac-regional-keys-v1'), True),
+    ('macos', 'adaptive-v4', ('input', 'keyboard-104-v1', 'mac-regional-keys-v1'), False),
+    ('macos', 'adaptive-v3', ('input', 'keyboard-104-v1'), False),
+    ('macos', 'adaptive-v3', ('input', 'mac-regional-keys-v1'), False),
+    ('macos', 'adaptive-v3', ('keyboard-104-v1', 'mac-regional-keys-v1'), False),
+    ('windows', 'adaptive-v3', ('input', 'keyboard-104-v1', 'mac-regional-keys-v1'), False),
+])
+def test_mac_regional_positions_are_optional_and_never_fall_back(tmp_path, target, codec, permissions, want):
+    d = mac(tmp_path, extended=False)
+    for control in (True, False):
+        enabled = control and want
+        d.receiver = ReceiverFeatures(dict(platform=target, codec=codec, capabilities=list(permissions)),
+                                      request_control=control)
+        assert d.receiver.supports('mac-regional-keys-v1') is enabled
+        for code in (0x156, 0x17d, 0x173, 0x17b, 0x179):
+            # The physical code is sent unchanged, including the up. No mapping to similar US keys.
+            controller = Controls(d.send, platform=target)
+            for down in (True, False):
+                controller.key(0xe2, status(code), down)
+            assert d._take_commands() == (events(code) if enabled else [])
+            assert d.send_actions(events(91, code)) is enabled
+            assert d._take_commands() == (events(91, code) if enabled else [])
+            assert not d._held
+
+
 def test_legacy_fallback_does_not_leak_pressed_keys_across_network_batches(tmp_path):
     d = mac(tmp_path, extended=False)
     expected = []

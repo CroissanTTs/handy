@@ -333,12 +333,21 @@ class HostRuntime:
                                'address': item.get('address', ''), 'legacy': True})
         return result
 
-    def approve_request(self, pairing_id, clipboard=False, *, access=None):
+    def approve_request(self, pairing_id, clipboard=False, *, access=None, temporary=False, file_mode='write'):
         if pairing_id.startswith('pc-'):
             if access is None and not clipboard:
                 from windows.pc_pairing import Access
                 access = Access()
-            return bool(self.office and self.office.pc_pairs.decide(pairing_id, True, clipboard, access=access))
+            office = self.office
+            if office is None or office is self.temporary:
+                return False
+            if temporary:
+                return office.approve_visit(pairing_id, access)
+            grants = self.file_grants if office.file_grants is self.file_grants else None
+            return office.pc_pairs.decide(pairing_id, True, clipboard, access=access,
+                                          file_grants=grants, file_mode=file_mode)
+        if temporary:
+            return False  # The legacy PIN channel cannot express a one-desktop grant.
         item = next((item for item in self.pending() if item.get('id') == pairing_id), None)
         if item is None:
             raise ValueError('该请求已结束，请让手机重新连接')

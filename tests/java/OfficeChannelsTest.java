@@ -462,6 +462,45 @@ public final class OfficeChannelsTest {
                 "office".equals(cfg.get("strategy"))&&!cfg.containsKey("timing")&&!cfg.containsKey("video_scale")&&!cfg.containsKey("tile_codec"),
                 "Only the input request may be added to the PC config");
     }
+    private static void regionalKeys(X509Certificate pin,String host) throws Exception {
+        for(int scenario=0;scenario<5;scenario++) {
+            boolean mac=scenario!=0,full=scenario!=1,extra=scenario!=2,viewer=scenario==3;
+            boolean allowed=mac&&full&&extra&&!viewer;
+            Wire media=new Wire(host,210).splitCapable(),side=new Wire(host,211).splitCapable();
+            try(Session s=new Session(pin,media,side)) {
+                OfficeConnection c=s.connection;
+                openPcSplit(s,host,media,side,viewer);
+                String permissions="[\"input\",\"input-v1\""+(full?",\"keyboard-104-v1\"":"")+
+                        (extra?",\"mac-regional-keys-v1\"":"")+"]";
+                media.json(splitReady(mac?"macos":"windows",permissions));media.state(true);
+                if(!viewer) {
+                    side.take("pc_auth");
+                    side.json("{\"type\":\"input_ready\"}");await(s.bound,"Regional input binding");
+                }
+                // No early keystroke may be replayed after the first real frame.
+                c.sendKeyboardInput((short)0x156,(byte)3,(byte)0,(byte)0);
+                media.frame(1);media.take("ack");
+                check(c.supportsRegionalKeys()==allowed,"Regional key UI scope");
+                for(int code:new int[]{0x156,0x17d,0x173,0x17b,0x179}) {
+                    for(int dir:new int[]{3,4}) {
+                        c.sendKeyboardInput((short)code,(byte)dir,(byte)0,(byte)0);
+                        if(allowed) {
+                            Map<String,Object> event=side.take("key");
+                            check(Long.valueOf(code).equals(event.get("code"))&&Boolean.valueOf(dir==3).equals(event.get("down")),
+                                    "Regional Mac key changed on wire");
+                        }
+                    }
+                }
+                if(!viewer) {
+                    c.sendUtf8Text("end");
+                    check("end".equals(side.take("text").get("text")),"Unsupported positions reached the host");
+                } else {
+                    media.json("{\"type\":\"ping\"}");media.take("pong");
+                    check(s.opened.get()==1,"Viewer opened an input channel");
+                }
+            }
+        }
+    }
     private static void pcSplit(X509Certificate pin,String host) throws Exception {
         final String permissions="[\"input\",\"input-v1\",\"reconfigure\",\"files-v2\"]";
         final String token="E4F33C19-F651-460a-8767-9D06B6909F12";
@@ -1251,7 +1290,7 @@ public final class OfficeChannelsTest {
                 &&!OfficeConnection.supportsHighRefresh(50f)&&!OfficeConnection.supportsHighRefresh(0f)
                 &&!OfficeConnection.supportsHighRefresh(Float.NaN)&&!OfficeConnection.supportsHighRefresh(Float.POSITIVE_INFINITY),"real screen cadence eligibility");
         split(pin,host,pair);roles(pin,host);failureAndFallback(pin,host);pc(pin,host);pcMedia(pin,host);heldDuringRecovery(pin,host);pcSplit(pin,host);
-        mobileHints(pin,host);pcHints(pin,host);hintBoundaries(pin,host);
+        mobileHints(pin,host);pcHints(pin,host);hintBoundaries(pin,host);regionalKeys(pin,host);
         pauseRoutes(pin,host);pauseSplit(pin,host,true);pauseSplit(pin,host,false);
         pauseGeometry(pin,host);pauseBoundaries(pin,host);appleStaticWait(pin,host);
         appleSurfaces(pin,host);appleQueueBoundary(pin,host);appleInvalidSurface(pin,host);

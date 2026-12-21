@@ -1,5 +1,6 @@
 """Tk widgets for the Windows receiver. All commands stay on Companion."""
 
+import time
 import tkinter as tk
 from tkinter import ttk
 
@@ -21,7 +22,7 @@ from windows.visuals import (
     symbol as glyph,
 )
 
-BUILD = '0.15.0-rc.22'
+BUILD = '0.15.0-rc.23'
 VERSION = BUILD.replace('-rc.', ' RC ')
 FONT = 'Microsoft YaHei UI'
 
@@ -747,7 +748,11 @@ class Home(ReceiverWindow):
         status.pack(side='left', fill='x', expand=True)
         status.bind('<Configure>', lambda e: status.configure(wraplength=max(1, e.width)))
         self.viewer_address = None
-        self.app.pc_banner = t.label(root, size=14, color=MINT, bg=TINT, bold=True)
+        self.visit = None
+        self.viewer_strip = tk.Frame(root, bg=TINT)
+        self.app.pc_banner = t.label(self.viewer_strip, size=14, color=MINT, bg=TINT, bold=True)
+        self.app.pc_banner.pack(side='left', expand=True, fill='x', ipady=u(7))
+        self.end_visit = t.button(self.viewer_strip, '结束临时连接', self._end_visit, 'Outline.TButton')
 
     def _navigate(self, index, delta):
         chosen = self.order[(self.order.index(index) + delta) % len(self.order)]
@@ -1230,20 +1235,42 @@ class Home(ReceiverWindow):
         for action in (self.refresh, self.revoke):
             action.state(['!disabled' if ready else 'disabled'])
 
+    def _end_visit(self):
+        if self.visit is not None:
+            self.visit.pairs.end_visit(self.visit)
+            self.app.status.set('已结束本次临时访问。')
+
     def show_viewer(self, viewer):
+        from windows.pc_pairing import TemporaryDesktop
+
         address = viewer[2] if viewer else None
-        if address == self.viewer_address:
+        pairs = getattr(self.app.runtime.office, 'pc_pairs', None)
+        visit = pairs.visit() if pairs and not self.app.transition else None
+        if not isinstance(visit, TemporaryDesktop):
+            visit = None
+        if address == self.viewer_address and not self.visit and not visit:
             return
-        self.viewer_address = address
+        self.viewer_address, self.visit = address, visit
         banner = self.app.pc_banner
+        if visit:
+            remaining = max(0, int(visit.deadline - time.monotonic()))
+            status = address if viewer and viewer[0] == visit.public else '等待接入'
+            banner.configure(
+                text=f'临时访问    {status}    ·    {visit.access.summary()}    ·    剩余 {remaining//60:02}:{remaining%60:02}',
+                anchor='center',
+            )
+            self.end_visit.pack(side='right', padx=self.theme.u(10), pady=self.theme.u(3))
+            self.viewer_strip.pack(before=self.canvas, fill='x')
+            return
+        self.end_visit.pack_forget()
         if viewer:
             banner.configure(
                 text=(f'临时共享中    {address}    ·    可在「共享本机」中结束' if self.temporary.active else
                       f'远程桌面连接中    {address}    ·    可在「设备与权限」中撤销'), anchor='center'
             )
-            banner.pack(before=self.canvas, fill='x', ipady=self.theme.u(7))
+            self.viewer_strip.pack(before=self.canvas, fill='x')
         else:
-            banner.pack_forget()
+            self.viewer_strip.pack_forget()
 
     def approval(self, window, item, respond):
         """Build a local, non-blocking consent dialog. Decline has initial focus."""
@@ -1295,21 +1322,23 @@ class Home(ReceiverWindow):
                 access = AccessForm(body)
             elif item['previous_access'] is not None:
                 previous = item['previous_access']
-                note = '已按原权限勾选。如需新增权限，请到「设备与权限」修改。'
-                access = AccessForm(body, previous, limit=previous)
+                note = '保留已选权限，直至撤销。新增权限请到「设备与权限」修改。'
+                access = AccessForm(body, previous, limit=previous, grant=item.get('file_grant'))
             else:
-                from windows.pc_pairing import Access
+                from windows.pc_pairing import Access, accepts_temporary
 
-                note = '首次配对已预选四项。请取消不需要的权限，仅允许可信设备。'
-                access = AccessForm(body, Access(control=True, files=True, clipboard=True))
+                note = ''
+                access = AccessForm(body, Access(control=True, files=True, clipboard=True),
+                                    first=True, allow_visit=accepts_temporary(item['name']))
         else:
             note = (
                 '允许后，对方可以查看和控制这台电脑，并收发传输目录中的文件。'
                 '访问本机磁盘还需你在「文件访问」中另行授权。'
             )
-        t.label(body, note, 13, SOFT, INK, wraplength=width).pack(anchor='w', pady=u(12))
+        description = t.label(body, note, 13, SOFT, INK, wraplength=width)
+        description.pack(anchor='w', pady=u(12))
         buttons = tk.Frame(body, bg=INK)
-        buttons.pack(fill='x')
+        buttons.pack(side='bottom', fill='x')
         if access is not None and (access.limit is None or access.limit.view):
             t.button(buttons, '仅显示', access.view_only, 'Ghost.TButton').pack(side='left')
         deny = t.button(buttons, '拒绝', lambda: respond(False), 'Outline.TButton')
@@ -1317,8 +1346,16 @@ class Home(ReceiverWindow):
         confirm = t.button(buttons, '允许连接', lambda: respond(True), 'Primary.TButton')
         confirm.pack(side='right', padx=u(10))
         if access is not None:
+            if access.first:
+                access.description = description
+                confirm.configure(width=11)
             access.confirm = confirm
             access.changed()
+            if access.first:
+                # Reserve the initial disk picker and explanation space. Changing
+                # scope must never move a different consent button under the mouse.
+                window.update_idletasks()
+                window.minsize(window.winfo_reqwidth(), window.winfo_reqheight())
         deny.focus_set()
         return access
 

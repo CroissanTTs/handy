@@ -66,6 +66,16 @@ public final class OfficeActivityLifecycleTest {
                 public static void drain(){while(true){Entry e;synchronized(queue){if(queue.isEmpty())return;e=queue.remove(0);}e.run.run();}}
             }
             """);
+        sources.put("android/view/KeyEvent.java","""
+            package android.view;
+            public class KeyEvent {
+                public static final int ACTION_DOWN=0,ACTION_UP=1,KEYCODE_PASTE=279,KEYCODE_V=50,META_CTRL_ON=4096,META_META_ON=65536;
+                public int action,repeat,mods,code=KEYCODE_V;public boolean cancelled;
+                public int getKeyCode(){return code;}public int getAction(){return action;}
+                public int getRepeatCount(){return repeat;}public boolean isCanceled(){return cancelled;}
+                public boolean hasNoModifiers(){return mods==0;}public boolean hasModifiers(int mask){return mods==mask;}
+            }
+            """);
         sources.put("android/view/View.java","""
             package android.view;
             public class View {
@@ -74,6 +84,7 @@ public final class OfficeActivityLifecycleTest {
                 public interface OnTouchListener {boolean onTouch(View v,Object e);}
                 public int visibility;public Object layout;public View parent;public boolean enabled=true;public OnClickListener click;
                 public View(android.content.Context c){}
+                public boolean onCheckIsTextEditor(){return false;}
                 public float requestedHz;
                 public void setRequestedFrameRate(float value){
                     if(android.os.Build.VERSION.SDK_INT<35)throw new AssertionError("old Android frame-rate API");
@@ -104,6 +115,9 @@ public final class OfficeActivityLifecycleTest {
         sources.put("android/app/Activity.java","""
             package android.app;
             public class Activity extends android.content.Context {
+                public android.view.View focus;public boolean focusedViewHandled;
+                public android.view.View getCurrentFocus(){return focus;}
+                public boolean dispatchKeyEvent(android.view.KeyEvent event){return focusedViewHandled;}
                 public void onCreate(android.os.Bundle b){}protected void onResume(){}protected void onPause(){}protected void onStop(){}protected void onDestroy(){}
                 public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){}
                 public void onBackPressed(){}public void onWindowFocusChanged(boolean b){}public void onConfigurationChanged(android.content.res.Configuration c){}
@@ -439,17 +453,19 @@ public final class OfficeActivityLifecycleTest {
             boolean showPanel(String title,String[] labels,Runnable[] commands,java.util.function.BooleanSupplier enabled){return false;}
             boolean status(String title,String detail){return false;}
             boolean dismissPanel(){return false;}
+            boolean showing;boolean showingPanel(){return showing;}
             void reserve(int bottom){}
             public void enter()"""));
-        sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("public class ControlPanel {","public class ControlPanel {void keyboard104(boolean enabled){}"));
+        sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("public class ControlPanel {","public class ControlPanel {void keyboard104(boolean enabled){} void regionalKeys(boolean enabled){}"));
         sources.put("com/limelight/control/DesktopTiming.java","package com.limelight.control;final class DesktopTiming{static int sample(java.net.Socket peer){return -1;}}");
         sources.compute("com/limelight/control/OfficeConnection.java",(key,s)->s.replace("public class OfficeConnection implements RemoteInput {",
-                "public class OfficeConnection implements RemoteInput { boolean supportsKeyboard104(){return true;} int desktopRtt(java.util.function.ToIntFunction<java.net.Socket> read){return -1;}"));
+                "public class OfficeConnection implements RemoteInput { boolean supportsKeyboard104(){return true;} boolean supportsRegionalKeys(){return false;} int desktopRtt(java.util.function.ToIntFunction<java.net.Socket> read){return -1;}"));
         sources.compute("android/content/res/Configuration.java",(key,s)->s.replace("public int orientation=2;","public static int direction=2,smallestScreenWidthDp;public int orientation=direction;"));
         sources.compute("android/content/pm/ActivityInfo.java",(key,s)->s.replace("public static final int SCREEN_ORIENTATION_PORTRAIT","public static final int SCREEN_ORIENTATION_USER=2,SCREEN_ORIENTATION_PORTRAIT"));
         sources.compute("com/limelight/control/SessionOverlay.java",(key,s)->s.replace("boolean fullMouse(){return true;}",
-                "TrackpadInput.Direct direct;boolean browse;void desktopMode(Runnable choose,boolean b,TrackpadInput.Direct d){direct=d;browse=b;}void reserveKeyboard(int bottom,int end){}boolean fullMouse(){return !browse;}"));
+                "Boolean fineScroll;void desktopScroll(boolean fine){fineScroll=fine;}TrackpadInput.Direct direct;boolean browse;void desktopMode(Runnable choose,boolean b,TrackpadInput.Direct d){direct=d;browse=b;}void reserveKeyboard(int bottom,int end){}boolean fullMouse(){return !browse;}"));
         sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("EditorListener l,OfficeConnection connection)","EditorListener l,OfficeConnection connection,OfficeConnection localPaste)"));
+        sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("public int textOpens;","public int textOpens,pastes;void pasteHere(){pastes++;}"));
         sources.compute("com/limelight/control/OfficeDesktopView.java",(key,s)->s.replace("public void fitToScreen(){}",
                 "final DesktopViewport viewport=new DesktopViewport(); DesktopViewport viewport(){return viewport;}public void fitToScreen(){}"));
         sources.compute("android/content/SharedPreferences.java",(key,s)->s
@@ -973,6 +989,7 @@ public final class OfficeActivityLifecycleTest {
                     Object[] started=ClientDiagnostics.records.stream().filter(r->"started".equals(r[3])).findFirst().orElseThrow();
                     check(started[6].toString().contains("ready_ms=10; state_ms=30; first_packet_ms=60; first_draw_ms=120"),"started message must retain deterministic monotonic startup timings outside truncated profile");
                     check(((LocalPointer)get(a,"pointer")).isHover(),"desktop must default to real pointer movement");
+                    check(Boolean.FALSE.equals(overlay.fineScroll),"Windows mobile route must resolve automatic detents");
                     overlay.beginPinch.run();overlay.pinch.zoom(110,60,120,70,2);
                     check(png.pinchStarts==1 && png.zoom==2 && c.inputs.isEmpty() && c.configs.size()==1,"pinch and first frame must not send input or reconfigure host");
                     overlay.input.sendMouseButtonDown((byte)1);overlay.input.sendMouseButtonUp((byte)1);
@@ -1185,8 +1202,13 @@ public final class OfficeActivityLifecycleTest {
                     delayedEvents.onReady(800,400);delayedEvents.onState(800,400,true,false,"disabled");Handler.drain();
                     reader(()->delayedEvents.onFrame(new OfficeFrame(1,true,true)));Handler.drain();((OfficeDesktopView)get(waiting,"desktop")).paint();
                     check(delayed.acks.equals(java.util.List.of(1L))&&!delayedPanel.ready,"painting and ACK continue without allowing early input");
+                    View pendingToolbar=(View)get(waiting,"chrome"),pendingPage=(View)get(waiting,"connectionScreen");
+                    check(pendingToolbar.getVisibility()!=View.VISIBLE&&pendingPage.getVisibility()==View.VISIBLE,
+                            "first frame cannot expose controls during input authentication");
                     delayed.inputBound=true;delayedEvents.onInputReady();Handler.drain();
                     check(delayedPanel.ready,"late input authentication enables the painted desktop without waiting for another frame");
+                    check(pendingToolbar.getVisibility()==View.VISIBLE&&pendingPage.getVisibility()==View.GONE,
+                            "late binding must finish the transition without a second frame");
                     delayedPanel.requesting=true;waiting.onPause();
                     check(!delayed.closed&&delayedPanel.paused,"a microphone permission prompt must suspend inputs without losing the desktop");
                     waiting.onRequestPermissionsResult(101,new String[]{"microphone"},new int[]{-1});waiting.onResume();
@@ -1196,6 +1218,28 @@ public final class OfficeActivityLifecycleTest {
                     delayedEvents.onInputReady();Handler.drain();
                     check(!delayedPanel.ready,"late side-channel events after pause cannot re-enable controls");
             """, """
+                    // Saved resolution requests may start right after frame one was acknowledged.
+                    {
+                        OfficeActivity first=new OfficeActivity();set(first,"root",new android.widget.FrameLayout(first));
+                        set(first,"resumed",true);set(first,"pcClient","a".repeat(64));
+                        set(first,"picture",OfficePicture.decode("auto|1|0|4096|-1",true));
+                        Object stream=ctor.newInstance(first,"pc.invalid",pin);set(first,"session",stream);build.invoke(first,stream);
+                        OfficeConnection link=(OfficeConnection)get(stream,"connection");link.pcWindows=link.resolution=true;
+                        OfficeConnection.Listener listener=(OfficeConnection.Listener)stream;
+                        listener.onCapabilities(true);listener.onReady(800,400);listener.onState(800,400,true,false,"disabled");Handler.drain();
+                        OfficeDesktopView screen=(OfficeDesktopView)get(first,"desktop");
+                        View bar=(View)get(first,"chrome"),page=(View)get(first,"connectionScreen");
+                        reader(()->listener.onFrame(new OfficeFrame(1,true,true)));Handler.drain();screen.paint();
+                        check(link.resolutionCalls==1 && link.acks.equals(java.util.List.of(1L)),"first ACK starts one remembered mode request");
+                        check(bar.getVisibility()!=View.VISIBLE&&page.getVisibility()==View.VISIBLE,
+                                "never flash the toolbar for the pre-resize frame");
+                        listener.onInputReady();listener.onState(800,400,true,false,"no_matching_mode");Handler.drain();
+                        check(bar.getVisibility()!=View.VISIBLE,"size state alone cannot reveal stale controls");
+                        reader(()->listener.onFrame(new OfficeFrame(2,true,true)));Handler.drain();screen.paint();
+                        check(bar.getVisibility()==View.VISIBLE&&page.getVisibility()==View.GONE&&link.resolutionCalls==1,
+                                "reveal only after current replacement is painted, including mode refusal");
+                        first.onPause();
+                    }
                     // PC desktop display requests are explicit and scoped to one authorized connection.
                     {
                         OfficeActivity tablet=new OfficeActivity();set(tablet,"root",new android.widget.FrameLayout(tablet));set(tablet,"resumed",true);
@@ -1205,8 +1249,40 @@ public final class OfficeActivityLifecycleTest {
                         OfficeConnection link=(OfficeConnection)get(active,"connection");link.pcWindows=true;
                         OfficeConnection.Listener target=(OfficeConnection.Listener)active;
                         target.onReady(800,400);target.onState(800,400,true,false,"disabled");Handler.drain();
+                        ControlPanel local=(ControlPanel)get(tablet,"panel");
+                        android.view.KeyEvent paste=new android.view.KeyEvent();
+                        paste.mods=android.view.KeyEvent.META_CTRL_ON;
+                        tablet.onWindowFocusChanged(true);
+                        check(!tablet.dispatchKeyEvent(paste),"a waiting desktop must not read the clipboard");
                         OfficeDesktopView view=(OfficeDesktopView)get(tablet,"desktop");
                         reader(()->target.onFrame(new OfficeFrame(1,true,true)));Handler.drain();view.paint();
+                        check(tablet.dispatchKeyEvent(paste)&&local.pastes==1,"physical paste works without opening the IME");
+                        paste.repeat=1;check(tablet.dispatchKeyEvent(paste),"consume a held paste");
+                        paste.repeat=0;paste.action=1;check(tablet.dispatchKeyEvent(paste),"consume key-up");
+                        paste.action=0;paste.cancelled=true;check(tablet.dispatchKeyEvent(paste),"consume cancelled paste");
+                        paste.cancelled=false;paste.mods|=1;
+                        check(!tablet.dispatchKeyEvent(paste)&&local.pastes==1,"modified shortcuts stay ordinary keys");
+                        paste.mods=android.view.KeyEvent.META_META_ON;tablet.focusedViewHandled=true;
+                        check(tablet.dispatchKeyEvent(paste)&&local.pastes==1,"no duplicate after a focused keyboard");
+                        tablet.focusedViewHandled=false;
+                        tablet.focus=new android.view.View(tablet){public boolean onCheckIsTextEditor(){return true;}};
+                        check(!tablet.dispatchKeyEvent(paste),"local editor must never paste into the desktop");
+                        tablet.focus=null;tablet.onWindowFocusChanged(false);
+                        check(!tablet.dispatchKeyEvent(paste),"no paste on blur");
+                        tablet.onWindowFocusChanged(true);
+                        OfficeToolbar tools=(OfficeToolbar)get(tablet,"toolbarScroll");tools.showing=true;
+                        check(!tablet.dispatchKeyEvent(paste),"a same-window settings menu owns the desktop");
+                        tools.showing=false;
+                        check(!tablet.ownsLocalPaste(delayedPanel,link)&&!tablet.ownsLocalPaste(local,delayed),
+                                "neither an old panel nor an old connection may direct a paste");
+                        for(String field:new String[]{"backgroundPaused","temporaryRoute","controllerOnly","displayOnly","openingFiles","permissionPause"}) {
+                            set(tablet,field,true);check(!tablet.dispatchKeyEvent(paste),"paste blocked during "+field);set(tablet,field,false);
+                        }
+                        set(tablet,"switchTarget","other");check(!tablet.dispatchKeyEvent(paste),"no paste during a switch");
+                        set(tablet,"switchTarget",null);
+                        check(tablet.dispatchKeyEvent(paste)&&local.pastes==2,"Command+V pastes exactly once");
+                        paste.mods=0;paste.code=android.view.KeyEvent.KEYCODE_PASTE;
+                        check(tablet.dispatchKeyEvent(paste)&&local.pastes==3,"system paste key on a live desktop");
                         SessionOverlay pad=(SessionOverlay)get(tablet,"overlay");
                         localRotation(tablet,link);
                         check(link.resolutionCalls==0&&tablet.tabletControl(),"tablet starts with the actual computer size");
@@ -1271,7 +1347,12 @@ public final class OfficeActivityLifecycleTest {
                         set(win,"pcClient","d".repeat(64));
                         Object connected=ctor.newInstance(win,"pc.invalid",pin);set(win,"session",connected);build.invoke(win,connected);
                         OfficeConnection pcDisplay=(OfficeConnection)get(connected,"connection");pcDisplay.pcWindows=true;pcDisplay.split=videoPolicy;
+                        // setPcPeer in the fixture models a Mac until platform
+                        // negotiation. Like OfficeConnection, announce the
+                        // resolved platform before publishing the first frame.
+                        ((OfficeConnection.Listener)connected).onCapabilities(true);
                         ((OfficeConnection.Listener)connected).onReady(1920,1080);Handler.drain();
+                        check(Boolean.FALSE.equals(((SessionOverlay)get(win,"overlay")).fineScroll),"automatic Windows wheel uses full detents");
                         OfficeDesktopView.Decoder decoder=(OfficeDesktopView.Decoder)get(connected,"decoder");
                         check(decoder.mixed!=videoPolicy&&!decoder.macVideo&&decoder.pcPatches==videoPolicy,
                                 "Windows v4 tiles must track exact repair coverage instead of staying in JPEG");
@@ -1363,11 +1444,20 @@ public final class OfficeActivityLifecycleTest {
                         check(screen.zoom==2 && peer.inputs.isEmpty(),"PC crop is local regardless of input permission");
                         if(inputAllowed) {
                             check(!controls.ready&&card.summary.contains("验证中")&&card.info.contains("Mac v4"),"PC side authentication must gate input");
+                            check(((View)get(mac,"chrome")).getVisibility()!=View.VISIBLE,
+                                    "Mac first frame must not unhide a waiting input toolbar");
                             peer.inputBound=true;macEvents.onInputReady();Handler.drain();
+                            check(card.fineScroll,"authenticated Mac peers use fine scroll");
+                            mac.showPointerSettings();android.app.AlertDialog.choose(5);android.app.AlertDialog.choose(2);
+                            check(!card.fineScroll,"manual detents override automatic Mac scrolling");
+                            mac.showPointerSettings();android.app.AlertDialog.choose(5);android.app.AlertDialog.choose(0);
+                            check(card.fineScroll,"automatic mode re-evaluates the current host");
                             card.input.sendMouseMove((short)5,(short)7);
                             check(peer.inputs.equals(java.util.List.of("absolute:15,27")),"ready PC input moves the host once from its first cursor");
                             check(card.summary.contains("键鼠 独立")&&card.info.contains("独立连接"),"PC v4 must show the actual channel");
                         } else check(card.summary.contains("未授权")&&card.info.contains("Mac v3"),"Legacy Mac viewer must report missing input permission");
+                        check(((View)get(mac,"chrome")).getVisibility()==View.VISIBLE,
+                                "read-only peers cannot wait for an input channel they do not have");
                         localRotation(mac,peer);
                         check(peer.pc&&controls.mac&&controls.ready==inputAllowed&&controls.hidden!=inputAllowed,"PC capabilities must drive visible and usable inputs");
                         if(inputAllowed) {
@@ -1596,7 +1686,7 @@ public final class OfficeActivityLifecycleTest {
         arguments.addAll(java.util.List.of("-encoding","UTF-8","-d",classes.toString()));
         Path source=Path.of("android/app/src/main/java/com/limelight/control");
         for(String name:new String[]{"OfficeActivity.java","OfficeSessions.java","SpatialVideoLayer.java","LearnedVideoShader.java","LocalPointer.java","RemoteInput.java","TiltPointer.java","TiltSensor.java",
-                "VoiceInput.java","PanelInput.java","Macro.java","TrackpadInput.java","DesktopViewport.java"}) arguments.add(source.resolve(name).toString());
+                "VoiceInput.java","PanelInput.java","Macro.java","PasteShortcut.java","TrackpadInput.java","DesktopViewport.java"}) arguments.add(source.resolve(name).toString());
         arguments.add("tests/java/OfficeVoiceTest.java");
         arguments.add(source.resolve("../nvstream/input/KeyboardPacket.java").toString());
         for(String name:new String[]{"OfficePicture.java","OfficeRecovery.java","OfficePresentation.java"})

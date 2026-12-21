@@ -529,6 +529,8 @@ class Companion:
                 pairs = office.pc_pairs
                 previous = pairs.review_access(item['id'])
                 item = dict(item, previous_access=previous)
+                if previous is not None and previous.files:
+                    item['file_grant'] = pairs.review_files(item['id'], self.runtime.file_grants)
             self._build_approval_prompt(item, pairs)
         except (OSError, ValueError, RecursionError, tk.TclError):
             self.dismiss_approval_prompt()
@@ -597,11 +599,16 @@ class Companion:
             return
         allow = allow and time.time() < self.approval_expires
         access = None
+        choices = {}
         if allow and pairing_id.startswith('pc-'):
             if not self.pc_access:
                 return
             try:
                 access = self.pc_access.access()
+                if self.pc_access.temporary.get():
+                    choices['temporary'] = True
+                elif self.pc_access.first:
+                    choices['file_mode'] = self.pc_access.file_mode()
             except ValueError:
                 self.pc_access.changed()
                 return
@@ -610,7 +617,7 @@ class Companion:
             return
         if allow:
             if pairing_id.startswith('pc-'):
-                self.allow_request(pairing_id, access=access)
+                self.allow_request(pairing_id, access=access, **choices)
             else:
                 self.allow_request(pairing_id)
         else:
@@ -630,11 +637,14 @@ class Companion:
         self.approval_prompt = True
         self.show_approval_prompt(item)
 
-    def allow_request(self, pairing_id, *, access=None):
+    def allow_request(self, pairing_id, *, access=None, temporary=False, file_mode='write'):
         self.status.set('正在允许连接并验证设备身份…')
         def complete(ok):
-            self.status.set('已允许连接' if ok else '授权未完成，请在对方设备重新连接')
-        self.background(lambda: self.runtime.approve_request(pairing_id, access=access) if access is not None
+            allowed = '已允许本次桌面连接，最多 15 分钟，断开即结束。' if temporary else '已允许连接'
+            self.status.set(allowed if ok else '授权未完成，请在对方设备重新连接')
+        self.background(lambda: self.runtime.approve_request(pairing_id, access=access,
+                                                             temporary=temporary, file_mode=file_mode)
+                        if access is not None
                         else self.runtime.approve_request(pairing_id), complete)
 
     def reject_request(self, pairing_id):

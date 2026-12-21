@@ -46,6 +46,10 @@ _WINDOWS = {0x1d2: 'Insert', 0x13a: 'Caps Lock', 0x146: 'Scroll Lock', 0x1c5: 'N
 # New Mac receivers advertise these physical positions in addition to the
 # original 82. Ordering on the wire is still ordinary Set 1 and virtual keys.
 EXTENDED_MAC = 'keyboard-104-v1'
+REGIONAL_MAC = 'mac-regional-keys-v1'
+# ISO, JIS yen, ro, Eisu and Kana travel as physical Set 1 positions.
+# Keep this optional group separate from the common 104-key layout.
+REGIONAL_POSITIONS = frozenset((0x156, 0x17d, 0x173, 0x17b, 0x179))
 _MAC_EXTRA = {**_WINDOWS, 0x1d2: 'Help', 0x2c: 'F13', 0x146: 'F14',
               0x13: 'F15', 0x1c5: '数字键盘 Clear'}
 PAD_TEXT = {code: label[-1] for code, label in _WINDOWS.items() if label.startswith('数字键盘 ')}

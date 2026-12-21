@@ -648,6 +648,13 @@ public final class HandyAppProbe extends Instrumentation {
                     .putBoolean("full_mouse_office",true).putBoolean("desktop_touch","direct".equals(pointer)).commit();
         }
         boolean scroll="scroll".equals(options.getString("fixture"));
+        if(scroll||"input".equals(options.getString("fixture"))) {
+            // Exercise the default routing for touch and a one-notch gesture,
+            // then compare the same Windows receiver with explicit fine input.
+            int modeForTrace=scroll&&!"first".equals(options.getString("pattern"))?1:0;
+            ctx.getSharedPreferences("remote_panel",Context.MODE_PRIVATE).edit()
+                    .putInt("desktop_scroll_mode",modeForTrace).commit();
+        }
         int limit=Integer.parseInt(options.getString("refresh","0"));
         if(scroll) {
             if(only || mode!=0 || (limit!=0&&limit!=30&&limit!=60))throw new IllegalArgumentException();
@@ -670,6 +677,12 @@ public final class HandyAppProbe extends Instrumentation {
         long before=SystemClock.elapsedRealtime();
         view=startActivitySync(i);
         output.putString("activity",view.getClass().getSimpleName());
+        if ("true".equals(options.getString("macCovers"))) {
+            if (!"media".equals(options.getString("fixture")) || !options.containsKey("testPcPublic"))
+                throw new IllegalArgumentException("Expected an isolated PC fixture");
+            new HandyInputProbe(this,view,output).macCovers(only);
+            return;
+        }
         if(scroll) {
             new HandyInputProbe(this,view,output).scroll(options.getString("pattern"),limit,
                     Long.parseLong(options.getString("target")));
