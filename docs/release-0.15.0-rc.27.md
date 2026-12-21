@@ -1,6 +1,6 @@
-# Handy Android RC 21 与 Windows RC 27
+# Handy Android RC 22 与 Windows RC 27
 
-Android 安装 `Handy-Android-0.15.0-rc.21.apk`。Windows 解压 `Handy-Windows-0.15.0-rc.27.zip`，在完整目录中打开 `Handy.exe`。键盘图标和文件等待页可单独更新 Android。通过已保存身份接受机主指定的临时邀请，需要同时更新两端。
+Android 安装 `Handy-Android-0.15.0-rc.22.apk`。Windows 解压 `Handy-Windows-0.15.0-rc.27.zip`，在完整目录中打开 `Handy.exe`。[RC 22 的键盘、文件面板与设置](release-android-0.15.0-rc.22.md) 可单独更新 Android。通过已保存身份接受机主指定的临时邀请，需要同时更新两端。
 
 ## 在 Android 使用临时邀请
 
