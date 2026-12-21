@@ -1531,6 +1531,7 @@ struct Desktop: View {
     @State var floatingExpanded = false
     @State private var railSelection: TabletRailPage?
     @State var signalOpen = false
+    @State private var compatibilityBounds: CGRect?
     @State private var showDraft = false
     @Environment(\.sizeCategory) private var textSize
     @State private var draftRequest: UUID?
@@ -1675,7 +1676,7 @@ struct Desktop: View {
         // A SwiftUI tap gesture alone cannot exclude the underlying UIKit
         // view from hit testing. Temporarily reserve the whole desktop.
         let panelOpen = stage?.floating == true && (signalOpen || (floatingExpanded && railSelection != nil))
-        let reserved = panelOpen ? CGRect.infinite : stage?.reservedTouches
+        let reserved = panelOpen ? CGRect.infinite : (stage?.reservedTouches ?? compatibilityBounds)
         #endif
         let portrait = stage?.portrait
         // Both floating corners own their contacts only while visible.
@@ -1932,6 +1933,8 @@ struct Desktop: View {
         }
         .disabled(remote.actionToken != nil)
         #if os(iOS)
+        .coordinateSpace(name: "desktopTools")
+        .onPreferenceChange(CompatibilityPanelBounds.self) { compatibilityBounds = $0 }
         .background {
             if remote.mode == .desktop, remote.canInput, !remote.isTemporary, !showDraft,
                !draftFocused, remote.fileTarget == nil, remote.actionToken == nil {

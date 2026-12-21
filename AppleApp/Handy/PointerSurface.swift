@@ -162,7 +162,7 @@ final class LocalZoomCanvas: UIView {
 
     func configure(_ next: LocalZoomSurface) {
         if model.width != next.width || model.height != next.height ||
-            model.stretch != next.stretch || zoom != next.zoom {
+            model.stretch != next.stretch || zoom != next.zoom || model.reservedTouches != next.reservedTouches {
             cancel()
             zoom = next.zoom
         }

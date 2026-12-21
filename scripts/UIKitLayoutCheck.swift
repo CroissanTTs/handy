@@ -264,6 +264,15 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             try pairedNames(args[2], id: id)
             return
         }
+        if args.contains("--zoom-only") {
+            // Force the real compatibility toolbar by using a larger Dynamic Type category.
+            for (w, h, mode) in [(390, 844, PCMode.desktop), (844, 390, .view),
+                                 (820, 1180, .view), (1180, 820, .desktop), (320, 568, .desktop)] {
+                try measure(CGSize(width: w, height: h), mode, production: true,
+                            category: .extraExtraLarge, floating: true, zoomSample: true)
+            }
+            return
+        }
         if args.contains("--motion-only") {
             try checkPageSwitching()
             try checkMobileHandoff(size: CGSize(width: 390, height: 844))
@@ -1089,7 +1098,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         format.scale = 1
         guard profile.save(pin, in: defaults),
               let cg = UIGraphicsImageRenderer(size: CGSize(width: 1920, height: 1080), format: format)
-                .image(actions: sampleSlate).cgImage else { throw Failure(detail: "Missing picture test inputs") }
+                .image(actions: { sampleSlate($0) }).cgImage else { throw Failure(detail: "Missing picture test inputs") }
         let frame = PCFrame(sequence: 1, image: cg, x: 32, y: 40, visible: true)
         let caps = ["input", "input-v1", "reconfigure", "display-mode", "viewport"]
         let windows = try PCFeatures(platform: "windows", capabilities: caps, splitMode: .desktop)
@@ -3239,7 +3248,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
 
     // A synthetic slate makes overscan and black bars visible. It is only
     // drawn for the optional local preview, never during a connection.
-    private static func sampleSlate(_ context: UIGraphicsImageRendererContext) {
+    private static func sampleSlate(_ context: UIGraphicsImageRendererContext, signalSample: Bool = true) {
         let bounds = CGRect(x: 0, y: 0, width: 1920, height: 1080)
         UIColor(red: 0.09, green: 0.14, blue: 0.19, alpha: 1).setFill()
         context.fill(bounds)
@@ -3256,13 +3265,15 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         grid.lineWidth = 2
         grid.stroke()
         UIColor(red: 1, green: 0.7, blue: 0.38, alpha: 1).setStroke()
-        // Synthetic high-contrast words underneath the movable signal pill.
-        UIColor.white.setFill()
-        context.fill(CGRect(x: 8, y: 8, width: 506, height: 132))
-        for y in [16, 55, 94] {
-            ("示例文字  Aa  123  测试文档" as NSString).draw(at: CGPoint(x: 22, y: y),
-                withAttributes: [.font: UIFont.systemFont(ofSize: 30, weight: .medium),
-                                 .foregroundColor: UIColor.black])
+        if signalSample {
+            // Synthetic high-contrast words underneath the movable signal pill.
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 8, y: 8, width: 506, height: 132))
+            for y in [16, 55, 94] {
+                ("示例文字  Aa  123  测试文档" as NSString).draw(at: CGPoint(x: 22, y: y),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 30, weight: .medium),
+                                     .foregroundColor: UIColor.black])
+            }
         }
         let edge = UIBezierPath(rect: bounds.insetBy(dx: 4, dy: 4))
         edge.lineWidth = 6
@@ -3311,7 +3322,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                                 expectedToolbar: (status: CGFloat, keys: Bool, picture: Bool, clipboard: Bool)? = nil,
                                 category: ContentSizeCategory = .large, collapsed: Bool = false,
                                 floating: Bool = false, placement: PCFloatingPlacement = PCFloatingPlacement(),
-                                options: TabletRailPage? = nil, motion: RailMotionFixture? = nil) throws {
+                                options: TabletRailPage? = nil, motion: RailMotionFixture? = nil,
+                                zoomSample: Bool = false) throws {
         let bounds = CGRect(origin: .zero, size: size)
         let container = UIWindow(frame: bounds)
         let suite = "HandyLayoutCheck." + UUID().uuidString
@@ -3329,14 +3341,14 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                                          splitMode: mode.displays ? mode : nil)
         if mode.displays {
             let format = UIGraphicsImageRendererFormat()
-            if expectedToolbar != nil { format.scale = 1 }
-            let frameSize = expectedToolbar == nil ? CGSize(width: 128, height: 64) : CGSize(width: 1920, height: 1080)
+            if zoomSample || expectedToolbar != nil { format.scale = 1 }
+            let frameSize = !zoomSample && expectedToolbar == nil ? CGSize(width: 128, height: 64) : CGSize(width: 1920, height: 1080)
             let image = UIGraphicsImageRenderer(size: frameSize, format: format).image { context in
                 UIColor.darkGray.setFill()
                 context.fill(CGRect(origin: .zero, size: frameSize))
-                if expectedToolbar != nil {
+                if zoomSample || expectedToolbar != nil {
                     if CommandLine.arguments.contains("--home-samples"), floating || (size.width >= 736 && size.height >= 520) || size == CGSize(width: 750, height: 382) || size == CGSize(width: 402, height: 778) {
-                        sampleSlate(context)
+                        sampleSlate(context, signalSample: !zoomSample)
                     }
                     UIColor.blue.setFill()
                     context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
@@ -3438,6 +3450,89 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 editors.removeAll()
                 collect(root)
             }
+        }
+        if zoomSample {
+            guard let button = frames["zoom"], button.width >= 43, button.height >= 43,
+                  bounds.insetBy(dx: -1, dy: -1).contains(button),
+                  !(root.hitTest(CGPoint(x: button.midX, y: button.midY), with: nil) is TouchCanvas),
+                  !(root.hitTest(CGPoint(x: button.midX, y: button.midY), with: nil) is LocalZoomCanvas),
+                  remote.beginZoom(generation: remote.inputGeneration) else {
+                throw Failure(detail: "Missing compatibility magnifier \(size) \(frames)")
+            }
+            let editing = remote.inputGeneration
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+            root.layoutIfNeeded()
+            frames.removeAll()
+            editors.removeAll()
+            canvases.removeAll()
+            collect(root)
+            guard let panel = frames["zoomPanel"], bounds.contains(panel),
+                  abs(panel.maxX - (bounds.maxX - 6)) < 1, abs(panel.minY - 6) < 1,
+                  remote.desktopZoom == DesktopZoom(scale: 2), !remote.canInput,
+                  !remote.canChangeDisplayRate, editors.count == 1, canvases.isEmpty,
+                  (frames["zoomCursor"] != nil) == (mode == .desktop),
+                  root.hitTest(CGPoint(x: panel.maxX - 28, y: panel.maxY - 25), with: nil) !== editors.first,
+                  root.hitTest(CGPoint(x: 24, y: size.height - 24), with: nil) === editors.first else {
+                throw Failure(detail: "Unsafe compatibility zoom \(size) \(frames)")
+            }
+            if let cursor = frames["zoomCursor"] {
+                guard panel.contains(cursor), cursor.width >= 43, cursor.height >= 43,
+                      root.hitTest(CGPoint(x: cursor.midX, y: cursor.midY), with: nil) !== editors.first
+                else {
+                    let point = CGPoint(x: cursor.midX, y: cursor.midY)
+                    throw Failure(detail: "Cursor locator \(cursor), panel \(panel), local capture \(root.hitTest(point, with: nil) === editors.first)")
+                }
+            }
+            try saveSample("localzoom", size: size, root: root, container: container)
+            print("Local zoom \(size) \(mode) panel \(panel) cursor \(String(describing: frames["zoomCursor"]))")
+            if let image = remote.frame?.image, mode == .desktop {
+                let released = CGPoint(x: panel.midX, y: panel.maxY - 10)
+                let editor = editors[0]
+                guard root.hitTest(released, with: nil) !== editor else {
+                    throw Failure(detail: "Unexpected pan target behind the lower row")
+                }
+                for visible in [false, true] {
+                    remote.frame = PCFrame(sequence: visible ? 3 : 2, image: image,
+                                           x: image.width - 1, y: 0, visible: visible)
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+                    root.layoutIfNeeded()
+                    frames.removeAll()
+                    editors.removeAll()
+                    collect(root)
+                    guard let current = frames["zoomPanel"], editor === editors.first,
+                          current.contains(released) == visible,
+                          (frames["zoomCursor"] != nil) == visible,
+                          (root.hitTest(released, with: nil) === editor) != visible else {
+                        throw Failure(detail: "Zoom panel did not return or reclaim the space it used")
+                    }
+                }
+            }
+            let prior = DesktopZoom(scale: 1.5, center: CGPoint(x: 0.72, y: 0.4))
+            remote.updateZoom(prior, generation: editing)
+            remote.endZoom(reset: false, generation: editing)
+            guard remote.desktopZoom == prior, !remote.adjustingZoom,
+                  remote.beginZoom(generation: remote.inputGeneration), remote.desktopZoom == prior else {
+                throw Failure(detail: "Done or reopen changed local framing")
+            }
+            remote.locateCursor(generation: remote.inputGeneration)
+            guard mode == .desktop ? (remote.desktopZoom.scale == 2 && remote.desktopZoom.center.x > 0.99)
+                                   : remote.desktopZoom == prior else { throw Failure(detail: "Unexpected zoom locator") }
+            remote.endZoom(reset: true, generation: remote.inputGeneration)
+            guard remote.desktopZoom == DesktopZoom(), !remote.adjustingZoom, remote.canInput == (mode == .desktop),
+                  sink.changes.isEmpty else { throw Failure(detail: "Reset changed host settings or input grant") }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+            root.layoutIfNeeded()
+            frames.removeAll()
+            editors.removeAll()
+            canvases.removeAll()
+            collect(root)
+            let freePoint = CGPoint(x: bounds.midX, y: bounds.maxY - 32)
+            let hit = root.hitTest(freePoint, with: nil)
+            guard frames["zoomPanel"] == nil, frames["zoom"] != nil,
+                  mode == .desktop ? (hit is TouchCanvas) : (hit is LocalZoomCanvas) else {
+                throw Failure(detail: "Wrong touch surface after closing zoom")
+            }
+            return
         }
         if let motion {
             let stale = remote.routedInput

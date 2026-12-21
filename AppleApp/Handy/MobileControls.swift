@@ -40,6 +40,27 @@ private struct DesktopRotationAnchor: UIViewRepresentable {
 }
 #endif
 
+#if os(iOS)
+/// Compatibility tools have dynamic heights. Reserve their actual footprint
+/// in the same coordinates as the UIKit desktop, including in view-only mode.
+struct CompatibilityPanelBounds: PreferenceKey {
+    static let defaultValue: CGRect? = nil
+    static func reduce(value: inout CGRect?, nextValue: () -> CGRect?) {
+        if let rect = nextValue() { value = rect }
+    }
+}
+
+private struct PanelTouchRegion: View {
+    var body: some View {
+        GeometryReader { proxy in
+            Color.clear.preference(key: CompatibilityPanelBounds.self,
+                                   value: proxy.frame(in: .named("desktopTools")))
+        }
+        .allowsHitTesting(false)
+    }
+}
+#endif
+
 private struct DetailsHeight: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
@@ -206,6 +227,9 @@ struct MobileControls<Stats: View, Sender: View>: View {
         .frame(width: layout.panel.width, alignment: .trailing)
         .measuredForLayoutCheck("panel")
         .handyPanel(16)
+        #if os(iOS)
+        .background(PanelTouchRegion())
+        #endif
         .frame(width: layout.panel.width, height: layout.panel.height, alignment: .topTrailing)
         .position(x: layout.panel.midX, y: layout.panel.midY)
     }
@@ -1443,6 +1467,9 @@ struct MobileControls<Stats: View, Sender: View>: View {
         .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 4)
         .handyPanel(16)
         .measuredForLayoutCheck("zoomPanel")
+        #if os(iOS)
+        .background(PanelTouchRegion())
+        #endif
         .padding(6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
     }
