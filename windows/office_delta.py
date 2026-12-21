@@ -218,6 +218,58 @@ class FrameChange:
             return self._bands[0][1]
         return self.crop_delta((0, 0, *self.old.size))
 
+    def _trim_rails(self, pane, first, last):
+        # A copied span suppresses every tile in its destination rows. The
+        # caller proved both margins unchanged between first and last. Keep
+        # edits at either end of either margin in the normal patch stream.
+        left, sy, _, top, width, height = pane
+        stop = top + height
+        for a, b in ((self.box[0], left), (left+width, self.box[2])):
+            if a >= b:
+                continue
+            if top < first:
+                edit = self.changed_box((a, top, b, first))
+                if edit:
+                    top = edit[3]
+            if stop > last:
+                edit = self.changed_box((a, last, b, stop))
+                if edit:
+                    stop = edit[1]
+        if stop-top >= TILE:
+            return left, sy+top-pane[3], left, top, width, stop-top
+        return None
+
+    def _scroll_with_fixed_rail(self):
+        """Retry once when a header/footer edit extends into a stationary rail."""
+        x, y, right, bottom = self.box
+        if right-x < 2*TILE or bottom-y < 3*TILE:
+            return None
+        inset = min(2*TILE, (bottom-y)//4)
+        first, last = y+inset, bottom-inset
+        # Cheap rejection for ordinary video. Only the exact bounds below
+        # may exclude pixels from the copy; the two probes prove nothing.
+        if (self.has_changes((x, first, x+8, last)) and
+                self.has_changes((right-8, first, right, last))):
+            return None
+        body = self.changed_box((x, first, right, last))
+        if not body or body[2]-body[0] < TILE or body[3]-body[1] < TILE:
+            return None
+        # Keep small differences in line length inside the verified pane.
+        left = body[0] if body[0]-x >= 8 else x
+        end = body[2] if right-body[2] >= 8 else right
+        pane = TileEncoder._scroll(self.old, self.new, (left, y, end, bottom))
+        if not pane:
+            return None
+        pane = self._trim_rails(pane, first, last)
+        if pane:
+            top, stop = pane[3], pane[3]+pane[5]
+            # Repeating blank rows can match perfectly without moving a
+            # single changed pixel. The first and last dirty rows are known.
+            if (top <= body[1] < stop or top < body[3] <= stop or
+                    self.has_changes((left, top, end, stop))):
+                return pane
+        return None
+
     @cached_property
     def scroll(self):
         # _scroll requires at least 64 differing rows. Exclude proven gaps.
@@ -233,41 +285,27 @@ class FrameChange:
             if h >= TILE and _same_rgb(self.old, self.new, (x, sy, r, sy+h), dy):
                 return x, sy, x, dy, r-x, h
         copy = TileEncoder._scroll(self.old, self.new, self.box)
-        if copy is not None:
-            # Repeated lines between an animated icon and new text can match
-            # a vertical shift perfectly while the destination never moved.
-            # _scroll requires 64 changed rows. If those could all lie outside
-            # the copy, confirm that it would replace at least one pixel.
-            _, _, x, y, w, h = copy
-            if self.box[3] - self.box[1] - h >= TILE:
-                moved = self.changed_box((x, y, x+w, y+h))
-                if moved is None:
-                    return None
-                # A changing toolbar icon can widen the diff into a fixed
-                # sidebar. One narrower search may recover the entire pane
-                # instead of retransmitting rows next to stationary labels.
-                left, right = max(x, moved[0]-4), min(x+w, moved[2]+4)
-                if w - (right-left) >= TILE and right-left >= TILE:
-                    pane = TileEncoder._scroll(self.old, self.new, (left, self.box[1], right, self.box[3]))
-                    if pane and pane[3] <= y and pane[3]+pane[5] >= y+h and pane[5] > h:
-                        top, end = pane[3], pane[3]+pane[5]
-                        # Encoding skips whole destination rows. Verify every
-                        # excluded side pixel before extending that skip.
-                        for a, b in ((x, left), (right, x+w)):
-                            if a == b:
-                                continue
-                            # The central run's changed bounds were already
-                            # measured. Trim only the newly recovered ends.
-                            if top < y:
-                                edit = self.changed_box((a, top, b, y))
-                                if edit:
-                                    top = edit[3]
-                            if end > y+h:
-                                edit = self.changed_box((a, y+h, b, end))
-                                if edit:
-                                    end = edit[1]
-                        if end-top > h:
-                            return (left, pane[1]+top-pane[3], left, top, right-left, end-top)
+        if copy is None:
+            return self._scroll_with_fixed_rail()
+        # Repeated lines between an animated icon and new text can match
+        # a vertical shift perfectly while the destination never moved.
+        # _scroll requires 64 changed rows. If those could all lie outside
+        # the copy, confirm that it would replace at least one pixel.
+        _, _, x, y, w, h = copy
+        if self.box[3] - self.box[1] - h >= TILE:
+            moved = self.changed_box((x, y, x+w, y+h))
+            if moved is None:
+                return None
+            # A changing toolbar icon can widen the diff into a fixed
+            # sidebar. One narrower search may recover the entire pane
+            # instead of retransmitting rows next to stationary labels.
+            left, right = max(x, moved[0]-4), min(x+w, moved[2]+4)
+            if w - (right-left) >= TILE and right-left >= TILE:
+                pane = TileEncoder._scroll(self.old, self.new, (left, self.box[1], right, self.box[3]))
+                if pane and pane[3] <= y and pane[3]+pane[5] >= y+h and pane[5] > h:
+                    extended = self._trim_rails(pane, y, y+h)
+                    if extended and extended[5] > h:
+                        return extended
         return copy
 
 

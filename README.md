@@ -2,7 +2,9 @@
 
 用手机操作电脑，在平板上看桌面，或在另一台电脑上切换多个已连接的桌面。Handy 直接连接双方设备，局域网内无需注册账号或搭建中转服务器。已有虚拟局域网也可使用，链路是否经过中继由该网络决定。
 
-**Windows 0.15.0-rc.24 · Android 0.15.0-rc.16**　Windows 主程序为 `Handy.exe`。新电脑通过安全码首次常规配对时，预选画面、键鼠、文件和剪贴板。文件默认可读写本机账户有权访问的磁盘，允许上传新文件。请先核对设备和范围，按需改为只读、仅传输目录或关闭。升级本身不扩大已有设备的权限。
+**Windows 0.15.0-rc.25 · Android 0.15.0-rc.17**　Windows 主程序为 `Handy.exe`。新电脑通过安全码首次常规配对时，预选画面、键鼠、文件和剪贴板。文件默认可读写本机账户有权访问的磁盘，允许上传新文件。请先核对设备和范围，按需改为只读、仅传输目录或关闭。升级本身不扩大已有设备的权限。
+
+**[滚动和视频诊断](docs/collaboration/windows-apple-rc25.md)**　滚动长文档时，页眉数字变化也能复用正文。Windows 在「显示流量与性能详情」里区分视频解码与转色，Android 在「连接状态 → 详细诊断」里区分视频取出和纹理接收。
 
 **[设备状态与接管](docs/collaboration/windows-apple-rc24.md)**　打开电脑列表即可查看已配对电脑的桌面状态。查询不会打开桌面或中断其他设备。桌面被占用时，可返回或确认「断开并连接」。旧版没有提供状态时会显示「状态未知」，仍可手动尝试连接。
 
@@ -30,7 +32,7 @@
 
 **手机与平板**　Android 在「电脑、文件、快捷操作、设置」之间切换。连接 Mac 或 Handy PC 可以单独选择[画面策略](docs/release-0.15.0-rc.3.md)。iPhone 与 iPad 的最低部署目标为 15.0。Apple 端的独立开发进度见 [Apple 协作状态](https://github.com/CroissanTTs/handy/blob/codex/apple/docs/collaboration/apple-status.json)。[工作台与手势](docs/release-0.15.0-rc.2.md) · [iPad 直连 Windows](docs/ipad-handoff.md)
 
-[本版说明](docs/release-0.15.0-rc.24.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
+[本版说明](docs/release-0.15.0-rc.25.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
 
 在 0.12 的 1080p 合成代码页中，固定光标，图标每秒变化 30 次，Windows 到 Android 模拟器的加密下行由 **55.98 降至 24.51 kB/s**。另一次混合测试中，小窗和全屏视频每秒确认 29.89 和 29.67 次，媒体流量约为 407 和 427 kB/s。这些是[特定负载下的实测值](docs/performance-012.md)，实际用量取决于内容、链路和设备。
 
@@ -182,7 +184,7 @@ $python = ".\.venv\Scripts\python.exe"
 .\scripts\package.ps1 -Python $python -WindowsOnly
 ```
 
-Windows 只生成 `dist\Handy-Windows-0.15.0-rc.24.zip` 及其解压目录。需要 Windows 离线语音时，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再为打包命令增加 `-Voice`。旧脚本 `package-handy-pc.py` 也会构建同一份 Windows 包，已有同版本产物时会停止，避免覆盖。
+Windows 只生成 `dist\Handy-Windows-0.15.0-rc.25.zip` 及其解压目录。需要 Windows 离线语音时，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再为打包命令增加 `-Voice`。旧脚本 `package-handy-pc.py` 也会构建同一份 Windows 包，已有同版本产物时会停止，避免覆盖。
 
 </details>
 

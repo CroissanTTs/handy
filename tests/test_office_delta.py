@@ -187,6 +187,38 @@ def test_matching_static_code_between_edits_is_not_a_scroll():
     assert d.apply(messages).tobytes() == after.tobytes()
 
 
+def test_scrolling_text_with_a_live_title_and_patterned_full_height_rail():
+    # No entire-width row run survives a shift because the stationary sidebar
+    # has labels throughout, including both ends. The old wide search fails.
+    from windows.office_delta import FrameChange
+    rng = random.Random(921)
+    w, h = 608, 480
+    rail = Image.frombytes('RGB', (80, h), rng.randbytes(80*h*3))
+    for x, side in ((88, 0), (0, w-80)):
+        for shift in (-32, 32):
+            old = Image.new('RGB', (w, h), 'white')
+            old.paste(rail, (side, 0))
+            old.paste(Image.frombytes('RGB', (512, h-92), rng.randbytes(512*(h-92)*3)), (x, 56))
+            new = old.copy()
+            new.paste(old.crop((x, 56+shift, x+512, h-36+shift)), (x, 56))
+            new.paste('cyan', (side+5, 8, side+35, 40))
+            new.paste('navy', (side+1, h-24, side+32, h-4))
+            copy = FrameChange(old, new).scroll
+            assert copy is not None and copy[0] == copy[2] == x
+            assert copy[1] - copy[3] == shift and copy[4] >= 512 and copy[5] >= 340
+            for trim in (True, False):
+                e, d = encoder(), Decoder()
+                d.apply(e.encode(old, trim_tiles=trim))
+                updates = e.encode(new, trim_tiles=trim)
+                assert HEADER.unpack_from(updates[0])[-2] == 1
+                assert d.apply(updates).tobytes() == new.tobytes()
+                for row in (56, 71, 150, 238, h-43):
+                    edited = new.copy()
+                    edited.putpixel((side+7, row), (1, 35, 91))
+                    d.apply(e.encode(old, trim_tiles=trim))
+                    assert d.apply(e.encode(edited, trim_tiles=trim)).tobytes() == edited.tobytes()
+
+
 def test_scroll_continues_when_a_corner_indicator_changes_above_a_static_rail():
     # A new edit widens the diff into a neighboring sidebar. Its fixed labels
     # must not force re-sending the moving text rows beside them.

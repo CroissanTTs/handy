@@ -5,7 +5,7 @@ from unittest.mock import patch
 import pytest
 from PIL import Image
 
-from tests.pc_switch_smoke import document, slides
+from tests.pc_switch_smoke import document, motion, slides
 from tests.test_office_adaptive import noise
 from tests.test_office_delta import Decoder
 from windows.office_adaptive import AdaptiveEncoder, AdaptivePolicy, _VideoTileChange
@@ -31,6 +31,17 @@ def test_desktop_slide_matches_apple_80_geometry():
         assert frame.getpixel((edge + 95, 67)) == black
         assert frame.getpixel((edge + 95, 65)) == white
     assert next(frames, None) is None
+
+
+@pytest.mark.parametrize("scene", ("sidebar", "title", "space"))
+def test_mac_81_motion_recovers_every_header_marker(scene):
+    marker = 512 if scene == "title" else 8
+    for phase, picture in enumerate(motion(document, scene)):
+        value = sum((picture.getpixel((marker+16+32*bit, 24))[0] == 255) << bit for bit in range(5))
+        assert value == phase
+    assert phase == 24
+    final = document(37 if scene == "space" else 24*32)
+    assert picture.crop((0, 40, 1920, 1080)).tobytes() == final.crop((0, 40, 1920, 1080)).tobytes()
 
 
 def pc(strategy='auto', rate=4096):

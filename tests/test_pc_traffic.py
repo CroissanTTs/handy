@@ -263,6 +263,82 @@ def test_partial_jpeg_progress_excludes_parallel_upload_and_never_confirms_early
             other.cancel()
 
 
+def test_h264_timings_belong_to_current_picture_and_do_not_ack(tmp_path, monkeypatch):
+    from windows import pc_desktop, pc_picture
+    from windows.office_video import H264Encoder
+
+    desk = Desktop(Peer(tmp_path, 'test.invalid'), ack_on_paint=True)
+    view = pc_viewer.Viewer.__new__(pc_viewer.Viewer)
+    view.desktop = desk
+    view.paint_clock = pc_picture.PictureClock(60)
+    now = [desk._started]
+    clock = Mock()
+    clock.perf_counter.side_effect = lambda: now[0]
+    # Real codec with deterministic local timing for decode and RGB only.
+    clock.perf_counter_ns.side_effect = [
+        0, 1_000_000, 2_000_000, 5_000_000,
+        6_000_000, 9_000_000, 10_000_000, 11_000_000,
+    ]
+    monkeypatch.setattr(pc_desktop, 'time', clock)
+    encoder = H264Encoder(127, 71)
+    try:
+        packets = []
+        for seq in (1, 2):
+            raw = encoder.encode(Image.new('RGB', (127, 71), '#112244'))
+            header = VIDEO_HEADER.pack(1, 3 if seq == 1 else 2, seq, 127, 71, 0, 0, 0, len(raw))
+            packets.append((b'H', header + raw, now[0], 0))
+        packets.append((b'V', jpeg(3)[5:], now[0], 1))  # different generation
+        buf = Mock()
+        buf.get.side_effect = packets + [None]
+        desk._decode(buf, Mock())
+    finally:
+        encoder.close()
+    assert desk.error is None
+    assert not desk._take_commands()
+    stats = desk.metrics()
+    assert stats['video_stages'] == dict(samples=2, decode_ms=2., rgb_ms=2., waits=0,
+                                          max_wait_ms=0, replaced=1)
+    line = pc_viewer.performance_text({}, stats, 4096)
+    assert '平均解码 2.00 ms' in line and '平均转色 2.00 ms' in line
+    assert '等刷新' not in line and stats['presented_frames'] == 0
+    view.paint_clock.deliver(now[0], desk.input_generation)
+    assert view.next_picture(now[0] + .010) is None
+    assert view.next_picture(now[0] + .024)[0] == 2
+    line = pc_viewer.performance_text({}, desk.metrics(), 4096)
+    assert '等刷新完成 1 帧' in line and '最长 16.7 ms' in line and '被替换 1 帧' in line
+    assert not desk._take_commands() and not desk.presented(1)
+    assert desk.presented(2)
+    assert desk._take_commands() == [dict(type='ack', sequence=2)]
+    now[0] += 2.01
+    assert desk.metrics()['video_stages'] is None
+    assert 'H.264' not in pc_viewer.performance_text({}, desk.metrics(), 4096)
+
+
+def test_h264_diagnostics_never_cross_source_pause_failure_or_close(tmp_path):
+    from windows import pc_desktop
+
+    desk = Desktop(Peer(tmp_path, 'test.invalid'), ack_on_paint=True)
+
+    def seed():
+        stamp = desk._started
+        desk._video_samples[1] = pc_desktop._VideoSample(stamp, 100, 200)
+        desk._shown.append((stamp, .003, .001))
+
+    seed()
+    desk._geometry = (1920, 1080)
+    desk._display_state(dict(display=True, width=1280, height=720))
+    assert desk.metrics()['video_stages'] is None and desk.metrics()['decode_ms'] == 0
+    seed()
+    desk._invalidate_locked()
+    assert desk.metrics()['video_stages'] is None
+    seed()
+    desk.set_foreground(False)
+    assert not desk._video_samples and not desk._shown
+    seed()
+    desk.cancel()
+    assert not desk._video_samples and not desk._shown
+
+
 def test_viewer_details_distinguish_local_paint_from_network_bytes(tmp_path):
     desk = Desktop(Peer(tmp_path, 'test.invalid'), ack_on_paint=True)
     now = [0.]

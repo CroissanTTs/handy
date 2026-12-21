@@ -29,7 +29,7 @@ public final class OfficeActivityLifecycleTest {
                 public byte[] getByteArrayExtra(String s){return (byte[])extras.get(s);}
             }
             """);
-        sources.put("android/content/DialogInterface.java","package android.content;public interface DialogInterface {void dismiss();interface OnClickListener{void onClick(DialogInterface d,int n);}interface OnCancelListener{void onCancel(DialogInterface d);}}");
+        sources.put("android/content/DialogInterface.java","package android.content;public interface DialogInterface {void dismiss();interface OnClickListener{void onClick(DialogInterface d,int n);}interface OnCancelListener{void onCancel(DialogInterface d);}interface OnDismissListener{void onDismiss(DialogInterface d);}}");
         sources.put("android/content/res/Resources.java","package android.content.res;public class Resources {public String[] getStringArray(int id){return new String[]{\"current\",\"1080p\"};}public static android.util.DisplayMetrics metrics=new android.util.DisplayMetrics();public android.util.DisplayMetrics getDisplayMetrics(){return metrics;}public Configuration getConfiguration(){return new Configuration();}}");
         sources.put("android/content/res/Configuration.java","package android.content.res;public class Configuration {public static final int ORIENTATION_LANDSCAPE=2;public int orientation=2;}");
         sources.put("android/content/pm/ActivityInfo.java","package android.content.pm;public class ActivityInfo {public static final int SCREEN_ORIENTATION_PORTRAIT=1,SCREEN_ORIENTATION_LANDSCAPE=0,SCREEN_ORIENTATION_SENSOR_LANDSCAPE=6;}");
@@ -135,7 +135,14 @@ public final class OfficeActivityLifecycleTest {
                 public static int selected;
                 public static String[] options;
                 public static void choose(int n){selection.onClick(new AlertDialog(),n);}
-                public void show(){}public void dismiss(){}
+                public static final int BUTTON_NEUTRAL=-3;
+                public String message="";
+                private android.content.DialogInterface.OnDismissListener dismiss;
+                private final android.widget.Button detail=new android.widget.Button(null);
+                public void setOnDismissListener(android.content.DialogInterface.OnDismissListener d){dismiss=d;}
+                public void setMessage(String v){message=v;}
+                public android.widget.Button getButton(int which){return detail;}
+                public void show(){}public void dismiss(){if(dismiss!=null)dismiss.onDismiss(this);}
                 public static class Builder {
                     public Builder(Activity a){}public Builder setTitle(String t){return this;}public Builder setMessage(String t){return this;}
                     public Builder setPositiveButton(String t,android.content.DialogInterface.OnClickListener l){positive=l;return this;}
@@ -389,6 +396,8 @@ public final class OfficeActivityLifecycleTest {
             public class OfficeVideoSurface extends android.view.View {
                 public interface Callback{void onRendered(long s);void onFailure();default void onFailure(String phase){onFailure();}default void onSoftwareRetry(String phase){}default void onCancelled(){}default void onPresentationTime(long ms){}default void onPresentationDelayed(){}default void onSurfaceLost(){onCancelled();}}
                 public Callback callback,queued;public long sequence,next,cursorSeq=-1;public boolean closed;
+                public String timing="H.264  2 帧";
+                String videoDetails(){return timing;}
                 void acceptCursor(long s,int w,int h)throws java.io.IOException{
                     if(callback!=null||queued!=null||closed)throw new java.io.IOException("cursor out of order");
                     cursorSeq=s;
@@ -616,6 +625,20 @@ public final class OfficeActivityLifecycleTest {
                     check(slots.availablePermits()==0&&connection.acks.isEmpty(),"Reset needs both slots until the first latch");
                     video.render();
                     check(connection.acks.equals(List.of(1L))&&slots.availablePermits()==2,"Reset ACK or ticket lost");
+                    activity.showOfficeExplanation();
+                    android.app.AlertDialog status=(android.app.AlertDialog)get(activity,"statusDialog");
+                    android.widget.Button more=status.getButton(-3);
+                    check(!status.message.contains("H.264"),"simple status stays compact");
+                    more.click.onClick(more);
+                    check(status.message.contains("H.264  2 帧"),"expanded local timing");
+                    video.timing="H.264  3 帧";activity.refreshVideoDiagnostics();
+                    check(status.message.contains("H.264  3 帧")&&!status.message.contains("H.264  2 帧"),"existing refresh tick");
+                    video.timing="";activity.refreshVideoDiagnostics();
+                    check(!status.message.contains("H.264  3 帧"),"no stale timing");
+                    more.click.onClick(more);
+                    check(!status.message.contains("暂无 H.264"),"collapse");
+                    status.dismiss();
+                    check(get(activity,"statusDialog")==null&&connection.acks.equals(List.of(1L)),"diagnostics leave ACK and input alone");
                 }
                 static OfficeVideoFrame delta(long s){OfficeVideoFrame f=new OfficeVideoFrame(s);f.reset=false;return f;}
                 void offer(long s)throws Exception{reader(()->events.onVideo(delta(s)));Handler.drain();}

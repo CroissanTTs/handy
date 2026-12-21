@@ -168,6 +168,21 @@ public final class OfficeVideoSurfaceTest {
                     texture.timestamp=MediaCodec.lastPts*1000;view.onSurfaceTextureUpdated(texture);
                 }
                 public static void run() throws Exception {
+                    OfficeVideoSurface.VideoWindow local=new OfficeVideoSurface.VideoWindow();
+                    check(local.read(0).details().isEmpty(),"no synthetic zero samples");
+                    local.add(0,1_000_000L,0,-1);
+                    local.add(10,3_000_000L,0,2_000_000L);
+                    check(!local.read(20).details().contains("等刷新"),"no refresh line without cadence wait");
+                    local.add(20,2_000_000L,4_500_000L,4_000_000L);
+                    String detail=local.read(20).details();
+                    check(detail.contains("输入到取出平均 2.00 ms")&&detail.contains("纹理接收 2 帧 · 平均 3.00 ms")
+                            &&detail.contains("最长 4.5 ms")&&detail.contains("被替换 1 帧")
+                            &&!detail.contains("转色"),"separate valid samples and do not invent conversion timing");
+                    check(local.read(1_000_000_010L).samples==1&&local.read(1_000_000_020L).details().isEmpty(),
+                            "idle media expires without a timer");
+                    for(int i=0;i<500;i++)local.add(i,i,0,i);
+                    check(local.read(500).samples==128,"bounded local samples");
+                    local.clear();check(local.read(500).details().isEmpty(),"generation reset");
                     OfficeVideoSurface view=new OfficeVideoSurface(new Context());Callback cb=new Callback();
                     view.submit(frame(1,true),cb);
                     check(MediaCodec.created==0,"submit without texture must be nonblocking and wait");
@@ -302,29 +317,33 @@ public final class OfficeVideoSurfaceTest {
                     codecTime.timestamp=MediaCodec.inputPts*1000;
                     compatible.onSurfaceTextureUpdated(codecTime);
                     check(good.rendered==1,"drivers reporting the exact input PTS must ACK a latched frame");
+                    // Input may be queued before releaseOutputBuffer publishes
+                    // the new texture timestamp. Emit the fake latch only
+                    // after this exact output, just as a real Surface would.
+                    int firstOutput=MediaCodec.renders;
                     compatible.submit(frame(2,false),good);
-                    waitFor(()->MediaCodec.inputPts==66666);
+                    waitFor(()->MediaCodec.renders==firstOutput+1&&MediaCodec.inputPts==66666);
                     compatible.onSurfaceTextureUpdated(codecTime);
                     check(good.rendered==1,"a prior input PTS must not ACK the next frame");
                     codecTime.timestamp=MediaCodec.inputPts*1000;compatible.onSurfaceTextureUpdated(codecTime);
                     waitFor(()->good.rendered==2);
-                    compatible.submit(frame(3,true),good);waitFor(()->MediaCodec.inputPts==99999);
+                    compatible.submit(frame(3,true),good);waitFor(()->MediaCodec.renders==firstOutput+2&&MediaCodec.inputPts==99999);
                     check(MediaCodec.hardwareStarted==hw+1,"compatible IDR on adaptive hardware should not recreate the decoder");
                     latch(compatible,codecTime);waitFor(()->good.rendered==3);
                     // A frame-rate change on the same AVC raster changes the SPS but not the PPS.
                     OfficeVideoFrame faster=frame(4,true);
                     faster.data[7]=42;MediaCodec.expectedInline=faster.data;
-                    compatible.submit(faster,good);waitFor(()->MediaCodec.inputPts==133332);
+                    compatible.submit(faster,good);waitFor(()->MediaCodec.renders==firstOutput+3&&MediaCodec.inputPts==133332);
                     check(MediaCodec.hardwareStarted==hw+1&&MediaCodec.inline==1,"adaptive clock must not restart decoder");
                     latch(compatible,codecTime);waitFor(()->good.rendered==4);
                     MediaCodec.expectedInline=null;
                     OfficeVideoFrame again=frame(5,true);again.data[7]=42;
-                    compatible.submit(again,good);waitFor(()->MediaCodec.inputPts==166665);
+                    compatible.submit(again,good);waitFor(()->MediaCodec.renders==firstOutput+4&&MediaCodec.inputPts==166665);
                     check(MediaCodec.inline==1&&MediaCodec.hardwareStarted==hw+1,"new parameter sets retained");
                     latch(compatible,codecTime);waitFor(()->good.rendered==5);
                     OfficeVideoFrame changed=frame(6,true);
                     changed.data[changed.data.length-6]^=4;
-                    compatible.submit(changed,good);waitFor(()->MediaCodec.inputPts==199998);
+                    compatible.submit(changed,good);waitFor(()->MediaCodec.renders==firstOutput+5&&MediaCodec.inputPts==199998);
                     check(MediaCodec.hardwareStarted==hw+2,"a changed PPS must be configured afresh");
                     latch(compatible,codecTime);waitFor(()->good.rendered==6);
                     OfficeVideoFrame denied=frame(7,true);denied.data[7]=42;denied.data[denied.data.length-6]^=4;
@@ -375,6 +394,11 @@ public final class OfficeVideoSurfaceTest {
                     latch(capped,cappedTexture);waitFor(()->limited.rendered==2);
                     check(limited.sequence==3&&limited.cancelled==0&&limited.failed==0&&MediaCodec.renders==beforeCap+2,
                             "latest complete frame is the next and only displayed delta");
+                    String cappedDetail=capped.videoDetails();
+                    check(cappedDetail.contains("H.264  3 帧")&&cappedDetail.contains("纹理接收 2 帧")&&
+                            cappedDetail.contains("被替换 1 帧"),"only latched frames contribute texture time");
+                    capped.pause();
+                    check(capped.videoDetails().isEmpty(),"old surface samples discarded");
                     capped.close();waitFor(()->MediaCodec.live==0&&Surface.live==0);
                     OfficeVideoSurface late=new OfficeVideoSurface(new Context());Callback outputError=new Callback();
                     late.onSurfaceTextureAvailable(new SurfaceTexture(),640,480);

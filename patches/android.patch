@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..ebd6fc79f28c91c440fa7f7b8acd245171f082bf 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..c472b8a24c3b6c689fefb190f42ca91884573baa 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,47 @@
@@ -58,8 +58,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..ebd6fc79f28c91c440fa7f7b8acd2451
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.15.0-rc.16"
-+        versionCode = 55
++        versionName "0.15.0-rc.17"
++        versionCode = 56
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -17447,10 +17447,10 @@ index 0000000000000000000000000000000000000000..90c0e5a18f0cd6fefffee32f3cb60983
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeActivity.java b/app/src/main/java/com/limelight/control/OfficeActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..d7605b2d0ed7a0dc564a6646c2dc357e2bba4b5a
+index 0000000000000000000000000000000000000000..4a566f15591f3a5fc7148bf2a8c6d6681b8dbe47
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeActivity.java
-@@ -0,0 +1,2509 @@
+@@ -0,0 +1,2551 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -17599,6 +17599,9 @@ index 0000000000000000000000000000000000000000..d7605b2d0ed7a0dc564a6646c2dc357e
 +    private boolean explicitAttempt,manualRetry;
 +    private DesktopReleaseDialog releaseDialog;
 +    private AlertDialog busyDialog;
++    private AlertDialog statusDialog;
++    private String statusHelp="";
++    private boolean extraTimings;
 +    private OfficePicture picture;
 +    private final OfficeRecovery recovery=new OfficeRecovery();
 +    private final Handler foreground=new Handler(Looper.getMainLooper());
@@ -18895,9 +18898,26 @@ index 0000000000000000000000000000000000000000..d7605b2d0ed7a0dc564a6646c2dc357e
 +    }
 +    private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 +    private void cancelInput() { if (panel != null) panel.cancel(); if (overlay != null) overlay.cancelInput(); if (pointer != null) pointer.cancel(); }
++    String videoDetails() {
++        Session current=session;
++        if(video==null||current==null||current.video!=video||!resumed||backgroundPaused||
++                switchTarget!=null||!current.display||!current.videoAllowed||current.awaitingState||
++                current.awaitingPicture||current.pcRecovering||!current.presentable(current.connection.displayEpoch()))return "";
++        return video.videoDetails();
++    }
++    private void dismissStatus() {
++        if(statusDialog!=null)statusDialog.dismiss();
++        statusDialog=null;statusHelp="";extraTimings=false;
++    }
++    void refreshVideoDiagnostics() {
++        if(statusDialog==null||!extraTimings||overlay==null)return;
++        String stages=videoDetails();
++        statusDialog.setMessage(overlay.details()+"\n\n"+(stages.isEmpty()?"本轮暂无 H.264 样本":stages)+statusHelp);
++    }
 +    void showOfficeExplanation() {
 +        cancelInput();
 +        if(session==null||overlay==null)return;
++        dismissStatus();
 +        String help=displayOnly?"此设备仅显示。另一台已授权的手机可选择「控制器」，不接收画面。":
 +                controllerOnly?"此设备只发送操作。点「控制器」切换鼠标或文字，点「光标与体感」校准。":
 +                !session.connection.canUseInput()?"对方未授权键鼠。请在电脑上为本设备开启控制权限后重新连接。":
@@ -18915,12 +18935,31 @@ index 0000000000000000000000000000000000000000..d7605b2d0ed7a0dc564a6646c2dc357e
 +        if(!temporaryRoute&&pcClient!=null&&session.connection.canUseFiles()&&!session.connection.canReconfigure())
 +            traffic+="\n这台电脑在进入文件页时会断开桌面。返回后重新计量，不包含断开期间的文件流量。";
 +        if(toolbarScroll!=null&&toolbarScroll.status(overlay.statusSummary(),overlay.technicalDetails()+traffic+"\n\n"+help))return;
-+        new AlertDialog.Builder(this).setTitle("连接状态")
-+                .setMessage(overlay.details()+"\n\n"+traffic+"\n\n"+help)
++        statusHelp="\n\n"+traffic+"\n\n"+help;
++        AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle("连接状态")
++                .setMessage(overlay.details()+statusHelp)
 +                .setNegativeButton(overlay.areStatsVisible()?"隐藏状态卡":"显示状态卡",(dialog,which)->{
 +                    if(overlay!=null)overlay.setStatsVisible(!overlay.areStatsVisible());
 +                })
-+                .setPositiveButton("知道了",null).show();
++                .setPositiveButton("知道了",null);
++        boolean showTiming=session.display&&session.videoAllowed&&!controllerOnly;
++        if(showTiming)builder.setNeutralButton("详细诊断",null);
++        AlertDialog dialog=builder.show();
++        statusDialog=dialog;
++        dialog.setOnDismissListener(d->{
++            if(statusDialog==dialog){statusDialog=null;statusHelp="";extraTimings=false;}
++        });
++        if(showTiming) {
++            // Toggle the existing status sheet. No new polling or traffic.
++            Button more=dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
++            more.setOnClickListener(v->{
++                if(statusDialog!=dialog||overlay==null)return;
++                extraTimings=!extraTimings;
++                more.setText(extraTimings?"收起诊断":"详细诊断");
++                if(extraTimings)refreshVideoDiagnostics();
++                else dialog.setMessage(overlay.details()+statusHelp);
++            });
++        }
 +    }
 +    private void frameReady(Session current) {
 +        if (session != current || current.closed || current.failed.get() || backgroundPaused ||
@@ -19034,6 +19073,7 @@ index 0000000000000000000000000000000000000000..d7605b2d0ed7a0dc564a6646c2dc357e
 +        initialError="临时访问已结束，请返回电脑列表重新核对。";
 +    }
 +    private void releaseSession() {
++        dismissStatus();
 +        backgroundPaused=false;
 +        if(connectionScreen!=null)connectionScreen.clearStill();
 +        endTemporary();
@@ -19143,6 +19183,7 @@ index 0000000000000000000000000000000000000000..d7605b2d0ed7a0dc564a6646c2dc357e
 +    }
 +    @Override protected void onPause() {
 +        resumed = false;windowFocused=false;
++        dismissStatus();
 +        explicitAttempt=false;cancelRelease();
 +        if(session!=null&&(session.failed.get()||session.connection.remoteEnded()))manualRetry=true;
 +        if(visitingFiles&&session!=null&&!isFinishing()) {
@@ -19446,6 +19487,7 @@ index 0000000000000000000000000000000000000000..d7605b2d0ed7a0dc564a6646c2dc357e
 +            main.postAtTime(()->{
 +                OfficeActivity activity=owner.get();
 +                if(activity==null||activity.session!=this||closed||failed.get())return;
++                activity.dismissStatus();
 +                still=null;
 +                activity.connectionScreen.clearStill();
 +                if(!presentable(epoch))return;
@@ -24701,10 +24743,10 @@ index 0000000000000000000000000000000000000000..a7a1ac6c090ad9b4feeccd888255e0f3
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeVideoSurface.java b/app/src/main/java/com/limelight/control/OfficeVideoSurface.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..b8ad66c02d3346c68d96836653c466fbc9780a42
+index 0000000000000000000000000000000000000000..a58b07c28babfe96433989a50fb8952e35092b65
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeVideoSurface.java
-@@ -0,0 +1,546 @@
+@@ -0,0 +1,611 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -24780,6 +24822,61 @@ index 0000000000000000000000000000000000000000..b8ad66c02d3346c68d96836653c466fb
 +    private Surface outputSurface;
 +    private Surface latchedSurface;
 +    private int latchedWidth,latchedHeight;
++    // Input-to-output includes the time a pipelined sample spends queued
++    // behind a previous texture. MediaCodec does not report a separate RGB
++    // conversion time. No timestamps below leave this Surface.
++    static final class VideoWindow {
++        private static final int CAP=128;
++        private final long[] time=new long[CAP],output=new long[CAP],delay=new long[CAP],texture=new long[CAP];
++        private int end,size;
++        void clear() { end=size=0; }
++        void add(long now,long queued,long waited,long latched) {
++            if(queued<0)return;
++            time[end]=now;
++            output[end]=queued;
++            delay[end]=waited;
++            texture[end]=latched;
++            end=(end+1)%CAP;
++            if(size<CAP)size++;
++        }
++        VideoTotals read(long now) {
++            VideoTotals result=new VideoTotals();
++            for(int n=0;n<size;n++) {
++                int index=(end+CAP-1-n)%CAP;
++                if(now-time[index]>=1_000_000_000L)break;
++                result.samples++;
++                result.output+=output[index];
++                if(texture[index]<0) { result.replaced++;continue; }
++                result.latched++;
++                result.texture+=texture[index];
++                if(delay[index]>0) {
++                    result.waits++;
++                    result.longest=Math.max(result.longest,delay[index]);
++                }
++            }
++            return result;
++        }
++    }
++    static final class VideoTotals {
++        int samples,latched,waits,replaced;
++        long output,texture,longest;
++        String details() {
++            if(samples==0)return "";
++            String line=String.format(java.util.Locale.ROOT,
++                    "H.264  %d 帧 · 输入到取出平均 %.2f ms（含排队）",samples,output/(samples*1e6));
++            if(latched>0)line+=String.format(java.util.Locale.ROOT,
++                    "\n纹理接收 %d 帧 · 平均 %.2f ms",latched,texture/(latched*1e6));
++            if(waits>0)line+=String.format(java.util.Locale.ROOT,
++                    "\n等刷新完成 %d 帧 · 最长 %.1f ms · 被替换 %d 帧",waits,longest/1e6,replaced);
++            return line;
++        }
++    }
++    private final VideoWindow timings=new VideoWindow();
++    String videoDetails() {
++        VideoTotals values;
++        synchronized(monitor) {values=timings.read(System.nanoTime());}
++        return values.details();
++    }
 +    // The reader holds both presentation permits when taking this reference. It never
 +    // reaches into the codec, and a replacement texture cannot reuse an old receipt.
 +    Surface displayedSurface(int width,int height) {
@@ -24797,6 +24894,7 @@ index 0000000000000000000000000000000000000000..b8ad66c02d3346c68d96836653c466fb
 +        volatile String phase="视频队列";
 +        ScheduledFuture<?> timeout;
 +        long releasedAt;
++        long inputNs,outputNs,waitedNs,releaseNs,textureNs;
 +        long preparedPts; // Decoder thread only. No output released until the previous latch.
 +        boolean checking,changingClock;
 +        int checks;
@@ -24893,6 +24991,7 @@ index 0000000000000000000000000000000000000000..b8ad66c02d3346c68d96836653c466fb
 +    private void complete(Request request,boolean rendered) {
 +        synchronized(monitor) {
 +            if(request.completed) return;
++            if(rendered)timings.add(System.nanoTime(),request.outputNs,request.waitedNs,request.textureNs);
 +            request.completed=true;pending.remove(request);
 +            if(request.timeout!=null)request.timeout.cancel(false);
 +        }
@@ -24913,6 +25012,7 @@ index 0000000000000000000000000000000000000000..b8ad66c02d3346c68d96836653c466fb
 +        synchronized(monitor) {
 +            if(failed!=null && failed.completed) return;
 +            if(closing) {closed=true;lifecycle.close();} else lifecycle.pause();
++            timings.clear();
 +            latchedSurface=null;
 +            if(surfaceLost) texture=null;
 +            cancelled=new ArrayList<>(pending);
@@ -24954,6 +25054,7 @@ index 0000000000000000000000000000000000000000..b8ad66c02d3346c68d96836653c466fb
 +            // Only the exact rendered PTS or the exact decoder PTS is a valid
 +            // receipt. A listener invocation by itself may still see the last frame.
 +            if(latched>0 && (latched==renderingPts || latched==renderingInputPts)) {
++                rendering.textureNs=Math.max(0,System.nanoTime()-rendering.releaseNs);
 +                latchedSurface=outputSurface;
 +                latchedWidth=rendering.frame.width;latchedHeight=rendering.frame.height;
 +                rendered=rendering;
@@ -25095,11 +25196,13 @@ index 0000000000000000000000000000000000000000..b8ad66c02d3346c68d96836653c466fb
 +            }
 +        }
 +    }
-+    private long queueSample(int input,byte[] sample) throws IOException {
++    private long queueSample(Request request,int input,byte[] sample) throws IOException {
 +        ByteBuffer buffer=codec.getInputBuffer(input);
 +        if(buffer==null || buffer.capacity()<sample.length) throw new IOException("Video input capacity");
 +        long pts=++lastPts*33333;
-+        buffer.clear();buffer.put(sample);codec.queueInputBuffer(input,0,sample.length,pts,0);
++        buffer.clear();buffer.put(sample);
++        request.inputNs=System.nanoTime();
++        codec.queueInputBuffer(input,0,sample.length,pts,0);
 +        return pts;
 +    }
 +    private void prepareNext(Request showing,Request next) throws IOException {
@@ -25109,12 +25212,12 @@ index 0000000000000000000000000000000000000000..b8ad66c02d3346c68d96836653c466fb
 +                next.preparedPts!=0 || next.frame.data.length>256*1024 || !current(next) ||
 +                next.frame.sequence!=((showing.frame.sequence+1)&0xffffffffL)) return;
 +        int input=codec.dequeueInputBuffer(0);
-+        if(input>=0 && current(next)) next.preparedPts=queueSample(input,next.frame.data);
++        if(input>=0 && current(next)) next.preparedPts=queueSample(next,input,next.frame.data);
 +    }
 +    private boolean coalesce(Request request) throws InterruptedException {
 +        long wait=request.callback.presentationDelayNs();
 +        if(wait<=0)return false;
-+        final long deadline=System.nanoTime()+Math.min(wait,34_000_000L);
++        final long start=System.nanoTime(),deadline=start+Math.min(wait,34_000_000L);
 +        synchronized(monitor) {
 +            while(current(request)&&wait>0) {
 +                Request next=requests.peek();
@@ -25129,11 +25232,13 @@ index 0000000000000000000000000000000000000000..b8ad66c02d3346c68d96836653c466fb
 +                wait=deadline-System.nanoTime();
 +            }
 +        }
++        request.waitedNs=System.nanoTime()-start;
 +        return false;
 +    }
 +    private void decodedOnly(Request request) {
 +        synchronized(monitor) {
 +            if(request.completed)return;
++            timings.add(System.nanoTime(),request.outputNs,0,-1);
 +            request.completed=true;pending.remove(request);
 +            if(request.timeout!=null)request.timeout.cancel(false);
 +        }
@@ -25173,7 +25278,7 @@ index 0000000000000000000000000000000000000000..b8ad66c02d3346c68d96836653c466fb
 +            while(current(request) && android.os.SystemClock.elapsedRealtime()<deadline && input<0) input=codec.dequeueInputBuffer(10000);
 +            if(!current(request)) return;
 +            if(input<0) throw new IOException("Video input timeout");
-+            pts=queueSample(input,request.changingClock?frame.data:data.sample);
++            pts=queueSample(request,input,request.changingClock?frame.data:data.sample);
 +            if(request.changingClock)configuredSps=data.sps;
 +        }
 +        request.phase="等待解码输出";
@@ -25187,6 +25292,7 @@ index 0000000000000000000000000000000000000000..b8ad66c02d3346c68d96836653c466fb
 +            if(output>=0) {
 +                if((info.flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)!=0) { codec.releaseOutputBuffer(output,false);continue; }
 +                if(info.presentationTimeUs!=pts) { codec.releaseOutputBuffer(output,false);throw new IOException("Video output order mismatch"); }
++                request.outputNs=System.nanoTime()-request.inputNs;
 +                if(coalesce(request)) {
 +                    codec.releaseOutputBuffer(output,false);
 +                    decodedOnly(request);
@@ -25198,6 +25304,7 @@ index 0000000000000000000000000000000000000000..b8ad66c02d3346c68d96836653c466fb
 +                synchronized(monitor) {
 +                    render=current(request) && texture==target;
 +                    if(render) {
++                        request.releaseNs=timestampNs;
 +                        request.releasedAt=android.os.SystemClock.elapsedRealtime();
 +                        request.checking=false;request.checks=0;
 +                        rendering=request;renderingPts=timestampNs/1000;renderingInputPts=pts;delivered=false;
@@ -27242,10 +27349,10 @@ index 0000000000000000000000000000000000000000..2a1c10a72c09cff0ddd93636550421c0
 +}
 diff --git a/app/src/main/java/com/limelight/control/SessionOverlay.java b/app/src/main/java/com/limelight/control/SessionOverlay.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..d49273acf4cdeb78b8927b3f7e478f8f6ccf5792
+index 0000000000000000000000000000000000000000..9ac55eac338d63ec132922bddfa55402e6a8e765
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/SessionOverlay.java
-@@ -0,0 +1,535 @@
+@@ -0,0 +1,536 @@
 +package com.limelight.control;
 +
 +import com.limelight.ui.HandyUi;
@@ -27664,6 +27771,7 @@ index 0000000000000000000000000000000000000000..d49273acf4cdeb78b8927b3f7e478f8f
 +        }
 +        // Publish one consistent snapshot to the badge and the open sheet.
 +        if(tabletMeter!=null)tabletMeter.accept("↓ "+rate(value.downBytesPerSecond).replace(" ",""),statusSummary());
++        if(customStats&&activity instanceof OfficeActivity office)office.refreshVideoDiagnostics();
 +        stats.setContentDescription(customStats?details()+"。点击查看连接状态及用量明细":
 +                stats.getText()+"。点击选择下次连接的流量方案");
 +    }
@@ -31559,10 +31667,10 @@ index 0000000000000000000000000000000000000000..a857db893dd1c078a65a31b43591d011
 +}
 diff --git a/app/src/main/java/com/limelight/control/TabletSessionTools.java b/app/src/main/java/com/limelight/control/TabletSessionTools.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..b99f641989dc4678cc4318fdfa5fca058c2fa95c
+index 0000000000000000000000000000000000000000..8bb68c3c43f55acfcbb645d098555e128bc6cd4a
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/TabletSessionTools.java
-@@ -0,0 +1,503 @@
+@@ -0,0 +1,514 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -31607,6 +31715,8 @@ index 0000000000000000000000000000000000000000..b99f641989dc4678cc4318fdfa5fca05
 +    private FrameLayout retiring;
 +    private boolean folding;
 +    private TextView liveStatus;
++    private TextView liveDetail;
++    private String detailBody="";
 +    private String latest="";
 +    private boolean active;
 +    private int bottom;
@@ -31804,10 +31914,12 @@ index 0000000000000000000000000000000000000000..b99f641989dc4678cc4318fdfa5fca05
 +        content.addView(header,ui.box(FILL,WRAP));
 +        TextView detail=ui.label(diagnostics==null?"":diagnostics,12,ui.second,false);
 +        if(diagnostics!=null) {
++            liveDetail=detail;detailBody=diagnostics;
 +            detail.setVisibility(View.GONE);
 +            android.widget.Button extra=ui.button("详细诊断",HandyUi.QUIET,()->{
 +                boolean opened=detail.getVisibility()==View.VISIBLE;
 +                detail.setVisibility(opened?View.GONE:View.VISIBLE);
++                refreshDetail();
 +                ((TextView)header.getChildAt(1)).setText(opened?"详细诊断":"收起诊断");
 +            });
 +            extra.setTextSize(12);extra.setTextColor(ui.accent);ui.pad(extra,4,0);
@@ -31852,7 +31964,7 @@ index 0000000000000000000000000000000000000000..b99f641989dc4678cc4318fdfa5fca05
 +    boolean dismiss() {
 +        if(backdrop==null)return false;
 +        FrameLayout layer=backdrop;
-+        backdrop=null;liveStatus=null;
++        backdrop=null;liveStatus=liveDetail=null;detailBody="";
 +        retiring=layer;
 +        layer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
 +        HandyMotion.panel(layer.getChildAt(0),false,false,()->{
@@ -31865,7 +31977,7 @@ index 0000000000000000000000000000000000000000..b99f641989dc4678cc4318fdfa5fca05
 +            layer.getChildAt(0).animate().cancel();
 +            host.removeView(layer);
 +        }
-+        liveStatus=null;backdrop=retiring=null;
++        liveStatus=liveDetail=null;detailBody="";backdrop=retiring=null;
 +    }
 +
 +    private void updateCount() {
@@ -31877,6 +31989,12 @@ index 0000000000000000000000000000000000000000..b99f641989dc4678cc4318fdfa5fca05
 +        switcher.setContentDescription("切换电脑或添加连接，当前 "+total+" 台");
 +    }
 +    private final Runnable expire=()->redrawSignal();
++    private void refreshDetail() {
++        if(liveDetail==null||liveDetail.getVisibility()!=View.VISIBLE)return;
++        String timing=activity instanceof OfficeActivity office?office.videoDetails():"";
++        String message=timing.isEmpty()?detailBody:timing+"\n\n"+detailBody;
++        if(!message.contentEquals(liveDetail.getText()))liveDetail.setText(message);
++    }
 +    private void refreshStatus() {
 +        if(liveStatus!=null)liveStatus.setText(timing.summary(SystemClock.elapsedRealtime())+"\n"+latest);
 +    }
@@ -31902,6 +32020,7 @@ index 0000000000000000000000000000000000000000..b99f641989dc4678cc4318fdfa5fca05
 +            return;
 +        }
 +        nextSample=now+950;
++        refreshDetail();
 +        updateCount();
 +        int rtt=activity instanceof OfficeActivity office?office.sampleDesktopRtt():-1;
 +        timing.report(rtt,now);

@@ -95,6 +95,13 @@ def performance_text(status, stats, rate):
     timing = (f'解码 {stats["decode_ms"]} ms    收齐到绘制 {stats["local_ms"]} ms    '
               f'{pending}    待解码 {stats["pending_packets"]} 包    待确认 {stats["pending_paints"]} 帧')
     channel = '    独立输入通道' if stats.get('split_input') else ''
+    stages = stats.get('video_stages')
+    if stages:
+        timing += (f'\nH.264  {stages["samples"]} 帧    平均解码 {stages["decode_ms"]:.2f} ms'
+                   f'    平均转色 {stages["rgb_ms"]:.2f} ms')
+        if stages["waits"]:
+            timing += (f'\n界面队列    等刷新完成 {stages["waits"]} 帧'
+                       f'    最长 {stages["max_wait_ms"]:.1f} ms    被替换 {stages["replaced"]} 帧')
     return '\n'.join((speed, totals, f'{frames}    请求上限 {rate} kbps{channel}', timing))
 
 
@@ -957,6 +964,8 @@ class Viewer:
         if (self.frame_wait and not replaced) or not self.desktop.waiting_for_frame:
             return
         self.frame_wait = True
+        if getattr(self, 'diagnostics', None) and self.diagnostics.get():
+            self.show_metrics()
         self.ime_anchor = None
         if self.paint_ack is not None:
             self.window.after_cancel(self.paint_ack)
@@ -1330,6 +1339,8 @@ class Viewer:
         except queue.Empty:
             return None
         if clock and clock.period:
+            if clock.earliest is not None and generation == clock.generation:
+                self.desktop.video_slot(frame[0], clock.earliest, generation)
             clock.deliver(now, generation)
         return frame
 

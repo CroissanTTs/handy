@@ -1,5 +1,6 @@
 """Windows LRO desktop. Decode every delta, publish only complete frames to Tk."""
 from collections import OrderedDict, deque
+from dataclasses import dataclass
 import io
 import queue
 import threading
@@ -143,11 +144,22 @@ class ReceiverFeatures:
                 and all(self.supports(key) for key in ('input', 'reconfigure', 'display-mode', 'viewport')))
 
 
+@dataclass
+class _VideoSample:
+    """Successful local H.264 output. Never hold a frame or pixel buffer."""
+    queued: float
+    decode_ns: int
+    rgb_ns: int
+    wait_ms: float = 0.
+    replaced: bool = False
+
+
 class Decoder:
     def __init__(self, *, source_platform='', dict_tiles=False, require_reset=False):
         self._restart_after_tiles = source_platform == 'macos'
         self.canvas = self.snapshot = self.video = self.partial = None
         self._native_frame = None
+        self.video_stages = None
         self._rgb = self._scaled_rgb = None
         self.tiles = {}
         # Only packed patches supply exact dictionary bytes. Decoded PNG, JPEG and
@@ -198,6 +210,7 @@ class Decoder:
         return image
 
     def decode(self, kind, raw):
+        self.video_stages = None
         header = HEADER if kind == b'F' else VIDEO_HEADER
         if not header.size <= len(raw) <= MAX_FRAME:
             raise PeerError('画面包长度异常')
@@ -329,14 +342,20 @@ class Decoder:
             self._scaled_rgb = av.video.reformatter.VideoReformatter()
         if self.video is None:
             raise ValueError('Missing AVC reference')
-        frame, = self.video.decode(av.Packet(raw))
+        packet = av.Packet(raw)
+        start = time.perf_counter_ns()
+        frame, = self.video.decode(packet)
+        decoded = time.perf_counter_ns() - start
         if frame.is_corrupt or (reset and not frame.key_frame):
             raise ValueError('Invalid AVC picture')
         if frame.width != w + w % 2 or frame.height != h + h % 2:
             raise ValueError()
+        start = time.perf_counter_ns()
         plane = self._rgb.reformat(frame, format='rgb24', threads=2).planes[0]
+        converted = time.perf_counter_ns() - start
         image = Image.frombytes('RGB', (w, h), plane, 'raw', 'RGB', plane.line_size, 1)
         self._native_frame = frame
+        self.video_stages = decoded, converted
         return image
 
     def preview(self, size, *, text_detail=False):
@@ -480,6 +499,7 @@ class Desktop:
         self._inflight_bytes = self._inflight_frames = 0
         self._pending = OrderedDict()
         self._shown = deque(maxlen=240)
+        self._video_samples = OrderedDict()
         self._started = time.perf_counter()
         self._skipped = 0
         self.traffic = SessionTraffic()
@@ -543,7 +563,6 @@ class Desktop:
                 self._invalidate_locked(suspending=True)
                 self._repair_progress = self._resume_sequence = None
                 self._require_reset = self._video_fallback = False
-                self._shown.clear()
                 if self._packets is not None:
                     # Release retained canvases, codec contexts and dictionary
                     # storage even if this tab stays paused for a long time.
@@ -807,6 +826,8 @@ class Desktop:
 
     def _discard_pictures_locked(self):
         self._pending.clear()
+        self._shown.clear()
+        self._video_samples.clear()
         self.preview = None, None
         try:
             self.frames.get_nowait()
@@ -897,6 +918,29 @@ class Desktop:
             self.send(dict(type='ack', sequence=sequence))
             return True
 
+    def video_slot(self, sequence, earliest, generation):
+        # Measure only the wait imposed by the fixed-rate UI clock. Scheduling
+        # after the slot, Tk drawing, and the final ACK are separate stages.
+        with self._lock:
+            sample = self._video_samples.get(sequence)
+            if (sample is not None and generation == self._generation
+                    and not sample.replaced and sample.queued < earliest):
+                sample.wait_ms = (earliest - sample.queued) * 1000
+
+    def _video_metrics_locked(self, now):
+        samples = self._video_samples
+        while samples and next(iter(samples.values())).queued <= now - 2:
+            samples.popitem(last=False)
+        if not samples or self._suspended() or self.peer.cancelled.is_set():
+            return None
+        count = len(samples)
+        waits = [sample.wait_ms for sample in samples.values() if sample.wait_ms > 0]
+        return dict(samples=count,
+                    decode_ms=sum(s.decode_ns for s in samples.values()) / (count * 1e6),
+                    rgb_ms=sum(s.rgb_ns for s in samples.values()) / (count * 1e6),
+                    waits=len(waits), max_wait_ms=max(waits, default=0),
+                    replaced=sum(s.replaced for s in samples.values()))
+
     def metrics(self):
         now = time.perf_counter()
         with self._lock:
@@ -909,6 +953,7 @@ class Desktop:
             if self._media_commands is not None:
                 pending += self._media_commands.qsize()
             return dict(fps=round(count / interval),
+                        video_stages=self._video_metrics_locked(now),
                         local_ms=round(1000 * sum(f[1] for f in self._shown) / max(1, count)),
                         decode_ms=round(1000 * sum(f[2] for f in self._shown) / max(1, count)),
                         pending_commands=pending, pending_paints=len(self._pending), split_input=self.split_input,
@@ -1010,7 +1055,14 @@ class Desktop:
                         stale = None
                     if stale is not None:
                         self._pending.pop(stale[0], None)
+                        old_sample = self._video_samples.get(stale[0])
+                        if old_sample is not None:
+                            old_sample.replaced = True
                         self._skipped += 1
+                    if kind == b'H' and decoder.video_stages is not None:
+                        self._video_samples[frame[0]] = _VideoSample(time.perf_counter(), *decoder.video_stages)
+                        if len(self._video_samples) > 240:
+                            self._video_samples.popitem(last=False)
                     self._pending[frame[0]] = received, decode
                     if len(self._pending) > 64:
                         self._pending.popitem(last=False)
