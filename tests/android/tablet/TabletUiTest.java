@@ -671,10 +671,10 @@ public class TabletUiTest {
         click(host,"操作");layout(host,1024,768);
         assertNull(find(host,"我的快捷键"));
         assertTrue(required(host,"放大编辑，打开批量输出").isEnabled());
-        View local=required(host,"粘贴本机");
-        assertFalse(local.isEnabled());
+        assertNull(find(host,"粘贴本机"));
+        assertNull(find(host,"粘贴本机，当前连接不可用"));
         assertTrue(required(host,"远端粘贴").isEnabled());
-        allowed[0]=true;dock.refreshPaste();
+        allowed[0]=true;dock.refreshPaste();layout(host,1024,768);
         click(host,"粘贴本机");click(host,"完整按键与快捷操作");click(host,"语音输入");
         assertEquals(List.of("paste","keys","voice"),output);
         assertFalse(dock.typing());
@@ -794,14 +794,21 @@ public class TabletUiTest {
                     if(rail){click(host,"操作");layout(host,width,height);}
                     android.widget.HorizontalScrollView strip=(android.widget.HorizontalScrollView)
                             required(host,"左右滑动查看更多快捷键");
-                    View local=required(host,"粘贴本机"),remote=required(host,"远端粘贴");
-                    assertFalse(local.isEnabled());assertTrue(remote.isEnabled());
-                    for(View item:new View[]{remote,local}) {
+                    // The V action row omits ungranted local actions. The older
+                    // compatibility row keeps its disabled placeholder.
+                    View remote=required(host,"远端粘贴");
+                    if(rail) {
+                        assertNull(find(host,"粘贴本机"));
+                        assertNull(find(host,"粘贴本机，当前连接不可用"));
+                    } else assertFalse(required(host,"粘贴本机").isEnabled());
+                    assertTrue(remote.isEnabled());
+                    for(boolean local:new boolean[]{false,true}) {
+                        if(local){enabled[0]=true;dock.refreshPaste();layout(host,width,height);}
+                        View item=local?required(host,"粘贴本机"):remote;
                         strip.scrollTo(item.getLeft(),0);
                         assertTrue(item.getWidth()>0&&item.getHeight()>0);
                         assertTrue("reachable at "+width,item.getLeft()>=strip.getScrollX()&&
                                 item.getRight()<=strip.getScrollX()+strip.getWidth());
-                        if(item==local){enabled[0]=true;dock.refreshPaste();}
                         assertTrue(item.isEnabled()&&item.performClick());
                     }
                     assertEquals(List.of(mac?"[92, 303]":"[413, 303]",mac?"CMD+V":"CTRL+V","local"),sent);

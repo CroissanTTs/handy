@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..1376d6ce58ebd9fe374cf26b1ca214557d247fef 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..3002eaf718f7c5b28ea37ce53809bb02f9fbe75b 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,47 @@
@@ -58,8 +58,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..1376d6ce58ebd9fe374cf26b1ca21455
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.15.0-rc.30"
-+        versionCode = 69
++        versionName "0.15.0-rc.31"
++        versionCode = 70
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -7561,10 +7561,10 @@ index 0000000000000000000000000000000000000000..d75b286480cc6325a611df358d670049
 +}
 diff --git a/app/src/main/java/com/limelight/control/DesktopKeyboard.java b/app/src/main/java/com/limelight/control/DesktopKeyboard.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..69f6929d608b5860028e2d03a227eb8855cdb3fc
+index 0000000000000000000000000000000000000000..d6a6597d03596b7077534d8dc61dd9067c5d8469
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/DesktopKeyboard.java
-@@ -0,0 +1,327 @@
+@@ -0,0 +1,387 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -7594,11 +7594,15 @@ index 0000000000000000000000000000000000000000..69f6929d608b5860028e2d03a227eb88
 +    private final Consumer<int[]> send;
 +    private final DesktopKeys.Pending pending=new DesktopKeys.Pending();
 +    private final List<DesktopKeyCap> modifiers=new ArrayList<>(8);
-+    private final Button pageButton,alone,clear,actions,palette,paste,clipboard;
++    private final Button pageButton,actions,palette;
++    private Button paste,clipboard,clear,alone;
++    private Runnable localAction,manageAction;
++    private boolean pasteEnabled;
 +    private final LinearLayout tools;
 +    private final TextView fullSize;
 +    private boolean hasPaste,hasClipboard;
-+    private Runnable layoutChanged;
++    private Runnable layoutChanged,modifierChanged;
++    private boolean hadModifiers;
 +    private KeyboardSettings appearance;
 +    private final ScrollView viewport;
 +    private final HorizontalScrollView across;
@@ -7623,36 +7627,18 @@ index 0000000000000000000000000000000000000000..69f6929d608b5860028e2d03a227eb88
 +        pageButton=ui.button("",HandyUi.QUIET,()->page(!extended));
 +        fullSize=ui.single("104 键",14,ui.muted,false);
 +        fullSize.setGravity(Gravity.CENTER);
-+        clear=ui.button("取消",HandyUi.QUIET,this::cancel);
-+        clear.setContentDescription("取消已选修饰键");
-+        alone=ui.button("单独发送",HandyUi.QUIET,()->{
-+            if(open&&!choosingAppearance()&&!pending.empty()){send.accept(pending.take());paint();}
-+        });
-+        alone.setContentDescription("单发修饰键");
 +        palette=ui.button("配列与配色",HandyUi.QUIET,this::editAppearance);
 +        palette.setContentDescription("配列与配色");
-+        paste=ui.button("",HandyUi.QUIET,()->{});
-+        clipboard=ui.button("剪贴板",HandyUi.QUIET,()->{});
 +        // The extra page reuses the shortcut row. It never changes board height.
 +        actions=ui.button("操作",HandyUi.QUIET,()->{});
-+        for(Button button:new Button[]{pageButton,palette,clear,alone,paste,clipboard,actions}) {
-+            button.setTextColor(ui.accent);
-+            ui.pad(button,1,0);
-+            if(Build.VERSION.SDK_INT>=26)
-+                button.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,TypedValue.COMPLEX_UNIT_SP);
-+        }
++        for(Button button:new Button[]{pageButton,palette,actions})styleHeader(button);
 +        MobileIcons.leading(palette,"paintpalette",17);
-+        MobileIcons.icon(paste,"doc.on.clipboard","粘贴本机文字",19);
 +        tools.addView(pageButton,ui.box(102,44));
 +        tools.addView(fullSize,ui.box(56,44));
 +        tools.addView(new View(context),ui.weight(1,1));
 +        tools.addView(palette,ui.box(108,44));
-+        tools.addView(clear,ui.box(44,44));
-+        tools.addView(alone,ui.box(68,44));
-+        tools.addView(paste,ui.box(44,44));
-+        tools.addView(clipboard,ui.box(58,44));
 +        tools.addView(actions,ui.box(44,44));
-+        for(View tool:new View[]{actions,paste,clipboard,clear,alone,fullSize})tool.setVisibility(GONE);
++        for(View tool:new View[]{actions,fullSize})tool.setVisibility(GONE);
 +        addView(tools,ui.box(-1,44));
 +        board=new FrameLayout(context);
 +        board.setContentDescription("电脑键盘按键区");
@@ -7674,30 +7660,99 @@ index 0000000000000000000000000000000000000000..69f6929d608b5860028e2d03a227eb88
 +        return Math.min(max,Math.max(ui.dp(88),Math.round((available-ui.dp(44))*.68f)));
 +    }
 +    void onLayoutChanged(Runnable changed) {layoutChanged=changed;}
++    void onModifierChange(Runnable changed) {modifierChanged=changed;}
++    boolean hasModifiers() {return !pending.empty();}
++    private void styleHeader(Button button) {
++        button.setTextColor(ui.accent);
++        ui.pad(button,1,0);
++        if(Build.VERSION.SDK_INT>=26)
++            button.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,TypedValue.COMPLEX_UNIT_SP);
++    }
++    private Button addHeaderAction(String title,int width) {
++        Button b=ui.button(title,HandyUi.QUIET,()->{});
++        styleHeader(b);
++        tools.addView(b,tools.indexOfChild(actions),ui.box(width,44));
++        return b;
++    }
++    // A posted click on a reused View can outlive the peer or grant that displayed it.
++    // Retire the actual targets, including any pressed state and queued touch actions.
++    private void retireHeaderActions() {
++        for(Button button:new Button[]{paste,clipboard,clear,alone}) {
++            if(button==null)continue;
++            button.cancelPendingInputEvents();
++            button.setEnabled(false);
++            button.setOnClickListener(null);
++            tools.removeView(button);
++        }
++        paste=clipboard=clear=alone=null;
++    }
 +    void clipboardActions(Runnable local,Runnable manage) {
-+        paste.setOnClickListener(v->{
-+            if(open&&!choosingAppearance()&&hasPaste&&pending.empty()&&v.isEnabled())local.run();
-+        });
-+        clipboard.setOnClickListener(v->{
-+            if(open&&!choosingAppearance()&&hasClipboard&&pending.empty())manage.run();
-+        });
++        if(localAction!=local||manageAction!=manage)retireHeaderActions();
++        localAction=local;manageAction=manage;
++        updateHeaderActions();
 +    }
 +    void clipboardState(boolean local,boolean enabled,boolean manage) {
-+        hasPaste=local;hasClipboard=manage;
-+        paste.setEnabled(enabled);
-+        paste.setAlpha(enabled?1f:.36f);
-+        updateClipboard();
++        if(local!=hasPaste||enabled!=pasteEnabled||manage!=hasClipboard)retireHeaderActions();
++        hasPaste=local;pasteEnabled=enabled;hasClipboard=manage;
++        updateHeaderActions();
 +    }
-+    private void updateClipboard() {
-+        paste.setVisibility(hasPaste&&pending.empty()?VISIBLE:GONE);
-+        clipboard.setVisibility(hasClipboard&&pending.empty()?VISIBLE:GONE);
++    private void updateHeaderActions() {
++        boolean selected=open&&!pending.empty();
++        boolean local=open&&!selected&&hasPaste;
++        boolean manage=open&&!selected&&hasClipboard;
++        if(selected==(clear!=null)&&local==(paste!=null)&&manage==(clipboard!=null))return;
++        retireHeaderActions();
++        if(selected) {
++            clear=addHeaderAction("取消",44);
++            clear.setContentDescription("取消已选修饰键");
++            clear.setOnClickListener(v->{if(v==clear&&open&&!choosingAppearance())cancel();});
++            alone=addHeaderAction("单独发送",62);
++            alone.setContentDescription("单发修饰键");
++            alone.setOnClickListener(v->{
++                if(v==alone&&open&&!choosingAppearance()&&!pending.empty()){send.accept(pending.take());paint();}
++            });
++            return;
++        }
++        if(local) {
++            paste=addHeaderAction("",44);
++            MobileIcons.icon(paste,"doc.on.clipboard","粘贴本机文字",19);
++            paste.setEnabled(pasteEnabled);
++            paste.setAlpha(pasteEnabled?1f:.36f);
++            paste.setOnClickListener(v->{
++                if(v==paste&&open&&!choosingAppearance()&&hasPaste&&pending.empty()&&v.isEnabled()&&localAction!=null)
++                    localAction.run();
++            });
++        }
++        if(manage) {
++            clipboard=addHeaderAction("剪贴板",58);
++            clipboard.setOnClickListener(v->{
++                if(v==clipboard&&open&&!choosingAppearance()&&hasClipboard&&pending.empty()&&manageAction!=null)
++                    manageAction.run();
++            });
++        }
 +    }
 +    // Keep a 44dp palette target. If the other controls leave no space
 +    // between the page title and palette, center just the palette artwork.
 +    private void sizeHeader(int width) {
-+        int padding=width<ui.dp(310)?2:width<ui.dp(370)?6:12;
++        boolean extra=actions.getVisibility()==VISIBLE;
++        // DesktopKeyboard.swift uses 12 pt outer insets and 4 pt between header items.
++        // The optional Android actions key and sub-320 windows can borrow those gaps.
++        boolean standard=width>=ui.dp(320)&&!extra;
++        int padding=standard?12:width<ui.dp(310)?2:width<ui.dp(370)?6:12;
 +        ui.pad(tools,padding,0);
-+        int free=width-2*ui.dp(padding)-(actions.getVisibility()==VISIBLE?ui.dp(44):0);
++        int free=width-2*ui.dp(padding)-(extra?ui.dp(44):0);
++        int gap=0;
++        for(int i=0;i<tools.getChildCount();i++) {
++            View child=tools.getChildAt(i);
++            if(child.getVisibility()==GONE)continue;
++            LayoutParams p=(LayoutParams)child.getLayoutParams();
++            if(p.getMarginStart()!=gap) {
++                p.setMarginStart(gap);
++                p.resolveLayoutDirection(tools.getLayoutDirection());
++            }
++            free-=gap;
++            if(standard)gap=ui.dp(4);
++        }
 +        if(!pending.empty())free-=ui.dp(44)+ui.dp(62);
 +        else free-=(hasPaste?ui.dp(44):0)+(hasClipboard?ui.dp(58):0);
 +        int pageMin=pageButton.getVisibility()==VISIBLE?ui.dp(74):ui.dp(56);
@@ -7713,14 +7768,13 @@ index 0000000000000000000000000000000000000000..69f6929d608b5860028e2d03a227eb88
 +                MobileIcons.leading(palette,"paintpalette",17);
 +            }
 +        }
++        if(!iconOnly&&palette.getCompoundDrawablePadding()!=ui.dp(5))palette.setCompoundDrawablePadding(ui.dp(5));
 +        int toggleWidth=Math.min(ui.dp(104),Math.max(ui.dp(44),free-paletteWidth));
 +        pageButton.getLayoutParams().width=toggleWidth;
 +        palette.getLayoutParams().width=paletteWidth;
-+        clipboard.getLayoutParams().width=ui.dp(58);
-+        alone.getLayoutParams().width=ui.dp(62);
 +        if(Build.VERSION.SDK_INT<26) {
 +            int size=width<ui.dp(320)?10:width<ui.dp(370)?12:14;
-+            for(Button b:new Button[]{pageButton,palette,alone,clipboard})b.setTextSize(size);
++            for(Button b:new Button[]{pageButton,palette,alone,clipboard})if(b!=null)b.setTextSize(size);
 +        }
 +    }
 +    boolean choosingAppearance() {return appearance!=null;}
@@ -7756,6 +7810,8 @@ index 0000000000000000000000000000000000000000..69f6929d608b5860028e2d03a227eb88
 +        dismissAppearance();
 +        if(!open)HandyMotion.keyboard(this);
 +        if(!open)preferences.registerOnSharedPreferenceChangeListener(changes);
++        retireHeaderActions();
++        if(open)hasPaste=pasteEnabled=hasClipboard=false;
 +        open=true;
 +        this.mac=mac;this.complete=complete;regional=false;
 +        refreshOptions(false);
@@ -7791,6 +7847,8 @@ index 0000000000000000000000000000000000000000..69f6929d608b5860028e2d03a227eb88
 +        dismissAppearance();
 +        preferences.unregisterOnSharedPreferenceChangeListener(changes);
 +        open=false;regional=false;options=null;
++        hasPaste=pasteEnabled=hasClipboard=false;
++        retireHeaderActions();
 +        generation++;
 +        pending.clear();modifiers.clear();board.removeAllViews();
 +    }
@@ -7798,6 +7856,7 @@ index 0000000000000000000000000000000000000000..69f6929d608b5860028e2d03a227eb88
 +        if(!open)return;
 +        generation++;
 +        layoutWidth=0;
++        retireHeaderActions();
 +        cancel();
 +    }
 +    @Override public void onWindowFocusChanged(boolean focused) {
@@ -7829,10 +7888,11 @@ index 0000000000000000000000000000000000000000..69f6929d608b5860028e2d03a227eb88
 +        paint();
 +    }
 +    private void paint() {
-+        boolean empty=pending.empty();
-+        clear.setVisibility(empty?GONE:VISIBLE);
-+        alone.setVisibility(empty?GONE:VISIBLE);
-+        updateClipboard();
++        updateHeaderActions();
++        if(hadModifiers!=hasModifiers()) {
++            hadModifiers=hasModifiers();
++            if(modifierChanged!=null)modifierChanged.run();
++        }
 +        for(DesktopKeyCap cap:modifiers) {
 +            boolean selected=pending.selected(cap.position);
 +            boolean enabled=allowed(cap.position)&&(selected||!pending.full());
@@ -15993,10 +16053,10 @@ index 0000000000000000000000000000000000000000..e2b9802a4376c8a435cbe1e56452f494
 +}
 diff --git a/app/src/main/java/com/limelight/control/InputDock.java b/app/src/main/java/com/limelight/control/InputDock.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..52b64c64b0c8e9d0435ea2c9d84567978e268ac8
+index 0000000000000000000000000000000000000000..ad1a8ea0dcd7476fe3aefca6472620fdaca715d2
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/InputDock.java
-@@ -0,0 +1,815 @@
+@@ -0,0 +1,841 @@
 +package com.limelight.control;
 +
 +import com.limelight.R;
@@ -16050,6 +16110,7 @@ index 0000000000000000000000000000000000000000..52b64c64b0c8e9d0435ea2c9d8456797
 +    private final TextView label,hint;
 +    private boolean compact,syncing,magnified,side,immersive,manualZoom;
 +    private Button magnifier,pasteHere;
++    private int pasteIndex;
 +    private final HorizontalScrollView keys;
 +    private final Button launch;
 +    private final Button pop;
@@ -16194,6 +16255,7 @@ index 0000000000000000000000000000000000000000..52b64c64b0c8e9d0435ea2c9d8456797
 +        }):null;
 +        if(computer!=null) {
 +            computer.onLayoutChanged(this::render);
++            computer.onModifierChange(()->{if(actionPage)refreshQuickPaste();});
 +            computer.clipboardActions(()->{
 +                if(physical&&toolsActive()&&host.hasPaste()&&host.canPaste())host.paste();
 +            },()->{
@@ -16318,10 +16380,11 @@ index 0000000000000000000000000000000000000000..52b64c64b0c8e9d0435ea2c9d8456797
 +        MobileIcons.icon(b,"keyboard.chevron.compact.down",description,23);
 +        return b;
 +    }
-+    private Button cap(String label,Runnable action) {
++    private Button cap(String label,Runnable action) {return capAt(-1,label,action);}
++    private Button capAt(int index,String label,Runnable action) {
 +        Button b=button(label,false,action);
 +        b.setMinWidth(dp(44));b.setPadding(dp(6),0,dp(6),0);
-+        LinearLayout.LayoutParams params=item(0);params.width=-2;quick.addView(b,params);
++        LinearLayout.LayoutParams params=item(0);params.width=-2;quick.addView(b,index,params);
 +        return b;
 +    }
 +    // Fill the first screen with whole keys. Remaining keys and custom
@@ -16420,10 +16483,8 @@ index 0000000000000000000000000000000000000000..52b64c64b0c8e9d0435ea2c9d8456797
 +        key("复制",mod+"C");
 +        key(office?"远端粘贴":"粘贴",mod+"V");
 +        pasteHere=null;
-+        if(host.hasPaste()) {
-+            pasteHere=cap("粘贴本机",()->{if(physical)computer.cancel();host.paste();});
-+            refreshPaste();
-+        }
++        pasteIndex=quick.getChildCount();
++        refreshPaste();
 +        if(office) {
 +            cap("按键",host::keys).setContentDescription("完整按键与快捷操作");
 +        }
@@ -16453,8 +16514,33 @@ index 0000000000000000000000000000000000000000..52b64c64b0c8e9d0435ea2c9d8456797
 +    }
 +    void refreshPaste() {
 +        refreshClipboardTools();
-+        if(pasteHere==null)return;
-+        boolean enabled=host.canPaste();
++        refreshQuickPaste();
++    }
++    // The optional Android actions row is another path to local paste. Its
++    // target must expire with the permission, just like the V header target.
++    private boolean quickPasteVisible() {
++        return !office||!tabletRail||(physical&&actionPage&&!computer.hasModifiers()&&toolsActive());
++    }
++    private void refreshQuickPaste() {
++        boolean present=host.hasPaste()&&quickPasteVisible();
++        boolean enabled=present&&host.canPaste();
++        if(!present||office&&tabletRail&&!enabled) {
++            if(pasteHere!=null) {
++                pasteHere.cancelPendingInputEvents();
++                pasteHere.setEnabled(false);
++                pasteHere.setOnClickListener(null);
++                quick.removeView(pasteHere);
++                pasteHere=null;
++            }
++            return;
++        }
++        if(pasteHere==null) {
++            pasteHere=capAt(pasteIndex,"粘贴本机",()->{
++                if(!quickPasteVisible()||!host.hasPaste()||!host.canPaste())return;
++                if(physical)computer.cancel();
++                host.paste();
++            });
++        }
 +        pasteHere.setEnabled(enabled);
 +        pasteHere.setAlpha(enabled?1f:.55f);
 +        pasteHere.setContentDescription(enabled?"粘贴本机":"粘贴本机，当前连接不可用");
@@ -16702,7 +16788,7 @@ index 0000000000000000000000000000000000000000..52b64c64b0c8e9d0435ea2c9d8456797
 +                    resting?R.drawable.handy77_badge_show:0,resting?"弹出键盘":"收起键盘",false);
 +            minimize.setVisibility(resting?View.VISIBLE:View.GONE);
 +            computer.actionPage(extensions,actionPage,this::toggleActionPage);
-+            refreshClipboardTools();
++            refreshPaste();
 +            refreshFavoriteSupport();
 +            boolean savedOnly=tabletRail&&!actionPage;
 +            pop.setVisibility(textOnly||savedOnly?View.GONE:View.VISIBLE);

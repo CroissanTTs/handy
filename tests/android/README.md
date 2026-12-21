@@ -1,5 +1,7 @@
 # 在独立 Android 模拟器验证画面与输入
 
+Android RC 31 在 `tablet/KeyboardParityTest.java` 中对照 Apple 构建 87 的横竖屏标题、修饰键与两种粘贴操作。授权切换额外覆盖 API 21 和 34。所有输入、目标和授权均为模拟数据，详见 [A-063 逐项记录](../../docs/collaboration/windows-apple-android-rc31.md)。
+
 Android RC 30 的界面回归见 `tablet/SessionChromeParityTest.java` 和 `tablet/WorkspaceParityTest.java`。前者检查窄屏适配、只读限制、输入草稿、变换和切换列表，后者检查后台标签、同名设备、授权降级、重试和弹窗互斥。两者使用合成会话，具体范围见[构建 87 对照记录](../../docs/collaboration/windows-apple-android-rc30.md)。
 
 两套测试都使用生成的画面，不需要桌面采集、真实键鼠、相册、共享文件夹或麦克风。请先生成 Android 源码并构建 `nonRootDebug`。需要 JDK 21、Android SDK 平台 `android-37.0` 和 Build Tools 36.1.0，并设置 `JAVA_HOME`、`ANDROID_HOME`。在项目根目录使用已安装项目依赖的 Python。

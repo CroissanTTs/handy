@@ -178,6 +178,7 @@ def test_reviewed_source_list_matches_product_inputs():
             'docs/collaboration/windows-apple-android-rc28.md', 'docs/release-android-0.15.0-rc.28.md',
             'docs/collaboration/windows-apple-android-rc29.md', 'docs/release-android-0.15.0-rc.29.md',
             'docs/collaboration/windows-apple-android-rc30.md', 'docs/release-android-0.15.0-rc.30.md',
+            'docs/collaboration/windows-apple-android-rc31.md', 'docs/release-android-0.15.0-rc.31.md',
             'docs/collaboration/android-v2-controls.json', 'tests/test_android_v2_controls.py',
             'scripts/check_mobile_design.py', 'tests/test_check_mobile_design.py',
             'tests/android/tablet/AppleControlsTest.java',
@@ -287,7 +288,7 @@ def test_names_and_transport_compatibility():
     assert release.product_name(release.BUILD, True)+'.zip' in intro
     assert release.android_filename(release.BUILD) in intro
     assert release.BUILD == '0.15.0-rc.29'
-    assert release.ANDROID_BUILD == '0.15.0-rc.30'
+    assert release.ANDROID_BUILD == '0.15.0-rc.31'
     assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.29'
     assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.29'
     with pytest.raises(TypeError):

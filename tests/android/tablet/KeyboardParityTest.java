@@ -140,6 +140,8 @@ public class KeyboardParityTest {
     private static final class Commands implements InputDock.Host {
         final List<String> sent=new ArrayList<>();
         boolean allowed=true,full=true;
+        int positionCount;
+        public void positions(int[] codes){positionCount++;}
         Runnable onPanel;
         int bottom;
         public boolean active(){return true;}
@@ -425,6 +427,129 @@ public class KeyboardParityTest {
         dock.close();
     }
 
+    private static android.graphics.Rect toolBounds(ViewGroup root,View control) {
+        android.graphics.Rect bounds=new android.graphics.Rect(0,0,control.getWidth(),control.getHeight());
+        root.offsetDescendantRectToMyCoords(control,bounds);
+        assertTrue(control.getContentDescription()+" "+bounds,bounds.width()>=44&&bounds.height()==44
+                &&bounds.left>=0&&bounds.right<=root.getWidth()&&bounds.top>=0&&bounds.bottom<=root.getHeight());
+        return bounds;
+    }
+
+    private static void headerSequence(ViewGroup root,int top,String... labels) {
+        int right=0;
+        for(String label:labels) {
+            android.graphics.Rect bounds=toolBounds(root,required(root,label));
+            assertEquals(label,top,bounds.top);
+            assertTrue(label+" overlaps previous action at "+right+" "+bounds,bounds.left>=right);
+            right=bounds.right;
+        }
+    }
+
+    private void headerSample(int w,int h,boolean mac,boolean grant,String name) throws Exception {
+        OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
+        HandyUi.preferences(activity).edit().putString("theme",w==390?"light":"dark").apply();
+        Commands host=new Commands();host.allowed=grant;
+        FrameLayout root=new FrameLayout(activity);
+        root.setBackgroundColor(HandyUi.of(activity).base);
+        InputDock dock=new InputDock(activity,root,host);
+        dock.setMacPeer(mac);dock.tabletRail(true);dock.setAvailable(true);
+        layout(root,w,h);dock.keyboard();layout(root,w,h);
+        click(root,"打开电脑键盘");layout(root,w,h);
+        iconTool(root,"收起电脑键盘",true);
+        iconTool(root,"收起键盘",false);
+        String page=mac?"导航与数字":"数字与菜单";
+        int top=toolBounds(root,required(root,page)).top;
+        assertEquals(12,toolBounds(root,required(root,page)).left);
+        headerSequence(root,top-44,"快捷键设置","收起电脑键盘","语音输入","收起键盘");
+        assertEquals(w<370?"配色":"配列与配色",((TextView)required(root,"配列与配色")).getText().toString());
+        if(grant) {
+            headerSequence(root,top,page,"配列与配色","粘贴本机文字","剪贴板");
+            TextView local=(TextView)required(root,"粘贴本机文字");
+            assertNotNull(local.getCompoundDrawables()[0]);
+            assertEquals(44,local.getWidth());
+            android.graphics.Rect management=toolBounds(root,required(root,"剪贴板"));
+            android.graphics.Rect paste=toolBounds(root,local);
+            assertTrue(management.width()>=58);
+            assertEquals(12,w-management.right);
+            assertEquals(4,management.left-paste.right);
+            assertEquals(4,paste.left-toolBounds(root,required(root,"配列与配色")).right);
+        } else {
+            headerSequence(root,top,page,"配列与配色");
+            assertNull(find(root,"粘贴本机文字"));assertNull(find(root,"剪贴板"));
+        }
+        View keys=required(root,"电脑键盘按键区");
+        while(!(keys instanceof DesktopKeyboard))keys=(View)keys.getParent();
+        android.graphics.Rect bounds=new android.graphics.Rect(0,0,keys.getWidth(),keys.getHeight());
+        root.offsetDescendantRectToMyCoords(keys,bounds);
+        assertEquals(top,bounds.top);assertEquals(h,bounds.bottom);
+        if(name!=null)render(root,"header87-"+name);
+        click(root,mac?"左 Control":"左 Ctrl");layout(root,w,h);
+        headerSequence(root,top,page,"配列与配色","取消已选修饰键","单发修饰键");
+        assertNull(find(root,"粘贴本机文字"));assertNull(find(root,"剪贴板"));
+        if(w==320&&grant&&!mac)render(root,"header87-modifier");
+        click(root,"取消已选修饰键");
+        dock.close();
+        assertTrue(host.sent.isEmpty());
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void headerMatchesPhoneAndTabletArtworkAndHoldsThe370PointBoundary() throws Exception {
+        headerSample(1180,820,false,true,"keyboard");
+        headerSample(820,1180,false,true,"tallkeys");
+        headerSample(320,568,false,true,"mini");
+        headerSample(390,844,false,true,"phonekeys");
+        headerSample(667,320,false,true,"sidekeys");
+        headerSample(320,568,false,false,"nopaste");
+        headerSample(320,568,true,true,"macmini");
+        headerSample(1180,820,true,true,"macdock");
+        for(int width:new int[]{369,370,371})headerSample(width,568,false,true,null);
+    }
+
+    @Test @Config(sdk={21,34})
+    public void headerRejectsOldActionsAcrossPeerGrantAndKeyboardChanges() {
+        OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
+        Commands commands=new Commands();
+        FrameLayout root=new FrameLayout(activity);
+        InputDock dock=new InputDock(activity,root,commands);
+        dock.tabletRail(true);dock.setAvailable(true);
+        layout(root,320,568);dock.keyboard();layout(root,320,568);
+        click(root,"打开电脑键盘");layout(root,320,568);
+        for(int step=0;step<4;step++) {
+            View paste=required(root,"粘贴本机文字"),editor=required(root,"剪贴板");
+            switch(step) {
+                case 0 -> dock.setMacPeer(true);
+                case 1 -> {
+                    commands.allowed=false;dock.refreshPaste();
+                    paste.performClick();editor.performClick();
+                    commands.allowed=true;dock.refreshPaste();
+                }
+                case 2 -> {
+                    click(root,"收起键盘");layout(root,320,568);
+                    click(root,"打开电脑键盘");
+                }
+                case 3 -> {
+                    click(root,"左 Control");layout(root,320,568);
+                    click(root,"取消已选修饰键");
+                }
+            }
+            layout(root,320,568);
+            paste.performClick();editor.performClick();
+            assertEquals("retired buttons at transition "+step,List.of(),commands.sent);
+            click(root,"粘贴本机文字");click(root,"剪贴板");
+            assertEquals(List.of("local","manage"),commands.sent);commands.sent.clear();
+        }
+        click(root,"左 Control");layout(root,320,568);
+        View send=required(root,"单发修饰键"),clear=required(root,"取消已选修饰键");
+        dock.setMacPeer(false);layout(root,320,568);
+        click(root,"左 Ctrl");layout(root,320,568);
+        send.performClick();clear.performClick();
+        assertEquals(0,commands.positionCount);
+        required(root,"单发修饰键");
+        click(root,"单发修饰键");
+        assertEquals(1,commands.positionCount);
+        dock.close();
+    }
+
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
     public void clipboardActionsAreIndependentAndDisappearForModifiersOrRevocation() {
         OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
@@ -456,6 +581,43 @@ public class KeyboardParityTest {
         click(host,"操作");layout(host,320,640);
         click(host,"远端粘贴");
         assertEquals(List.of("local","manage","CTRL+V"),commands.sent);
+        dock.close();
+    }
+
+    @Test @Config(sdk={21,34})
+    public void optionalActionRowRetiresLocalPasteAndKeepsRemoteShortcutSeparate() {
+        OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
+        HandyUi.preferences(activity).edit().putBoolean(KeyboardOptions.EXTENDED_ACTIONS,true).apply();
+        Commands commands=new Commands();
+        FrameLayout root=new FrameLayout(activity);
+        InputDock dock=new InputDock(activity,root,commands);
+        dock.tabletRail(true);dock.setAvailable(true);
+        layout(root,390,844);dock.keyboard();layout(root,390,844);
+        click(root,"打开电脑键盘");layout(root,390,844);
+        click(root,"操作");layout(root,390,844);
+        View first=required(root,"粘贴本机");
+        commands.allowed=false;dock.refreshPaste();layout(root,390,844);
+        assertNull(find(root,"粘贴本机"));
+        assertNull(find(root,"粘贴本机，当前连接不可用"));
+        click(root,"远端粘贴");
+        assertEquals(List.of("CTRL+V"),commands.sent);
+        commands.sent.clear();
+        commands.allowed=true;dock.refreshPaste();layout(root,390,844);
+        View second=required(root,"粘贴本机");
+        first.performClick();
+        assertTrue(commands.sent.isEmpty());
+        click(root,"左 Ctrl");layout(root,390,844);
+        assertNull(find(root,"粘贴本机"));
+        click(root,"取消已选修饰键");layout(root,390,844);
+        second.performClick();
+        assertTrue(commands.sent.isEmpty());
+        click(root,"粘贴本机");
+        assertEquals(List.of("local"),commands.sent);
+        View third=required(root,"粘贴本机");
+        dock.setMacPeer(true);layout(root,390,844);
+        click(root,"操作");layout(root,390,844);
+        third.performClick();
+        assertEquals(List.of("local"),commands.sent);
         dock.close();
     }
 
