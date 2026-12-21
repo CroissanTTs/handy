@@ -134,6 +134,79 @@ final class PCRegionTests: XCTestCase {
         XCTAssertNotNil(try prepared().decode(.visual, visual(2, area: [0, 0, 192, 64])))
     }
 
+    private func copy(_ n: UInt8, _ fields: [Int], complete: Bool = true) -> Data {
+        var data = header(n, version: 1, flags: complete ? 2 : 0)
+        for value in [1, 0] + fields { data.append(contentsOf: pair(value)) }
+        return data
+    }
+
+    func testTileCopiesUseTheCurrentPixelsAndLeavePublishedFramesIntact() throws {
+        let picture = try MacTestPicture.draw(width, height) { context in
+            for y in 0..<height {
+                for x in 0..<width {
+                    context.setFillColor(gray: CGFloat((13 * y + 17 * x) % 256) / 255, alpha: 1)
+                    context.fill(CGRect(x: x, y: y, width: 1, height: 1))
+                }
+            }
+        }
+        let bytes = NSMutableData()
+        let writer = try XCTUnwrap(CGImageDestinationCreateWithData(bytes, UTType.jpeg.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(writer, picture.image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(writer))
+        var start = header(1, version: 1, flags: 3)
+        start.append(contentsOf: [0, 0] + pair(bytes.length))
+        start.append(bytes as Data)
+
+        func moved(_ source: Data, _ fields: [Int]) -> Data {
+            var result = source
+            for row in 0..<fields[5] {
+                let from = ((fields[1] + row) * width + fields[0]) * 4
+                let to = ((fields[3] + row) * width + fields[2]) * 4
+                let count = fields[4] * 4
+                result.replaceSubrange(to..<(to + count), with: source[from..<(from + count)])
+            }
+            return result
+        }
+
+        let decoder = PCDecoder(dictionary: true, regions: true)
+        let first = try XCTUnwrap(decoder.decode(.visual, start))
+        var expected = try MacTestPicture.rgba(first.image)
+        var earlier = [(first.image, expected)]
+        var number: UInt8 = 2
+        for fields in [
+            [0, 0, 0, 1, width, height - 1], [0, 3, 0, 0, width, height - 3],
+            [1, 0, 0, 0, width - 1, height], [0, 0, 3, 0, width - 3, height],
+            [2, 1, 7, 6, 175, 118], [7, 6, 2, 1, 175, 118],
+            [0, 0, width - 1, height - 1, 1, 1], [0, 0, 0, 0, width, height]
+        ] {
+            let current = try XCTUnwrap(decoder.decode(.tiles, copy(number, fields)))
+            expected = moved(expected, fields)
+            XCTAssertEqual(try MacTestPicture.rgba(current.image), expected, "COPY \(fields)")
+            earlier.append((current.image, expected))
+            number += 1
+        }
+        // A fragmented update reads the result of its previous fragment.
+        let a = [0, 0, 100, 10, 32, 30], b = [100, 10, 105, 50, 32, 30]
+        XCTAssertNil(try decoder.decode(.tiles, copy(number, a, complete: false)))
+        let final = try XCTUnwrap(decoder.decode(.tiles, copy(number, b)))
+        XCTAssertEqual(try MacTestPicture.rgba(final.image), moved(moved(expected, a), b))
+        for (image, prior) in earlier {
+            XCTAssertEqual(try MacTestPicture.rgba(image), prior)
+        }
+    }
+
+    func testTileCopyRejectsBothOutOfBoundsRectanglesBeforeWriting() throws {
+        for rect in [[1, 0, 0, 0, width, 1], [0, 0, 0, 1, 1, height],
+                     [0, 0, 0, 0, 0, 5], [0, 65535, 0, 0, 1, 1]] {
+            let decoder = PCDecoder()
+            let first = try XCTUnwrap(decoder.decode(.visual, visual(1)))
+            let prior = try MacTestPicture.rgba(first.image)
+            XCTAssertThrowsError(try decoder.decode(.tiles, copy(2, rect)))
+            let after = try XCTUnwrap(decoder.decode(.tiles, copy(2, [0, 0, 0, 0, width, height])))
+            XCTAssertEqual(try MacTestPicture.rgba(after.image), prior)
+        }
+    }
+
     func testCopyDoesNotMoveOrProveTheWrongTiles() throws {
         // Copy a one-pixel diagonal overlap into a distant, otherwise clean tile.
         let decoder = try prepared()

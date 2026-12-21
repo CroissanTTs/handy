@@ -103,6 +103,31 @@ public final class PCDecoder {
         return try video.decode(unit, width: width, height: height)
     }
 
+    /// Coordinates are validated by the caller. Our bitmap stores top-left
+    /// rows, so an overlapping downward move must start at its bottom edge.
+    private func copyPixels(_ canvas: CGContext, sx: Int, sy: Int, dx: Int, dy: Int,
+                            width w: Int, height h: Int) throws {
+        guard sx != dx || sy != dy else { return }
+        // Force Quartz to detach any snapshot held by the desktop view before
+        // accessing writable bytes. This destination corner is outside the
+        // source and will be overwritten, even when the move is only one pixel.
+        let x = dx > sx ? dx + w - 1 : dx
+        let y = dy > sy ? dy + h - 1 : dy
+        canvas.clear(CGRect(x: x, y: canvas.height - y - 1, width: 1, height: 1))
+        let pitch = canvas.bytesPerRow
+        guard canvas.bitsPerPixel == 32, pitch >= canvas.width * 4, let bytes = canvas.data
+        else { throw Failure.image }
+        let from = bytes + sy * pitch + sx * 4, to = bytes + dy * pitch + dx * 4
+        if w * 4 == pitch {
+            memmove(to, from, pitch * h)
+        } else {
+            for i in 0..<h {
+                let offset = (dy > sy ? h - i - 1 : i) * pitch
+                memmove(to + offset, from + offset, w * 4)
+            }
+        }
+    }
+
     private func compressed(_ body: inout Body, size: Int, source: Int,
                             id: Int, width: Int, height: Int) throws -> CGImage {
         guard dictionary, (1...PCTileCodec.independent).contains(source) else { throw Failure.tile }
@@ -225,11 +250,9 @@ public final class PCDecoder {
                 let sx = try body.number(), sy = try body.number()
                 let dx = try body.number(), dy = try body.number()
                 let w = try body.number(), h = try body.number()
-                let target = try destination(dx, dy, w, h)
-                guard sx + w <= width, sy + h <= height,
-                      let crop = canvas.makeImage()?.cropping(to: CGRect(x: sx, y: sy, width: w, height: h))
-                else { throw Failure.tile }
-                canvas.draw(crop, in: target)
+                _ = try destination(dx, dy, w, h)
+                guard sx + w <= width, sy + h <= height else { throw Failure.tile }
+                try copyPixels(canvas, sx: sx, sy: sy, dx: dx, dy: dy, width: w, height: h)
                 regionBasis?.copied(sx: sx, sy: sy, dx: dx, dy: dy, width: w, height: h)
             }
             for _ in 0..<patches {
