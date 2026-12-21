@@ -155,6 +155,29 @@ class _VideoSample:
     replaced: bool = False
 
 
+def _move_region(image, source, target, *, published):
+    """Apply one validated COPY without changing an image held by the viewer."""
+    width, height = image.size
+    left, top, right, bottom = target
+    if not published or (right - left) * (bottom - top) * 4 < width * height * 3:
+        if published:
+            image = image.copy()
+        image.paste(image.crop(source), target)
+        return image
+
+    # For a large scroll, translating once and restoring the small margins
+    # avoids a full clone followed by another nearly full-size temporary.
+    dx, dy = source[0] - left, source[1] - top
+    moved = image.crop((dx, dy, width + dx, height + dy))
+    # All pixels in target came from the validated source. No translated
+    # pixels (including out-of-bounds padding) may remain outside target.
+    for box in ((0, 0, width, top), (0, bottom, width, height),
+                (0, top, left, bottom), (right, top, width, bottom)):
+        if box[0] < box[2] and box[1] < box[3]:
+            moved.paste(image.crop(box), box)
+    return moved
+
+
 class Decoder:
     def __init__(self, *, source_platform='', dict_tiles=False, require_reset=False):
         self._restart_after_tiles = source_platform == 'macos'
@@ -247,21 +270,21 @@ class Decoder:
                 raise PeerError('画面块数量异常')
             # A queued JPEG, AVC or tile snapshot can still be on the UI
             # thread. Detach exactly once, only when a delta writes pixels.
-            if (copies or patches) and self.canvas is self.snapshot:
-                self.canvas = self.canvas.copy()
             offset = HEADER.size
-            for _ in range(copies):
+            if copies:
                 if offset + COPY.size > len(raw):
                     raise PeerError('画面复制块不完整')
                 sx, sy, dx, dy, cw, ch = COPY.unpack_from(raw, offset)
                 offset += COPY.size
                 source_box = rectangle(sx, sy, cw, ch, w, h)
-                part = self.canvas.crop(source_box)
                 target = rectangle(dx, dy, cw, ch, w, h)
-                self.canvas.paste(part, target)
+                self.canvas = _move_region(self.canvas, source_box, target,
+                                           published=self.canvas is self.snapshot)
                 if self._coverage is not None:
                     self._coverage.paste(self._coverage.crop(source_box), target)
                 self._changed(target)
+            elif patches and self.canvas is self.snapshot:
+                self.canvas = self.canvas.copy()
             for _ in range(patches):
                 if offset + PATCH.size > len(raw):
                     raise PeerError('画面块头不完整')

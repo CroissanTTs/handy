@@ -101,3 +101,83 @@ def test_scroll_and_patch_regions_include_copied_destination():
     assert update_box(next_image, first, image.size) == (29, 37, 61, 69)
     assert next_image.getpixel((45, 52)) == (0, 128, 0)
     assert first.getpixel((45, 52)) == (0, 0, 0)
+
+
+@pytest.mark.parametrize('step', [(0, 1), (0, -9), (8, 0), (-1, 0), (3, -4), (-7, 3)])
+def test_large_copy_is_exact_and_keeps_the_published_desktop(monkeypatch, step):
+    from windows.office_delta import COPY
+    w, h = 261, 157
+    dx, dy = step
+    sx, sy = 9 + max(0, -dx), 6 + max(0, -dy)
+    x, y = sx + dx, sy + dy
+    cw, ch = w - abs(dx) - 16, h - abs(dy) - 11
+    pixels = random.Random(950).randbytes(w*h*3)
+    d = Decoder(source_platform='macos')
+    old = d.snapshot = d.canvas = Image.frombytes('RGB', (w, h), pixels)
+    wanted = old.copy()
+    wanted.paste(old.crop((sx, sy, sx+cw, sy+ch)), (x, y))
+    # The renderer can retain this very same object until after decode returns.
+    monkeypatch.setattr(old, 'copy', lambda: pytest.fail('cloned the full desktop before a large move'))
+    frame = HEADER.pack(1, 2, 2, w, h, 2, 8, 1, 1, 0) + COPY.pack(sx, sy, x, y, cw, ch)
+    seq, result, cursor = d.decode(b'F', frame)
+    assert (seq, cursor) == (2, (2, 8, True))
+    assert result is not old and old.tobytes() == pixels
+    assert result.tobytes() == wanted.tobytes()
+    assert result._handy_delta[0]() is old
+    assert result._handy_delta[1] == (x, y, x+cw, y+ch)
+    assert update_box(result, old, old.size) is None  # large moves need a full redraw
+
+
+def test_copy_follows_prior_fragment_and_preserves_uncovered_rows():
+    from windows.office_delta import COPY, PATCH
+    w, h = 219, 97
+    d = Decoder(source_platform='macos')
+    old = d.snapshot = d.canvas = Image.new('RGB', (w, h), 'white')
+    d.tiles[7] = Image.new('RGB', (15, 3), 'purple')
+    prefix = HEADER.pack(1, 0, 9, w, h, 0, 0, 0, 0, 1) + PATCH.pack(8, 6, 15, 3, 7, 0)
+    assert d.decode(b'F', prefix) is None
+    draft = d.canvas
+    assert draft is not old and d.snapshot is old
+    end = (HEADER.pack(1, 2, 9, w, h, 4, 6, 1, 1, 1)
+           + COPY.pack(0, 0, 0, 8, w, h-8) + PATCH.pack(170, 7, 15, 3, 7, 0))
+    seq, result, _ = d.decode(b'F', end)
+    assert seq == 9 and result is draft
+    expected = old.copy()
+    expected.paste('purple', (8, 6, 23, 8))
+    expected.paste('purple', (8, 14, 23, 17))
+    expected.paste('purple', (170, 7, 185, 10))
+    assert result.tobytes() == expected.tobytes()
+    assert old.getpixel((8, 6)) == old.getpixel((8, 14)) == (255, 255, 255)
+
+
+@pytest.mark.parametrize('sx,dx', [(2, 0), (0, 2)])
+def test_invalid_large_copy_is_rejected_before_detaching_the_published_frame(sx, dx):
+    from windows.office_delta import COPY
+    from windows.pc_client import PeerError
+    d = Decoder()
+    im = d.canvas = d.snapshot = Image.new('RGB', (201, 101), 'cyan')
+    raw = HEADER.pack(1, 2, 2, 201, 101, 0, 0, 0, 1, 0)
+    with pytest.raises(PeerError):
+        d.decode(b'F', raw + COPY.pack(sx, 0, dx, 0, 200, 101))
+    assert d.snapshot is im and d.canvas is im
+
+
+@pytest.mark.parametrize('w,h', [(1, 1), (13, 23), (112, 64)])
+def test_scroll_decode_boundary_and_margins(w, h):
+    from windows.pc_desktop import _move_region
+    rng = random.Random(299)
+    pixels = rng.randbytes(w*h*3)
+    # Include zero offset, partial overlap and both sides of the 75% cutoff.
+    for cw in {1, w, max(1, 3*w//4), max(1, 3*w//4-1)}:
+        for ch in {1, h, max(1, 3*h//4), max(1, 3*h//4-1)}:
+            for sx, sy in ((0, 0), (w-cw, h-ch), (0, h-ch), (w-cw, 0)):
+                x, y = w - cw - sx, h - ch - sy
+                source, target = (sx, sy, sx+cw, sy+ch), (x, y, x+cw, y+ch)
+                old = Image.frombytes('RGB', (w, h), pixels)
+                wanted = old.copy()
+                wanted.paste(old.crop(source), target)
+                current = _move_region(old, source, target, published=True)
+                assert current.tobytes() == wanted.tobytes()
+                assert old.tobytes() == pixels
+                assert _move_region(old, source, target, published=False) is old
+                assert old.tobytes() == wanted.tobytes()
