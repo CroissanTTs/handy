@@ -50,3 +50,18 @@ gradle --offline --init-script ../tests/android/tablet/ui-tests.gradle -PhandyTa
 - `KeyboardParityTest`、`DesktopKeyboardTest`、`DesktopClipboardEditorTest` 覆盖空收藏、两种主题、停靠、翻页和操作隔离。导出为合成 PNG，键盘以外的空白不代表实际远端桌面。
 - 回到仓库根目录运行 `python -m pytest tests/test_android_paste_confirmed.py tests/test_pc_clipboard_styled.py -q`。使用一次性测试身份、回环 TLS 与模拟剪贴板。Android 真机系统输入法、TalkBack、文件提供方、原生授权弹框和与真实 iPad 的同场对照仍需分别验收。
 - 保留 Android 特有的旋转入口、体感鼠标、语音配置、已有兼容工具栏和系统组件。对照图示例设备、字体与可用权限各异，按状态分别复测。
+
+## 给 Mac 端的复验入口
+
+[联调补丁](../../patches/apple-82-interop.patch)适用于 Apple [b06b5ac](https://github.com/CroissanTTs/handy/tree/b06b5ac349f19b3765bc4cb55d545eb85b09586c) 的临时副本。补丁仅为原有合成联调增加受检版本选项。Windows RC 26 与 Android RC 20 固定在 `474fceb5552dab220a55b21da5732c1fe049df09`，Android 对照 RC 19 固定在 `aeda512dfa435b15f7faf6407eec43f4a67beeab`。两版参与检查的 20 个 Android 通信类内容一致。使用包含以上版本的 Git 克隆与原来核验过的 bcprov-jdk18on-1.85.2.jar。
+
+```sh
+.venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-26 --sessions-only handoff
+.venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-26 --sessions-only motion --release-motion
+.venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-26 --sessions-only video --release-motion
+python3 -IB scripts/check-android-mac-lock.py --provider "$PROVIDER" --rc20 --covers
+```
+
+Windows 侧已核验补丁应用和回滚、版本选择、Android 通信类与联调器编译。上述四项需要在 Mac 侧执行。请按 Apple 第 164 版的口径使用同一标记和同一交付帧，记录可用的分段计时、反馈 P95、标记总数与通过数量。使用合成图，勿把取帧率当成实屏刷新率。
+
+Apple 82 的 `PCClipboard.fetchText()` 会发送 `get`，遇到文件列表后才拒绝。请在访问 Windows 的文本编辑器中按能力选择 `get_text`。旧 Windows 缺少该能力时禁用文字读取，保留可用的写入功能。Mac 仅返回文字的 `get` 沿用原语义。只读、临时共享、授权失效、切换会话和剪贴板中含文件都应单独回归。
