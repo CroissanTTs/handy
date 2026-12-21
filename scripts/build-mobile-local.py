@@ -278,7 +278,10 @@ def main():
                         help="export the prepared offline voice build for an existing Handy preview installation")
     checks.add_argument("--check-devices", choices=("standard", "voice", "preview", "voice-preview"),
                         help="compare a signed export to visible Xcode devices, reporting counts only")
+    parser.add_argument("--build", type=int, help="with --check-devices, inspect an existing export by build number")
     args = parser.parse_args()
+    if args.build is not None and (not args.check_devices or args.build < 1):
+        parser.error("--build requires --check-devices and a positive build number")
     if sys.platform != "darwin":
         raise ValueError("请在已安装 Xcode 的 Mac 上运行。")
     os.chdir(ROOT)
@@ -287,7 +290,9 @@ def main():
     version = re.search(r"^\s*CURRENT_PROJECT_VERSION:\s*([1-9][0-9]*)\s*$", config, re.MULTILINE)
     if not version:
         raise ValueError("无法读取构建号。")
-    version = version[1]
+    # Mac-only releases can advance the project while the latest mobile
+    # export stays on its original signed build. Never override a build job.
+    version = str(args.build) if args.build is not None else version[1]
     runtime = ROOT / "ipad/Vendor/HandyWhisperRuntime.xcframework"
     assets = ROOT / "ipad/Sources/OfficeDisplayCore/VoiceAssets"
     if args.voice_preview and not (runtime.is_dir() and assets.is_dir()):

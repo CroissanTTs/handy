@@ -2,9 +2,17 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
+## Mac 81 的滚动和桌面切换
+
+这轮更新 Mac 发送端。移动端仍使用已签名的 80，iPhone 和 iPad 的系统下限是 15.0。沿用[统一交互稿](collaboration/handy-design-v2.html#v80-live)。Windows RC 24、Android RC 16 对照同一组状态、动效和键盘规则。
+
+[Windows 控制 Mac](collaboration/handy-device-check.html#apple80mac81-pcmac-rc24a16) · [Android 控制 Mac](collaboration/handy-device-check.html#apple80mac81-androidmac-rc24a16) · [iPad 控制 Mac](collaboration/handy-device-check.html#apple80mac81-pad-rc24a16) · [测试条件与结果](collaboration/handy-81.md)
+
+安装前核对现有移动包时，用 `nice -n 19 python3 -IB scripts/build-mobile-local.py --check-devices preview --build 80`。标准标识用 `standard`，语音标识按实际包选 `voice` 或 `voice-preview`。此处指定构建号只供检查，不影响后续编译。
+
 ## Apple 80 的状态、接管和交互
 
-[试用统一交互稿](collaboration/handy-design-v2.html#v80-live) · [结果与待测项](collaboration/handy-80.md) · [iPad 连接 Mac](collaboration/handy-device-check.html#apple80-pad-rc23a14) · [iPhone 连接 Windows](collaboration/handy-device-check.html#apple80-phonepc-rc23a14) · [Windows 控制 Mac](collaboration/handy-device-check.html#apple80-pcmac-rc23a14)
+[试用统一交互稿](collaboration/handy-design-v2.html#v80-live) · [结果与待测项](collaboration/handy-80.md) · [iPad 连接 Mac](collaboration/handy-device-check.html#apple80-pad-rc24a16) · [iPhone 连接 Windows](collaboration/handy-device-check.html#apple80-phonepc-rc24a16) · [Windows 控制 Mac](collaboration/handy-device-check.html#apple80-pcmac-rc24a16)
 
 - 打开「我的电脑」，查看设备名旁的颜色和文字。已配对的设备在列表可见时依次检查。绿色「空闲」、橙色「控制中」、灰色「离线」。旧主机未提供状态时显示「状态未知」，仍可尝试连接。检测不占用桌面，也不会发出配对请求。
 - 点击正在使用的设备进行连接。主机核实了控制端名称时，弹窗会说明是谁在用。点「返回」不影响现有桌面。只有取得有效接管许可才会出现「断开并连接」。暂时掉线会先尝试恢复。失败或被接管时有原因提示，已被接管的设备不会自动抢回。旧版不提供具体结束原因时，界面只显示能确定的情况。
@@ -12,7 +20,7 @@
 - Mac 收到连续滚动、窗口拖动或切换空间的操作时更早检查画面变化，继续遵守带宽和显示确认限制。[跨端实现与测量条件](collaboration/apple-windows-controls.md#apple-80-的联调结果)记录了本机合成对照。真实网络上的帧率、回显与总下行需要一起实测。
 - 通过 Tailscale 地址连接时保持 Tailscale 在线。如果系统代理影响该地址，可为当前目标开启「优先直连」。选项随换地址或退出清除。它不更改 Tailscale 的底层传输路径，也不取消身份核对。
 
-需要对比升级前后时，可分别记录[移动 80 与 Mac 79](collaboration/handy-device-check.html#apple80mac79-pad-rc23a14)和[移动 75 与 Mac 80](collaboration/handy-device-check.html#apple75mac80-pad-rc23a14)。RC 23 和 Android RC 14 是互通基线。新版状态、动效和中断原因在 Windows 与 Android 上的实现要按对应构建单独确认。
+需要对比升级前后时，可分别记录[移动 80 与 Mac 79](collaboration/handy-device-check.html#apple80mac79-pad-rc24a16)和[移动 75 与 Mac 80](collaboration/handy-device-check.html#apple75mac80-pad-rc24a16)。Windows RC 24、Android RC 16 是本轮对照。下拉菜单仍可选旧版。接管和中断原因的协议已经过隔离回环，实机状态、动效与输入手感须按被测组合单独记录。
 
 ## Mac 79 的远程主窗口
 
@@ -32,8 +40,8 @@
 保留分版本签名导出，日常使用可以安装到当前用户的 `~/Applications/HandyMac.app`。从此位置启动，更新时复用相同路径。先运行只读检查，确认旧版不在使用中并正常退出后才安装。
 
 ```sh
-nice -n 19 python3 -IB scripts/install-mac-local.py --build 80
-nice -n 19 python3 -IB scripts/install-mac-local.py --build 80 --apply
+nice -n 19 python3 -IB scripts/install-mac-local.py --build 81
+nice -n 19 python3 -IB scripts/install-mac-local.py --build 81 --apply
 ```
 
 脚本仅处理本机签名的标准 Mac 包。它核对版本、应用标识、开发签名和签名要求，复核暂存副本后才替换，失败时尝试还原。它不会退出、启动应用或修改授权。遇到其他签名、降级、同号异包、正在使用的安装位置或符号链接时停止。旧的分版本目录和固定位置是两个独立副本，打开同一构建时单实例机制仍会激活已运行的版本。

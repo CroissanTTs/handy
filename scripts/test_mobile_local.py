@@ -330,9 +330,10 @@ def test_invalid_export_or_failed_discovery_never_reports_ready(tmp_path, monkey
 @pytest.mark.parametrize(("variant", "suffix"), [
     ("standard", ""), ("voice", "-Voice"), ("preview", "-Preview"), ("voice-preview", "-Voice-Preview"),
 ])
-def test_device_preflight_never_builds_or_registers(tmp_path, monkeypatch, variant, suffix):
+@pytest.mark.parametrize(("project", "pinned"), [(41, []), (42, ["--build", "41"])])
+def test_device_preflight_never_builds_or_registers(tmp_path, monkeypatch, variant, suffix, project, pinned):
     (tmp_path / "AppleApp").mkdir()
-    (tmp_path / "AppleApp/project.yml").write_text("  CURRENT_PROJECT_VERSION: 41\n")
+    (tmp_path / "AppleApp/project.yml").write_text(f"  CURRENT_PROJECT_VERSION: {project}\n")
     folder = tmp_path / "build" / ("Apple-041" + suffix)
     mac = folder.with_name(folder.name.removesuffix("-Preview")) / "HandyMac.app/Contents"
     mac.mkdir(parents=True)
@@ -340,7 +341,7 @@ def test_device_preflight_never_builds_or_registers(tmp_path, monkeypatch, varia
         dict(CFBundleIdentifier="org.lanremote.handy.mac", CFBundleVersion="41")))
     seen = []
     monkeypatch.setattr(mobile, "ROOT", tmp_path)
-    monkeypatch.setattr(mobile.sys, "argv", ["build-mobile-local.py", "--check-devices", variant])
+    monkeypatch.setattr(mobile.sys, "argv", ["build-mobile-local.py", "--check-devices", variant, *pinned])
     monkeypatch.setattr(mobile.sys, "platform", "darwin")
     monkeypatch.setattr(mobile.os, "nice", lambda n: None, raising=False)
     monkeypatch.chdir(tmp_path)
@@ -352,6 +353,19 @@ def test_device_preflight_never_builds_or_registers(tmp_path, monkeypatch, varia
     identifier = APP + ".preview" if variant.endswith("preview") else APP
     assert seen == [(folder / "HandyMobile.app", "41", (TEAM, LEAF), identifier)]
     assert not (tmp_path / ".tmp").exists()
+
+
+@pytest.mark.parametrize(("version", "flags"), [
+    ("41", []), ("41", ["--check"]), ("41", ["--preview"]), ("41", ["--voice-preview"]),
+    ("41", ["--check-target"]), ("0", ["--check-devices", "preview"]),
+])
+def test_explicit_build_is_only_for_an_existing_device_export(monkeypatch, version, flags):
+    monkeypatch.setattr(mobile.sys, "argv", ["build-mobile-local.py", "--build", version, *flags])
+    monkeypatch.setattr(mobile.os, "chdir", lambda *args: pytest.fail("validate before accessing the project"))
+    monkeypatch.setattr(mobile.os, "nice", lambda *args: None)
+    with pytest.raises(SystemExit) as error:
+        mobile.main()
+    assert error.value.code == 2
 
 
 @pytest.mark.parametrize(("flag", "runtime", "assets", "exists", "message"), [
