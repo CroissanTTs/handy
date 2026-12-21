@@ -28,6 +28,7 @@ END_GRACE = .20
 MEDIA_COMMANDS = frozenset(('ack', 'pong', 'video_error', 'stop', 'config', 'display_pause'))
 RETIRE_DECODER = object()
 CONTROL_FEATURES = frozenset(('input', 'input-v1', 'display-mode', 'viewport', 'clipboard-v1', 'ime-caret-v1',
+                              'clipboard-text-read-v1', 'clipboard-runs-v1',
                               pc_keymap.EXTENDED_MAC, pc_keymap.REGIONAL_MAC))
 
 

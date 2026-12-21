@@ -2076,7 +2076,7 @@ class OfficeReceiver:
                             features.extend(['display-mode', 'viewport'])
                         features.append('h264')
                         if access.clipboard and split_control is not False:
-                            features.append('clipboard-v1')
+                            features.extend(['clipboard-v1', 'clipboard-text-read-v1'])
                             if access.view and access.control and access.files:
                                 features.append('clipboard-runs-v1')
                                 self._pc_clipboard_view = view

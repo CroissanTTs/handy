@@ -122,6 +122,11 @@ public final class OutputReceiptsTest {
         /*STOP*/
     }
     final Sharing sharing = new Sharing();
+    static class DesktopClipboardEditor {
+        boolean disposed;
+        void dispose(){disposed=true;}
+    }
+    DesktopClipboardEditor clipboardEditor;
     Main voice;
     AlertDialog dialog;
     BatchEditor batch;
@@ -142,7 +147,19 @@ public final class OutputReceiptsTest {
         AlertDialog own = dialog = new AlertDialog();
         BatchEditor ownBatch = batch = new BatchEditor();
         Main ownVoice = null;
+        DesktopClipboardEditor ownClipboard = clipboardEditor;
         /*DISMISS*/
+    }
+    void clipboardDismiss() {
+        DesktopClipboardEditor previous=clipboardEditor=new DesktopClipboardEditor();
+        open();
+        AlertDialog old=dialog;
+        DesktopClipboardEditor current=clipboardEditor=new DesktopClipboardEditor();
+        open();
+        old.dismiss();
+        check(previous.disposed&&!current.disposed&&clipboardEditor==current);
+        dialog.dismiss();
+        check(current.disposed&&clipboardEditor==null&&dialog==null);
     }
     void send() { deliver(batch.draft(),batch); }
     void delayed(boolean success) {
@@ -256,5 +273,6 @@ public final class OutputReceiptsTest {
         new OutputReceiptsTest().sync(true);
         new OutputReceiptsTest().sync(false);
         new OutputReceiptsTest().explicitPaste();
+        new OutputReceiptsTest().clipboardDismiss();
     }
 }

@@ -193,7 +193,7 @@ final class HandyWorkspaceProbe {
     }
     private void verifyTabletFiles() throws Exception {
         int before=actions.size();
-        check(find(root,"文件传输")==null,"tablet-no-global-files");
+        check(find(root,"文件传输")!=null,"selected-peer-files");
         View old=find(root,"浏览 MacBook Pro 的文件");
         returnToList();
         check(find(root,"选择 MacBook Pro，状态未知").isSelected(),"tablet-selection-retained");
@@ -214,20 +214,24 @@ final class HandyWorkspaceProbe {
     private void verifyFileTargets() throws Exception {
         int before=actions.size();
         returnToList();
+        click("选择 工作室主机，状态未知");
         click("浏览 工作室主机 的文件");
+        returnToList();
         check("files".equals(actions.get(before)) && "station-0".equals(destinations.get(before)),"row-files");
-        var query=root.getClass().getDeclaredField("query");
-        query.setAccessible(true);
-        query.set(root,"192.0.2.17");
-        call(root,"renderTargets");
+        ((android.widget.EditText)HandyAppProbe.get(root,"searchInput")).setText("192.0.2.17");
         measure();
         check(find(root,"选择 工作室主机，状态未知")==null && find(root,"选择 MacBook Pro，状态未知")!=null,
                 "address-search");
-        noAddresses(root);
+        noAddresses((View)HandyAppProbe.get(root,"list"));
+        click("选择 MacBook Pro，状态未知");
+        returnToList();
+        click("设置");
         click("文件传输");
-        check(find(root,"连接桌面")==null && find(root,"鼠标")==null &&
+        check(find(root,"连接桌面")==null && find(root,"鼠标与键盘")==null &&
                 HandyAppProbe.get(root,"hero")==null,"no-file-hero");
-        check(find(root,"选择设备  5")!=null && find(root,"离线")!=null,"file-devices");
+        check(find(root,"返回电脑")!=null && find(root,"已配对")!=null &&
+                find(root,"查看 文件服务器 的详情")!=null &&
+                find(root,"浏览 文件服务器 的文件")==null,"file-devices");
         check(actions.size()==before+1,"no-default-files");
         noAddresses(root);
         render("files");
@@ -245,11 +249,11 @@ final class HandyWorkspaceProbe {
         click("浏览 随身笔记本 的文件");
         check(actions.size()==before+2 && "files".equals(actions.get(before+1)) &&
                 "station-2".equals(destinations.get(before+1)),"file-device");
-        check(find(root,"选择设备  5")!=null,"return-to-files");
-        click("我的电脑");
+        check(find(root,"返回电脑")!=null,"return-to-files");
+        click("返回电脑");
         check(find(root,"选择 MacBook Pro，状态未知").isSelected(),"desktop-selection-retained");
-        check("192.0.2.17".equals(query.get(root)),"desktop-search-retained");
-        click("清除筛选");
+        check("192.0.2.17".equals(HandyAppProbe.get(root,"query")),"desktop-search-retained");
+        click("清除搜索");
         if ((Boolean)HandyAppProbe.get(root,"separateDetail")) click("选择 MacBook Pro，状态未知");
         output.putInt("fileActions",actions.size()-before);
     }
@@ -275,7 +279,7 @@ final class HandyWorkspaceProbe {
         details.getField("uuid").set(copy,"new-host");
         Object sheet=call(root,"nearbySheet");
         View page=(View)HandyAppProbe.get(sheet,"page");
-        check(find(page,"手动输入地址")!=null,"sheet-manual");
+        check(find(page,"输入电脑地址")!=null,"sheet-manual");
         call(root,"searching",new Class<?>[]{boolean.class},true);
         check(find(page,"正在搜索附近的电脑…")!=null,"sheet-search");
         details.getField("pairState").set(copy,null);
@@ -442,21 +446,21 @@ final class HandyWorkspaceProbe {
     private void verify() throws Exception {
         measure();render("home");
         check(find(root,"添加电脑")!=null,"add");
-        boolean tablet=(Boolean)HandyAppProbe.get(root,"tablet");
-        boolean portrait=(Boolean)HandyAppProbe.get(root,"separateDetail");
+        boolean separate=(Boolean)HandyAppProbe.get(root,"separateDetail");
         click("选择 MacBook Pro，状态未知");
         check(actions.isEmpty(),"no-implicit-session");
-        if(!portrait)check(find(root,"选择 MacBook Pro，状态未知").isSelected(),"highlight-after-repeat");
+        if(!separate)check(find(root,"选择 MacBook Pro，状态未知").isSelected(),"highlight-after-repeat");
         check(find(root,"连接桌面")!=null,"desktop");
-        click("连接桌面");click(tablet?"仅键鼠":"鼠标");click("浏览 MacBook Pro 的文件");
-        check(actions.equals(java.util.Arrays.asList("desktop",tablet?"controller":"mouse","files")),"destinations");
+        click("连接桌面");click("鼠标与键盘");click("浏览 MacBook Pro 的文件");
+        check(actions.equals(java.util.Arrays.asList("desktop","controller","files")),"destinations");
         check(destinations.equals(java.util.Collections.nCopies(3,"station-1")),"selected-uuid");
         output.putInt("actions",actions.size());
-        if(tablet)verifyTabletFiles();else verifyFileTargets();
+        if(separate)verifyFileTargets();else verifyTabletFiles();
         verifyUpdates();
         returnToList();
-        click("快捷操作");render("shortcuts");
         click("设置");render("settings");
+        click("快捷操作");render("shortcuts");click("取消");
+        check(find(root,"本机与连接")!=null,"return-to-settings");
         profiles();
         profileMenu();
         output.putBoolean("complete",true);
@@ -485,7 +489,7 @@ final class HandyWorkspaceProbe {
         render("picker-mac");
         check("key CMD+SPACE".equals(call(root,"source")),"single-key");
         openShortcut(false,"","按键 CTRL+C");
-        tapKey("左 Shift");tapKey("S");
+        tapKey("左 Shift");tapKey("字母");tapKey("S");
         check(find(root,"Ctrl + Shift + S")!=null,"preview-win");
         render("picker-win");
         check("key CTRL+SHIFT+S".equals(call(root,"source"))&&
@@ -495,15 +499,15 @@ final class HandyWorkspaceProbe {
         check("key CTRL+LEFT".equals(call(root,"source")),"mac-space-left");
         openShortcut(true,"选中右侧按键","key CMD+S");
         tapKey("清空");tapKey("切换为右侧修饰键");tapKey("右 Control");
-        tapKey("右 Cmd");tapKey("数字符号");tapKey("/");tapKey("功能键");tapKey("F12");
+        tapKey("右 Cmd");tapKey("数字");tapKey("/");tapKey("功能");tapKey("F12");
         check(find(root,"Ins")==null,"no-mac-insert");
         render("picker-right");
         check("key RCTRL+RCMD+F12".equals(call(root,"source")),"side-page");
         openShortcut(false,"两次操作","key CTRL+A\nwait 150");
-        tapKey("左 Ctrl");tapKey("C");
+        tapKey("左 Ctrl");tapKey("字母");tapKey("C");
         check("key CTRL+A\nwait 150\nkey CTRL+C".equals(call(root,"source")),"preserve-steps");
         openShortcut(true,"","");
-        tapKey("Q");tapKey("Q");
+        tapKey("字母");tapKey("Q");tapKey("Q");
         check(call(root,"source")==null,"empty");
         check(actions.isEmpty(),"no-network-actions");
         output.putBoolean("buttons",true);

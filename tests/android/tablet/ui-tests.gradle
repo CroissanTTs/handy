@@ -6,7 +6,10 @@ gradle.beforeProject { p ->
     if (p.path != ':app') return
     p.pluginManager.withPlugin('com.android.application') {
         def root = p.rootProject.projectDir.parentFile
-        p.android.sourceSets.test.java.srcDir(new File(root, 'tests/android/tablet'))
+        // Compile the real optional instrumentation probes as test-only sources. The
+        // workspace smoke suite shares their detached navigation assertions on the JVM.
+        p.android.sourceSets.test.java.srcDir(new File(root, 'tests/android'))
+        p.android.sourceSets.test.java.exclude('DeviceNameProbe.java','SyntheticVideoActivity.java')
         p.android.testOptions.unitTests.includeAndroidResources = true
         p.dependencies.add('testImplementation', 'junit:junit:4.13.2')
         p.dependencies.add('testImplementation', 'org.robolectric:robolectric:4.14.1')

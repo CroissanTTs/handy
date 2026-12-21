@@ -164,8 +164,11 @@ public class TabletUiTest {
         assertTrue(y(required(host,"操作方式，鼠标"))<y(required(host,"输入")));
         assertTrue(y(required(host,"输入"))<y(required(host,"收起工具栏")));
         assertTrue(y(required(host,"断开"))<y(rail));
-        assertTrue(y(required(host,"输入"))<y(required(host,"旋转")));
-        assertTrue(y(required(host,"旋转"))<y(required(host,"收起工具栏")));
+        assertNull(find(rail,"旋转"));
+        assertTrue(controls.show("画面",new String[0],new Runnable[0],null));
+        layout(host,1024,768);
+        assertNotNull(find(host,"旋转"));
+        assertTrue(controls.dismiss());
         assertNull(find(host,"文件"));
         assertEquals(0,invoked[0]);
         click(host,"切换电脑或添加连接，当前 1 台");click(host,"输入");
@@ -199,9 +202,8 @@ public class TabletUiTest {
         click(host,"详细诊断");
         assertNotNull(find(host,"诊断详情"));
         controls.rate("↓ 1KB/s","累计 11 KB");
-        String missing=new DesktopTiming().summary(0);
-        assertNotNull(find(host,missing+"\n累计 11 KB"));
-        assertNull(find(host,missing+"\n累计 10 KB"));
+        for(String name:new String[]{"TCP 往返","下载","接收帧率","累计 11 KB"})required(host,name);
+        assertNull(find(host,"累计 10 KB"));
         assertNotNull(find(host,"诊断详情"));
         assertTrue(controls.dismiss());
         controls.render(true,"触控",false);
@@ -222,7 +224,7 @@ public class TabletUiTest {
         assertEquals(1,host.getChildCount());
     }
 
-    @Test public void rotateIsDirectForViewerAndControllerAndClearsTheShortcutBar() throws Exception {
+    @Test public void rotationInPictureToolsIsReachableForViewerAndControllerAboveTheShortcutBar() throws Exception {
         // Attach the Activity only, without creating a session or connecting.
         OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
         for(boolean viewer:new boolean[]{true,false}) {
@@ -241,11 +243,13 @@ public class TabletUiTest {
                 int w=bounds[0],h=bounds[1],bottom=bounds[2];
                 controls.reserve(bottom);
                 layout(host,w,h);
+                assertTrue(controls.show("画面",new String[0],new Runnable[0],null));
+                layout(host,w,h);
                 View turn=required(host,"旋转"),end=required(host,"断开");
                 assertTrue(y(end)+end.getHeight()<y(rail));
                 assertTrue("toolbar above shortcuts at "+w+" × "+h,y(rail)+rail.getHeight()<=h-bottom);
                 assertTrue("rotation target",turn.isClickable()&&turn.getWidth()>=40&&turn.getHeight()>=36);
-                assertTrue(x(turn)>=0&&x(turn)+turn.getWidth()<=w&&y(turn)>=y(rail));
+                assertTrue(x(turn)>=0&&x(turn)+turn.getWidth()<=w&&y(turn)>=0&&y(turn)+turn.getHeight()<=h-bottom);
                 // The handle stays at bottom left, with a fixed 44dp reservation.
                 assertTrue("leave the restore button reachable",x(rail)>=44&&x(rail)+rail.getWidth()<=w);
                 assertTrue("keep signal strip out of the right rail",
@@ -289,6 +293,8 @@ public class TabletUiTest {
                 layout(host,390,844);
             }
             activity.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER);
+            assertTrue(controls.show("画面",new String[0],new Runnable[0],null));
+            layout(host,390,844);
             click(host,"旋转");
             assertEquals(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
                     activity.getRequestedOrientation());
@@ -712,7 +718,7 @@ public class TabletUiTest {
         click(board,"←");
         click(board,"右 Ctrl");
         assertEquals(List.of("CTRL+V","[285, 459]"),sent);
-        click(host,"扩展");
+        click(host,"数字与菜单");
         layout(host,1024,768);
         click(board,"数字键盘 回车");
         assertNull(find(board,"主键区 回车"));
@@ -721,10 +727,10 @@ public class TabletUiTest {
         click(host,"操作");layout(host,1024,768);
         click(board,"右 Ctrl");click(required(host,"左右滑动查看更多快捷键"),"向右");
         assertEquals(List.of("CTRL+V","[285, 459]","[413, 412]","[284]","[413, 461]"),sent);
-        click(host,"扩展");layout(host,1024,768);
+        click(host,"数字与菜单");layout(host,1024,768);
         for(int[] size:new int[][]{{390,844},{640,320},{844,390},{768,1024}}) {
             layout(host,size[0],size[1]);render(host,"keyboard-num-"+size[0]);
-            assertTrue(y(required(host,"扩展"))>0);
+            assertTrue(y(required(host,"主键盘"))>0);
             assertTrue(x(required(host,"收起电脑键盘"))<size[0]);
         }
         View stale=required(host,"数字键盘 回车");
@@ -813,7 +819,7 @@ public class TabletUiTest {
         ShortcutList page=new ShortcutList(context,false,()->saves[0]++);
         layout(page,420,780);
         click(page,"新建快捷键");layout(page,420,780);
-        click(page,"左 Ctrl");click(page,"S");
+        click(page,"左 Ctrl");click(page,"字母");click(page,"S");
         click(page,"完成");layout(page,420,780);
         assertTrue(page.pending());
         assertEquals(0,ComboLibrary.read(context,false).length());
@@ -832,7 +838,7 @@ public class TabletUiTest {
         assertEquals("key CTRL+S",ComboLibrary.read(context,false).getJSONObject(0).getString("macro"));
         assertEquals("key CMD+SPACE",ComboLibrary.read(context,true).getJSONObject(0).getString("macro"));
         click(page,"新建快捷键");layout(page,420,780);
-        click(page,"A");click(page,"完成");
+        click(page,"字母");click(page,"A");click(page,"完成");
         ComboLibrary.write(context,true,new org.json.JSONArray());
         click(page,"保存全部快捷操作");
         assertEquals(1,saves[0]);assertTrue(page.pending());
@@ -921,7 +927,7 @@ public class TabletUiTest {
         assertTrue(sent.isEmpty());
         assertNull(find(home,"选择 工作电脑，状态未知"));
         render(home,"details-portrait");
-        click(home,"连接桌面");click(home,"仅键鼠");click(home,"浏览 MacBook Pro 的文件");
+        click(home,"连接桌面");click(home,"鼠标与键盘");click(home,"浏览 MacBook Pro 的文件");
         assertEquals(List.of("desktop sample-2","controller sample-2","files sample-2"),sent);
         resize(home,1024,768);
         render(home,"devices-landscape");
@@ -950,9 +956,9 @@ public class TabletUiTest {
             home.submit(List.of(computer(1),computer(2)));
             layout(home,size[0],size[1]);
             View selected=required(home,"选择 工作电脑，状态未知");
-            if(size[0]<=650) {
+            if(size[0]<600) {
                 assertNull(find(home,"连接桌面"));
-                assertNull(find(home,"鼠标"));
+                assertNull(find(home,"鼠标与键盘"));
                 render(home,"list-"+size[0]);
                 assertTrue(selected.performClick());
                 layout(home,size[0],size[1]);
@@ -962,10 +968,10 @@ public class TabletUiTest {
                 layout(home,size[0],size[1]);
                 assertSame(selected,required(home,"选择 工作电脑，状态未知"));
             }
-            assertNotNull(find(home,"鼠标"));assertNotNull(find(home,"文件传输"));
+            assertNotNull(find(home,"鼠标与键盘"));assertNotNull(find(home,"文件传输"));
             assertNotNull(find(home,"连接桌面"));
             render(home,"phone-"+size[0]);
-            if(size[0]<=650) {
+            if(size[0]<600) {
                 assertTrue(home.backToDevices());
                 layout(home,size[0],size[1]);
                 assertTrue(required(home,"选择 工作电脑，状态未知").isSelected());

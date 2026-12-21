@@ -249,6 +249,31 @@ async def serve(data, writer, receive, send, authorize, *, check_active=None, au
         if request == dict(type='finish'):
             await send(dict(type='done'))
             return
+        if request == dict(type='get_text'):
+            # A text editor must never use the legacy get operation: on a file
+            # selection it also streams the files. Check the grant under the
+            # clipboard lock and explicitly disable CF_HDROP enumeration. The
+            # desktop check ties this read to the same active screen/input
+            # generation as an explicit text write, even across a reconnect.
+            if authorize_styled is None:
+                return await send(dict(type='error', code=-8))
+            stopped = threading.Event()
+
+            def text_only():
+                if stopped.is_set() or authorize_styled() is False or stopped.is_set():
+                    raise PermissionError()
+
+            try:
+                text_only()
+                value = await asyncio.to_thread(clipboard, text_guard=text_only)
+                text_only()
+                message = text_message(value)
+            except PermissionError:
+                return await send(dict(type='error', code=-8))
+            finally:
+                stopped.set()
+            await send(message)
+            return
         if request == dict(type='copy'):
             # Arm before the viewer forwards Ctrl+C. Never return the previous
             # clipboard if the active program ignores Copy.

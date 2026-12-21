@@ -24,6 +24,10 @@ def test_android_paste_payload_whitespace_and_envelope(java):
     ('macos','lost'), ('windows','close'), ('macos','cancel'),
     ('windows','exact'), ('macos','exact'), ('windows','oversize'), ('macos','oversize'),
     ('windows','text'), ('macos','text'),
+    ('windows','panel-read'), ('macos','panel-read'), ('windows','panel-old'),
+    ('windows','panel-write'), ('macos','panel-styled'), ('windows','panel-styled'),
+    ('windows','panel-files'), ('windows','panel-revoked'), ('macos','panel-hidden'),
+    ('windows','panel-cancel'), ('windows','panel-malformed'),
 ])
 def test_confirmed_paste_only_on_original_authorized_desktop(service, java, platform, mode, monkeypatch):
     receiver, _, _, _, inputs, _, directory = service
@@ -35,8 +39,12 @@ def test_confirmed_paste_only_on_original_authorized_desktop(service, java, plat
     dense = '\n' * 7900 + '\t' * 100 + block
     exact = ' ' * (16384 - len(dense.encode())) + dense
     source = exact if mode in ('exact', 'text') else '联调 🖱\n下一行'
-    sends_clipboard = mode not in ('permission', 'oversize', 'text')
+    sheet = mode.startswith('panel-')
+    sends_clipboard = mode not in ('permission', 'oversize', 'text', 'panel-old', 'panel-revoked')
     pastes = mode in ('ok', 'exact')
+    reads = []
+    if sheet:
+        source = block
 
     def events():
         return [v for device in inputs for v in device.events if v['type'] == 'key']
@@ -46,16 +54,35 @@ def test_confirmed_paste_only_on_original_authorized_desktop(service, java, plat
         # cancellable 64-character chunks. This never simulates Return keys.
         return ''.join(v['text'] for device in inputs for v in device.events if v['type'] == 'text')
 
-    def memory(value=None):
+    def memory(value=None, *, text_guard=None):
+        if value is None:
+            assert sheet and not events()
+            if platform == 'windows':
+                assert text_guard is not None
+                text_guard()
+            reads.append(True)
+            if mode == 'panel-files':
+                raise ValueError('File selections are not text')
+            return block
         assert not events() and value.encode() == source.encode()
         if mode == 'denied':
             raise OSError('Memory only')
         written.append(value)
 
+    def styles(value, check):
+        check()
+        assert mode == 'panel-styled' and not events() and value.html
+        assert value.unicode == pc_clipboard.windows_unicode(block)
+        written.append(block)
+
     async def scripted(writer, lock, kind, value, *args, **kwargs):
         if kind == b'J':
             if value.get('type') == 'ready':
                 value = dict(value, platform=platform)
+                if mode == 'panel-old' or platform == 'macos':
+                    value['capabilities'] = [x for x in value['capabilities'] if x != 'clipboard-text-read-v1']
+            if mode == 'panel-malformed' and value.get('type') == 'text':
+                value = dict(value, extra=True)
             if value.get('type') == 'done':
                 assert written and not events()
                 sent.append('done')
@@ -67,6 +94,7 @@ def test_confirmed_paste_only_on_original_authorized_desktop(service, java, plat
         await original(writer, lock, kind, value, *args, **kwargs)
 
     monkeypatch.setattr(pc_clipboard, 'clipboard', memory)
+    monkeypatch.setattr(pc_clipboard, '_write_styled', styles)
     monkeypatch.setattr(receiver, '_write', scripted)
     command = [JDK/'java.exe', '-cp', java, 'com.limelight.control.PcConfirmedPasteTest',
                directory, str(receiver.port), mode]
@@ -79,7 +107,8 @@ def test_confirmed_paste_only_on_original_authorized_desktop(service, java, plat
                     pytest.fail(jvm.stderr.read().decode(errors='replace')[:500])
                 row, = receiver.pc_pairs.reviews()
                 assert receiver.pc_pairs.decide(row['id'], True,
-                        access=pc_pairing.Access(control=True, files=True, clipboard=mode!='permission'))
+                        access=pc_pairing.Access(control=True, files=True,
+                                                clipboard=mode not in ('permission','panel-revoked')))
                 if done.result(timeout=13).strip() != b'finished':
                     pytest.fail(jvm.stderr.read().decode(errors='replace')[:500])
                 if pastes:
@@ -100,8 +129,17 @@ def test_confirmed_paste_only_on_original_authorized_desktop(service, java, plat
         [(modifier,True),(86,True),(86,False),(modifier,False)] if pastes else [])
     assert typed().encode() == (source.encode() if mode == 'text' else b'')
     assert [v['text'].encode() for _, v in requests if v['type'] == 'text'] == (
-        [source.encode()] if sends_clipboard or mode == 'text' else [])
-    expected = [source] if sends_clipboard and mode != 'denied' else []
+        [source.encode()] if (not sheet and sends_clipboard) or mode in ('text','panel-write') else [])
+    if sheet:
+        is_read = sends_clipboard and mode not in ('panel-write','panel-styled')
+        assert len(reads) == int(is_read)
+        assert [v for _, v in requests if v['type'] in ('get','get_text')] == (
+            [dict(type='get' if platform == 'macos' else 'get_text')] if is_read else [])
+        assert [v for _, v in requests if v['type']=='styled'] == (
+            [dict(type='styled', text=block, runs=[dict(start=0,length=len(block.encode('utf-16-le'))//2,
+                                                      style=7)])] if mode=='panel-styled' else [])
+    expected = [source] if sends_clipboard and mode != 'denied' and (
+        not sheet or mode in ('panel-write','panel-styled')) else []
     assert written == expected and len(sent) == len(expected)
     proof = [(reader, p['codec']) for reader, p in requests if p['type']=='pc_auth']
     assert [codec for _, codec in proof] == (['pair', 'adaptive-v4', 'input-v1'] +

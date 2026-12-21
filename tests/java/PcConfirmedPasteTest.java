@@ -43,6 +43,12 @@ public final class PcConfirmedPasteTest implements OfficeConnection.Listener {
         return receipt;
     }
     static void matrix() throws Exception {
+        String styled=new String(ConfirmedPaste.payload("甲🙂\n",7),StandardCharsets.UTF_8);
+        check(styled.equals("{\"type\":\"styled\",\"text\":\"甲🙂\\n\",\"runs\":[{\"start\":0,\"length\":4,\"style\":7}]}"));
+        for(int bad:new int[]{-1,8,9}) {
+            try {ConfirmedPaste.payload("x",bad);throw new AssertionError("Invalid style accepted");}
+            catch(IOException expected) {}
+        }
         for(String plain:Arrays.asList("中文🙂\r\n\"/\\","x".repeat(16384),"\n\n","\n".repeat(8),
                 "\t \n\n\n  \t","\r\n".repeat(3000),"\n".repeat(6000),"\n".repeat(16371)+" ",
                 BLOCK,BLOCK.repeat(220),DENSE,EXACT.substring(1),EXACT,"🙂".repeat(4096))) {
@@ -94,7 +100,27 @@ public final class PcConfirmedPasteTest implements OfficeConnection.Listener {
             check(image.await(6,TimeUnit.SECONDS));
             if(link.isVersion4())check(input.await(6,TimeUnit.SECONDS));
             check(error==null&&link.isInputChannelReady());
-            if(mode.equals("permission")) {
+            if(mode.startsWith("panel-")) {
+                boolean upload=mode.equals("panel-write")||mode.equals("panel-styled");
+                boolean unavailable=mode.equals("panel-old")||mode.equals("panel-revoked");
+                check(link.canReadClipboard()!=unavailable);
+                boolean[] accepted={false};
+                link.clipboardText(upload?BLOCK:null,mode.equals("panel-styled")?7:0,
+                        main::add,()->focused,(ok,text)->{accepted[0]=ok;note=text;failures.incrementAndGet();});
+                if(!unavailable) {
+                    Runnable receipt=waitReceipt();
+                    if(mode.equals("panel-hidden"))focused=false;
+                    if(mode.equals("panel-cancel"))link.cancelLocalPaste();
+                    receipt.run();receipt.run();
+                }
+                if(mode.equals("panel-hidden")||mode.equals("panel-cancel")) {
+                    check(failures.get()==0&&note==null);
+                } else {
+                    check(failures.get()==1&&accepted[0]==(upload||mode.equals("panel-read")));
+                    if(mode.equals("panel-read"))check(BLOCK.equals(note));
+                    else check(!BLOCK.equals(note));
+                }
+            } else if(mode.equals("permission")) {
                 check(!link.canPasteLocal());
                 begin("never");
                 check(failures.get()==1);

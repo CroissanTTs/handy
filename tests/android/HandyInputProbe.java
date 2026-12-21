@@ -452,7 +452,7 @@ final class HandyInputProbe {
         railTap("C",true);
         railTap("SHIFT",true);
         railTap("取消已选修饰键",false);
-        railTap("扩展",false);
+        railTap(mac?"导航与数字":"数字与菜单",false);
         railTap("NUM7",true);
         railTap("NUMENTER",true);
         if(mac)railTap("RCTRL",true);

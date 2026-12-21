@@ -259,6 +259,53 @@ def test_unrepresentable_text_does_not_change_windows_or_ack(memory, monkeypatch
     assert not memory.user.OpenClipboard.called and not memory.user.SetClipboardData.called
 
 
+@pytest.mark.parametrize('case', ['files', 'revoked', 'cancelled', 'extra_field', 'no_display'])
+def test_android_text_read_never_falls_through_to_file_transfer(memory, monkeypatch, case):
+    fake_text_publisher(memory, monkeypatch)
+    memory.data.update({15: b'synthetic selection', 13: b'must not read this either'})
+    waiting, resume = threading.Event(), threading.Event()
+    replies = []
+
+    def open_clipboard(_):
+        waiting.set()
+        if case == 'cancelled':
+            assert resume.wait(3)
+        return 1
+
+    memory.user.OpenClipboard.side_effect = open_clipboard
+
+    async def receive_note():
+        return dict(type='get_text', path='ignored') if case == 'extra_field' else dict(type='get_text')
+
+    async def send_note(note):
+        replies.append(note)
+
+    async def run():
+        guard = None if case == 'no_display' else lambda: case != 'revoked' or not waiting.is_set()
+        task = asyncio.create_task(pc_clipboard.serve(
+            None, None, receive_note, send_note, lambda: None, authorize_styled=guard))
+        if case != 'cancelled':
+            await task
+            return
+        try:
+            assert await asyncio.to_thread(waiting.wait, 2)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        finally:
+            resume.set()
+
+    asyncio.run(run())
+    expected = [dict(type='clipboard')]
+    if case != 'cancelled':
+        expected.append(dict(type='error', code=-8 if case in ('revoked', 'no_display') else -9))
+    assert replies == expected
+    assert waiting.is_set() == (case not in ('extra_field', 'no_display'))
+    assert memory.user.IsClipboardFormatAvailable.called == (case == 'files')
+    assert not memory.user.GetClipboardData.called and not memory.user.EmptyClipboard.called
+    assert not memory.user.SetClipboardData.called
+
+
 def test_copy_does_not_send_oversized_json_to_apple(monkeypatch):
     replies = []
     monkeypatch.setattr(pc_clipboard, 'clipboard', lambda: '\r\n' * 8192)

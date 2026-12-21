@@ -481,8 +481,23 @@ public final class OfficeActivityLifecycleTest {
             """);
         sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("public void close()","public boolean requesting,paused;public boolean isRequestingVoicePermission(){return requesting;}public void onHostFocus(){}public boolean onPermissionsResult(int id,String[] names,int[] values){requesting=false;return true;}public void pause(){paused=true;}public void resume(){paused=false;}public void close(){}"));
         sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("public void close()","public boolean hidden,mac;public void setMacPeer(boolean v){mac=v;}public void setHidden(boolean h){hidden=h;}public void close()"));
+        sources.put("com/limelight/ui/HandyUi.java","""
+            package com.limelight.ui;
+            public class HandyUi {
+                public static android.content.SharedPreferences preferences(android.content.Context c) {
+                    return c.getSharedPreferences("handy_appearance_v2",0);
+                }
+            }
+            """);
+        sources.compute("com/limelight/control/SessionOverlay.java",(key,s)->s.replace(
+                "public class SessionOverlay {","public class SessionOverlay {int pictures;void receivedFrame(){pictures++;}"));
+        sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace(
+                "public class ControlPanel {","public class ControlPanel {boolean canEditClipboard(){return false;} void openClipboard(){throw new AssertionError();}"));
         sources.compute("com/limelight/control/OfficeToolbar.java",(key,s)->s.replace("public void enter()","""
             void afterDialog(android.widget.Button button){}
+            boolean rail;
+            boolean sessionRailActive(){return rail;}
+            boolean showPanel(String title,String[] labels,Runnable[] commands,java.util.function.BooleanSupplier enabled,int selected){return false;}
             boolean showPanel(String title,String[] labels,Runnable[] commands,java.util.function.BooleanSupplier enabled){return false;}
             boolean status(String title,String detail){return false;}
             boolean dismissPanel(){return false;}
@@ -1364,6 +1379,18 @@ public final class OfficeActivityLifecycleTest {
                         view.viewport.resize(800,400,800,400);
                         LocalPointer point=(LocalPointer)get(tablet,"pointer");
                         boolean startHover=point.isHover();
+                        OfficeToolbar floating=(OfficeToolbar)get(tablet,"toolbarScroll");
+                        floating.rail=true;
+                        tablet.showPointerSettings();
+                        String[] primary=android.app.AlertDialog.options;
+                        check(primary.length==4&&primary[2].startsWith("悬停")&&primary[3].startsWith("光标大小"),
+                                "mouse panel matches the single-switch mobile layout");
+                        tablet.showTabletSettings();
+                        java.util.List<String> advanced=java.util.Arrays.asList(android.app.AlertDialog.options);
+                        check(advanced.stream().anyMatch(t->t.startsWith("双指滚动"))&&
+                                advanced.stream().anyMatch(t->t.startsWith("鼠标模式指针")),
+                                "Android pointer extras remain reachable from settings");
+                        floating.rail=false;
                         if(startHover){tablet.showPointerSettings();android.app.AlertDialog.choose(2);}
                         int actualX=(Integer)get(tablet,"remotePointerX");
                         int actualY=(Integer)get(tablet,"remotePointerY");

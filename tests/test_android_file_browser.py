@@ -215,41 +215,44 @@ def test_android_file_activity_sdk(tmp_path):
         'com.limelight.control.FileLayoutTest': '''public class FileLayoutTest {
             public static void main(String[] args) {
                 var phone = new FileTransferActivity.Layout(412, 820, 1);
-                assert !phone.oneBar && !phone.columns && phone.railWidth == 0;
+                assert !phone.shortWindow && !phone.stackActions && phone.railWidth == 0;
                 var landscape = new FileTransferActivity.Layout(846, 352, 1);
-                assert landscape.oneBar && landscape.columns && landscape.joinedFooter;
-                assert landscape.railWidth == 0 && !landscape.footerFeedback;
-                var shortPhone = new FileTransferActivity.Layout(602, 251, 1);
-                assert shortPhone.foldHeading && shortPhone.joinedFooter;
-                var compact = new FileTransferActivity.Layout(510, 276, 1);
-                assert compact.oneBar && compact.smallTools && compact.pageInHeader && !compact.columns;
+                assert landscape.shortWindow && !landscape.stackActions && landscape.railWidth == 0;
                 var tablet = new FileTransferActivity.Layout(800, 1190, 1);
-                assert tablet.railWidth > 0 && tablet.columns && !tablet.oneBar;
+                assert tablet.railWidth == 180 && !tablet.shortWindow;
                 var large = new FileTransferActivity.Layout(800, 1190, 1.6f);
-                assert large.railWidth == 0 && !large.columns && large.compact && !large.footerFeedback;
-                // A transfer-only listing with one unchecked file shows both the hint and the
-                // page checkbox. Even two lines of scaled text must leave a complete tap target.
-                for (int width:new int[]{300,320,510}) for (int height:new int[]{240,260,276,319,320,352})
-                        for (float scale:new float[]{1,1.3f,1.6f,2}) {
-                    var limited=new FileTransferActivity.Layout(width,height,scale);
-                    assert limited.pageInHeader && limited.footerFeedback==(height<320);
-                    int hint=limited.footerFeedback?0:12+2*Math.round(16*scale);
-                    int list=height-44-48-44-3-44-2*limited.footerPadding-hint;
-                    assert list>=44;
+                assert large.railWidth == 0 && large.shortWindow;
+                // On a short screen the header scrolls with the files. Only the title
+                // and the optional 44dp pager reserve fixed space above/below them.
+                for (int width:new int[]{300,320,510,602,735,736,800,1024})
+                        for (int height:new int[]{240,251,260,276,319,320,352,419,420,519,520,820})
+                        for (float scale:new float[]{1,1.25f,1.3f,1.6f,2}) {
+                    var size=new FileTransferActivity.Layout(width,height,scale);
+                    if (height<420 || scale>1.25f) assert size.shortWindow;
+                    if (width<736 || height<520 || scale>1.25f) assert size.railWidth==0;
+                    else assert size.railWidth>=168 && size.railWidth<=192;
+                    if (size.available<322 && scale>=1f) assert size.stackActions;
+                    if (size.stackActions && height<520) assert size.shortWindow;
+                    if (size.shortWindow) assert height-48-1-44-8>=56;
                 }
                 for (int w=300; w<=1920; w+=25) for (int h : new int[]{260, 340, 620, 900}) {
                     var layout = new FileTransferActivity.Layout(w, h, 1);
                     assert layout.available + layout.railWidth + 2*layout.edge == w;
                     assert layout.available >= 276 && layout.available <= 1001;
-                    if (h < 400) {
-                        assert layout.oneBar && layout.railWidth == 0;
-                        assert layout.pageInHeader != layout.joinedFooter;
-                    }
+                    if (h < 400) assert layout.shortWindow && layout.railWidth == 0;
                 }
             }
         }''',
     })
-    compile_java(tmp_path, [*CORE, *stubs, CONTROL / 'FileTransferActivity.java', CONTROL / 'OfficeTitles.java',
+    # This direct SDK compile has no Gradle-generated R. Derive IDs from
+    # actual vectors so references to missing drawables fail at compile time.
+    vectors = sorted((CONTROL.parents[3] / 'res/drawable').glob('handy*.xml'))
+    assert vectors
+    ids = ''.join(f'public static final int {v.stem}={i};' for i, v in enumerate(vectors, 1))
+    stubs += _stubs(tmp_path, {'com.limelight.R':
+        'public final class R {public static final class drawable {' + ids + '}}'})
+    compile_java(tmp_path, [*CORE, *stubs, CONTROL / 'MobileIcons.java',
+                            CONTROL / 'FileTransferActivity.java', CONTROL / 'OfficeTitles.java',
                             CONTROL.parent / 'ui/HandyUi.java',
                             CONTROL / 'FileDocuments.java', CONTROL / 'HostAddress.java', CONTROL / 'PcIdentity.java',
                             CONTROL.parent / 'nvstream/http/LimelightCryptoProvider.java'],

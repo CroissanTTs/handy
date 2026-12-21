@@ -203,7 +203,7 @@ public final class OfficeRecoveryUiTest {
         }
     }
     private static void reconnect(X509Certificate pin)throws Exception {
-        for(boolean windows:new boolean[]{false,true})for(String mode:new String[]{"network","cancel","denied","expired","handoff","no-first","changed","stopped"}) {
+        for(boolean windows:new boolean[]{false,true})for(String mode:new String[]{"network","cancel","denied","expired","handoff","no-first","changed","stopped","disabled"}) {
             OfficeActivity app=page(pin,new OfficePicture(),false);
             OfficeActivity.Session s=session(app);
             hello(app,windows,true);
@@ -211,9 +211,14 @@ public final class OfficeRecoveryUiTest {
             s.tools.toolEdge=1;
             s.connection.ended=mode.equals("handoff");
             s.connection.network=!mode.equals("denied")&&!s.connection.ended;
-            s.onError("frame",mode.equals("denied")?-6:-1,"fixture");Handler.drain();
+            if(mode.equals("disabled"))com.limelight.ui.HandyUi.preferences(app).edit().putBoolean("auto_reconnect",false).apply();
+            try {
+                s.onError("frame",mode.equals("denied")?-6:-1,"fixture");Handler.drain();
+            } finally {
+                if(mode.equals("disabled"))com.limelight.ui.HandyUi.preferences(app).edit().putBoolean("auto_reconnect",true).apply();
+            }
             check(session(app)==null&&s.connection.closed,"old transport retired");
-            if(mode.equals("denied")||mode.equals("handoff")||mode.equals("no-first")) {
+            if(mode.equals("denied")||mode.equals("handoff")||mode.equals("no-first")||mode.equals("disabled")) {
                 Handler.advance(21000);
                 check(session(app)==null&&progress(app).image==null,"no retry or pixels for "+mode);
             } else {

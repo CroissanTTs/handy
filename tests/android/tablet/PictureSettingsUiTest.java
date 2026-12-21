@@ -89,7 +89,7 @@ public class PictureSettingsUiTest {
         choose(editor,"画面策略",2);
         choose(editor,"桌面分辨率",3);
         click(content(editor),"更多设置");
-        choose(editor,"远程画面刷新率",1);
+        click(content(editor),"30 帧/秒");
         assertTrue(PictureSettings.load(activity,win,true).defaults(true));
         done(editor,true);
         OfficePicture saved=PictureSettings.load(activity,win,true);
@@ -108,7 +108,7 @@ public class PictureSettingsUiTest {
     @Test public void macAndUnknownCapabilityHideUnsupportedSizes() {
         AlertDialog editor=edit(mac,client);
         assertNull(find(content(editor),"桌面分辨率"));
-        click(content(editor),"更多设置");choose(editor,"远程画面刷新率",2);
+        click(content(editor),"更多设置");click(content(editor),"60 帧/秒");
         done(editor,true);
         assertEquals(60,PictureSettings.load(activity,mac,true).refresh);
         PictureSettings.viewport(activity,win,false);

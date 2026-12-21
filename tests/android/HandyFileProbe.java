@@ -169,14 +169,19 @@ final class HandyFileProbe {
     }
 
     private void scrollDirectory() throws Exception {
-        int[] start={0},height={0};
+        int[] start={0},header={0},height={0};
         onUi("scroll-down",()->{
             if (!idle() || entries().size()!=64) return false;
             ListView list=(ListView)get(page,"list");
             Rect bounds=visible(list);
             if (bounds==null || list.getChildCount()==0 || !list.canScrollVertically(1)) return false;
-            start[0]=list.getChildAt(0).getTop();
-            height[0]=list.getChildAt(0).getHeight()+list.getDividerHeight();
+            int position=list.getFirstVisiblePosition();
+            if (position>list.getHeaderViewsCount()) return false;
+            View first=list.getChildAt(0);
+            start[0]=first.getTop();
+            header[0]=position==0?first.getHeight():0;
+            View file=list.getChildAt(list.getHeaderViewsCount()-position);
+            if (file!=null) height[0]=file.getHeight()+list.getDividerHeight();
             swipe(list,bounds,1);
             return true;
         });
@@ -184,7 +189,11 @@ final class HandyFileProbe {
             ListView list=(ListView)get(page,"list");
             Rect bounds=visible(list);
             if (bounds==null || list.getChildCount()==0 || !list.canScrollVertically(-1)) return false;
-            scrollDistance=dp(list.getFirstVisiblePosition()*height[0]+start[0]-list.getChildAt(0).getTop());
+            int index=list.getFirstVisiblePosition();
+            if (index>=list.getHeaderViewsCount() && height[0]==0)
+                height[0]=list.getChildAt(0).getHeight()+list.getDividerHeight();
+            scrollDistance=dp((index>0?header[0]:0)+Math.max(0,index-list.getHeaderViewsCount())*height[0]
+                    +start[0]-list.getChildAt(0).getTop());
             if (scrollDistance<=0) return false;
             swipe(list,bounds,-1);
             return true;
@@ -195,7 +204,8 @@ final class HandyFileProbe {
             Rect bounds=visible(list);
             if (bounds==null) return false;
             if (!list.canScrollVertically(-1)) {
-                if (list.getScrollY()!=0 || list.getFirstVisiblePosition()!=0 || count()!=0) return false;
+                if (list.getScrollY()!=0 || list.getFirstVisiblePosition()>list.getHeaderViewsCount()
+                        || count()!=0) return false;
                 if (settled[0]==0) settled[0]=SystemClock.uptimeMillis();
                 return SystemClock.uptimeMillis()-settled[0]>=200;
             }
@@ -205,10 +215,28 @@ final class HandyFileProbe {
         });
     }
 
+    private boolean tapControl(View control,String key) throws Exception {
+        if (tap(control,key)) return true;
+        if (!(boolean)get(get(page,"layout"),"shortWindow")) return false;
+        ListView list=(ListView)get(page,"list");
+        Rect bounds=visible(list);
+        if (bounds==null || list.isLayoutRequested()) return false;
+        // On short windows all controls except the pager live in the scrolling header.
+        if (list.getFirstVisiblePosition()>=list.getHeaderViewsCount()) {
+            if (list.canScrollVertically(-1)) swipe(list,bounds,-1);
+        } else if (control.isShown() && control.isEnabled() && !control.isLayoutRequested()) {
+            int[] xy=new int[2];
+            control.getLocationInWindow(xy);
+            int direction=xy[1]<bounds.top?-1:1;
+            if (list.canScrollVertically(direction)) swipe(list,bounds,direction);
+        }
+        return false;
+    }
+
     private void click(String key) throws Exception {
         onUi("click-"+key,()->{
             if (!idle()) return false;
-            return tap((View)get(page,key),key);
+            return tapControl((View)get(page,key),key);
         });
     }
 
@@ -230,6 +258,16 @@ final class HandyFileProbe {
         return false;
     }
 
+    private TextView findMessage(View view,String expected) {
+        if (view.getVisibility()!=View.VISIBLE) return null;
+        if (view instanceof TextView text && text.getText().toString().contains(expected)) return text;
+        if (view instanceof ViewGroup group) for (int i=0;i<group.getChildCount();i++) {
+            TextView match=findMessage(group.getChildAt(i),expected);
+            if (match!=null) return match;
+        }
+        return null;
+    }
+
     private void dialog(String stage,int id,String label,String message) throws Exception {
         onUi(stage,()->{
             for (View window:WindowInspector.getGlobalWindowViews()) {
@@ -238,7 +276,7 @@ final class HandyFileProbe {
                 if (button==null || !button.isShown() || !button.isEnabled() || !label.contentEquals(button.getText()))
                     continue;
                 if (message!=null) {
-                    TextView text=window.findViewById(android.R.id.message);
+                    TextView text=findMessage(window,message);
                     if (text==null || !reveal(text,message)) return false;
                 }
                 return tap(button,stage);
@@ -260,13 +298,14 @@ final class HandyFileProbe {
             Rect bounds=visible(list);
             if (bounds==null) return false;
             minList=Math.min(minList,dp(bounds.height()));
-            View row=list.getChildAt(position-list.getFirstVisiblePosition());
+            int index=list.getHeaderViewsCount()+position;
+            View row=list.getChildAt(index-list.getFirstVisiblePosition());
             if (row==null || visible(row)==null) {
-                int direction=position<=list.getFirstVisiblePosition()?-1:1;
+                int direction=index<=list.getFirstVisiblePosition()?-1:1;
                 if (list.canScrollVertically(direction)) swipe(list,bounds,direction);
                 return false;
             }
-            return tap(row,"file-row");
+            return get(row,"bound")==entries().get(position) && tap(row,"file-row");
         });
     }
 
@@ -341,7 +380,7 @@ final class HandyFileProbe {
                 && List.of().equals(get(folder,"path")) && entries().size()==1
                 && "授权检查.txt".equals(get(entries().get(0),"name"))
                 && !((View)get(page,"up")).isEnabled() && !((View)get(page,"target")).isEnabled()
-                && !((View)get(page,"rail")).isShown();
+                && ((View)get(page,"rail")).isShown()==((int)get(get(page,"layout"),"railWidth")>0);
     }
 
     private void checkLimitedRow() throws Exception {
@@ -350,26 +389,15 @@ final class HandyFileProbe {
             if (!limited() || count()!=0) return false;
             TextView status=(TextView)get(page,"status");
             if (!status.isShown() || !status.getText().toString().contains("传输目录")) return false;
-            compact[0]=(boolean)get(get(page,"layout"),"footerFeedback");
-            return !compact[0] || (status.isClickable() && tap(status,"limited-hint"));
+            compact[0]=(boolean)get(get(page,"layout"),"shortWindow");
+            return !compact[0] || (status.isClickable() && tapControl(status,"limited-hint"));
         });
         if (compact[0]) dialog("limited-details",android.R.id.button1,"知道了","文件访问");
-        onUi("limited-row",()->{
-            if (!limited() || count()!=0) return false;
-            ListView list=(ListView)get(page,"list");
-            Rect bounds=visible(list);
-            TextView status=(TextView)get(page,"status");
-            if (bounds==null || list.getChildCount()==0 || !status.getGlobalVisibleRect(new Rect())) return false;
-            View row=list.getChildAt(0);
-            Rect first=visible(row);
-            if (first==null || dp(first.height())<44 || visible((View)get(row,"action"))==null ||
-                    visible((View)get(page,"selectPage"))==null || visible((View)get(page,"refresh"))==null)
-                return false;
-            minList=Math.min(minList,dp(bounds.height()));
-            return tap(row,"limited-file");
-        });
-        onUi("limited-selected",()->limited() && count()==1 && visible((View)get(page,"download"))!=null);
-        click("clear");
+        click("select");
+        entry(0,"授权检查.txt");
+        onUi("limited-selected",()->limited() && count()==1 && ((View)get(page,"download")).isEnabled()
+                && ((View)get(page,"selectPage")).isSelected());
+        click("select");
         onUi("limited-cleared",()->limited() && count()==0 && ((View)get(page,"status")).isShown());
     }
 
@@ -422,26 +450,18 @@ final class HandyFileProbe {
         onUi("readonly-volume",()->idle() && get(page,"folder")!=null && readOnly() &&
                 !(boolean)get(page,"writable") && entries().size()==64);
         scrollDirectory();
-        // The per-file shortcut must use the same confirmation. Cancelling must not open SAF.
-        onUi("single-file-shortcut",()->{
-            if (!idle() || count()!=0 || !NAMES[2].equals(get(entries().get(1),"name"))) return false;
-            ListView list=(ListView)get(page,"list");
-            Rect bounds=visible(list);
-            if (bounds==null) return false;
-            View row=list.getChildAt(1-list.getFirstVisiblePosition());
-            if (row!=null && tap((View)get(row,"action"),"download-one")) return true;
-            int direction=list.getFirstVisiblePosition()>=1?-1:1;
-            if (list.canScrollVertically(direction)) swipe(list,bounds,direction);
-            return false;
-        });
+        // The entire row now selects a single download. Cancelling must not open SAF.
+        entry(1,NAMES[2]);
         dialog("cancel-single",android.R.id.button2,"取消",NAMES[2]);
         onUi("no-picker-on-cancel",()->idle() && count()==1 && picker.downloads==0);
-        click("clear");
+        click("select");
+        click("select");
         click("selectPage");
         onUi("files-without-directories",()->idle() && count()==63
                 && ((Button)get(page,"selectPage")).isSelected());
-        click("clear");
+        click("select");
         onUi("clear-selected",()->idle() && count()==0);
+        click("select");
         entry(1,NAMES[2]);
         onUi("first-page",()->idle() && count()==1 && (int)get(page,"offset")==0);
         click("next");
@@ -504,6 +524,7 @@ final class HandyFileProbe {
         click("up");
         verifyPermission(true);
         entry(1,"传输目录");
+        click("select");
         entry(0,"授权检查.txt");
         onUi("selected-transfer",()->idle() && count()==1);
         click("up");
@@ -514,7 +535,7 @@ final class HandyFileProbe {
         dialog("revoked-picker",android.R.id.button1,"选择本机目录","授权检查.txt");
         onUi("discard-revoked-list",()->idle() && picker.downloads==2 && get(page,"folder")==null
                 && entries().isEmpty() && count()==0 && get(page,"receipts")==null
-                && !((View)get(page,"list")).isShown() && !((View)get(page,"path")).isShown()
+                && (int)call(get(page,"adapter"),"getCount")==0 && !((View)get(page,"path")).isShown()
                 && !((View)get(page,"rail")).isShown() && !((View)get(page,"upload")).isShown()
                 && !((View)get(page,"download")).isShown() && visible((View)get(page,"retry"))!=null);
         click("retry");

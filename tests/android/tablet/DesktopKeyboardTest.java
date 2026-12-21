@@ -128,7 +128,7 @@ public class DesktopKeyboardTest {
         boolean[] toggled={false};
         keyboard.actionPage(true,false,()->toggled[0]=true);
         layout(keyboard,1024,314);
-        assertNull(find(keyboard,"扩展"));
+        assertNull(find(keyboard,"数字与菜单"));
         assertNotNull(key(keyboard,"配列与配色"));
         click(keyboard,"操作");
         assertTrue(toggled[0]);
@@ -171,7 +171,7 @@ public class DesktopKeyboardTest {
         assertTrue(key(board,"右 Shift").getWidth()>key(board,"A").getWidth());
         for(String k:new String[]{"左 Cmd","C","右 Cmd","V","左 Control","←","右 Shift","右 Option","↑"})click(board,k);
         assertEquals(List.of("[91, 302]","[92, 303]","[285, 459]","[310, 440, 456]"),sent);
-        click(keyboard,"扩展");layout(keyboard,844,314);
+        click(keyboard,"导航与数字");layout(keyboard,844,314);
         checkTargets(board);
         render(keyboard,"mac-extra");
         click(board,"右 Control");click(board,"数字键盘 回车");
@@ -276,7 +276,7 @@ public class DesktopKeyboardTest {
         View board=board(keyboard);
         HorizontalScrollView x=(HorizontalScrollView)board.getParent();
         ScrollView y=(ScrollView)x.getParent();
-        Rect header=box(key(keyboard,"扩展"),keyboard);
+        Rect header=box(key(keyboard,"导航与数字"),keyboard);
         swipe(keyboard,310,104,-220,0);
         assertTrue("slide to the right section",x.getScrollX()>0);
         swipe(keyboard,150,173,0,-102);
@@ -284,9 +284,9 @@ public class DesktopKeyboardTest {
         int right=x.getScrollX();
         swipe(keyboard,45,103,130,0);
         assertTrue("switch back to a horizontal drag",x.getScrollX()<right);
-        assertEquals(header,box(key(keyboard,"扩展"),keyboard));
+        assertEquals(header,box(key(keyboard,"导航与数字"),keyboard));
         assertEquals("向左方向键",key(board,"←").createAccessibilityNodeInfo().getContentDescription().toString());
-        click(keyboard,"扩展");layout(keyboard,390,196);
+        click(keyboard,"导航与数字");layout(keyboard,390,196);
         assertEquals(0,x.getScrollX());assertEquals(0,y.getScrollY());
         click(board,"右 Control");layout(keyboard,390,196);
         android.view.accessibility.AccessibilityNodeInfo ctrl=key(board,"右 Control").createAccessibilityNodeInfo();
@@ -302,7 +302,7 @@ public class DesktopKeyboardTest {
         for(boolean mac:new boolean[]{false,true}) {
             keyboard.open(mac,true);
             for(boolean extra:new boolean[]{false,true}) {
-                if(extra)click(keyboard,"扩展");
+                if(extra)click(keyboard,mac?"导航与数字":"数字与菜单");
                 for(int[] size:new int[][]{{320,314},{390,314},{640,172},{768,314},{995,314},{996,314},{1366,314}}) {
                     int w=size[0],h=size[1];
                     layout(keyboard,w,h);
@@ -326,7 +326,7 @@ public class DesktopKeyboardTest {
         old.performClick();
         click(board(keyboard),"V");
         assertEquals(List.of("[303]"),sent);
-        keyboard.open(true,false);click(keyboard,"扩展");layout(keyboard,390,314);
+        keyboard.open(true,false);click(keyboard,"导航与数字");layout(keyboard,390,314);
         View disabled=key(board(keyboard),"数字键盘 0，请升级 Mac 端");
         assertFalse(disabled.isEnabled());disabled.performClick();
         assertEquals(1,sent.size());
@@ -345,7 +345,7 @@ public class DesktopKeyboardTest {
         View board=board(keyboard);
         assertEquals(86,checkTargets(board).size());
         assertNull(find(board,"菜单"));
-        click(board,"右 Ctrl");click(keyboard,"扩展");layout(keyboard,1366,314);
+        click(board,"右 Ctrl");click(keyboard,"数字与菜单");layout(keyboard,1366,314);
         assertEquals(18,checkTargets(board).size());
         assertNotNull(find(board,"菜单"));
         assertNull(find(board,"主键区 回车"));
@@ -365,14 +365,14 @@ public class DesktopKeyboardTest {
         click(board,"C");
         assertEquals(List.of("[413, 412]","[302]"),sent);
         render(keyboard,"compact-landscape");
-        click(board,"左 Shift");click(keyboard,"扩展");layout(keyboard,320,314);
+        click(board,"左 Shift");click(keyboard,"功能与数字");layout(keyboard,320,314);
         assertEquals(32,checkTargets(board).size());
         assertNotNull(find(board,"F12"));
         assertNull(find(board,"菜单"));
         render(keyboard,"compact-extra");
         prefs.edit().putInt("handy.keyboard.windows.size",104).apply();
         layout(keyboard,320,314);
-        assertNull(find(keyboard,"扩展"));
+        assertNull(find(keyboard,"数字与菜单"));
         assertEquals(104,checkTargets(board).size());
         click(board,"F12");
         assertEquals("[344]",sent.get(2));
@@ -788,14 +788,14 @@ public class DesktopKeyboardTest {
             ShadowLooper.idleMainLooper();
             assertEquals(75,across.getScrollX());
             assertEquals(32,vertical.getScrollY());
-            click(keyboard,"扩展");
+            click(keyboard,"数字与菜单");
             click(keyboard,"配列与配色");
             settings=dialog().getWindow().getDecorView();
             key(settings,"按键特效").performClick();
             assertTrue(new KeyboardOptions(HandyUi.of(activity),false).travel);
             click(settings,"回到键盘");
             ShadowLooper.idleMainLooper();
-            assertTrue(key(keyboard,"扩展").isSelected());
+            assertTrue(key(keyboard,"主键盘").isSelected());
             assertNotNull(key(board(keyboard),"数字键盘 0"));
             click(keyboard,"配列与配色");
             settings=dialog().getWindow().getDecorView();
@@ -803,7 +803,7 @@ public class DesktopKeyboardTest {
             click(settings,"104 键");
             click(settings,"回到键盘");
             ShadowLooper.idleMainLooper();
-            assertNull(find(keyboard,"扩展"));
+            assertNull(find(keyboard,"数字与菜单"));
             assertNotNull(key(board(keyboard),"主键区 回车"));
             assertNotNull(key(board(keyboard),"数字键盘 0"));
             keyboard.close();
@@ -856,7 +856,7 @@ public class DesktopKeyboardTest {
             click(board(keyboard),"左 Ctrl");
             layout(keyboard,width,220);
             List<Rect> occupied=new ArrayList<>();
-            for(String label:new String[]{"主键盘","扩展","取消已选修饰键","单发修饰键","配列与配色","操作"}) {
+            for(String label:new String[]{"数字与菜单","取消已选修饰键","单发修饰键","配列与配色","操作"}) {
                 Rect bounds=box(key(keyboard,label),keyboard);
                 assertTrue(label+" at "+width+" "+bounds,bounds.width()>=44&&bounds.height()>=44&&
                         bounds.left>=0&&bounds.right<=width);
