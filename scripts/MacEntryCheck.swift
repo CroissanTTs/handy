@@ -169,6 +169,12 @@ struct MacEntryCheck {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         app.finishLaunching()
+        if CommandLine.arguments.dropFirst() == ["--frames"] {
+            try checkFrameIsolation()
+            try checkFrameNotifications()
+            try checkDesktopLayer()
+            return
+        }
         try checkHandyWindowAccess()
         if CommandLine.arguments.dropFirst() == ["--tray"] {
             try checkTrayAndHostIdentity()
@@ -198,6 +204,8 @@ struct MacEntryCheck {
         try checkRateLabels()
         try checkControllerAccess()
         try checkFrameIsolation()
+        try checkFrameNotifications()
+        try checkDesktopLayer()
         try checkComputerList()
         try checkArtworkOwnership()
         try checkCaptureFilters()
@@ -205,6 +213,167 @@ struct MacEntryCheck {
         for size in [CGSize(width: 960, height: 640), CGSize(width: 600, height: 490)] {
             try check(size)
         }
+    }
+
+    private static func checkDesktopLayer() throws {
+        func buffer(_ width: Int, _ height: Int) throws -> CGContext {
+            guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                              CGBitmapInfo.byteOrder32Big.rawValue) else {
+                throw Failure("Missing desktop test context")
+            }
+            return context
+        }
+        func picture(_ width: Int, _ height: Int, _ alternate: Bool) throws -> CGImage {
+            let c = try buffer(width, height)
+            c.setFillColor(red: 1, green: alternate ? 1 : 0, blue: 0, alpha: 1)
+            c.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            c.setFillColor(red: 0, green: alternate ? 0 : 1, blue: 1, alpha: 1)
+            c.fill(CGRect(x: 0, y: height / 2, width: width / 2, height: height / 2))
+            guard let image = c.makeImage() else { throw Failure("Missing asymmetric test pattern") }
+            return image
+        }
+        func send(_ remote: Remote, _ image: CGImage, _ serial: UInt32) {
+            remote.frame = PCFrame(sequence: serial, image: image, x: 23, y: 28, visible: true)
+        }
+        func identify(_ view: NSView) -> DesktopBitmap.Canvas? {
+            if let found = view as? DesktopBitmap.Canvas { return found }
+            for child in view.subviews {
+                if let found = identify(child) { return found }
+            }
+            return nil
+        }
+        func settle(_ view: NSView) {
+            view.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.045))
+            view.layoutSubtreeIfNeeded()
+        }
+        func inspect(_ canvas: DesktopBitmap.Canvas, expected image: CGImage) throws {
+            guard let layer = canvas.layer, (layer.contents as AnyObject?) === image,
+                  layer.contentsGravity == .resize, layer.animation(forKey: "contents") == nil,
+                  canvas.hitTest(.zero) == nil, !canvas.acceptsFirstResponder,
+                  !canvas.isHiddenOrHasHiddenAncestor, layer.bounds.width > 0, layer.bounds.height > 0 else {
+                throw Failure("Missing or interactive desktop layer")
+            }
+            let w = Int(layer.bounds.width), h = Int(layer.bounds.height)
+            let actual = try buffer(w, h), expected = try buffer(w, h)
+            layer.render(in: actual)
+            expected.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            guard let a = actual.data?.assumingMemoryBound(to: UInt8.self),
+                  let b = expected.data?.assumingMemoryBound(to: UInt8.self) else { throw Failure("Bitmap pixels") }
+            for y in [h/4, 3*h/4] {
+                for x in [w/4, 3*w/4] {
+                    let start = (y*w + x)*4
+                    guard (start..<(start + 4)).allSatisfy({ abs(Int(a[$0]) - Int(b[$0])) <= 2 }) else {
+                        throw Failure("Rotated or stale quadrant \(x),\(y): \(Array(UnsafeBufferPointer(start: a+start, count: 4))) vs \(Array(UnsafeBufferPointer(start: b+start, count: 4)))")
+                    }
+                }
+            }
+        }
+
+        let a = Remote(), b = Remote()
+        let first = try picture(320, 180, false), second = try picture(320, 180, true)
+        let portrait = try picture(180, 320, true)
+        let box = CGRect(x: 0, y: 0, width: 640, height: 480)
+        let window = NSWindow(contentRect: box, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = nil; window.close() }
+        func root(_ remote: Remote, stretch: Bool = false, zoom: DesktopZoom = DesktopZoom()) -> LiveDesktop {
+            LiveDesktop(frames: remote.displayFrames, stretch: stretch, zoom: zoom,
+                        pointerSize: .standard, showPointer: true)
+        }
+        send(a, first, 1)
+        let host = NSHostingView(rootView: root(a))
+        host.frame = box
+        window.contentView = host
+        func canvas(_ remote: Remote, stretch: Bool = false,
+                    zoom: DesktopZoom = DesktopZoom()) throws -> DesktopBitmap.Canvas {
+            settle(host)
+            guard !window.isVisible, let image = remote.frame?.image,
+                  let view = identify(host), let viewport = DesktopViewport(desktopWidth: image.width,
+                      desktopHeight: image.height, in: box, stretch: stretch, zoom: zoom)
+            else { throw Failure("Missing hidden desktop view") }
+            let rect = view.convert(view.bounds, to: host)
+            guard abs(rect.minX - viewport.rect.minX) <= 1, abs(rect.minY - viewport.rect.minY) <= 1,
+                  abs(rect.width - viewport.rect.width) <= 1, abs(rect.height - viewport.rect.height) <= 1 else {
+                throw Failure("Mac desktop image/input mismatch \(rect) vs \(viewport.rect)")
+            }
+            try inspect(view, expected: image)
+            return view
+        }
+        let view = try canvas(a)
+        for n: UInt32 in 2...241 {
+            let image = n.isMultiple(of: 2) ? second : first
+            send(a, image, n)
+            guard (view.layer?.contents as AnyObject?) === image else { throw Failure("Missed image \(n)") }
+        }
+        send(a, second, 242)
+        try inspect(view, expected: second)
+        send(a, portrait, 243)
+        guard view.layer?.contents == nil else { throw Failure("New geometry in stale canvas") }
+        _ = try canvas(a)
+        host.rootView = root(a, stretch: true)
+        _ = try canvas(a, stretch: true)
+        let zoom = DesktopZoom(scale: 2, center: CGPoint(x: 0.55, y: 0.6))
+        host.rootView = root(a, zoom: zoom)
+        _ = try canvas(a, zoom: zoom)
+        send(b, first, 1)
+        host.rootView = root(b)
+        let other = try canvas(b)
+        send(a, second, 244)
+        try inspect(other, expected: first)
+        b.frame = nil
+        guard other.layer?.contents == nil else { throw Failure("Disconnected desktop pixels retained") }
+        settle(host)
+        guard identify(host) == nil else { throw Failure("Disconnected desktop view retained") }
+        // Same-size switch and temporary window detachment do not change
+        // dimensions. Subscription identity still has to follow the new peer.
+        let holder = NSView(frame: box), reusable = DesktopBitmap.Canvas(frame: box)
+        window.contentView = holder
+        reusable.bind(a.displayFrames, width: 320, height: 180)
+        guard reusable.layer?.contents == nil else { throw Failure("Painted a detached desktop") }
+        holder.addSubview(reusable)
+        try inspect(reusable, expected: second)
+        send(b, first, 2)
+        reusable.bind(b.displayFrames, width: 320, height: 180)
+        send(a, second, 245)
+        try inspect(reusable, expected: first)
+        reusable.removeFromSuperview()
+        send(b, second, 3)
+        guard reusable.layer?.contents == nil else { throw Failure("Off-window pixels retained") }
+        holder.addSubview(reusable)
+        try inspect(reusable, expected: second)
+        reusable.detach()
+        send(b, first, 4)
+        guard reusable.layer?.contents == nil else { throw Failure("Late frame after dismantle") }
+        print("Mac layer: 240 pixel swaps, quadrants, input, fit, stretch, zoom, resize, switches, reattach and clear passed")
+    }
+
+    private static func checkFrameNotifications() throws {
+        let remote = Remote()
+        let first = try SyntheticDesktop(compact: true).capture().image
+        guard let other = first.copy(), let small = first.cropping(to: CGRect(x: 0, y: 0, width: 80, height: 50))
+        else { throw Failure("Missing synthetic bitmaps") }
+        var geometry = 0, pictures = 0
+        let view = remote.displayFrames.objectWillChange.sink { geometry += 1 }
+        let media = remote.displayFrames.updates.sink { if $0 != nil { pictures += 1 } }
+        defer { view.cancel(); media.cancel() }
+        for n: UInt32 in 1...240 {
+            remote.frame = PCFrame(sequence: n, image: n.isMultiple(of: 2) ? first : other,
+                                   x: Int(n), y: 7, visible: false)
+        }
+        print("Mac desktop updates for \(pictures) fixed-size images: \(geometry)")
+        guard geometry == 1, pictures == 240 else { throw Failure("Pixel-only frames invalidated the Mac viewport") }
+        remote.frame = PCFrame(sequence: 241, image: first, x: 22, y: 19, visible: true)
+        remote.frame = PCFrame(sequence: 242, image: first, x: 22, y: 19, visible: true)
+        remote.frame = PCFrame(sequence: 243, image: first, x: 23, y: 19, visible: true)
+        remote.frame = PCFrame(sequence: 244, image: first, x: 23, y: 20, visible: true)
+        remote.frame = PCFrame(sequence: 245, image: first, x: 23, y: 20, visible: false)
+        remote.frame = PCFrame(sequence: 246, image: small, x: 0, y: 0, visible: false)
+        remote.frame = nil
+        remote.frame = nil
+        guard geometry == 7, pictures == 246 else { throw Failure("Lost pointer, resize or removal update") }
     }
 
     private static func checkFrameIsolation() throws {

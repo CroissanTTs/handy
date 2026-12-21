@@ -187,7 +187,12 @@ final class RemoteDisplayFrames: ObservableObject {
                 canvasRevision &+= 1
             }
             #else
-            canvasRevision &+= 1
+            let old = latest.value
+            let cursorMoved = newValue?.visible == true && (old?.x != newValue?.x || old?.y != newValue?.y)
+            if old?.image.width != newValue?.image.width || old?.image.height != newValue?.image.height ||
+                old?.visible != newValue?.visible || cursorMoved {
+                canvasRevision &+= 1
+            }
             #endif
             latest.send(newValue)
         }
