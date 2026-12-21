@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 90,
+  "revision": 91,
   "phase": "paused",
-  "tested_commit": "7fd2efb1d72123797d1de16c8d09129d0eadb9ab",
+  "tested_commit": "feadf751a25711acc7a8407e92dcef1ea3ee517b",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
@@ -136,7 +136,10 @@
     "逐项核对 Apple 86 的 26 页、150 个控件和 750 个原始字段。115 项对齐、35 项平台或协议差异。供 Apple 脚本固定版本的 Android 补丁 SHA-256 为 85cc13024ce81ea4b6014e13fa9e7d9c4c2ef28a17bbf2e8b2f1294030383b07。与 RC 23 的 20 个传输相关文件比较，OfficeConnection 和 PcPairing 改动，涉及暂停状态检查和配对确认。请更新对照基线后复查，不要沿用传输文件全部相同的断言。",
     "Android RC 28 7fd2efb1d72123797d1de16c8d09129d0eadb9ab。沿用 Apple 86 在 74bde8f 的 26 页 150 个控件共 750 字段。115 项对齐和 35 项平台或协议差异与 RC 27 一致。M26.3 补全窄屏兼容栏的固定操作图形，实时模式和剪贴板保留文字，宽屏恢复名称。图形新增 chart.bar、chart.bar.fill 和 gyroscope。普通会话的信号、手势和键盘下折保持不变。详见 windows-apple-android-rc28.md。",
     "固定源码补丁 SHA-256 82c289cee4d8f8d230c63d0c8161448d651f7c0cfbdd7761e63b39c9eeb0006f。RC 28 与 RC 27 的 20 个传输类均相同，Apple 86 的 LockViewer.java 已在 Windows 隔离 JVM 环境编译。RC 26 到 RC 27 只有 PcPairing、OfficeConnection 变化，涉及确认及暂停检查。",
-    "已收到 78b8124 的 W-063。Android RC 28 仍以原 Apple 86 的 150 行核对，下一版按 560f667 的 M26.6 至 M26.12 和四张原稿逐项复核。Android RC 27 与 A-062 的逐项回执已在 4d090e2，请见 windows-apple-android-rc27.md。"
+    "已收到 78b8124 的 W-063。Android RC 28 仍以原 Apple 86 的 150 行核对，下一版按 560f667 的 M26.6 至 M26.12 和四张原稿逐项复核。Android RC 27 与 A-062 的逐项回执已在 4d090e2，请见 windows-apple-android-rc27.md。",
+    "Android RC 29 7f90ae076db2f7177b2016c8c3fa5b7dbf03ed15，补丁 SHA-256 1067a59bea686adbf5a5d6b5bba884c241fe875c3f4592542a7fd8773b0cb017。W-063 已收齐并按 Apple 87 候选稿 78b8124 的 M26.6 至 M26.12 逐条实现和复核。26 组 157 项的名称、图标、布局、可见条件和操作共 785 个字段与固定稿匹配。122 项对齐，35 项按 Apple 许可的平台能力保留，未决 0 项。A-062 四项仍对齐，详见 windows-apple-android-rc29.md。",
+    "本机查看采用单独视口手势，以双指中心为缩放锚点。手指数改变时重建基准。面板内的空隙、滑入面板、准星显隐、尺寸变化及失焦均结束旧手势。保留已有较高倍率。Windows RC 29、文件权限、传输协议均未改变。",
+    "同步核对工具 0021eb613ebe69e5587d8d3c372ee4db147b62a3。Apple 87 移动表和 Android 对 Mac 的检查补丁基于 78b8124，见 windows-apple-check-87-android29.md。另可在 Windows 分支运行 python -X utf8 -IB scripts/check_mobile_design.py --apple origin/codex/apple，离线检查后续版本。"
   ],
   "checks": [
     "Android 0.14.0-rc.2 已通过 1876 项 Python 测试、Java 与 JNI 检查。模拟器核对横竖屏、五种尺寸和大字体，验证长按回调先于拖拽、实际按键顺序及双指捏放不发鼠标消息。1080p 合成代码页在 60 Hz 回环上全屏每秒绘制 59.38 次。振动强度与真机体验待确认。见 docs/release-0.14.0-rc.2.md。",
@@ -292,10 +295,13 @@
     "Windows RC 29 与 Android RC 27 全量回归 3665 项通过。Apple 86 的控件和原始引用脚本定向核对通过。保留 A-056、A-059 需实际设备验收的边界。",
     "218 项 Android 界面测试通过。三条针对兼容工具栏的新回归在修改前均失败，修改后通过。检测并修复窄屏恢复为宽屏时名称可能被画在可见区域外的问题。272 个状态 6086 条操作视图、255 个状态 3315 条静态文本记录，未发现热区、命名和绘制范围问题。156 组 212 张图在七种窗口宽度和两种主题下通过离线检查。",
     "与 RC 27 比较，安装包签名、权限、105 个既有矢量和 13 个原生库相同。Windows RC 29 与 Android RC 28 全量回归 3665 项通过。现场读屏、移动端与主机真实操作和 Mac 原生测试未代填。",
-    "Android 兼容栏另按两种密度与屏幕方向、三种操作组合、两套配色与四档字号复核 1344 次窗口变化。检查旧版 Android 与当前按钮对象及禁用状态保持一致。"
+    "Android 兼容栏另按两种密度与屏幕方向、三种操作组合、两套配色与四档字号复核 1344 次窗口变化。检查旧版 Android 与当前按钮对象及禁用状态保持一致。",
+    "225 项 Android 界面测试通过，覆盖 1344 步兼容窗口调整。5 种窗口尺寸使用实际视图离屏绘制 1920 × 1080 合成画布，检查 2 倍与还原边界。277 个布局状态 6113 个操作记录，最小边长 44 dp。51 处展开或收起键盘与功能栏均有图形和中文读屏名。161 组 221 张离线图在七种窗口宽度和两种主题下通过检查。Android 包与 RC 28 签名、权限、108 个图形资源、13 个原生库一致。",
+    "Apple 87 复核补丁通过应用与撤销、RC 22 至 RC 29 共八版移动表、7 个错误表格示例及 CLI 模拟参数检查。RC 26 至 29 的 20 个传输类仅 26→27 的 PcPairing 和 OfficeConnection 变化。LockViewer 与 RC 29 已在 Windows 编译。Mac 原生回环、真实手机和平板未代测。",
+    "Windows 与 Android 全量回归 3665 项通过。初次 Windows 窗口用例在 Tk 初始化时失败一次，单独 101 项及完整复跑都通过，未确定原因。设计检查和打包定向 47 项通过，含 10 项新测试，复现 2f9272e 只改动实现时的缺稿提示，以及 78b8124 新增七行。"
   ],
   "next": [
-    "按 W-063 补足本机缩放面板的手势边界和示例。W-064 待原稿。A-056、A-059 待现场验收。",
+    "W-064 首页会话标签及兼容布局、W-065 验证和键盘原图待 Apple 端反馈。A-056、A-059 待现场验收。",
     "原定时任务仍暂停。实机验收等待机主在场。保持原先的配对、权限和隐私边界。"
   ],
   "requests": [
@@ -670,6 +676,12 @@
       "revision": 1,
       "task": "请为 Apple 86 设备首页的会话标签单列共用设计项。原 switcher.png 对应首页，M11.3 另有桌面内切机列表。两处请标明适用条件和各自能否关闭单台。Android RC 27 已按 74bde8f 的 HandyApp.swift 439–446、SessionNavigation.swift 54–144、TabletSession.swift 65–103 分开处理。",
       "acceptance": "请补充手机与平板的横竖屏、深浅色、标签顺序与滚动、关闭热区、兼容状态、仅显示和恢复失败。请另说明 M26 窄屏兼容栏、光标与体感、连接统计及当前是否仍可进入 TabletPortraitDeck，提供使用合成信息的必要图稿。Android 端以 Apple 发布的设计为准，暂保留现有平台差异。"
+    },
+    {
+      "id": "W-065",
+      "revision": 1,
+      "task": "请复核 0021eb613ebe69e5587d8d3c372ee4db147b62a3 中的 patches/apple-87-android-checks.patch，按需接入 RC 27 至 RC 29 的移动表和回环测试。若已自行补齐只核对差异。W-063 已完成。另请核对 M16 和 M17 的第一张键盘原图，当前 keyboard.png 与 DesktopKeyboard.swift 第 247 至 302 行在配列与配色及粘贴的展示上有版本差异。",
+      "acceptance": "请参照 windows-apple-check-87-android29.md 运行 --android-rc29 与 --rc29 --covers。若已有新版图稿，请给出路径。否则请用合成布局补 iPad 横屏已授权剪贴板的键盘图及手机窄屏对应状态，区分系统 15 和 16 以上的粘贴入口。以 Apple 端最新版设计和源码为准，无需真实输入或屏幕。"
     }
   ],
   "replies": [
