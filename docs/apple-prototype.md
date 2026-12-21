@@ -2,6 +2,26 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
+## Apple 78 的滚动、连击与屏幕共享
+
+- iPhone、iPad 在「设置 → 输入与操作 → 双指滚动」选择模式。Mac 在「连接设置 → 双指滚动」选择。默认「自动」，已识别的 Mac 使用精细滚动，Windows 与未识别的主机保留整格。可以针对比较切换「精细」或「整格」。设置保存在控制设备上，下一次手势生效。带刻度的实体滚轮保持整格。
+- 使用控制端双击 Mac 的 Finder 文件夹或文本，Mac 依据本机双击速度、屏幕位置、窗口和控制端区分连击。锁屏登录仍按独立规则处理。见 [78 跨端核对表](collaboration/handy-78.md)。
+- macOS 提示 HandyMac 要直接访问屏幕和音频时，由机主决定是否允许。桌面共享和系统登录画面均关闭系统音频采集。远程桌面需要录屏权限，关闭会影响可见画面。参见 [Apple 的权限设置](https://support.apple.com/zh-cn/guide/mac-help/mchld6aa7d23/mac)。
+- 系统停止或拒绝直接采集后，Handy 暂停共享并记住暂停状态。普通熄屏和系统暂时中断不会写入这个标记。需要恢复时，在本机解锁，确认「系统设置 → 隐私与安全性 → 录屏与系统录音」允许当前 Handy，然后在「共享本机 → 自动接收与配对」选择「恢复屏幕共享」。恢复操作只解除 Handy 本地暂停。是否再次提醒取决于 macOS。暂停期间远端不会获得画面或桌面输入，键鼠专用连接保持其原有授权范围。
+
+### 本机开发版的固定安装位置
+
+保留分版本签名导出，日常使用可以安装到当前用户的 `~/Applications/HandyMac.app`。从此位置启动，更新时复用相同路径。先运行只读检查，确认旧版不在使用中并正常退出后才安装。
+
+```sh
+nice -n 19 python3 -IB scripts/install-mac-local.py --build 78
+nice -n 19 python3 -IB scripts/install-mac-local.py --build 78 --apply
+```
+
+脚本仅处理本机签名的标准 Mac 包。它核对版本、应用标识、开发签名和签名要求，复核暂存副本后才替换，失败时尝试还原。它不会退出、启动应用或修改授权。遇到其他签名、降级、同号异包、正在使用的安装位置或符号链接时停止。旧的分版本目录和固定位置是两个独立副本，打开同一构建时单实例机制仍会激活已运行的版本。
+
+固定路径便于排除升级时应用位置变化的影响。78 在已批准的设备连接后首次取画面时仍有系统提醒报告。应用启动时仅[检查现有录屏权限](https://developer.apple.com/forums/thread/839069?answerId=898801022)，实际采集会额外调用 ScreenCaptureKit。Apple 为符合条件的应用提供[持续屏幕捕获权限](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.persistent-content-capture)，需要另外申请并获得授权，此开发包未使用。请勿改写系统隐私数据库或关闭安全机制。
+
 ## Mac 77 的保护画面
 
 [联调计划和七张样图](collaboration/handy-77-plan.md#保护画面样例)以 Mac 端生成的画面为准。Android 手机、平板和 Windows 收到相同内容，旧客户端不需要升级协议。仅熄屏时可按提示唤醒。默认设置下确认已经进入系统锁屏，会说明「此 Mac 仅允许唤醒」。需要查看或操作真实登录窗口时，机主可在解锁后通过下方 74 的设置选择范围。它会影响所有已配对且获准控制的设备。

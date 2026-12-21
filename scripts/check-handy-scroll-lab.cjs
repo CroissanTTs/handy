@@ -23,33 +23,29 @@ async function run() {
     }
     const file = path.resolve('docs/collaboration/handy-scroll-lab.html');
     await page.goto(pathToFileURL(file).href);
-    const expected = [
-      [60, 400, 666.7, 133.3, 105, 10746],
-      [120, 200, 333.3, 66.7, 53, 5506],
-      [240, 100, 166.7, 33.3, 27, 2778],
-      [480, 50, 83.3, 16.7, 14, 1414],
-      [960, 33.3, 50, 16.7, 7, 707]
-    ];
-    for (const rate of [60, 120]) {
-      await page.locator('#hz').getByText(String(rate), {exact:true}).click();
-      for (const [speed, a, b, c, events, bytes] of expected) {
-        await page.locator('#speed').getByText(String(speed), {exact:true}).click();
-        const numbers = await page.locator('.num strong').allTextContents();
-        const special = rate === 120 && speed === 960;
-        assert.deepEqual(numbers.map(Number), [special ? 25 : a, c, special ? 41.7 : b, 16.7]);
-        const counts = (await page.locator('#counts td').allTextContents()).map(x => Number(x.replaceAll(',', '')));
-        assert.deepEqual(counts.slice(2, 5), [4,480,412]);
-        assert.deepEqual(counts.slice(7), [events,560,bytes]);
-        await page.click('#turn');
-        assert.equal(await page.textContent('#atOld'), '96 点');
-        assert.equal(await page.textContent('#atFine'), (112 - speed / 60) + ' 点');
-        assert.equal(await page.textContent('#atPos'), await page.textContent('#atFine'));
+    const expected = require('../docs/collaboration/handy-78-scroll.json');
+    assert.equal(expected.traces.length, 15);
+    assert.equal(await page.locator('#distance').inputValue(), String(expected.distancePt));
+    for (const {hz, speedPtPerSec, notched, fine} of expected.traces) {
+      await page.locator('#hz').getByText(String(hz), {exact:true}).click();
+      await page.locator('#speed').getByText(String(speedPtPerSec), {exact:true}).click();
+      const numbers = await page.locator('.num strong').allTextContents();
+      assert.deepEqual(numbers.map(Number), [notched.firstMs, fine.firstMs, notched.reverseMs, fine.reverseMs]);
+      const counts = (await page.locator('#counts td').allTextContents()).map(x => Number(x.replaceAll(',', '')));
+      for (const [index, ref] of [[1, notched], [6, fine]]) {
+        assert.deepEqual(counts.slice(index, index + 4), [ref.first250, ref.outPackets, ref.outUnits, ref.roundTripBytes]);
       }
+      await page.click('#turn');
+      assert.equal(await page.textContent('#atOld'), '96 点');
+      const distance = expected.distancePt - Math.round(fine.reverseMs * hz / 1000) * speedPtPerSec / hz;
+      assert.equal(await page.textContent('#atFine'), distance + ' 点');
+      assert.equal(await page.textContent('#atPos'), await page.textContent('#atFine'));
     }
     await page.click('#reset');
     for (const [distance, count] of [[12,0],[23,0],[24,1],[25,1]]) {
       await page.locator('#distance').fill(String(distance));
       assert.equal(Number(await page.locator('#counts td').nth(2).innerText()), count);
+      assert.equal(Number(await page.locator('#counts td').nth(8).innerText()), distance * 5);
     }
     await page.click('#reset');
     await page.click('#play');
@@ -69,7 +65,7 @@ async function run() {
     }
     await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
     await layout();
-    process.stdout.write('Scroll lab: 10 Swift traces, 4 short strokes, 6 widths, scrubber and playback passed\n');
+    process.stdout.write('Scroll lab: 15 Swift traces, 4 short strokes, 6 widths, scrubber and playback passed\n');
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

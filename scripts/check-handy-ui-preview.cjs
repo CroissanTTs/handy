@@ -5,7 +5,7 @@ const path=require('node:path')
 const {pathToFileURL}=require('node:url')
 const {chromium}=require('playwright-core')
 async function run(){
- const browser=await chromium.launch({headless:true,executablePath:process.env.HANDY_CHROMIUM||undefined,args:['--disable-background-networking','--renderer-process-limit=1','--disable-component-update','--disable-extensions','--disable-sync']})
+ const browser=await chromium.launch({headless:true,executablePath:process.env.HANDY_CHROMIUM||undefined,args:['--renderer-process-limit=1','--disable-background-networking','--renderer-process-limit=1','--disable-component-update','--disable-extensions','--disable-sync']})
  try{
   const page=await browser.newPage({viewport:{width:1310,height:954},deviceScaleFactor:1,offline:true,locale:'zh-CN'})
   const bad=[]
@@ -18,14 +18,14 @@ async function run(){
   assert.equal(await page.inputValue("#build"),"74")
   assert.equal(await page.inputValue("#suite"),"rc22a13")
   const routes75=['androidmac','pcmac','phone','pad','androidpc','macpc','phonepc','padpc']
-  const candidates=['76','76mac74','76mac75','74mac76','75mac76']
+  const candidates=['76','76mac74','76mac75','74mac76','75mac76','77','75mac77','78','75mac78','78mac77','77mac78']
   for(const build of candidates){
     assert.equal(await page.locator('#build option[value="'+build+'"]').count(),1,build)
     for(const route of routes75){
       await page.goto(sheet+'#apple'+build+'-'+route)
       await page.waitForFunction(([b,r])=>$('build').value===b&&$('route').value===r&&$('suite').value==='rc22a13',[build,route])
-      const mobile=build.startsWith('76')&&['pad','phone','padpc','phonepc'].includes(route)
-      const hosted=build.endsWith('76')&&['pad','phone','pcmac','androidmac'].includes(route)
+      const mobile=Number(build.slice(0,2))>=76&&['pad','phone','padpc','phonepc'].includes(route)
+      const hosted=Number(build.slice(-2))>=76&&['pad','phone','pcmac','androidmac'].includes(route)
       const ids=await page.locator('#list [data-id]').evaluateAll(nodes=>nodes.map(node=>node.dataset.id))
       assert.equal(ids.length,new Set(ids).size,'duplicate check '+build+' '+route)
       const appleMobile=['pad','phone','padpc','phonepc'].includes(route)
@@ -37,6 +37,11 @@ async function run(){
       for(const code of ['rail70','signal70']){
         assert.equal(ids.includes(code),mobile||route.startsWith('pad'),code+' '+build+' '+route)
       }
+      const input78=(appleMobile&&build.startsWith('78'))||(route==='macpc'&&build.endsWith('78'))
+      assert.equal(ids.includes('capture78'),hosted&&build.endsWith('78'),build+' '+route)
+      assert.equal(ids.includes('click78'),hosted&&build.endsWith('78'),build+' '+route)
+      assert.equal(ids.includes('scroll78'),input78,build+' '+route)
+      assert.equal(await page.locator('#inputModeField').evaluate(el=>!el.hidden),input78)
       assert.equal(ids.includes('scope76'),hosted,build+' '+route)
       assert.equal(ids.includes('temp76'),hosted,build+' '+route)
       assert.equal(ids.includes('copy72'),route==='pad')
@@ -59,6 +64,27 @@ async function run(){
     await page.waitForFunction(([b,r])=>$('build').value===b&&$('route').value===r&&$('suite').value==='rc22a13',[build,route])
     if(!await page.isVisible('#scrollMode'))await page.click('#scrollDetails > summary')
   }
+  await record76('78','pad')
+  await page.selectOption('#inputMode','fine')
+  await page.fill('#scrollStart','67.5')
+  await page.selectOption('#inputMode','notched')
+  assert.equal(await page.inputValue('#scrollStart'),'')
+  await page.fill('#scrollStart','200')
+  await page.selectOption('#scrollMode','video')
+  assert.equal(await page.inputValue('#scrollStart'),'')
+  await page.selectOption('#scrollMode','auto')
+  assert.equal(await page.inputValue('#scrollStart'),'200')
+  await page.selectOption('#inputMode','fine')
+  assert.equal(await page.inputValue('#scrollStart'),'67.5')
+  await record76('75mac78','pad')
+  assert.equal(await page.inputValue('#scrollStart'),'')
+  await record76('78','pad')
+  await page.reload()
+  await record76('78','pad')
+  await page.selectOption('#inputMode','fine')
+  assert.equal(await page.inputValue('#scrollStart'),'67.5')
+  await page.selectOption('#inputMode','auto')
+  assert.equal(await page.inputValue('#scrollStart'),'')
   await record76('76','padpc')
   for(const link of ['handy-scroll-lab.html','handy-scroll-target.html']){
     const entry=page.locator('#scrollDetails a[href="'+link+'"]')
@@ -122,7 +148,7 @@ async function run(){
   await page.selectOption('#videoMode','')
   await page.setViewportSize({width:1310,height:954})
   assert.deepEqual(bad,[])
-  console.log('Apple 76 mobile/host flags on 40 routes, scroll timing by mode, legacy records and video separation passed')
+  console.log('Apple 76–78 mobile/host flags on 88 routes, scroll timing by input and picture mode, legacy records and video separation passed')
   if(process.argv.includes('--v2'))return
   // An implicit RC21 link must retain its records even when the default
   // selector for a fresh sheet points to newer partners.

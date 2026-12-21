@@ -82,6 +82,8 @@ footer{padding:20px 2px}
 #scrollDetails p{margin-top:9px;line-height:1.55}
 #scrollDetails .metrics label{grid-template-rows:1fr auto}
 #scrollDetails select{max-width:100%;min-width:0}
+#inputModeField[hidden]{display:none}
+#inputModeField{margin-top:10px}
 #compare .review{margin:14px 0 0;justify-content:space-between}
 @media(max-width:510px){
  #peer{flex:1;min-width:0;font-size:.89rem;padding:6px}
@@ -107,6 +109,9 @@ footer{padding:20px 2px}
 <div class="title"><h1>真机功能验收</h1>
 <div class="selectors">
  <select id="build" aria-label="Apple 构建"><option value="74">Apple 74</option>
+ <option value="78">Apple 78</option><option value="75mac78">移动 75 · Mac 78</option>
+ <option value="78mac77">移动 78 · Mac 77</option><option value="77mac78">移动 77 · Mac 78</option>
+ <option value="77">Apple 77</option><option value="75mac77">移动 75 · Mac 77</option>
  <option value="76">Apple 76</option><option value="76mac74">移动 76 · Mac 74</option>
  <option value="76mac75">移动 76 · Mac 75</option><option value="75mac76">移动 75 · Mac 76</option>
  <option value="74mac76">移动 74 · Mac 76</option>
@@ -187,6 +192,10 @@ footer{padding:20px 2px}
 <select id="scrollMode">
 <option value="auto">自动均衡 / 自动平衡</option>
 <option value="video">视频优先</option><option value="office">办公优先 / 办公清晰</option>
+</select></label>
+<label id="inputModeField" hidden>控制端双指滚动
+<select id="inputMode">
+<option value="auto">自动</option><option value="fine">精细</option><option value="notched">整格</option>
 </select></label>
 <p>两组使用相同文档、尺寸与手速。匀速滑动后立即折返。每次只填同一轮实测，按方向与策略分别保存，和视频记录独立。</p>
 <p>从开始移动或转向计时。首条指令用控制端计时，首个画面变化用同镜头录像。每组起止使用同一时钟，未测请留空。</p>
@@ -278,6 +287,18 @@ function buildKey(id,selection=$('build').value){
  if(!mixedBuild(selection)||id==='phone'||id==='pad')return selection
  return mobileRoute(id)?selection.slice(0,2):selection.slice(-2)
 }
+function hasScrollInput(id,selection=$('build').value){
+ return ['phone','pad','phonepc','padpc','macpc'].includes(id)&&Number(buildKey(id,selection).slice(0,2))>=78
+}
+function scrollKey(id){
+ const mode=$('scrollMode').value
+ return !hasScrollInput(id)||$('inputMode').value==='auto'?mode:mode+'-'+$('inputMode').value
+}
+function scrollLabel(){
+ const id=$('route').value
+ return $('scrollMode').selectedOptions[0].textContent+
+   (hasScrollInput(id)?' · 双指'+$('inputMode').selectedOptions[0].textContent:'')
+}
 const release51=()=>$('build').value.endsWith('51')
 const supportsRC8=()=>Number($('build').value.slice(-2))>=52
 const currentBuilds=()=>release51()||supportsRC8()
@@ -362,6 +383,13 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
   '试把右 Ctrl 改为右 '+(macHost?'⌘':'Win')+'，右 Shift 改为 Esc。核对左侧不变，切走即松键。检查取消、保存、重启和恢复默认，切换目标平台应使用独立配置。'
  const overlapping='将右 Ctrl 映射为右 '+(macHost?'⌘':'Win')+'，实体右 ⌘ 保持默认。按住两键，松开右 Ctrl，目标键应仍保持按下。最后松开右 ⌘ 时，目标键才应松开。交换按下、松开顺序再试。切换布局或失焦也应松键。'
  const required=[
+ ...(macHost&&hostBuild>=78?[
+   ['click78','双击打开与选词','在 Finder 用左键双击专用的空测试文件夹。再到测试文档中双击选词、三击选段。慢点两次、右键、跨窗口或拖出再返回不应变成双击。换控制端或重新连接后第一次点击应算单击。'],
+   ['capture78','重开、自动接收和采集提醒','机主分别在同版重开、原位升级、首次获准连接时记录提醒次数。若本机选择停止共享，远端应只见保护画面，重连或重开均不再自动请求。仅由机主在「共享本机」恢复。只熄屏时单独验证唤醒。',true]
+ ]:[]),
+ ...(hasScrollInput(id,selection)?[
+   ['scroll78','按目标选择双指滚动','在'+(id==='macpc'?'「连接设置」':'「设置 → 输入与操作」')+'选择双指滚动。自动连接'+(macHost?'Mac 使用精细':'Windows 使用整格')+'。用同一页面测精细和整格的短划、反向、松手补清和取消，物理刻度滚轮仍按整格。记录前选好下方的画面和滚动选项。']
+ ]:[]),
  ...(macHost&&hostBuild>=76?[
    ['scope76','常用设备访问范围','仅用机主允许的合成测试目录。核对新设备默认未勾选「本次连接不授权文件系统」。机主核对身份并允许后，分别从文件和桌面重连，不重复配对。已明确拒绝的权限不能恢复。只有完整桌面控制且缺少附加权限记录的旧设备可跟随当前主机许可。撤权后立即停止。',true],
    ['temp76','只允许本次桌面','机主用新的测试请求勾选「本次连接不授权文件系统」，检查范围和确认按钮一起改变。不得保存配对，不给文件或剪贴板访问。断开后或满 15 分钟失效，下一次新请求默认不勾选。',true]
@@ -760,6 +788,11 @@ function saved(key) {
   for(const mode of ['auto','office','video']){
    row.modes[mode]={}
    numbers(row.modes[mode],raw?.[id]?.modes?.[mode],{...videoMetrics,...scrollMetrics})
+   if(hasScrollInput(id,schema))for(const input of ['fine','notched']){
+    const k=mode+'-'+input
+    row.modes[k]={}
+    numbers(row.modes[k],raw?.[id]?.modes?.[k],scrollMetrics)
+   }
   }
   clean[id]=row
  }
@@ -771,7 +804,7 @@ function recording(id){
  const data=current(id)
  const result={...data}
  for(const [selector,fields] of modeFields){
-  const mode=$(selector).value
+  const mode=selector==='scrollMode'?scrollKey(id):$(selector).value
   if(mode)for(const key of Object.keys(fields))result[key]=data.modes[mode][key]
  }
  return result
@@ -810,7 +843,7 @@ function timings(data,other){
  hint.classList.toggle('warn',different)
  hint.textContent=different?'发送尺寸不同。请统一尺寸、网络和计时起点后再比较速度。':
   '首帧、恢复时间仅供对照。请核对发送尺寸、网络和计时起点。'
- if(hasScroll)hint.textContent+=' 滚动策略为'+$('scrollMode').selectedOptions[0].textContent+'。'
+ if(hasScroll)hint.textContent+=' 滚动策略为'+scrollLabel()+'。'
  if(hasVideo)hint.textContent+=' 全屏视频为'+$('videoMode').selectedOptions[0].textContent+'。'
 }
 function compare(){
@@ -870,7 +903,7 @@ function report(changed=false){
  const note=['Handy 真机手动记录 · '+routes[id],'参考版本 '+version(id),
   $('count').textContent,$('result').textContent,...all.map(([k,title])=>title+'　'+statuses[data[k]]),
   ...Object.entries(baseMetrics).map(([k,label])=>label+'　'+(data[k]??'未测')),
-  '滚动 · '+$('scrollMode').selectedOptions[0].textContent,
+  '滚动 · '+scrollLabel(),
   ...Object.entries(scrollMetrics).map(([k,label])=>label+'　'+(data[k]??'未测')),
   $('scrollHint').textContent,
   '全屏视频 · '+$('videoMode').selectedOptions[0].textContent,
@@ -938,6 +971,7 @@ function render(previousPeer=null){
    (autoReceive?'':Number(currentBuild.slice(-2))>=48?'首次可点「接收并显示二维码」，已有地址可直接「开始接收」。':'点「开始接收」后可显示添加设备二维码。')+
    '在移动端核对目标，使用「显示与控制」和'+(latest?'「自动均衡」4096 kbps。':'「自动」。')+'测试图不能代替主屏幕验收。'
  }
+ $('inputModeField').hidden=!hasScrollInput(id)
  const fields=recording(id)
  for(const m of Object.keys(allMetrics))$(m).value=fields[m]??''
  const groups=steps(id)
@@ -987,13 +1021,13 @@ function render(previousPeer=null){
 for(const name of Object.keys(allMetrics))$(name).oninput=()=>{
  const el=$(name)
  const data=current($('route').value)
- const mode=Object.prototype.hasOwnProperty.call(scrollMetrics,name)?$('scrollMode').value:
+ const mode=Object.prototype.hasOwnProperty.call(scrollMetrics,name)?scrollKey($('route').value):
   Object.prototype.hasOwnProperty.call(videoMetrics,name)?$('videoMode').value:''
  const values=mode?data.modes[mode]:data
  values[name]=el.value!==''&&el.checkValidity()?el.valueAsNumber:null
  report(true)
 }
-for(const [selector,fields] of modeFields)$(selector).onchange=()=>{
+for(const [selector,fields] of [...modeFields,['inputMode',scrollMetrics]])$(selector).onchange=()=>{
  const data=recording($('route').value)
  for(const m of Object.keys(fields))$(m).value=data[m]??''
  report()

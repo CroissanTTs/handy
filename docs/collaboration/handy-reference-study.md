@@ -63,6 +63,8 @@ nice -n 19 swift test -j 1 --no-parallel -Xswiftc -j1 --package-path ipad \
 
 本次五项全部通过。输出 `scroll-trace`、`scroll-model` 和 `scroll-short` 分别代表生产代码、试验算法和短划。测试只验证此次输入路径，不能用它证明卡顿已在安装包中消失。
 
+**Apple 78 更新**　上面保留 76 的研究记录。78 已把小步滚动接入实际手势，输出中的 `scroll-fine` 代替旧试验模型。见 [78 结果和平台范围](handy-78.md)、[15 组样本](handy-78-scroll.json)和[离线回放](handy-scroll-lab.html)。自动模式仅在已识别 Mac 的连续输入上启用，Windows 目标保留整格默认值。
+
 ## 2. CrossDesk 提供的源码证据
 
 选用 [CrossDesk 的 GPLv3 文件](https://github.com/kunkundi/crossdesk/blob/19af0b59560454d821bec5cf95f1e8579fe2ad31/LICENSE#L1-L5) 与 [MiniRTC 的 LGPLv3 文件](https://github.com/kunkundi/minirtc/blob/0de9096e9fbd778568daeb377b4d8d62582817cc/LICENSE#L1-L6) 对应的公开版本。下面是独立分析，没有引入它们的源代码、二进制、图标或外部服务。若后续考虑引入依赖，要单独审查具体组件、平台支持和再分发条件。
