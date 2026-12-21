@@ -26,3 +26,16 @@ Windows 发端使用自动策略、4096 kbps、60 Hz 档，按 10 ms 模拟确�
 本样本的侧栏场景少传约 88.9%。原先全宽搜索要求固定侧栏也匹配正文的位移。RC 25 在全宽失败后，仅对中段有静止边缘的画面再搜索一次。核对每个被复制的像素并裁去左右两边仍有编辑的行。新露出的正文与变化的角标仍然用普通补丁更新。重复行、反向滚动、侧栏单个像素改变均需与原图一致。
 
 Mac 81 使用不同编码器且统计范围含应用控制消息。上述数字只比较 Windows 两版在相同条件下的编码结果。真实端到端延迟不靠阶段均值相加。60 Hz 实显、全屏视频总下行低于 700 KB/s、反馈 P95 低于 30 ms 仍需同窗实机验收。
+
+## 给 Mac 的复验入口
+
+[联调补丁](../../patches/apple-81-interop.patch)仅供 Apple `d92096a` 的临时副本使用。补丁只增加测试脚本的版本选择，Windows 和 Android 的源代码都固定在 `5875963`。保留 RC 24 和 RC 16 作为对照。请在包含上述两个提交的本地克隆里审阅后应用，使用已校验的 bcprov-jdk18on-1.85.2.jar。
+
+```sh
+.venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-25 --sessions-only handoff
+.venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-25 --sessions-only motion --release-motion
+.venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-25 --sessions-only video --release-motion
+python3 -IB scripts/check-android-mac-lock.py --provider "$PROVIDER" --rc17 --covers
+```
+
+Windows 侧已核对补丁正反应用、选定版本、20 个 Android 传输类和测试程序编译。上述四项为 Mac 侧的合成回环，需在有 Xcode 的 Mac 上运行。请只交换测试版本和匿名汇总，真实设备、地址和内容均留在本机。

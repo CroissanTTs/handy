@@ -158,6 +158,7 @@ def test_reviewed_source_list_matches_product_inputs():
             'patches/apple-73-mobile-appearance.patch', 'tests/test_mobile_appearance.py',
             'patches/apple-73-mobile-check.patch',
             'tests/android/tablet/LauncherIconUiTest.java', 'docs/release-android-0.15.0-rc.11.md',
+            'tests/android/tablet/VideoDetailsTest.java',
             'docs/collaboration/mobile-appearance-73.md',
             'docs/collaboration/windows-apple-rc21.md',
             'docs/collaboration/windows-apple-rc22.md', 'docs/release-0.15.0-rc.22.md',
@@ -171,6 +172,7 @@ def test_reviewed_source_list_matches_product_inputs():
             'patches/apple-78-device-check.patch', 'tests/pc_wheel_controls.py',
             'patches/apple-78-interop.patch', 'patches/apple-80-interop.patch',
             'patches/apple-80-check.patch',
+            'patches/apple-81-interop.patch',
             'docs/handy-design/DESIGN.md',
             'docs/collaboration/mobile-keyboard-75.md',
             'patches/apple-75-same-size-state.patch', 'tests/test_pc_mac_surfaces.py',
@@ -296,7 +298,9 @@ def test_hidden_freeze_has_correct_entrypoint_and_helper(tmp_path, monkeypatch):
                          'InternalName': 'Handy', 'OriginalFilename': 'Handy.exe',
                          'ProductVersion': release.BUILD, 'FileVersion': release.BUILD}.items():
         assert f"StringStruct('{field}', '{value}')" in resource
-    assert 'filevers=(0, 15, 0, 24)' in resource and 'prodvers=(0, 15, 0, 24)' in resource
+    version, candidate = release.BUILD.split('-rc.')
+    expected = tuple(int(part) for part in (*version.split('.'), candidate))
+    assert f'filevers={expected}' in resource and f'prodvers={expected}' in resource
     assert Path(command[command.index('--icon') + 1]).name == 'Handy.ico'
     root=tmp_path/'scratch'/'interface'
     assert (root/'windows/art/icons.png').is_file()
