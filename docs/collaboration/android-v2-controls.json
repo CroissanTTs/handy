@@ -2,12 +2,12 @@
   "format": 1,
   "reference": {
     "repo": "CroissanTTs/handy",
-    "revision": "40ff2d4eeb98147866804ef66fa08c2f632c5031",
-    "build": 85,
+    "revision": "10f87353c65720d10baac71a37a748963b653f8f",
+    "build": 86,
     "path": "docs/collaboration/handy-design-v2-controls.md",
-    "sha256": "dfa3c2ee9b0498ce76815bf6cf703cea984a9e62c37a9e48c6d2d2a0d8d5f015"
+    "sha256": "e24d0d358e69bade261fd46371c04c6869662e1ca255735ba55a0e251f4ff7ca"
   },
-  "android": "0.15.0-rc.23",
+  "android": "0.15.0-rc.24",
   "scope": "移动控制端，手机与平板横竖屏。逐项比对设计、源码和所覆盖的自动化场景。没有将模拟截图视作实机验证。",
   "states": {
     "aligned": "控件和交互对齐",
@@ -15,8 +15,8 @@
     "pending": "尚待处理"
   },
   "summary": {
-    "aligned": 108,
-    "platform": 42,
+    "aligned": 111,
+    "platform": 39,
     "pending": 0
   },
   "pages": [
@@ -78,7 +78,7 @@
     {"page":"M05","row":4,"control":"共享发现 · 未配对、已核对地址","state":"aligned","evidence":"HandyWorkspace.sharedEditor 明示未配对，只可修改本机代号。已核对地址开关默认关闭，填入前复核当前记录。仅控制端隐藏核对和填入操作。"},
     {"page":"M06","row":1,"control":"连接方式、优先直连","state":"platform","evidence":"HandyWorkspace.modes 显示当前地址及虚拟局域网提示。Android 已采用直接连接，未添加无实际作用的代理开关。"},
     {"page":"M06","row":2,"control":"临时邀请、本次用途","state":"aligned","evidence":"PcPairActivity 折叠临时邀请，默认仅显示，另可选显示与控制、仅文件。更换地址或离开时重置。文件与桌面分开领取临时身份，不保存配对、不参与共享发现、不自动重连。"},
-    {"page":"M06","row":3,"control":"本次核对安全码","state":"platform","evidence":"Apple 85 仅提供本次安全码。Android 对已登记且空闲的目标保留机主指定选项，配合 Windows RC 27 及以上临时共享使用。默认核对本次安全码，失败不自动换身份或使用长期授权。"},
+    {"page":"M06","row":3,"control":"本次核对安全码、机主已指定这台设备","state":"aligned","evidence":"PcPairActivity 的「机主已指定这台设备」开关只对已登记且空闲的目标显示，默认核对安全码。换设备、收起、离开或提交后复位。指定身份失败不换身份重试。Android 需 Windows RC 27 及以上，Apple 86 需 RC 28 及以上。"},
     {"page":"M06","row":4,"control":"联调与诊断","state":"platform","evidence":"HandyWorkspace 与 ConnectionCheck 仅对已配对 Handy PC 的受支持状态通道做一次用户确认的 TCP、TLS 和 hello 核对，随后断开。不发送身份，不提供未支持的临时 Windows 测试。"},
     {"page":"M06","row":5,"control":"本次连接诊断","state":"platform","evidence":"ConnectionCheck 在本机内存记录本次 TCP、TLS、hello 及结束时间，PcPairActivity 计入人工核对。普通桌面连接仍仅提供原错误阶段。"},
     {"page":"M07","row":1,"control":"取消、画面、保存","state":"aligned","evidence":"PictureSettings 的取消、居中标题与保存固定在顶栏。策略与分辨率分组，保存前复查配对和原策略，冲突时说明未保存，确认后返回目录重选。"},
@@ -134,7 +134,7 @@
     {"page":"M16","row":3,"control":"快捷键设置","state":"aligned","evidence":"InputDock.openPanel 和 ControlPanel.showShortcutEditor 由右侧第一个滑杆进入当前目标的 ShortcutList，关闭后按原会话恢复停靠栏。"},
     {"page":"M16","row":4,"control":"打开电脑键盘、收起电脑键盘","state":"aligned","evidence":"SessionArt77.Tool 第二项为键盘与 15×15 的 V 徽标，打开电脑键盘时强调填充。InputDock.toggleComputer 只切换停靠与电脑键盘。"},
     {"page":"M16","row":5,"control":"语音输入","state":"aligned","evidence":"InputDock.openPanel 第三项麦克风先停靠，并重新检查可输入状态及会话，再调用语音入口。"},
-    {"page":"M16","row":6,"control":"收起键盘、弹出键盘","state":"platform","evidence":"InputDock、SessionArt77.Tool 的键盘下折图标和弹出角标已按 Apple 图稿调整，保留 44 dp 热区。Android 11 起另做 150 毫秒系统收起核验，旧版依赖返回和失焦。"},
+    {"page":"M16","row":6,"control":"收起键盘、弹出键盘","state":"platform","evidence":"InputDock 会话栏、兼容栏与应用串流共用键盘下折图标和 44 dp 热区。收起停靠后显示上角标。OfficeToolbar 在 Android 6 及以上区分输入法临时占位和真实小窗口。Android 11 起另做 150 毫秒系统收起核验，早期系统依赖返回和失焦。"},
     {"page":"M16","row":7,"control":"收起功能栏、展开功能栏","state":"aligned","evidence":"InputDock 将收起与恢复柄固定在左下 44×44，折叠后仅恢复柄可点。KeyboardParityTest 覆盖手机和平板横竖屏、旧按钮及视口高度。"},
     {"page":"M16","row":8,"control":"系统粘贴、回车、退格","state":"platform","evidence":"LiveImeView 拦截独立粘贴和输入法文档插入，组字期间不触发。InputDock.Host.document 经 ControlPanel 校验焦点与授权，原样转交空格、制表符和换行。"},
     {"page":"M17","row":1,"control":"电脑键盘","state":"aligned","evidence":"DesktopKeyboard.heightIn 扣除 44 dp 功能栏后取 68%，最小 88，72 键上限 272，其余 316。双向滚动，换目标或配列清空待发键。"},
@@ -180,22 +180,22 @@
     {"page":"M23","row":2,"control":"开始录音","state":"aligned","evidence":"SpeechPanel 在可用会话中按开始录音后才申请麦克风，获准后需再点一次，单次上限 25 秒。没有自动上传或自动发送。"},
     {"page":"M23","row":3,"control":"结束并识别、取消","state":"platform","evidence":"SpeechUi 显示剩余秒数，本机模型显示结束并识别和本机识别中，可随时取消。系统识别及用户选用的服务采用各自停止和授权流程。"},
     {"page":"M23","row":4,"control":"待确认文字、清空、确认发送","state":"aligned","evidence":"SpeechPanel 核对待确认文字，编辑区至少 120 dp，支持清空。无效内容禁止发送，手动确认后交付，离开页面即关麦并清空编辑器。"},
-    {"page":"M24","row":1,"control":"文件传输、关闭","state":"aligned","evidence":"FileTransferActivity 居中标题，右侧关闭，内容边距 16，短屏和大字号随列表滚动。临时授权或身份失效后清空目录、选择和待处理的文件结果，隐藏侧栏、传输和重试，只留原因与关闭。"},
+    {"page":"M24","row":1,"control":"文件传输、关闭","state":"aligned","evidence":"FileTransferActivity 居中标题，右侧关闭，短屏和大字号随列表滚动。临时授权被拒、身份失效、网络中断或超时会清空路径、选择与待处理回调，仅留原因与关闭。普通配对仍可刷新。"},
     {"page":"M24","row":2,"control":"文件位置、所有位置、传输目录","state":"aligned","evidence":"FileTransferActivity 的文件位置按授权列出，当前项用无描边底色。只读带锁，忙碌、多选、待核对时禁导航。位置丢失清空旧路径与选择。"},
     {"page":"M24","row":3,"control":"设备名称、上次传输结果","state":"aligned","evidence":"FileTransferActivity 设备名中间截断，点开才显示地址。非多选且有结果可从上次传输结果重看。"},
     {"page":"M24","row":4,"control":"多选、取消多选、本页全选、取消本页、下载","state":"aligned","evidence":"FileTransferActivity 提供显式多选、取消多选、本页全选和下载数量，无文件或选择时限制相应动作。"},
-    {"page":"M24","row":5,"control":"打开旧版传输目录、上传文件、刷新目录、刷新核对、刷新位置","state":"platform","evidence":"FileTransferActivity 的上传、刷新目录与刷新位置采用带色圆角按钮，在窄屏下换行。上传受写入授权约束，核对不重传。旧协议直接进入唯一传输目录。"},
-    {"page":"M24","row":6,"control":"上一级、所有位置、路径、只读","state":"platform","evidence":"FileTransferActivity 有父级时显示上一级，点击整条路径选择祖先。Android 使用系统目录菜单，操作中禁导航。"},
+    {"page":"M24","row":5,"control":"打开旧版传输目录、上传文件、刷新目录、刷新核对、刷新位置","state":"platform","evidence":"FileTransferActivity 进入可写目录后才提供上传，先确认目标，也可更换目录。刷新位置重读权限，刷新核对不重传。旧协议仍直接进入唯一传输目录。"},
+    {"page":"M24","row":6,"control":"上一级、所有位置、路径、只读","state":"aligned","evidence":"FileTransferActivity 的上一级热区 44 × 44 dp。轻触路径展开锚定在当前位置的系统菜单，回到同一电脑的祖先目录。只读文件夹带锁。操作期间禁导航并关闭旧菜单。"},
     {"page":"M24","row":7,"control":"位置、文件夹、文件、上一页、下一页","state":"aligned","evidence":"FileTransferActivity.FileRow 显示位置、文件夹和文件图形，整行高至少 56，64 条分页，首尾禁用对应翻页。"},
     {"page":"M24","row":8,"control":"兼容文件设备页","state":"platform","evidence":"HandyWorkspace 保留设置内兼容文件设备页，支持搜索清除、地址、文件权限及返回电脑。普通桌面无独立文件授权申请。"},
     {"page":"M25","row":1,"control":"上传文件、核对上传","state":"aligned","evidence":"FileTransferActivity 核对上传显示已选名称、大小和对方目录，使用临时 SAF 授权，复查原批次和可写目标后才上传。"},
-    {"page":"M25","row":2,"control":"下载、核对下载、选保存位置","state":"platform","evidence":"FileTransferActivity 逐项显示下载路径及移除，复查选择和授权。Android 单文件也保留确认单，FileBrowser 对明确可跳过的个别失败继续处理。"},
+    {"page":"M25","row":2,"control":"下载、核对下载、选保存位置","state":"aligned","evidence":"FileTransferActivity 单文件点按直接选保存目录，多选先核对并支持逐项移除，移除热区 44 × 44 dp。返回后重新核验电脑、权限和选择。FileBrowser 下载按序保存，同名自动编号，取消或失败停止后续。"},
     {"page":"M25","row":3,"control":"正在上传、正在下载、取消","state":"aligned","evidence":"FileTransferActivity 显示字节进度或等待，按阶段提供停止刷新、停止等待及取消，退出停止任务，已保存文件保留。"},
     {"page":"M25","row":4,"control":"待核对、收起提示、刷新核对","state":"aligned","evidence":"FileTransferActivity 回执待核对时提示名称、大小及编号副本，忙时禁止收起，收起不重试也不记作成功。"},
     {"page":"M25","row":5,"control":"传输结果、关闭","state":"aligned","evidence":"FileTransferActivity.showReceipts 区分已保存、回执未确认、失败、已取消和未开始，可重看，撤权清除旧结果。"},
     {"page":"M26","row":1,"control":"显示与控制、仅显示","state":"aligned","evidence":"OfficeActivity 首帧与输入就绪分开，OfficeToolbar 只读不显示鼠标、输入和外接键，临时访问不触发正式桌面恢复。"},
     {"page":"M26","row":2,"control":"仅控制、纯文字输入","state":"aligned","evidence":"OfficeActivity、InputDock 和 ControlPanel 在纯文字模式只保留 44 dp 输入、麦克风与收起。停止订阅画面，禁止远端退格、修饰键及物理键转发。"},
-    {"page":"M26","row":3,"control":"兼容工具、全屏、工具栏","state":"platform","evidence":"OfficeToolbar 仅在小窗口、特大字号、临时或非桌面等条件使用兼容栏。平板头高 48、把手 44 × 60，Android 保留原控制器功能。"},
+    {"page":"M26","row":3,"control":"兼容工具、全屏、工具栏","state":"platform","evidence":"OfficeToolbar 仅在小窗口、特大字号、临时或非桌面等条件使用兼容栏。平板头高 48、把手 44 × 60，保留 Android 控制器功能。旧串流入口的键盘折叠也改用同一键盘图形和 44 dp 热区。"},
     {"page":"M26","row":4,"control":"兼容快捷键","state":"aligned","evidence":"ControlPanel 兼容按键面板支持左右修饰键暂存、清空和单独发送，按下一键后逆序释放，折叠或失去输入权限清空。"},
     {"page":"M26","row":5,"control":"触控手势说明","state":"aligned","evidence":"SessionOverlay 按鼠标、直接触控和本机浏览提供手势说明。TrackpadTouch 与 TabletSessionTools 处理失焦释放及浮层触点隔离。"}
   ]

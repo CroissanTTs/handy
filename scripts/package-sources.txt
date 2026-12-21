@@ -50,6 +50,7 @@ docs/collaboration/windows-apple-rc27.md
 docs/collaboration/windows-apple-rc28.md
 docs/collaboration/windows-apple-android-rc22.md
 docs/collaboration/windows-apple-android-rc23.md
+docs/collaboration/windows-apple-android-rc24.md
 docs/collaboration/android-v2-controls.json
 docs/collaboration/handy-click-check.html
 docs/collaboration/mobile-keyboard-75.md
@@ -151,6 +152,7 @@ docs/release-0.15.0-rc.28.md
 docs/release-android-0.15.0-rc.11.md
 docs/release-android-0.15.0-rc.22.md
 docs/release-android-0.15.0-rc.23.md
+docs/release-android-0.15.0-rc.24.md
 docs/release-0.2.0.md
 docs/release-0.3.0.md
 docs/release-0.3.1.md

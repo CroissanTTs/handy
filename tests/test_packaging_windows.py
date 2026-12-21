@@ -170,6 +170,7 @@ def test_reviewed_source_list_matches_product_inputs():
             'docs/collaboration/windows-apple-rc28.md', 'docs/release-0.15.0-rc.28.md',
             'docs/collaboration/windows-apple-android-rc22.md', 'docs/release-android-0.15.0-rc.22.md',
             'docs/collaboration/windows-apple-android-rc23.md', 'docs/release-android-0.15.0-rc.23.md',
+            'docs/collaboration/windows-apple-android-rc24.md', 'docs/release-android-0.15.0-rc.24.md',
             'docs/collaboration/android-v2-controls.json', 'tests/test_android_v2_controls.py',
             'tests/android/tablet/AppleControlsTest.java',
             'tests/android/tablet/DesktopClipboardEditorTest.java', 'tests/android/tablet/KeyboardParityTest.java',
@@ -273,7 +274,7 @@ def test_names_and_transport_compatibility():
     assert release.product_name(release.BUILD, True)+'.zip' in intro
     assert release.android_filename(release.BUILD) in intro
     assert release.BUILD == '0.15.0-rc.28'
-    assert release.ANDROID_BUILD == '0.15.0-rc.23'
+    assert release.ANDROID_BUILD == '0.15.0-rc.24'
     assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.28'
     assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.28'
     with pytest.raises(TypeError):
@@ -440,7 +441,7 @@ def test_unified_android_apk_is_independent_of_windows_voice(tmp_path, include_v
                 release.copy_apk(tmp_path, stage, release.BUILD, include_voice)
             assert not stage.exists()
     standalone = release.copy_apk(tmp_path, stage, release.BUILD, include_voice)
-    assert standalone.name == 'Handy-Android-0.15.0-rc.23.apk'
+    assert standalone.name == 'Handy-Android-0.15.0-rc.24.apk'
     assert 'docs/handy-design/assets/brand/android/res/mipmap-anydpi-v26/ic_handy.xml' in set(
         release.source_paths(release.ROOT, release.BUILD))
     assert (stage/'Android'/standalone.name).read_bytes() == standalone.read_bytes() == apk.read_bytes()

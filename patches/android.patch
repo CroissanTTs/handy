@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..099b53a4ca671326a184632a07fe3cb2271163a5 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..b535ef09e01ea0b6e518fbac32cb3210f72dd0b2 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,47 @@
@@ -58,8 +58,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..099b53a4ca671326a184632a07fe3cb2
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.15.0-rc.23"
-+        versionCode = 62
++        versionName "0.15.0-rc.24"
++        versionCode = 63
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -10620,10 +10620,10 @@ index 0000000000000000000000000000000000000000..67674f776cc905832a75e55172e7f6e5
 +}
 diff --git a/app/src/main/java/com/limelight/control/FileBrowser.java b/app/src/main/java/com/limelight/control/FileBrowser.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..6016248229b1840dffac46cf08eb46734188a488
+index 0000000000000000000000000000000000000000..776ae1bfc0c9cbf228d4e15445eaa68b903b7d46
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/FileBrowser.java
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,284 @@
 +package com.limelight.control;
 +
 +import com.limelight.control.FileTransfer.Entry;
@@ -10701,11 +10701,11 @@ index 0000000000000000000000000000000000000000..6016248229b1840dffac46cf08eb4673
 +        if (!hasDisks(roots)) {
 +            return "要浏览磁盘，请在电脑「文件访问」中为本机授权后刷新。当前仅开放传输目录"+(write?"":"（只读）");
 +        }
-+        if (folder!=null) return write?"勾选文件下载到本机，或上传本机文件":"此位置只读，可勾选多个文件下载到本机";
++        if (folder!=null) return write?"点文件下载到本机，或上传本机文件":"此位置只读，点文件下载或使用多选";
 +        if (!write) return "当前只读，可浏览电脑目录并下载文件";
 +        for (Entry item:roots.files) if (!item.root.writable)
 +            return "请选择电脑上的位置。只读位置仅支持浏览和下载";
-+        return "选择电脑上的磁盘或文件夹，也可先选择本机文件上传";
++        return "先打开电脑上的磁盘或文件夹，再选择要上传的本机文件";
 +    }
 +
 +    static final class Download {
@@ -10777,12 +10777,14 @@ index 0000000000000000000000000000000000000000..6016248229b1840dffac46cf08eb4673
 +
 +        // Stay well below Binder's shared transaction budget. Never restore a truncated selection.
 +        private static final int STATE_LIMIT=128*1024;
-+        byte[] save() {
++        byte[] save() { return save(snapshot()); }
++
++        static byte[] save(List<Download> plan) {
 +            ByteArrayOutputStream bytes=new ByteArrayOutputStream();
 +            try (DataOutputStream out=new DataOutputStream(bytes)) {
-+                out.writeInt(items.size());
++                out.writeInt(plan.size());
 +                Location last=null;
-+                for (Download item:items.values()) {
++                for (Download item:plan) {
 +                    boolean changed=last!=item.folder;
 +                    out.writeBoolean(changed);
 +                    if (changed) {
@@ -10871,7 +10873,13 @@ index 0000000000000000000000000000000000000000..6016248229b1840dffac46cf08eb4673
 +        int succeeded;
 +        boolean cancelled;
 +
-+        Batch(int count) { this.count=count; }
++        private final boolean stopOnFailure;
++        Batch(int count) { this(count,false); }
++        private Batch(int count,boolean stopOnFailure) {
++            this.count=count;
++            this.stopOnFailure=stopOnFailure;
++        }
++        static Batch downloads(int count) { return new Batch(count,true); }
 +        int failed() { return results.size()-succeeded; }
 +        int skipped() { return count-results.size(); }
 +
@@ -10887,8 +10895,8 @@ index 0000000000000000000000000000000000000000..6016248229b1840dffac46cf08eb4673
 +                    cancelled=stop.get();
 +                    if (cancelled && !"upload_unconfirmed".equals(code) && !"cleanup_failed".equals(code)) break;
 +                    results.add(new Result(null,error));
-+                    if (cancelled) break;
-+                    // Only a known, file-specific failure is safe to skip.
++                    if (cancelled || stopOnFailure) break;
++                    // Uploads may skip a known, file-specific failure. Never retry a write.
 +                    switch (code) {
 +                        case "invalid_name": case "name_conflict": case "file_changed":
 +                        case "file_unavailable": case "local_source": case "destination_exists":
@@ -11591,10 +11599,10 @@ index 0000000000000000000000000000000000000000..b79bc52260c64e8b8018bb7d68ad41b2
 +}
 diff --git a/app/src/main/java/com/limelight/control/FileTransferActivity.java b/app/src/main/java/com/limelight/control/FileTransferActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c9a016f73
+index 0000000000000000000000000000000000000000..8ec9649d586f09fd6754a080502bf4bd74bd82fb
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/FileTransferActivity.java
-@@ -0,0 +1,1587 @@
+@@ -0,0 +1,1675 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -11609,6 +11617,8 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +import android.text.TextUtils;
 +import android.text.format.Formatter;
 +import android.view.Gravity;
++import android.view.ContextThemeWrapper;
++import android.widget.PopupMenu;
 +import android.view.View;
 +import android.view.ViewGroup;
 +import android.widget.BaseAdapter;
@@ -11639,7 +11649,7 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +
 +/** Device-first file browser. Every operation uses the paired identity from the launching page. */
 +public final class FileTransferActivity extends Activity {
-+    private static final int PICK_UPLOAD=1, DOWNLOAD_TREE=2;
++    private static final int PICK_UPLOAD=1, DOWNLOAD_TREE=2, DOWNLOAD_ONE=3;
 +    private String host, pcClient, computer, receipts;
 +    private PcIdentity.Temporary invitation;
 +    private ConnectionScreen connecting;
@@ -11654,7 +11664,9 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +    private final FilesAdapter adapter=new FilesAdapter();
 +    private FileBrowser.Selection selected=new FileBrowser.Selection();
 +    private ArrayList<Uri> uploads;
-+    private AlertDialog uploadReview;
++    private AlertDialog uploadReview,downloadReview;
++    private PopupMenu pathMenu;
++    private List<FileBrowser.Download> approvedDownloads;
 +    private HandyUi ui;
 +    private Button upload,download,selectPage,clear,refresh,refreshLocations,cancel,previous,next,details,retry,select;
 +    private LinearLayout rail,places,toolbar,path,feedback,navigation,controls,fixed,scrolling,actions,message,review;
@@ -11665,7 +11677,7 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +    private FileJob active;
 +    private DeviceNames.Session names;
 +    private boolean filesStopped;
-+    private boolean awaitingReceipt,denied,checkingPicker,selecting;
++    private boolean awaitingReceipt,denied,checkingPicker,selecting,visitInterrupted;
 +    private String unconfirmed,receiptHeading;
 +    private final ArrayList<Receipt> results=new ArrayList<>();
 +    private AlertDialog resultDialog;
@@ -11726,7 +11738,12 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +                    throw new GeneralSecurityException();
 +                picking=saved.getInt("picker");
 +                if (saved.containsKey("selection")) selected=FileBrowser.Selection.restore(saved.getByteArray("selection"));
-+                if (picking==DOWNLOAD_TREE && selected.size()==0) throw new FileTransfer.Problem("invalid_path");
++                if (picking==DOWNLOAD_ONE || picking==DOWNLOAD_TREE) {
++                    if (selected.size()==0 || (picking==DOWNLOAD_ONE && selected.size()!=1))
++                        throw new FileTransfer.Problem("invalid_path");
++                    approvedDownloads=selected.snapshot();
++                    if (picking==DOWNLOAD_ONE) selected.clear();
++                } else if (picking!=0 && picking!=PICK_UPLOAD) throw new FileTransfer.Problem("invalid_path");
 +                if (saved.getBoolean("interrupted"))
 +                    notice="传输已中断，请先核对保存目录再决定是否重传";
 +                else if (saved.getBoolean("reselect")) notice="请重新选择要传输的文件";
@@ -11809,10 +11826,14 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +        catch (GeneralSecurityException ignored) { /* The restored page will reject a missing pin. */ }
 +        if (active!=null && active.kind==Kind.BATCH) state.putBoolean("interrupted",true);
 +        else if (uploads!=null) state.putBoolean("reselect",true);
-+        else if (selected.size()>0) {
-+            byte[] snapshot=selected.save();
-+            if (snapshot==null) state.putBoolean("reselect",true);
-+            else state.putByteArray("selection",snapshot);
++        else if (selected.size()>0 || picking==DOWNLOAD_ONE || picking==DOWNLOAD_TREE) {
++            boolean saving=picking==DOWNLOAD_ONE || picking==DOWNLOAD_TREE;
++            byte[] snapshot=!saving?selected.save():currentDownload(picking)?
++                    FileBrowser.Selection.save(approvedDownloads):null;
++            if (snapshot==null) {
++                state.putInt("picker",0);
++                state.putBoolean("reselect",true);
++            } else state.putByteArray("selection",snapshot);
 +        }
 +    }
 +
@@ -12076,19 +12097,34 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +    }
 +
 +    private void chooseAncestor() {
-+        if (active!=null || picking!=0 || !canGoUp() || unconfirmed!=null) return;
-+        FileTransfer.Location current=folder;
-+        ArrayList<String> choices=new ArrayList<>();
-+        if (!transferOnly()) choices.add("所有位置");
-+        int first=choices.size();
-+        choices.add(current.label);
-+        choices.addAll(current.path);
-+        ui.styleDialog(ui.dialog().setTitle("前往电脑上的文件夹")
-+                .setItems(choices.toArray(new String[0]),(dialog,index)->{
-+                    if (current!=folder || active!=null || picking!=0 || unconfirmed!=null) return;
-+                    try { openPage(index<first?null:current.atDepth(index-first),0,""); }
-+                    catch (FileTransfer.Problem invalid) { showStatus(failure(invalid),true); }
-+                }).setNegativeButton("取消",null).show());
++        if (active!=null || picking!=0 || !canGoUp() || unconfirmed!=null || pathMenu!=null
++                || isFinishing() || isDestroyed() || !target.isAttachedToWindow()) return;
++        pathMenu=ancestorMenu(folder);
++        pathMenu.show();
++    }
++
++    private PopupMenu ancestorMenu(FileTransfer.Location current) {
++        PopupMenu menu=new PopupMenu(new ContextThemeWrapper(this,
++                ui.dark?android.R.style.Theme_Material:android.R.style.Theme_Material_Light),target);
++        boolean all=!transferOnly();
++        if (all) menu.getMenu().add(0,1,0,"所有位置");
++        menu.getMenu().add(0,2,1,current.label);
++        for (int i=0;i<current.path.size();i++) menu.getMenu().add(0,i+3,i+2,current.path.get(i));
++        menu.setOnDismissListener(m->{if (pathMenu==m) pathMenu=null;});
++        menu.setOnMenuItemClickListener(item->{
++            int depth=item.getItemId()-2;
++            if (pathMenu!=menu || current!=folder || active!=null || picking!=0 || unconfirmed!=null
++                    || isFinishing() || isDestroyed() || denied || !canGoUp()
++                    || (depth<0 && (!all || transferOnly()))) return false;
++            try { openPage(depth<0?null:current.atDepth(depth),0,""); }
++            catch (FileTransfer.Problem invalid) { showStatus(failure(invalid),true); }
++            return true;
++        });
++        return menu;
++    }
++
++    private void dismissPath() {
++        if (pathMenu!=null) { pathMenu.dismiss(); pathMenu=null; }
 +    }
 +
 +    private void open(FileTransfer.Entry entry) {
@@ -12097,11 +12133,13 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +            if (entry.root!=null) openPage(entry.root,0,"");
 +            else if (entry.directory && folder!=null) openPage(folder.child(entry.name),0,"");
 +            else if (uploads==null && folder!=null) {
-+                boolean single=!selecting && selected.size()==0;
-+                selecting=true;
++                if (!selecting) {
++                    if (selected.size()==0) chooseSaveLocation(DOWNLOAD_ONE,
++                            java.util.Collections.singletonList(new FileBrowser.Download(folder,entry)));
++                    return;
++                }
 +                selected.toggle(folder,entry);
 +                selectionChanged();
-+                if (single) chooseDownload();
 +            }
 +        } catch (FileTransfer.Problem invalid) { showStatus(failure(invalid),true); }
 +    }
@@ -12185,9 +12223,11 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +            selected.reconcile(roots,folder,page);
 +            if (lostUploads) uploads=null;
 +            updatePlaces();
-+            adapter.notifyDataSetChanged();
-+            list.setSelection(0);
++            // busy() binds the new rows. Scroll afterwards or its data-change
++            // notification restores the previous folder's offset, hiding the
++            // destination above the upload button on short landscape screens.
 +            busy(false);
++            list.setSelectionFromTop(0,0);
 +            if (lostUploads) showStatus("目标权限已变，已清空本机选择。"+hint(),true);
 +            else if (before>selected.size()) showStatus("已移除失效的选择。"+hint(),true);
 +            else if (scopeChanged && !notice.isEmpty()) showStatus("文件权限已更新，请核对传输结果",true);
@@ -12235,7 +12275,8 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +    }
 +
 +    private void chooseUpload() {
-+        if (active!=null || picking!=0 || !canUpload() || selected.size()!=0 || selecting || unconfirmed!=null) return;
++        if (active!=null || picking!=0 || folder==null || !canUpload() || selected.size()!=0
++                || selecting || unconfirmed!=null) return;
 +        if (uploads!=null) { confirmUpload(); return; }
 +        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
 +                .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true)
@@ -12244,7 +12285,8 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +    }
 +
 +    private void chooseDownload() {
-+        if (active!=null || picking!=0 || uploads!=null || selected.size()==0 || unconfirmed!=null) return;
++        if (!selecting || active!=null || picking!=0 || uploads!=null || selected.size()==0
++                || unconfirmed!=null || downloadReview!=null) return;
 +        // Retain the reviewed folder, size and name for every item, even across pages.
 +        FileTransfer.Page listing=page;
 +        List<FileBrowser.Download> reviewed=selected.snapshot();
@@ -12260,9 +12302,7 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +                .setPositiveButton("选保存位置",(d,i)->{
 +                    if (listing!=page || active!=null || picking!=0 || uploads!=null || reviewed.isEmpty()
 +                            || unconfirmed!=null || !reviewed.equals(selected.snapshot())) return;
-+                    pick(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION),
-+                            DOWNLOAD_TREE);
++                    chooseSaveLocation(DOWNLOAD_TREE,reviewed);
 +                }).create();
 +        Runnable update=()->{
 +            heading.setText("已选 "+reviewed.size()+" 个文件");
@@ -12291,9 +12331,34 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +            row.addView(remove,ui.box(44,44));
 +            rows.addView(row,ui.box(FILL,WRAP));
 +        }
++        downloadReview=dialog;
++        dialog.setOnDismissListener(d->{if (downloadReview==dialog) downloadReview=null;});
 +        dialog.show();
 +        ui.styleDialog(dialog);
 +        update.run();
++    }
++
++    // Keep a single tap separate from multi-select. The system folder picker may take
++    // focus for minutes, so a later result must never pick up a new selection.
++    private void chooseSaveLocation(int request,List<FileBrowser.Download> files) {
++        if (active!=null || picking!=0 || checkingPicker || uploads!=null || unconfirmed!=null
++                || isFinishing() || isDestroyed() || denied) return;
++        approvedDownloads=new ArrayList<>(files);
++        if (!currentDownload(request)) { approvedDownloads=null; return; }
++        pick(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
++                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION),request);
++        if (picking!=request) approvedDownloads=null;
++    }
++
++    private boolean currentDownload(int request) {
++        if (approvedDownloads==null || approvedDownloads.isEmpty() || denied) return false;
++        if (request==DOWNLOAD_TREE) return selecting && approvedDownloads.equals(selected.snapshot());
++        if (request!=DOWNLOAD_ONE || selecting || selected.size()!=0 || approvedDownloads.size()!=1) return false;
++        FileBrowser.Download item=approvedDownloads.get(0);
++        // A restored Activity has no cached directory. The job still checks the pinned
++        // peer, the fresh roots and the original filename and size before saving.
++        return folder==null ? roots.files.isEmpty() && page.files.isEmpty()
++                : folder==item.folder && page.files.contains(item.file);
 +    }
 +
 +    private void pick(Intent intent,int request) {
@@ -12310,7 +12375,9 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +    @Override protected void onActivityResult(int request,int result,Intent intent) {
 +        super.onActivityResult(request,result,intent);
 +        if (visitEnded() || isFinishing() || isDestroyed()) return;
-+        if (picking!=request || (request!=PICK_UPLOAD && request!=DOWNLOAD_TREE)) return;
++        if (picking!=request || (request!=PICK_UPLOAD && request!=DOWNLOAD_TREE && request!=DOWNLOAD_ONE)) return;
++        List<FileBrowser.Download> approved=currentDownload(request)?approvedDownloads:null;
++        approvedDownloads=null;
 +        picking=0;
 +        // A system picker can cover the page for an arbitrary time. Keep old names and
 +        // destinations hidden until the paired computer has revalidated the visible roots.
@@ -12319,10 +12386,13 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +        if (result==RESULT_OK && intent!=null) {
 +            try {
 +                if (request==PICK_UPLOAD) uploads=FileDocuments.selected(intent);
-+                else if (selected.size()>0) {
-+                    receiveFiles(FileDocuments.content(intent.getData()));
++                else if (approved!=null) {
++                    Uri destination=FileDocuments.content(intent.getData());
++                    selected.clear();
++                    selecting=false;
++                    receiveFiles(destination,approved);
 +                    return;
-+                }
++                } else notice="下载清单已变化，请重新选择";
 +            } catch (FileTransfer.Problem | RuntimeException invalid) {
 +                notice="本机选择无效，请重新选择文件或目录";
 +            }
@@ -12414,14 +12484,13 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +        });
 +    }
 +
-+    private void receiveFiles(Uri tree) {
-+        List<FileBrowser.Download> files=selected.snapshot();
++    private void receiveFiles(Uri tree,List<FileBrowser.Download> files) {
 +        runJob(Kind.BATCH,"正在核对本机保存目录…","",job->{
 +            try (FileTransfer session=job.connect()) {
 +                GrantCheck.verifyDownloads(job.roots(session),files);
 +            }
 +            FileDocuments.Folder destination=job.documents.new Folder(tree);
-+            FileBrowser.Batch batch=new FileBrowser.Batch(files.size());
++            FileBrowser.Batch batch=FileBrowser.Batch.downloads(files.size());
 +            ArrayList<String> names=new ArrayList<>();
 +            job.transfer(batch,index->{
 +                FileBrowser.Download item=files.get(index);
@@ -12468,7 +12537,6 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +                outcome=interrupted?"已取消":"未开始";
 +                icon=interrupted?"minus.circle":"";
 +            } else if (result.error==null) {
-+                if (!sending) selected.remove(downloads.get(i));
 +                outcome="已保存为 "+result.saved;
 +                icon="checkmark.circle";
 +            } else if ("upload_unconfirmed".equals(result.error.getMessage())) {
@@ -12646,7 +12714,10 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +                catch (IOException | GeneralSecurityException | RuntimeException error) {
 +                    // Batch deliberately suppresses most errors on cancellation. A revoked
 +                    // grant must still clear the browser even if cancellation wins that race.
-+                    if (invalidatesLocation(error)) grant.invalid=error;
++                    boolean interrupted=connectionLost(error);
++                    if ((!cancelled || !interrupted) && (invalidatesLocation(error) ||
++                            (invitation!=null && interrupted)))
++                        grant.invalid=error;
 +                    throw error;
 +                }
 +            },()->cancelled);
@@ -12741,6 +12812,7 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +
 +    private void runJob(Kind kind,String message,String notice,Task task) {
 +        if (active!=null || picking!=0 || isFinishing() || visitEnded()) return;
++        dismissPath();
 +        FileJob job=new FileJob(kind);
 +        active=job;
 +        if (kind==Kind.BATCH) clearReceipts();
@@ -12770,7 +12842,9 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +        // Never reinstate stale roots after observing a restriction, even if the next
 +        // socket or list was cancelled before display() could replace them.
 +        if (!invalidatesLocation(error) && job.grant.invalid!=null) error=job.grant.invalid;
-+        boolean invalid=job.grant.invalid!=null || invalidatesLocation(error);
++        if (job.cancelled && connectionLost(error)) error=new FileTransfer.Problem("cancelled");
++        boolean invalid=job.grant.invalid!=null || invalidatesLocation(error)
++                || (invitation!=null && connectionLost(error));
 +        if (invalid || (job.fromPicker && !job.grant.verified)) resetLocations(error);
 +        if (invalid) showStatus(failure(error),true);
 +        else if (!notice.isEmpty()) showStatus(notice+" · 列表尚未刷新",!job.cancelled);
@@ -12794,8 +12868,20 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +        return error instanceof FileTransfer.Problem && "authorization".equals(error.getMessage());
 +    }
 +
-+    // A TLS alert by itself can be transient. Only an identity failure or
-+    // an explicit denial permanently retires an invitation on this page.
++    // Keep a transport interruption distinct from denial. The Android document provider
++    // can also throw IOException, so local storage errors alone do not terminate a visit.
++    static boolean connectionLost(Exception error) {
++        if (identityLost(error)) return false;
++        Throwable cause=FileDocuments.transferError(error);
++        for (int depth=0;cause!=null && depth<10;depth++,cause=cause.getCause()) {
++            if (cause instanceof FileTransfer.Problem) return false;
++            if (cause instanceof java.net.SocketException || cause instanceof java.net.SocketTimeoutException
++                    || cause instanceof java.net.UnknownHostException || cause instanceof java.io.EOFException
++                    || cause instanceof java.nio.channels.ClosedChannelException || cause instanceof SSLException) return true;
++        }
++        return false;
++    }
++
 +    static boolean identityLost(Exception error) {
 +        Throwable cause=FileDocuments.transferError(error);
 +        for (int depth=0;cause!=null && depth<10;depth++,cause=cause.getCause()) {
@@ -12806,7 +12892,7 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +    }
 +
 +    private boolean visitEnded() {
-+        return invitation!=null && denied;
++        return invitation!=null && (denied || visitInterrupted);
 +    }
 +
 +    private void endNames() {
@@ -12815,15 +12901,19 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +
 +    private void resetLocations(Exception error) {
 +        endNames();
++        dismissPath();
 +        if (uploadReview!=null) uploadReview.dismiss();
++        if (downloadReview!=null) downloadReview.dismiss();
++        approvedDownloads=null;
 +        // A rejected identity or revoked grant must not leave file names or old paths on screen.
-+        denied=visitEnded() || deniedAccess(error) || (invitation!=null && identityLost(error));
-+        if (visitEnded()) {
-+            invitation.close();
-+            picking=0;
-+            checkingPicker=false;
-+            awaitingReceipt=false;
++        if (!visitEnded()) {
++            denied=deniedAccess(error) || (invitation!=null && identityLost(error));
++            visitInterrupted=invitation!=null && !denied && connectionLost(error);
 +        }
++        picking=0;
++        checkingPicker=false;
++        awaitingReceipt=false;
++        if (visitEnded()) invitation.close();
 +        clearReceipts();unconfirmed=null;selecting=false;
 +        folder=null;
 +        page=roots=new FileTransfer.Page();
@@ -12900,7 +12990,10 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +    @Override protected void onDestroy() {
 +        if (invitation!=null) invitation.close();
 +        endNames();
++        dismissPath();
 +        if (uploadReview!=null) uploadReview.dismiss();
++        if (downloadReview!=null) downloadReview.dismiss();
++        approvedDownloads=null;
 +        clearReceipts();
 +        cancelTransfer();
 +        active=null;
@@ -12908,6 +13001,10 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +    }
 +
 +    private String failure(Exception error) {
++        if (visitInterrupted) {
++            String hint="请关闭此页，向机主确认邀请后重新连接。";
++            return FileDocuments.transferError(error)==error?hint:hint+"\n请检查本机目录并移除不完整的文件。";
++        }
 +        if (invitation!=null && (deniedAccess(error) || identityLost(error))) {
 +            String hint=identityLost(error)?
 +                    "无法核对设备身份，临时共享已结束。请关闭此页并向机主核对身份。":
@@ -12934,7 +13031,7 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +                case "checksum": case "invalid_size": return "文件完整性校验失败，请重新传输";
 +                case "phone_storage": case "phone_folder": return "本机目录不可写或未能完整读取，请选择其他文件夹";
 +                case "local_source": return "无法读取此本机文件，请重新选择";
-+                case "destination_exists": return "本机已有同名文件，已跳过以保留原件";
++                case "destination_exists": return "本机已有同名文件，已保留原件并停止后续下载";
 +                case "cleanup_failed":
 +                    Exception original=FileDocuments.transferError(error);
 +                    String cleanup="下载未完成，请检查本机目录并移除不完整的文件";
@@ -13020,7 +13117,8 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +        select.setEnabled(!working);
 +        path.setVisibility(granted?View.VISIBLE:View.GONE);
 +        boolean parent=canGoUp();
-+        String label=folder!=null?folder.breadcrumb():FileBrowser.hasDisks(roots)?"所有位置":"仅传输目录";
++        String label=folder!=null?folder.breadcrumb():FileBrowser.hasDisks(roots)?"所有位置":"传输目录";
++        target.setEllipsize(parent?TextUtils.TruncateAt.START:TextUtils.TruncateAt.MIDDLE);
 +        target.setText(granted?label:"");
 +        target.setContentDescription(!granted?"":!parent?label:"选择上级目录 · "+label);
 +        target.setEnabled(!working && parent && !reviewing);
@@ -13031,11 +13129,8 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +        up.setVisibility(parent?View.VISIBLE:View.GONE);
 +        up.setAlpha(up.isEnabled()?1f:.36f);
 +        up.setContentDescription(parent && folder.path.isEmpty()?"所有位置":"上一级");
-+        access.setText(canWrite?"可上传":"只读");
-+        access.setTextColor(canWrite?ui.green:ui.muted);
-+        access.setContentDescription(canWrite?"文件访问，可上传":"文件访问，只读，可下载");
-+        access.setCompoundDrawablesRelative(canWrite?null:MobileIcons.drawable(this,"lock",14,ui.muted),null,null,null);
-+        access.setVisibility(canWrite && folder!=null?View.GONE:View.VISIBLE);
++        access.setContentDescription("文件访问，只读，可下载");
++        access.setVisibility(granted && folder!=null && !writable?View.VISIBLE:View.GONE);
 +
 +        toolbar.setVisibility(granted?View.VISIBLE:View.GONE);
 +        review.setVisibility(granted && reviewing?View.VISIBLE:View.GONE);
@@ -13043,7 +13138,7 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +        reviewNote.setText(reviewing?"待核对 · 请检查文件名、大小和带编号的副本。\n"+unconfirmed:"");
 +        reviewNote.setContentDescription(reviewing?"待核对，"+unconfirmed+"。请检查文件名、大小和带编号的副本，避免重复上传。":"");
 +        boolean uploadEnabled=granted && !working && !selecting && !reviewing && !marked && canWrite && (!choosing || writable);
-+        upload.setVisibility(!selecting && !reviewing?View.VISIBLE:View.GONE);
++        upload.setVisibility(!selecting && !reviewing && folder!=null?View.VISIBLE:View.GONE);
 +        upload.setText(choosing?"上传到这里":"上传文件");
 +        upload.setEnabled(uploadEnabled);
 +        upload.setAlpha(uploadEnabled?1f:.52f);
@@ -13098,6 +13193,7 @@ index 0000000000000000000000000000000000000000..95853fa3b03f76a515fe60f97e69210c
 +        boolean granted=!roots.files.isEmpty();
 +        emptyIcon.setImageDrawable(MobileIcons.drawable(this,granted?"folder":denied?"lock":"display",32,ui.muted));
 +        emptyTitle.setText(granted?(offset>0?"本页为空":"此文件夹为空"):
++                visitInterrupted?"临时文件连接中断":
 +                denied?(invitation==null?"未开启文件访问":"本次文件访问未获准或已结束"):"暂时无法访问电脑文件");
 +        empty.setText(granted && offset>0?"可返回上一页继续浏览":"");
 +        empty.setVisibility(!granted || offset>0?View.VISIBLE:View.GONE);
@@ -15608,10 +15704,10 @@ index 0000000000000000000000000000000000000000..e2b9802a4376c8a435cbe1e56452f494
 +}
 diff --git a/app/src/main/java/com/limelight/control/InputDock.java b/app/src/main/java/com/limelight/control/InputDock.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..a448f9daca4337e324a1ee0d88bf2f1328dfb365
+index 0000000000000000000000000000000000000000..c46da0ee4cfc68777d7848beff260cff0c293f13
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/InputDock.java
-@@ -0,0 +1,809 @@
+@@ -0,0 +1,813 @@
 +package com.limelight.control;
 +
 +import com.limelight.R;
@@ -15796,7 +15892,11 @@ index 0000000000000000000000000000000000000000..a448f9daca4337e324a1ee0d88bf2f13
 +        } else {
 +            launcher=done=minimize=null;
 +            restore=null;
-+            controls.addView(foldButton("收起虚拟键盘"),new LinearLayout.LayoutParams(dp(42),keyHeight()));
++            // The streaming and standalone controller paths share the keyboard artwork
++            // and hit target with a Handy desktop. They have no parked actions rail.
++            controls.addView(new SessionArt77.Tool(activity,R.drawable.handy77_keyboard_hide,0,
++                    "收起虚拟键盘",false,()->{if(toolsActive())fold();}),
++                    new LinearLayout.LayoutParams(dp(44),dp(44)));
 +        }
 +        strip.addView(controls,new LinearLayout.LayoutParams(-2,-2));
 +        typing.addView(strip,new LinearLayout.LayoutParams(-1,-2));
@@ -15904,7 +16004,7 @@ index 0000000000000000000000000000000000000000..a448f9daca4337e324a1ee0d88bf2f13
 +            render();
 +        };
 +    }
-+    private int keyHeight() { return dp(office&&tabletRail?44:slim?40:46); }
++    private int keyHeight() { return dp(slim||office&&tabletRail?44:46); }
 +
 +    private void styleKey(Button b) {
 +        ConnectionScreen.styleAction(b,b.isActivated(),slim);
@@ -15926,7 +16026,7 @@ index 0000000000000000000000000000000000000000..a448f9daca4337e324a1ee0d88bf2f13
 +
 +    private Button foldButton(String description) {
 +        Button b=button("",false,this::fold);
-+        MobileIcons.icon(b,"keyboard.chevron.compact.down",description,20);
++        MobileIcons.icon(b,"keyboard.chevron.compact.down",description,23);
 +        return b;
 +    }
 +    private Button cap(String label,Runnable action) {
@@ -16347,8 +16447,8 @@ index 0000000000000000000000000000000000000000..a448f9daca4337e324a1ee0d88bf2f13
 +                        Math.min(dp(314),Math.max(dp(106),Math.round(ready*.62f)));
 +                if(computer.getLayoutParams().height!=height)computer.setLayoutParams(new LinearLayout.LayoutParams(-1,height));
 +            }
-+            int cell=!textOnly&&!desktop&&span<dp(420)?dp(38):dp(44);
-+            int toolHeight=textOnly?dp(44):keyHeight();
++            int cell=dp(44);
++            int toolHeight=dp(44);
 +            for(int i=0;i<controls.getChildCount();i++){
 +                View control=controls.getChildAt(i);
 +                LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)control.getLayoutParams();
@@ -27573,10 +27673,10 @@ index 0000000000000000000000000000000000000000..b31be8869ccf13f0e7c1645d16354819
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeToolbar.java b/app/src/main/java/com/limelight/control/OfficeToolbar.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..bc7b13bea2d4a7430a6fbea30491da55b46dcf2f
+index 0000000000000000000000000000000000000000..edc3b4a873e0b6ed66d410d573ae0d35e7ca02f8
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeToolbar.java
-@@ -0,0 +1,462 @@
+@@ -0,0 +1,488 @@
 +package com.limelight.control;
 +
 +import com.limelight.ui.HandyUi;
@@ -27760,14 +27860,40 @@ index 0000000000000000000000000000000000000000..bc7b13bea2d4a7430a6fbea30491da55
 +        arrange();
 +    }
 +
++    // The host pads for the IME as well as system bars. On dismissal the
++    // keyboard padding can still be present when typing(false) is delivered.
++    // Classify the existing rail using the non-IME viewport, or leaveTablet()
++    // will discard the newly parked keyboard and its unfold control.
++    static boolean railFits(View chrome, WindowInsets retainedInsets) {
++        // OfficeActivity puts the fill-parent chrome inside the root padded
++        // by UiHelper.applyControlInsets(). The child has already lost the
++        // keyboard's height, so only its parent can provide the full bounds.
++        View host=retainedInsets!=null && chrome.getParent() instanceof View window?window:chrome;
++        float density=host.getResources().getDisplayMetrics().density;
++        if(host.getResources().getConfiguration().fontScale>1.3f)return false;
++        if(host.getWidth()==0||host.getHeight()==0)return true;
++        int left=host.getPaddingLeft(),right=host.getPaddingRight();
++        int top=host.getPaddingTop(),bottom=host.getPaddingBottom();
++        if(retainedInsets!=null) {
++            if(Build.VERSION.SDK_INT>=30) {
++                android.graphics.Insets bars=retainedInsets.getInsets(
++                        WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
++                left=Math.min(left,bars.left);
++                right=Math.min(right,bars.right);
++                top=Math.min(top,bars.top);
++                bottom=Math.min(bottom,bars.bottom);
++            } else {
++                bottom=Math.min(bottom,retainedInsets.getStableInsetBottom());
++            }
++        }
++        return host.getWidth()-left-right>=Math.round(280*density)&&
++                host.getHeight()-top-bottom>=Math.round(220*density);
++    }
++
 +    private void arrange() {
 +        if(host==null)return;
 +        OfficeActivity activity=(OfficeActivity)getContext();
-+        int availableWidth=host.getWidth()-host.getPaddingLeft()-host.getPaddingRight();
-+        int availableHeight=host.getHeight()-host.getPaddingTop()-host.getPaddingBottom();
-+        boolean floating=(host.getWidth()==0||host.getHeight()==0||
-+                availableWidth>=dp(280)&&availableHeight>=dp(220))&&
-+                getResources().getConfiguration().fontScale<=1.3f;
++        boolean floating=railFits(host,tablet!=null&&Build.VERSION.SDK_INT>=23?host.getRootWindowInsets():null);
 +        if(entered&&!controller&&!activity.tabletTemporary()&&!activity.tabletPointer().isEmpty()&&
 +                (floating||typing&&tablet!=null)) {
 +            arrangeTablet(activity);
@@ -29792,10 +29918,10 @@ index 0000000000000000000000000000000000000000..ee1bf7c71ee8fd7df56735c4293784dd
 +}
 diff --git a/app/src/main/java/com/limelight/control/PcPairActivity.java b/app/src/main/java/com/limelight/control/PcPairActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..e862799b1936f953270e09039c494f74a1676369
+index 0000000000000000000000000000000000000000..6227b9ace29be68d7f36e7e52fa0a8d9902598ec
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/PcPairActivity.java
-@@ -0,0 +1,758 @@
+@@ -0,0 +1,771 @@
 +package com.limelight.control;
 +
 +import com.limelight.ui.HandyUi;
@@ -29854,6 +29980,7 @@ index 0000000000000000000000000000000000000000..e862799b1936f953270e09039c494f74
 +    private Button guestHeader,guestPicker;
 +    private LinearLayout guestOptions,directory;
 +    private Switch useSaved;
++    private PcIdentity.Entry selectedVisitHost;
 +    private boolean expanded;
 +    private PcIdentity.Purpose guestPurpose=PcIdentity.Purpose.VIEW;
 +    private boolean active,busy;
@@ -29972,7 +30099,7 @@ index 0000000000000000000000000000000000000000..e862799b1936f953270e09039c494f74
 +        guestHeader=button("临时邀请",false,()->{
 +            if(!active||busy)return;
 +            hideKeyboard();expanded=!expanded;
-+            refreshInvitation();
++            if (expanded) refreshInvitation();else resetInvitation();
 +            if(expanded) {
 +                presence.hide();
 +                revealInvitation();
@@ -29984,21 +30111,26 @@ index 0000000000000000000000000000000000000000..e862799b1936f953270e09039c494f74
 +        guestOptions.addView(label("请机主先打开「临时共享」，核对电脑地址和本次权限。若对方提示长期授权，请取消。本机不新增配对、不同步设备、不自动重连。",14,theme.muted,false));
 +        guestPicker=button("",false,this::choosePurpose);
 +        guestPicker.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
++        guestPicker.setMinHeight(dp(44));
 +        guestPicker.setCompoundDrawablesRelative(null,null,MobileIcons.drawable(this,"chevron.up.chevron.down",16,theme.accent),null);
 +        guestPicker.setCompoundDrawablePadding(dp(8));
-+        guestOptions.addView(guestPicker,space(8));
++        guestOptions.addView(guestPicker,space(10));
 +        useSaved=new Switch(this);
-+        useSaved.setText("机主已指定这台设备，使用已保存身份");
++        useSaved.setText("机主已指定这台设备");
 +        useSaved.setSaveEnabled(false);
 +        useSaved.setTextColor(theme.ink);useSaved.setTextSize(15);
-+        useSaved.setMinHeight(dp(48));useSaved.setSwitchPadding(dp(12));
-+        useSaved.setOnCheckedChangeListener((v,checked)->updateGuestAction());
-+        guestOptions.addView(useSaved,space(6));
-+        selectedNote=label("请机主在支持指定设备的 Windows 版「临时共享」中选择这台设备。其他接收端请用本次安全码。",13,theme.muted,false);
-+        guestOptions.addView(selectedNote,space(4));
++        useSaved.setMinHeight(dp(44));useSaved.setSwitchPadding(dp(12));
++        useSaved.setOnCheckedChangeListener((v,checked)->{
++            selectedVisitHost=checked&&v.isEnabled()?listed(targetAddress()):null;
++            if (checked && selectedVisitHost==null) { useSaved.setChecked(false);return; }
++            updateGuestAction();
++        });
++        guestOptions.addView(useSaved,space(10));
++        selectedNote=label("",13,theme.muted,false);
++        guestOptions.addView(selectedNote,space(10));
 +        guest=button("本次核对安全码",true,this::startInvitation);
-+        MobileIcons.leading(guest,"hourglass",18);
-+        guestOptions.addView(guest,space(8));
++        guest.setMinHeight(dp(44));
++        guestOptions.addView(guest,space(10));
 +        page.addView(guestOptions,space(10));
 +        address.addTextChangedListener(new TextWatcher(){
 +            public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
@@ -30035,8 +30167,11 @@ index 0000000000000000000000000000000000000000..e862799b1936f953270e09039c494f74
 +            useSaved.setThumbTintList(android.content.res.ColorStateList.valueOf(useSaved.isChecked()?theme.accent:theme.second));
 +            useSaved.setTrackTintList(android.content.res.ColorStateList.valueOf(useSaved.isChecked()?theme.accentLine:theme.control));
 +        }
-+        guest.setText(useSaved.isChecked()?"使用已保存身份连接":"本次核对安全码");
-+        selectedNote.setVisibility(useSaved.isChecked()?View.VISIBLE:View.GONE);
++        guest.setText(useSaved.isChecked()?"使用指定身份连接":"本次核对安全码");
++        selectedNote.setText(useSaved.isChecked()?
++                "需 Windows RC 27 或更高版本。仅按本次授权访问，不共享剪贴板。对方不支持时，请关闭开关并与机主核对本次安全码。":
++                "默认使用本次安全码。只有机主在临时共享中选中这台设备时才打开。平时可从「我的电脑」直接连接。");
++        selectedNote.setVisibility(useSaved.getVisibility());
 +    }
 +    private void resetInvitation() {
 +        guestPurpose=PcIdentity.Purpose.VIEW;
@@ -30060,9 +30195,10 @@ index 0000000000000000000000000000000000000000..e862799b1936f953270e09039c494f74
 +        boolean idle=entry==null||!OfficeSessions.held(entry.pin,entry.client);
 +        guestPicker.setText("本次用途   "+guestPurpose.title);
 +        guestPicker.setEnabled(!busy&&expanded&&idle);
-+        if(entry==null||!idle)useSaved.setChecked(false);
-+        useSaved.setVisibility(entry!=null&&idle?View.VISIBLE:View.GONE);
-+        useSaved.setEnabled(!busy&&expanded&&entry!=null&&idle);
++        boolean eligible=!busy&&expanded&&pending==null&&entry!=null&&idle;
++        if (!eligible || selectedVisitHost!=entry) useSaved.setChecked(false);
++        useSaved.setVisibility(eligible?View.VISIBLE:View.GONE);
++        useSaved.setEnabled(eligible);
 +        updateGuestAction();
 +        guest.setEnabled(!busy&&expanded&&idle&&host!=null);
 +        if(!idle)guest.setText("请先结束这台电脑的会话");
@@ -30204,9 +30340,12 @@ index 0000000000000000000000000000000000000000..e862799b1936f953270e09039c494f74
 +        if(target!=null&&OfficeSessions.held(target.pin,target.client)) {refreshInvitation();return;}
 +        PcIdentity.Purpose purpose=guestPurpose;
 +        boolean saved=useSaved.isChecked();
++        PcIdentity.Entry expected=selectedVisitHost;
 +        resetInvitation();
 +        if(!saved) {startPair(host,true,purpose);return;}
-+        if(target==null)return;
++        if(target==null || target!=expected) {
++            status.setText("配对记录已变化，请返回我的电脑重新选择。");return;
++        }
 +        hideKeyboard();
 +        int id=++generation;
 +        timing=new ConnectionCheck.Timeline();timing.mark("读取已保存身份");

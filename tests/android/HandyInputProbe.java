@@ -308,7 +308,19 @@ final class HandyInputProbe {
         });
     }
 
-    private static View rotationButton(View view) {return target(view,"旋转");}
+    private static boolean rotationEntry(View view) {
+        return target(view,"展开工具栏")!=null || target(view,"画面")!=null || target(view,"旋转")!=null;
+    }
+
+    private void openTools() throws Exception {
+        boolean[] folded={false};
+        onUi("toolHandle",()->{
+            folded[0]=target(root,"展开工具栏")!=null;
+            return activity.hasWindowFocus() && rotationEntry(root);
+        });
+        if(folded[0])railTap("展开工具栏",false);
+        onUi("toolReady",()->target(root,"画面")!=null || target(root,"旋转")!=null);
+    }
 
     private static View target(View view,String name) {
         if (view==null || !view.isShown())return null;
@@ -329,6 +341,7 @@ final class HandyInputProbe {
     // rail. Scroll a cap fully into view, then hit it through root dispatch.
     // Never invoke a key listener, a network method or a real IME directly.
     private void railTap(String name,boolean cap) throws Exception {
+        Rect previous=new Rect();
         onUi("tap-"+name,()->{
             View button=null;
             if(cap) {
@@ -338,15 +351,23 @@ final class HandyInputProbe {
                     if(name.equals(get(child,"token"))) {button=child;break;}
                 }
             } else button=target(root,name);
+            output.putString("check","target="+(button!=null)+" focus="+activity.hasWindowFocus());
             if(button==null||!button.isShown()||!button.isClickable()||!button.isEnabled()||
                     !activity.hasWindowFocus()||button.getWidth()==0||button.getHeight()==0)return false;
-            if(cap&&(button.getWidth()<getDp(44)-1||button.getHeight()<getDp(44)-1))
+            if((cap||name.equals("收起键盘")||name.equals("弹出键盘")||name.equals("收起功能栏")||
+                    name.equals("展开功能栏")||name.equals("设置")||name.equals("旋转本机画面"))
+                    &&(button.getWidth()<getDp(44)-1||button.getHeight()<getDp(44)-1))
                 throw new IllegalStateException("Small "+name);
             Rect area=new Rect();
             if(!button.getGlobalVisibleRect(area)||area.width()<button.getWidth()-1||area.height()<button.getHeight()-1) {
+                output.putString("geometry",area.toShortString()+" button "+button.getWidth()+"x"+button.getHeight());
                 button.requestRectangleOnScreen(new Rect(0,0,button.getWidth(),button.getHeight()),true);
                 return false;
             }
+            // IME and panel insets can still be animating while a control is
+            // attached and clickable. Wait for the target, never repeat a tap.
+            if(!cap&&!previous.equals(area)) { previous.set(area);return false; }
+            output.putString("geometry",name+" "+area.toShortString()+" root "+root.getWidth()+"x"+root.getHeight());
             int[] offset=new int[2];
             root.getLocationInWindow(offset);
             float x=area.exactCenterX()-offset[0],y=area.exactCenterY()-offset[1];
@@ -355,7 +376,63 @@ final class HandyInputProbe {
             touch(root,t,40,MotionEvent.ACTION_UP,0,x,y);
             return true;
         });
-        SystemClock.sleep(125);
+        SystemClock.sleep(name.equals("画面")||name.equals("设置")||name.equals("展开工具栏")?300:125);
+    }
+
+    private int visualStep;
+    private Object beforeDismiss;
+    private int keyboardContentHeight;
+    private void assertTool(String label,String icon,String badge) throws Exception {
+        onUi("tool-"+(++visualStep)+"-"+label,()->{
+            View tool=target(root,label);
+            output.putString("check","found="+(tool!=null)+" physical="+get(dock,"physical")+
+                    " live="+get(dock,"composing")+" parked="+get(dock,"parked")+
+                    " changed="+(beforeDismiss!=null&&beforeDismiss!=get(get(activity,"toolbarScroll"),"tablet"))+
+                    " h="+keyboardContentHeight);
+            if(tool==null || tool.getWidth()==0 || tool.isLayoutRequested())return false;
+            android.widget.ImageView image=(android.widget.ImageView)get(tool,"face");
+            android.widget.ImageView mark=(android.widget.ImageView)get(tool,"corner");
+            int art=(int)get(tool,"art"),extra=(int)get(tool,"badge");
+            if(image.getDrawable()==null||!image.isShown()||
+                    !icon.equals(tool.getResources().getResourceEntryName(art))||
+                    (badge==null?(extra!=0||mark.isShown()):
+                            (!mark.isShown()||mark.getDrawable()==null||
+                             !badge.equals(tool.getResources().getResourceEntryName(extra)))))
+                throw new IllegalStateException("Wrong rail artwork");
+            return true;
+        });
+    }
+
+    private void foldAndReopen() throws Exception {
+        assertTool("收起键盘","handy77_keyboard_hide",null);
+        railTap("收起键盘",false);
+        assertTool("弹出键盘","handy77_keyboard","handy77_badge_show");
+        onUi("parked",()->!(Boolean)call(dock,"typing") && !((View)get(dock,"computer")).isShown());
+        railTap("收起功能栏",false);
+        assertTool("展开功能栏","handy77_expand_right",null);
+        onUi("hiddenTools",()->target(root,"弹出键盘")==null&&target(root,"语音输入")==null);
+        railTap("展开功能栏",false);
+        assertTool("弹出键盘","handy77_keyboard","handy77_badge_show");
+        railTap("弹出键盘",false);
+        assertTool("收起键盘","handy77_keyboard_hide",null);
+        onUi("liveAgain",()->(Boolean)call(dock,"typing")&&((View)get(dock,"ime")).isFocused()&&
+                !((View)get(dock,"computer")).isShown());
+        onUi("systemKeyboardAgain",()->{
+            if(!root.getRootWindowInsets().isVisible(WindowInsets.Type.ime()))return false;
+            beforeDismiss=get(get(activity,"toolbarScroll"),"tablet");
+            keyboardContentHeight=Math.round((root.getHeight()-root.getPaddingTop()-root.getPaddingBottom())/
+                    root.getResources().getDisplayMetrics().density);
+            return beforeDismiss!=null;
+        });
+        railTap("收起键盘",false);
+        assertTool("弹出键盘","handy77_keyboard","handy77_badge_show");
+        onUi("systemKeyboardClosed",()->{
+            if(root.getRootWindowInsets().isVisible(WindowInsets.Type.ime()))return false;
+            if(beforeDismiss!=get(get(activity,"toolbarScroll"),"tablet"))
+                throw new IllegalStateException("Keyboard dismissal replaced the active rail");
+            return target(root,"弹出键盘")!=null&&!((Boolean)call(dock,"typing"));
+        });
+        output.putBoolean("keyboardRoundTrip",true);
     }
 
     private void typingGestures(boolean physical,boolean allow) throws Exception {
@@ -422,6 +499,7 @@ final class HandyInputProbe {
                     activity.getSharedPreferences("handy_appearance_v2",0).getBoolean("touch_while_typing",false)!=stored)
                 throw new IllegalStateException("Pointer or controller setting");
         }
+        openTools();
         railTap("输入",false);
         onUi("railIME",()->{
             View live=(View)get(dock,"ime");
@@ -440,6 +518,7 @@ final class HandyInputProbe {
             typingGestures(false,false);
             typingGestures(false,true);
         }
+        assertTool("收起键盘","handy77_keyboard_hide",null);
         railTap("打开电脑键盘",false);
         onUi("railBoard",()->{
             if(!((View)get(dock,"computer")).isShown())return false;
@@ -464,6 +543,7 @@ final class HandyInputProbe {
             typingGestures(true,true);
             output.putString("typingPointer",pointer);
         }
+        foldAndReopen();
         SystemClock.sleep(500);
         output.putString("surface","side-rail");
         output.putBoolean("macKeyboard",mac);
@@ -477,30 +557,27 @@ final class HandyInputProbe {
             Object session=get(activity,"session");
             root=(View)get(activity,"root");
             return session!=null && (Boolean)get(session,"firstRendered") && (only || (Boolean)get(session,"controlsEnabled"))
-                    && activity.hasWindowFocus() && rotationButton(root)!=null;
+                    && activity.hasWindowFocus() && rotationEntry(root);
         });
         final Object original=get(activity,"session");
         final Object link=get(original,"connection");
         final boolean initial=root.getWidth()>root.getHeight();
         for(int n=0;n<2;n++){
             boolean target=n==0?!initial:initial;
-            onUi("tapRotation"+n,()->{
-                View button=rotationButton(root);
-                Rect area=new Rect();
-                if (button==null || !button.getGlobalVisibleRect(area) || !activity.hasWindowFocus())return false;
-                // Fractional rail translation can extend the integer visible
-                // bounds by one pixel. Fail only for a genuinely clipped target.
-                output.putString("geometry",area.toShortString()+" button "+button.getWidth()+"x"+button.getHeight()+
-                        " root "+root.getWidth()+"x"+root.getHeight());
-                if (area.width()<button.getWidth() || area.height()<button.getHeight()) return false;
-                int[] offset=new int[2];
-                root.getLocationInWindow(offset);
-                float x=area.exactCenterX()-offset[0], y=area.exactCenterY()-offset[1];
-                long now=SystemClock.uptimeMillis();
-                touch(root,now,0,MotionEvent.ACTION_DOWN,0,x,y);
-                touch(root,now,40,MotionEvent.ACTION_UP,0,x,y);
-                return true;
+            openTools();
+            boolean[] legacy={false};
+            onUi("rotationEntry"+n,()->{
+                legacy[0]=target(root,"旋转")!=null;
+                return activity.hasWindowFocus() && rotationEntry(root);
             });
+            if(legacy[0])railTap("旋转",false);
+            else {
+                // The shared V2 rail deliberately does not add a fifth action.
+                // Exercise the same visible menu path as a phone or tablet user.
+                railTap("画面",false);
+                railTap("设置",false);
+                railTap("旋转本机画面",false);
+            }
             onUi("verifyRotation"+n,()->{
                 if(get(activity,"session")!=original || get(original,"connection")!=link)
                     throw new IllegalStateException("Session replaced");
@@ -509,7 +586,7 @@ final class HandyInputProbe {
                 boolean wide=activity.getResources().getConfiguration().orientation==
                         android.content.res.Configuration.ORIENTATION_LANDSCAPE;
                 return wide==target && (root.getWidth()>root.getHeight())==target &&
-                        activity.hasWindowFocus() && rotationButton(root)!=null;
+                        activity.hasWindowFocus() && rotationEntry(root);
             });
             SystemClock.sleep(350);
         }
@@ -724,7 +801,7 @@ final class HandyInputProbe {
             throw new IllegalStateException("Phone desktop did not open in landscape");
         boolean[] modern={false};
         onUi("desktopSurface",()->{
-            modern[0]=!((View)get(activity,"toolbarScroll")).isShown() && rotationButton(root)!=null;
+            modern[0]=!((View)get(activity,"toolbarScroll")).isShown() && rotationEntry(root);
             return modern[0] || ((View)get(activity,"toolbarScroll")).isShown();
         });
         if(modern[0]) {

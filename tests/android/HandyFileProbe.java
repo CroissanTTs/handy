@@ -57,10 +57,15 @@ final class HandyFileProbe {
 
     private static final class Picker extends Instrumentation.ActivityMonitor {
         int downloads,uploads,expectedUploads=1,expectedDownloads=1;
-        boolean unexpected;
+        boolean unexpected,cancelledSingle;
         @Override public Instrumentation.ActivityResult onStartActivity(Intent request) {
             if (Intent.ACTION_OPEN_DOCUMENT_TREE.equals(request.getAction()) &&
-                    (request.getFlags()&Intent.FLAG_GRANT_WRITE_URI_PERMISSION)!=0 && ++downloads<=expectedDownloads) {
+                    (request.getFlags()&Intent.FLAG_GRANT_WRITE_URI_PERMISSION)!=0 && downloads<expectedDownloads) {
+                if (!cancelledSingle) {
+                    cancelledSingle=true;
+                    return new Instrumentation.ActivityResult(Activity.RESULT_CANCELED,null);
+                }
+                downloads++;
                 return new Instrumentation.ActivityResult(Activity.RESULT_OK,new Intent().setData(TREE));
             }
             if (Intent.ACTION_OPEN_DOCUMENT.equals(request.getAction()) && request.hasCategory(Intent.CATEGORY_OPENABLE)
@@ -234,9 +239,22 @@ final class HandyFileProbe {
     }
 
     private void click(String key) throws Exception {
+        // The scrolling header can still have the last folder's bounds in the same
+        // frame that the listing changes. Wait for stable coordinates, never re-tap.
+        Rect last=new Rect();
         onUi("click-"+key,()->{
-            if (!idle()) return false;
-            return tapControl((View)get(page,key),key);
+            if (!idle()) { last.setEmpty();return false; }
+            View control=(View)get(page,key);
+            for (View v=control;v!=null;v=v.getParent() instanceof View parent?parent:null) {
+                if (v.isLayoutRequested()) { last.setEmpty();return false; }
+            }
+            Rect bounds=visible(control);
+            if (bounds!=null && !bounds.equals(last)) { last.set(bounds);return false; }
+            if (bounds==null) last.setEmpty();
+            View root=control.getRootView();
+            output.putString("geometry",key+" "+dp(root.getWidth())+"x"+dp(root.getHeight())
+                    +" at "+dp(last.centerX())+","+dp(last.centerY()));
+            return tapControl(control,key);
         });
     }
 
@@ -244,17 +262,24 @@ final class HandyFileProbe {
         int index=message.getText().toString().indexOf(expected);
         if (index<0) throw new IllegalStateException("Unexpected confirmation");
         Rect local=new Rect();
-        if (message.getLayout()==null || !message.getLocalVisibleRect(local)) return false;
+        if (message.getLayout()==null || message.isLayoutRequested()) return false;
+        boolean intersects=message.getLocalVisibleRect(local);
         int line=message.getLayout().getLineForOffset(index);
         int top=message.getTotalPaddingTop()+message.getLayout().getLineTop(line);
         int bottom=message.getTotalPaddingTop()+message.getLayout().getLineBottom(line);
-        if (top>=local.top-1 && bottom<=local.bottom+1) return true;
+        if (intersects && top>=local.top-1 && bottom<=local.bottom+1) return true;
+        output.putString("check","line="+dp(top)+".."+dp(bottom)+" visible="+dp(local.top)+".."+dp(local.bottom));
         View parent=message;
         while (!(parent instanceof ScrollView) && parent.getParent() instanceof View ancestor) parent=ancestor;
-        int direction=top<local.top?-1:1;
         Rect bounds=visible(parent);
-        if (parent instanceof ScrollView && bounds!=null && parent.canScrollVertically(direction))
-            swipe(parent,bounds,direction);
+        if (parent instanceof ScrollView && bounds!=null) {
+            // Each receipt is a separate TextView. An entirely offscreen row
+            // has no local visible rectangle, so scroll its viewport first.
+            int[] xy=new int[2];
+            message.getLocationInWindow(xy);
+            int direction=xy[1]+top<bounds.top?-1:1;
+            if (parent.canScrollVertically(direction)) swipe(parent,bounds,direction);
+        }
         return false;
     }
 
@@ -270,6 +295,7 @@ final class HandyFileProbe {
 
     private void dialog(String stage,int id,String label,String message) throws Exception {
         onUi(stage,()->{
+            output.putString("check","dialog="+(get(page,"uploadReview")!=null)+" pageFocus="+page.hasWindowFocus());
             for (View window:WindowInspector.getGlobalWindowViews()) {
                 if (!window.hasWindowFocus()) continue;
                 Button button=window.findViewById(id);
@@ -277,7 +303,9 @@ final class HandyFileProbe {
                     continue;
                 if (message!=null) {
                     TextView text=findMessage(window,message);
+                    output.putString("check","dialog label matched, hasMessage="+(text!=null));
                     if (text==null || !reveal(text,message)) return false;
+                    output.putString("check","message visible, button="+(visible(button)!=null));
                 }
                 return tap(button,stage);
             }
@@ -423,9 +451,9 @@ final class HandyFileProbe {
             noRequestButton(page.findViewById(android.R.id.content));
             if (!location(0,"V",writable) || !location(1,"transfer",writable)) return false;
             if (!"Handy Synthetic".contentEquals(((TextView)get(page,"peer")).getText())) return false;
-            if (writable) return (boolean)get(page,"grantWritable") && visible((Button)get(page,"upload"))!=null
-                    && "可上传".contentEquals(((TextView)get(page,"access")).getText());
-            return readOnly() && ((TextView)get(page,"status")).getText().toString().contains("只读");
+            // Top-level locations have no upload target and no aggregate write badge.
+            return (boolean)get(page,"grantWritable")==writable && !((View)get(page,"upload")).isShown()
+                    && !((View)get(page,"access")).isShown() && visible((Button)get(page,"refresh"))!=null;
         });
     }
 
@@ -450,11 +478,13 @@ final class HandyFileProbe {
         onUi("readonly-volume",()->idle() && get(page,"folder")!=null && readOnly() &&
                 !(boolean)get(page,"writable") && entries().size()==64);
         scrollDirectory();
-        // The entire row now selects a single download. Cancelling must not open SAF.
+        // A single tap opens SAF directly. Our mock cancels it. Wait for scope
+        // revalidation and ensure that no multiselect, transfer or approval remains.
         entry(1,NAMES[2]);
-        dialog("cancel-single",android.R.id.button2,"取消",NAMES[2]);
-        onUi("no-picker-on-cancel",()->idle() && count()==1 && picker.downloads==0);
-        click("select");
+        onUi("cancel-single",()->idle() && picker.cancelledSingle && picker.downloads==0 &&
+                count()==0 && !(boolean)get(page,"selecting") && get(page,"approvedDownloads")==null &&
+                get(page,"downloadReview")==null && entries().size()==64 && readOnly());
+        output.putBoolean("cancelledSingle",true);
         click("select");
         click("selectPage");
         onUi("files-without-directories",()->idle() && count()==63
@@ -480,15 +510,28 @@ final class HandyFileProbe {
     }
 
     private void chooseDestination(int attempt) throws Exception {
+        entry(0,"V:\\");
+        onUi("writable-volume",()->idle() && (boolean)get(page,"writable") &&
+                !((View)get(page,"access")).isShown() && visible((Button)get(page,"upload"))!=null);
         click("upload");
-        onUi("local-selection",()->idle() && picker.uploads==attempt &&
+        dialog("choose-remote-folder",android.R.id.button3,"更换目录","V:\\");
+        onUi("local-selection",()->idle() && picker.uploads==attempt && get(page,"folder")==null &&
                 get(page,"uploads") instanceof List<?> selected && selected.size()==2 &&
-                !((Button)get(page,"upload")).isEnabled());
+                !((Button)get(page,"upload")).isShown());
         entry(0,"V:\\");
         entry(0,"收件箱");
-        onUi("destination",()->idle() && get(page,"folder")!=null &&
-                List.of("收件箱").equals(get(get(page,"folder"),"path")) &&
-                ((Button)get(page,"upload")).isEnabled());
+        onUi("destination",()->{
+            if (!idle() || get(page,"folder")==null ||
+                    !List.of("收件箱").equals(get(get(page,"folder"),"path"))) return false;
+            ListView list=(ListView)get(page,"list");
+            View path=(View)get(page,"path");
+            boolean top=!list.canScrollVertically(-1);
+            boolean pathShown=visible(path)!=null;
+            output.putString("check","atTop="+top+" pathVisible="+pathShown);
+            // A successful folder change must bring the destination back into view,
+            // even if the previous folder was scrolled down on a short phone.
+            return top && pathShown && ((Button)get(page,"upload")).isEnabled();
+        });
     }
 
     private void upload(boolean revokeTarget) throws Exception {
@@ -498,8 +541,12 @@ final class HandyFileProbe {
             // Do not reuse source URIs or redirect files to the transfer root.
             click("refresh");
             output.putInt("hostRefreshes",++refreshes);
-            onUi("drop-revoked-target",()->limited() && get(page,"uploads")==null &&
-                    ((TextView)get(page,"status")).getText().toString().contains("已清空本机选择"));
+            onUi("drop-revoked-target",()->{
+                boolean cleared=get(page,"uploads")==null;
+                output.putString("check","idle="+idle()+" cleared="+cleared+" limited="+limited());
+                return limited() && cleared &&
+                        ((TextView)get(page,"status")).getText().toString().contains("已清空本机选择");
+            });
             render("revoked");
             refreshPermission(true);
             chooseDestination(2);
@@ -595,6 +642,9 @@ final class HandyFileProbe {
                 output.putInt("touches",taps);
                 output.putInt("swipes",swipes);
                 output.putInt("scrollDp",scrollDistance);
+                View decor=page.getWindow().getDecorView();
+                output.putInt("widthDp",dp(decor.getWidth()));
+                output.putInt("heightDp",dp(decor.getHeight()));
                 output.putInt("minTouchDp",minTouch);
                 output.putInt("minListDp",minList);
                 output.putString("clipped",clipped.isEmpty()?"none":String.join(",",clipped));

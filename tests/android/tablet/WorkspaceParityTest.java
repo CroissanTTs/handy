@@ -668,12 +668,16 @@ public class WorkspaceParityTest {
             address.setText(host);
             layout(root,390,844);
             assertNull(find(root,"已配对电脑"));
-            String saved="机主已指定这台设备，使用已保存身份";
+            String saved="机主已指定这台设备";
             android.widget.Switch toggle=(android.widget.Switch)required(root,saved);
             assertFalse(toggle.isChecked());
             TextView menu=(TextView)required(root,"本次用途   仅显示");
             assertNotNull(menu.getCompoundDrawablesRelative()[2]);
             assertTrue(menu.getHeight()>=44&&toggle.getHeight()>=44);
+            View normalHelp=required(root,"默认使用本次安全码。只有机主在临时共享中选中这台设备时才打开。平时可从「我的电脑」直接连接。");
+            assertEquals(10,toggle.getTop()-menu.getBottom());
+            assertEquals(10,normalHelp.getTop()-toggle.getBottom());
+            assertEquals(10,button(root,"本次核对安全码").getTop()-normalHelp.getBottom());
             assertTrue(button(root,"本次核对安全码").isEnabled());
             render(root,"invitation-phone");
             click(root,"本次用途   仅显示");
@@ -692,7 +696,8 @@ public class WorkspaceParityTest {
             assertTrue(toggle.isEnabled());
             toggle.performClick();
             assertTrue(toggle.isChecked());
-            required(root,"使用已保存身份连接");
+            required(root,"使用指定身份连接");
+            required(root,"需 Windows RC 27 或更高版本。仅按本次授权访问，不共享剪贴板。对方不支持时，请关闭开关并与机主核对本次安全码。");
             layout(root,1180,820);
             assertEquals(440,menu.getWidth());
             render(root,"invitation-tablet");
@@ -708,6 +713,13 @@ public class WorkspaceParityTest {
             org.robolectric.shadows.ShadowActivity shadow=org.robolectric.shadow.api.Shadow.extract(page);
             assertNull(shadow.getNextStartedActivity());
             assertNull(find(root,"取消配对"));
+            click(root,"收起临时邀请");
+            assertFalse(toggle.isChecked());
+            click(root,"展开临时邀请");
+            required(root,"本次用途   仅显示");
+            assertFalse(toggle.isChecked());
+            toggle.performClick();
+            assertTrue(toggle.isChecked());
             address.setText("192.0.2.15");
             assertFalse(toggle.isChecked());
             assertNull(find(root,saved));
@@ -719,6 +731,14 @@ public class WorkspaceParityTest {
             stale.performItemClick(stale.getChildAt(1),1,stale.getItemIdAtPosition(1));
             assertFalse(toggle.isChecked());
             required(root,"本次用途   仅显示");
+            toggle.performClick();
+            assertTrue(toggle.isChecked());
+            ((List<PcIdentity.Entry>)peers.get(page)).set(0,new PcIdentity.Entry(peer));
+            click(root,"使用指定身份连接");
+            required(root,"配对记录已变化，请返回我的电脑重新选择。");
+            assertFalse(toggle.isChecked());
+            assertNull(shadow.getNextStartedActivity());
+            assertNull(find(root,"取消配对"));
             address.setText("bad address:");
             assertFalse(button(root,"本次核对安全码").isEnabled());
             ((List<?>)peers.get(page)).clear();
@@ -1086,7 +1106,32 @@ public class WorkspaceParityTest {
         revokedFilePage(handshake,true);
     }
 
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void interruptedInvitationRetiresOnlyTheTemporaryFilePage()throws Exception {
+        java.net.SocketTimeoutException timeout=new java.net.SocketTimeoutException("fixture");
+        for(Exception failure:List.of(timeout,new java.io.EOFException(),new java.net.ConnectException(),
+                new java.io.IOException(new javax.net.ssl.SSLException("fixture")),new java.net.UnknownHostException())) {
+            assertTrue(FileTransferActivity.connectionLost(failure));
+            assertFalse(FileTransferActivity.deniedAccess(failure));
+            assertFalse(FileTransferActivity.identityLost(failure));
+        }
+        assertFalse(FileTransferActivity.connectionLost(new java.io.IOException("local provider")));
+        for (String code:List.of("cancelled","phone_storage","local_source","upload_unconfirmed","authorization"))
+            assertFalse(FileTransferActivity.connectionLost(new FileTransfer.Problem(code)));
+        assertFalse(FileTransferActivity.connectionLost(new java.io.IOException(new OfficeAuth.PinMismatch())));
+        FileTransfer.Problem cleanup=new FileTransfer.Problem("cleanup_failed");
+        cleanup.initCause(new java.net.SocketException("fixture"));
+        assertTrue(FileTransferActivity.connectionLost(cleanup));
+        revokedFilePage(timeout,false);
+        revokedFilePage(cleanup,false);
+        FileTransferActivity regular=listedFiles();
+        fileCall(regular,"resetLocations",new Class<?>[]{Exception.class},timeout);
+        assertFalse((boolean)fileCall(regular,"visitEnded",new Class<?>[]{}));
+        assertTrue(((View)fileField("retry").get(regular)).isEnabled());
+    }
+
     private void revokedFilePage(Exception denied,boolean identityChange)throws Exception {
+        boolean transport=FileTransferActivity.connectionLost(denied);
         FileTransferActivity files=Robolectric.buildActivity(FileTransferActivity.class).get();
         var pin=new TabletUiTest.Token(90);
         var identity=PcIdentity.beginPair(files,"192.0.2.88",true);
@@ -1117,7 +1162,10 @@ public class WorkspaceParityTest {
             fileField("uploads").set(files,new java.util.ArrayList<>(List.of(android.net.Uri.parse("content://example/fixture"))));
             fileCall(files,"resetLocations",new Class<?>[]{Exception.class},denied);
             String reason=(String)fileCall(files,"failure",new Class<?>[]{Exception.class},denied);
-            assertTrue(reason.contains("临时共享"));
+            assertTrue(reason,reason.contains(transport?"向机主确认邀请":"临时共享"));
+            assertEquals(transport,fileField("visitInterrupted").getBoolean(files));
+            if (transport) assertFalse(reason.contains("失效"));
+            if ("cleanup_failed".equals(denied.getMessage())) assertTrue(reason.contains("不完整的文件"));
             if(identityChange)assertTrue(reason.contains("身份"));
             assertFalse(reason.contains("设备与权限"));
             fileCall(files,"showStatus",new Class<?>[]{String.class,boolean.class},reason,true);
@@ -1135,7 +1183,7 @@ public class WorkspaceParityTest {
                 assertNull(find(root,"样本.txt"));
                 assertNull(fileField("folder").get(files));
                 assertTrue(((FileTransfer.Page)fileField("roots").get(files)).files.isEmpty());
-                required(root,"本次文件访问未获准或已结束");
+                required(root,transport?"临时文件连接中断":"本次文件访问未获准或已结束");
                 assertNull(find(root,"刷新状态"));
                 assertFalse(((View)fileField("refresh").get(files)).isEnabled());
                 assertEquals(View.GONE,((View)fileField("controls").get(files)).getVisibility());
@@ -1145,7 +1193,9 @@ public class WorkspaceParityTest {
                 assertFalse(((View)fileField("retry").get(files)).isEnabled());
                 if(identityChange && size[0]==1180)render(root,"invitation-files-identity-ended");
             }
-            if(!identityChange)render(root,"invitation-files-ended");
+            if(transport) {
+                if(denied instanceof java.net.SocketTimeoutException)render(root,"invitation-files-interrupted");
+            } else if(!identityChange)render(root,"invitation-files-ended");
         } finally {one.close();}
     }
 
@@ -1177,8 +1227,7 @@ public class WorkspaceParityTest {
         assertTrue(files.isFinishing());
     }
 
-    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    public void singleAndMultipleFileReviewsKeepTheirOwnFolderAndNeverOpenAPickerOnCancel()throws Exception {
+    private static FileTransferActivity listedFiles()throws Exception {
         // Deliberately do not call create()/start()/resume(). The real lifecycle loads a paired host.
         FileTransferActivity files=Robolectric.buildActivity(FileTransferActivity.class).get();
         fileField("computer").set(files,"文件测试");
@@ -1196,6 +1245,142 @@ public class WorkspaceParityTest {
         fileField("page").set(files,page);
         fileCall(files,"busy",new Class<?>[]{boolean.class},false);
         fileCall(files,"showHint",new Class<?>[]{});
+        return files;
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void fileLocationsShowOnlyApplicableActionsAndDropOldPathMenus()throws Exception {
+        FileTransferActivity files=listedFiles();
+        FileTransfer.Location volume=(FileTransfer.Location)fileField("folder").get(files);
+        FileTransfer.Page roots=(FileTransfer.Page)fileField("roots").get(files);
+        FileTransfer.Page page=(FileTransfer.Page)fileField("page").get(files);
+        ViewGroup root=files.findViewById(android.R.id.content);
+        fileField("device").setBoolean(files,true);
+        fileField("grantWritable").setBoolean(files,true);
+        fileField("folder").set(files,null);
+        fileField("page").set(files,roots);
+        fileCall(files,"busy",new Class<?>[]{boolean.class},false);
+        fileSurface(root,390,660);
+        TextView location=(TextView)fileField("target").get(files);
+        assertEquals("所有位置",location.getText().toString());
+        assertEquals(android.text.TextUtils.TruncateAt.MIDDLE,location.getEllipsize());
+        assertFalse(location.isEnabled());
+        assertEquals(View.GONE,((View)fileField("upload").get(files)).getVisibility());
+        assertEquals(View.GONE,((View)fileField("access").get(files)).getVisibility());
+        assertTrue(button(root,"刷新位置").isEnabled());
+        render(root,"files-roots");
+        FileTransfer.Location here=volume.child("资料").child("当前目录");
+        fileField("folder").set(files,here);
+        fileField("page").set(files,page);
+        fileCall(files,"busy",new Class<?>[]{boolean.class},false);
+        fileLayout(root,390,660);
+        assertEquals(here.breadcrumb(),location.getText().toString());
+        assertTrue(location.isEnabled() && location.getHeight()>=44);
+        assertEquals(android.text.TextUtils.TruncateAt.START,location.getEllipsize());
+        assertEquals(View.VISIBLE,((View)fileField("access").get(files)).getVisibility());
+        assertFalse(button(root,"上传文件").isEnabled());
+        render(root,"files-readonly-child");
+        android.widget.PopupMenu menu=(android.widget.PopupMenu)fileCall(files,"ancestorMenu",
+                new Class<?>[]{FileTransfer.Location.class},here);
+        fileField("pathMenu").set(files,menu);
+        assertEquals(4,menu.getMenu().size());
+        String[] labels={"所有位置","授权目录","资料","当前目录"};
+        for(int i=0;i<labels.length;i++) assertEquals(labels[i],menu.getMenu().getItem(i).getTitle());
+        fileCall(files,"resetLocations",new Class<?>[]{Exception.class},new FileTransfer.Problem("authorization"));
+        assertNull(fileField("pathMenu").get(files));
+        assertFalse(menu.getMenu().performIdentifierAction(2,0));
+        assertNull(fileField("active").get(files));
+        assertNull(fileField("folder").get(files));
+    }
+
+    @Test public void revokeDismissesDownloadReviewAndInvalidatesItsConfirmation()throws Exception {
+        FileTransferActivity files=listedFiles();
+        FileTransfer.Page page=(FileTransfer.Page)fileField("page").get(files);
+        ViewGroup root=files.findViewById(android.R.id.content);
+        fileLayout(root,390,844);
+        click(root,"多选");
+        fileCall(files,"open",new Class<?>[]{FileTransfer.Entry.class},page.files.get(1));
+        click(root,"下载 (1)");
+        View confirm=button(dialog(),"选保存位置");
+        AlertDialog review=(AlertDialog)fileField("downloadReview").get(files);
+        assertTrue(review.isShowing());
+        fileCall(files,"resetLocations",new Class<?>[]{Exception.class},new FileTransfer.Problem("authorization"));
+        ShadowLooper.idleMainLooper();
+        assertFalse(review.isShowing());
+        assertNull(fileField("downloadReview").get(files));
+        confirm.performClick();
+        ShadowLooper.idleMainLooper();
+        assertEquals(0,fileField("picking").getInt(files));
+        assertNull(fileField("approvedDownloads").get(files));
+        assertNull(fileField("active").get(files));
+    }
+
+    @Test public void singleFileOpensOneSystemFolderPickerWithoutEnteringSelection()throws Exception {
+        FileTransferActivity files=listedFiles();
+        FileTransfer.Page page=(FileTransfer.Page)fileField("page").get(files);
+        FileBrowser.Selection selected=(FileBrowser.Selection)fileField("selected").get(files);
+        org.robolectric.shadows.ShadowActivity shadow=org.robolectric.shadow.api.Shadow.extract(files);
+        fileCall(files,"open",new Class<?>[]{FileTransfer.Entry.class},page.files.get(1));
+        android.content.Intent pick=shadow.getNextStartedActivity();
+        assertNotNull(pick);
+        assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT_TREE,pick.getAction());
+        assertEquals(0,pick.getFlags() & android.content.Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        assertNull(fileField("downloadReview").get(files));
+        assertEquals(0,selected.size());
+        assertFalse(fileField("selecting").getBoolean(files));
+        int one=fileField("DOWNLOAD_ONE").getInt(null);
+        assertEquals(one,fileField("picking").getInt(files));
+        assertEquals(Boolean.TRUE,fileCall(files,"currentDownload",new Class<?>[]{int.class},one));
+        List<?> approved=(List<?>)fileField("approvedDownloads").get(files);
+        assertEquals(1,approved.size());
+        assertSame(page.files.get(1),((FileBrowser.Download)approved.get(0)).file);
+        fileCall(files,"open",new Class<?>[]{FileTransfer.Entry.class},page.files.get(2));
+        assertNull(shadow.getNextStartedActivity());
+        files.onActivityResult(fileField("DOWNLOAD_TREE").getInt(null),Activity.RESULT_CANCELED,null);
+        assertSame(approved,fileField("approvedDownloads").get(files));
+        page.files.set(1,new FileTransfer.Entry("甲.txt",17));
+        assertEquals(Boolean.FALSE,fileCall(files,"currentDownload",new Class<?>[]{int.class},one));
+        fileCall(files,"resetLocations",new Class<?>[]{Exception.class},new FileTransfer.Problem("authorization"));
+        assertNull(fileField("approvedDownloads").get(files));
+        files.onActivityResult(one,Activity.RESULT_OK,
+                new android.content.Intent().setData(android.net.Uri.parse("content://example/late")));
+        assertNull(fileField("active").get(files));
+        assertEquals(0,selected.size());
+    }
+
+    @Test public void explicitMultiSelectReviewsEvenOneAndNeverSubstitutesAnotherRow()throws Exception {
+        FileTransferActivity files=listedFiles();
+        FileTransfer.Page page=(FileTransfer.Page)fileField("page").get(files);
+        FileTransfer.Location folder=(FileTransfer.Location)fileField("folder").get(files);
+        FileBrowser.Selection selected=(FileBrowser.Selection)fileField("selected").get(files);
+        ViewGroup root=files.findViewById(android.R.id.content);
+        fileLayout(root,390,844);
+        org.robolectric.shadows.ShadowActivity shadow=org.robolectric.shadow.api.Shadow.extract(files);
+        click(root,"多选");
+        fileCall(files,"open",new Class<?>[]{FileTransfer.Entry.class},page.files.get(1));
+        assertNull(shadow.getNextStartedActivity());
+        click(root,"下载 (1)");
+        View review=dialog();
+        required(review,"甲.txt");
+        assertNull(shadow.getNextStartedActivity());
+        click(review,"选保存位置");
+        ShadowLooper.idleMainLooper();
+        assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT_TREE,shadow.getNextStartedActivity().getAction());
+        int group=fileField("DOWNLOAD_TREE").getInt(null);
+        assertEquals(Boolean.TRUE,fileCall(files,"currentDownload",new Class<?>[]{int.class},group));
+        selected.clear();
+        selected.toggle(folder,page.files.get(2));
+        assertEquals(Boolean.FALSE,fileCall(files,"currentDownload",new Class<?>[]{int.class},group));
+        assertEquals(Boolean.FALSE,fileCall(files,"currentDownload",new Class<?>[]{int.class},
+                fileField("DOWNLOAD_ONE").getInt(null)));
+        assertNull(fileField("active").get(files));
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void multipleFileReviewsKeepTheirOwnFolderAndNeverOpenAPickerOnCancel()throws Exception {
+        FileTransferActivity files=listedFiles();
+        FileTransfer.Page page=(FileTransfer.Page)fileField("page").get(files);
+        FileTransfer.Location folder=(FileTransfer.Location)fileField("folder").get(files);
         ViewGroup root=files.findViewById(android.R.id.content);
         fileLayout(root,390,844);
         assertFalse(((Button)fileField("upload").get(files)).isEnabled());
@@ -1207,14 +1392,7 @@ public class WorkspaceParityTest {
         render(root,"files-landscape");
         fileLayout(root,390,844);
         FileBrowser.Selection selected=(FileBrowser.Selection)fileField("selected").get(files);
-        fileCall(files,"open",new Class<?>[]{FileTransfer.Entry.class},page.files.get(1));
-        View single=dialog();
-        assertNotNull(find(single,"甲.txt"));
-        assertEquals(1,selected.size());
-        click(single,"取消");
-        ShadowLooper.idleMainLooper();
-        assertEquals(0,fileField("picking").getInt(files));
-        click(root,"取消多选");
+        assertFalse(fileField("selecting").getBoolean(files));
         assertEquals(0,selected.size());
         click(root,"多选");
         click(root,"本页全选");

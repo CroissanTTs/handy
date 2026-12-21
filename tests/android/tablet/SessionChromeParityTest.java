@@ -111,6 +111,31 @@ public class SessionChromeParityTest {
         return tools;
     }
 
+    @Test public void closingImeKeepsActionsWithoutExpandingRealShortWindows() {
+        Activity a=Robolectric.buildActivity(Activity.class).create().get();
+        FrameLayout window=new FrameLayout(a),host=new FrameLayout(a);
+        window.addView(host,new FrameLayout.LayoutParams(-1,-1));
+        android.view.WindowInsets visible=new android.view.WindowInsets.Builder()
+                .setInsets(android.view.WindowInsets.Type.systemBars(),android.graphics.Insets.of(0,24,0,24))
+                .setInsets(android.view.WindowInsets.Type.ime(),android.graphics.Insets.of(0,0,0,176))
+                .setVisible(android.view.WindowInsets.Type.ime(),true).build();
+        window.setPadding(0,24,0,176);
+        layout(window,667,320);
+        assertEquals(120,host.getHeight());
+        // Current content is only 120 dp high, but the post-IME viewport is 272.
+        assertTrue(OfficeToolbar.railFits(host,visible));
+        assertFalse(OfficeToolbar.railFits(host,null));
+        window.setPadding(0,24,0,24);
+        layout(window,667,320);
+        assertTrue(OfficeToolbar.railFits(host,null));
+        layout(window,667,267);
+        assertFalse(OfficeToolbar.railFits(host,visible));
+        layout(window,667,268);
+        assertTrue(OfficeToolbar.railFits(host,visible));
+        layout(window,279,320);
+        assertFalse(OfficeToolbar.railFits(host,visible));
+    }
+
     @Test public void railFitsBothDevicesWithFixedCollapseAndRealIcons() throws Exception {
         Activity a=Robolectric.buildActivity(Activity.class).create().get();
         for(String theme:new String[]{"light","dark"}) {

@@ -159,7 +159,9 @@ def verify(host, volume, info, *, render=False):
     if info.get('complete') != 'true' or info.get('downloads') != '2' or info.get('uploads') != '2':
         raise RuntimeError('Missing Android file receipts.')
     verify_permissions(host, info)
-    if host.offsets[:3] != [0, 64, 0] or host.files != [
+    # The first picker is cancelled. The Activity must revalidate the root and relist
+    # page zero before showing cross-page selection. No download may have started.
+    if info.get('cancelledSingle') != 'true' or host.offsets[:4] != [0, 0, 64, 0] or host.files != [
         ('download', [], '00-原件.txt'), ('download', [], '99-照片.bin'),
         ('upload', ['收件箱'], '本机 1.txt'), ('upload', ['收件箱'], '本机 2.bin'),
     ]:
@@ -169,12 +171,13 @@ def verify(host, volume, info, *, render=False):
                  '本机 2.bin': b'B' * 65537}:
         raise RuntimeError('Upload receipt, collision handling or payload mismatch.')
     metrics = {key: int(info.get(key, '-1'))
-               for key in ('touches', 'swipes', 'scrollDp', 'minTouchDp', 'minListDp', 'fileRenders')}
-    if (metrics['touches'] < (22 if host.preauthorized else 18) or metrics['swipes'] < 2 or metrics['scrollDp'] <= 0 or
+               for key in ('touches', 'swipes', 'scrollDp', 'minTouchDp', 'minListDp', 'fileRenders', 'widthDp', 'heightDp')}
+    if (min(metrics['widthDp'], metrics['heightDp']) < 1 or
+            metrics['touches'] < (22 if host.preauthorized else 18) or metrics['swipes'] < 2 or metrics['scrollDp'] <= 0 or
             min(metrics['minTouchDp'], metrics['minListDp']) < 32 or metrics['fileRenders'] != (5 if render else 0)):
         raise RuntimeError(f'Incomplete file layout checks: {metrics}')
     return dict(grants=host.decisions, auto_open=host.preauthorized, refreshes=int(info['hostRefreshes']),
-                pages=host.offsets[:3], downloads=2, uploads=2,
+                pages=host.offsets[:4], cancelled_single=True, downloads=2, uploads=2,
                 distinct_pickers=2, preserved_originals=2, remote_folder='V:/收件箱',
                 clipped=info.get('clipped'), **metrics)
 

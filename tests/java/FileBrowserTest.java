@@ -189,6 +189,11 @@ public final class FileBrowserTest {
         files.toggle(mac,second.files.get(0));
         files.toggle(Location.TRANSFER,second.files.get(0));
         check(files.size()==5);
+        // A one-file picker survives Activity recreation without being inserted into multi-select.
+        byte[] one=FileBrowser.Selection.save(List.of(new FileBrowser.Download(a,second.files.get(0))));
+        FileBrowser.Selection restored=FileBrowser.Selection.restore(one);
+        check(restored.size()==1 && restored.checked(a,second.files.get(0)) && files.size()==5);
+        check(!restored.snapshot().get(0).folder.writable);
         byte[] state=files.save();
         files=FileBrowser.Selection.restore(state);
         check(files.size()==5 && files.allChecked(a,second) && files.checked(b,second.files.get(0)));
@@ -227,6 +232,22 @@ public final class FileBrowserTest {
     }
 
     static void batches() {
+        for (String code:List.of("file_changed","file_unavailable","destination_exists","authorization","checksum")) {
+            FileBrowser.Batch files=FileBrowser.Batch.downloads(3);
+            files.run(i->{
+                if (i==0) return "下载 (1).txt";
+                if (i==1) throw new Problem(code);
+                throw new AssertionError("Must not write a later download after failure");
+            },()->false);
+            check(!files.cancelled && files.succeeded==1 && files.failed()==1 && files.skipped()==1);
+            check("下载 (1).txt".equals(files.results.get(0).saved));
+        }
+        FileBrowser.Batch cancelledDownloads=FileBrowser.Batch.downloads(3);
+        cancelledDownloads.run(i->{
+            if (i>0) throw new AssertionError("Must not write a later download after cancellation");
+            return "完成.txt";
+        },()->!cancelledDownloads.results.isEmpty());
+        check(cancelledDownloads.cancelled && cancelledDownloads.succeeded==1 && cancelledDownloads.skipped()==2);
         FileBrowser.Batch mixed=new FileBrowser.Batch(4);
         mixed.run(i->{
             if (i==1) throw new Problem("file_changed");

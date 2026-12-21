@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import base64
+from contextlib import ExitStack
 import hashlib
 import io
 import json
@@ -10,6 +11,7 @@ import re
 import struct
 import tempfile
 import time
+from unittest.mock import patch
 
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
@@ -17,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from tests.office_emulator_benchmark import Capture, Lab, Loopback, OFFICE
 from tests.test_office_server import identity
 from tests.test_mobile_paste import fragment
-from windows import pc_pairing
+from windows import pc_clipboard, pc_pairing
 
 
 MOUSE_COMMANDS = ('move', 'move_abs', 'button', 'wheel', 'pointer_button', 'pointer_wheel')
@@ -41,9 +43,15 @@ def typing_target():
 class InputFixture(Loopback):
     fixture_codecs = Loopback.fixture_codecs + ('mobile-output-v1','mobile-sync-v1')
 
-    def __init__(self, root, mac_keyboard=False):
+    def __init__(self, root, mac_keyboard=False, documents=False):
         super().__init__(root, 'static', fixed_pointer=True)
         self.mac_keyboard = mac_keyboard
+        self.documents = documents
+        self.writes = []
+        if documents:
+            if not mac_keyboard:
+                raise ValueError('Document fixture requires a PC desktop.')
+            self.fixture_codecs += ('clipboard-v1',)
         self.multiline = []
         self.capture_factory = typing_target
         self.batch = []
@@ -53,6 +61,19 @@ class InputFixture(Loopback):
         self.declined = 0
         self.mouse_packets = []
         self.channels = []
+
+    async def accept_document(self, data, writer, receive, send, authorize, **unused):
+        # Only the synthetic macOS target offers a PC clipboard. Authenticate
+        # the side channel normally but keep this one-shot sink in memory.
+        authorize()
+        await send(dict(type='clipboard'))
+        request = await receive()
+        authorize()
+        if (self.writes or set(request) != {'type', 'text'} or request['type'] != 'text'
+                or not isinstance(request['text'], str)):
+            raise RuntimeError('Unexpected document request.')
+        self.writes.append(request['text'])
+        await send(dict(type='done'))
 
     async def _read(self, reader):
         request = await super()._read(reader)
@@ -71,7 +92,10 @@ class InputFixture(Loopback):
         if self.mac_keyboard and note == 'ready' and value.get('codec') == 'adaptive-v4':
             # Change only the announced keyboard target. The authenticated
             # input sink stays the in-memory fixture, never the OS backend.
-            value = dict(value, platform='macos', capabilities=['input', 'input-v1', 'keyboard-104-v1'])
+            features = ['input', 'input-v1', 'keyboard-104-v1']
+            if self.documents:
+                features.append('clipboard-v1')
+            value = dict(value, platform='macos', capabilities=features)
         if note == 'sync_ready':
             raise RuntimeError('Guest clipboard access is never authorized.')
         if note == 'output_result' and self.attempts in (3, 4):
@@ -240,9 +264,11 @@ def scroll_receipt(host, info, setup, pattern, refresh):
 
 
 def check_side_rail(host, info, mac, pointer):
+    expected_channels = ['adaptive-v4', 'input-v1'] + (['clipboard-v1'] if host.documents else [])
     if (info.get('surface') != 'side-rail' or info.get('complete') != 'true'
+            or info.get('keyboardRoundTrip') != 'true'
             or info.get('macKeyboard') != str(mac).lower() or not host.packets or not host.feedback
-            or host.modes != [True] or host.channels != ['adaptive-v4', 'input-v1']
+            or host.modes != [True] or host.channels != expected_channels
             or host.attempts or (host.mouse_packets and not pointer) or info.get('typingPointer') != pointer):
         raise RuntimeError('Incomplete side-rail input receipt or unexpected channel.')
     keys, text, mouse = [], [], []
@@ -256,9 +282,13 @@ def check_side_rail(host, info, mac, pointer):
         else:
             raise RuntimeError('Unexpected side-rail event or late text.')
     sample = '  甲\t  🙂\n\n乙\n\n\n' + '丙\n\n\n\n\n\n\n\n' * 16 + '丁\n  '
-    # The command must be atomic on the wire. The Windows input arbiter
-    # deliberately applies up to 64 characters at a time to bound cancellation.
-    if ''.join(text) != '汉字A🙂' + sample or host.multiline != [sample] or sample.count('\n') != 134:
+    # The mobile identity sends one text block. A PC session writes a
+    # document only after an explicit grant and sends Cmd+V on acknowledgement.
+    # Without that grant it must not substitute text or paste a stale document.
+    expected_text = '汉字A🙂' + ('' if mac else sample)
+    expected_blocks = [sample] if not mac or host.documents else []
+    if (''.join(text) != expected_text or host.multiline != expected_blocks or sample.count('\n') != 134
+            or host.writes != ([sample] if host.documents else [])):
         counts = [(len(s), s.count('\n'), s.count('\r'), s.count('\t')) for s in text]
         raise RuntimeError(f'Unexpected synthetic IME commits mac={mac} mode={pointer}: '
                            f'(chars,LF,CR,TAB)={counts[:8]} joined={("".join(text) == "汉字A🙂" + sample)}')
@@ -273,12 +303,15 @@ def check_side_rail(host, info, mac, pointer):
     # Preserve physical scan codes including the extended Enter and right
     # Control. Cancelling Shift must not send any key or modify the next one.
     chords = [(91 if mac else 0x11d, 0x12e), (0x147,), (0x19c,), (0x19d, 0x11e)]
+    if host.documents:
+        chords.insert(0, (91, 86))
     expected = [(k, down) for chord in chords for down in (True, False)
                 for k in (chord if down else reversed(chord))]
     if keys != expected:
         raise RuntimeError(f'Synthetic physical key sequence mismatch: {keys[:16]}')
-    return dict(surface='side-rail', target='mac' if mac else 'windows', pointer=pointer,
-                key_events=len(keys), committed=len(''.join(text)), linefeeds=134, acks=len(host.feedback))
+    return dict(surface='side-rail', target='mac' if mac else 'windows', pointer=pointer, keyboard_round_trip=True,
+                key_events=len(keys), committed=len(''.join(text)), documents=len(host.writes),
+                linefeeds=sum(value.count('\n') for value in host.multiline), acks=len(host.feedback))
 
 
 def cover_frames(folder):
@@ -370,12 +403,14 @@ class CoverFixture(InputFixture):
 
 
 def run(lab, *, rotate=False, rail_only=False, view_only=False, scroll=None, refresh=0,
-        keyboard=None, pointer=None, stored=False, covers=None):
+        keyboard=None, pointer=None, stored=False, covers=None, documents=False):
     if view_only and not (rail_only or covers):
         raise ValueError('View-only verification requires the isolated rotation scenario.')
     if lab.execute('shell','getprop','ro.boot.qemu.avd_name') not in ('HandyPure013', 'HandyPerf014'):
         raise ValueError('Requires a disposable HandyPure013 or HandyPerf014 emulator.')
-    with tempfile.TemporaryDirectory(prefix='handy-input-avd-') as folder:
+    if documents and (keyboard != 'mac' or covers or rail_only or view_only or scroll):
+        raise ValueError('Document check only applies to the synthetic Mac keyboard.')
+    with tempfile.TemporaryDirectory(prefix='handy-input-avd-') as folder, ExitStack() as mocks:
         root = Path(folder)
         key, cert = identity()
         credentials = root / 'credentials'
@@ -386,7 +421,10 @@ def run(lab, *, rotate=False, rail_only=False, view_only=False, scroll=None, ref
                                                               serialization.NoEncryption()))
         public = base64.b64encode(cert.public_bytes(encoding.DER)).decode('ascii')
         peer = {}
-        host = CoverFixture(root, covers) if covers else InputFixture(root, mac_keyboard=keyboard == 'mac')
+        host = CoverFixture(root, covers) if covers else InputFixture(root, mac_keyboard=keyboard == 'mac',
+                                                                    documents=documents)
+        if documents:
+            mocks.enter_context(patch.object(pc_clipboard, 'serve', host.accept_document))
         if scroll:
             setup = scroll_target(host, scroll)
         try:
@@ -398,7 +436,10 @@ def run(lab, *, rotate=False, rail_only=False, view_only=False, scroll=None, ref
                 if not re.fullmatch(r'[a-f0-9]{64}', client):
                     raise ValueError('Invalid synthetic peer.')
                 peer['testPcPublic'] = client
-                host.pc_pairs._store({}, client, 'AVD fixture', pc_pairing.Access(control=not view_only))
+                # PC consent groups files with clipboard. Only clipboard-v1 is
+                # added to this test server, never a file codec or a real sink.
+                host.pc_pairs._store({}, client, 'AVD fixture',
+                                     pc_pairing.Access(control=not view_only, files=documents, clipboard=documents))
             else:
                 der = base64.b64decode(lab.instrument('identity')['testPublic'], validate=True)
                 client = x509.load_der_x509_certificate(der)
@@ -516,7 +557,8 @@ if __name__ == '__main__':
     elif args.rotation_only:
         results['rotation'] = [run(lab, rail_only=True, view_only=only) for only in (False, True)]
     elif args.desktop_keys:
-        results['keyboards'] = [run(lab, rotate=True, keyboard=target) for target in ('windows','mac')]
+        results['keyboards'] = [run(lab, rotate=True, keyboard=target, documents=allowed)
+                                for target, allowed in (('windows',False),('mac',False),('mac',True))]
     elif args.keyboard_touch:
         results['typing'] = []
         for pointer in ('mouse', 'direct'):

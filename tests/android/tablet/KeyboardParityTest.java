@@ -116,6 +116,68 @@ public class KeyboardParityTest {
     }
 
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void streamingKeyboardUsesTheDesktopCollapseArtworkAndNeverSendsAKey() throws Exception {
+        Activity activity=Robolectric.buildActivity(Activity.class).get();
+        HandyUi.preferences(activity).edit().putString("theme","light").apply();
+        Commands commands=new Commands();
+        FrameLayout root=new FrameLayout(activity);
+        root.setBackgroundColor(HandyUi.of(activity).base);
+        InputDock dock=new InputDock(activity,root,commands);
+        dock.setAvailable(true);
+        for (int[] size:new int[][]{{320,560},{390,740}}) {
+            int w=size[0],h=size[1];
+            layout(root,w,h);
+            click(root,"展开输入菜单");layout(root,w,h);
+            TextView collapse=(TextView)required(root,"收起输入菜单");
+            assertEquals("",collapse.getText().toString());
+            assertNotNull(collapse.getCompoundDrawables()[0]);
+            assertTrue(collapse.getHeight()>=44 && collapse.getWidth()>=44);
+            click(root,"虚拟键盘");layout(root,w,h);
+            iconTool(root,"收起虚拟键盘",false);
+            View old=required(root,"收起虚拟键盘");
+            render(root,"stream-"+w);
+            click(root,"收起虚拟键盘");layout(root,w,h);
+            assertNull(find(root,"收起虚拟键盘"));
+            assertNotNull(find(root,"展开输入菜单"));
+            old.performClick();layout(root,w,h);
+            assertEquals(0,commands.bottom);
+            assertTrue(commands.sent.isEmpty());
+        }
+        dock.close();
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers="sw320dp-w667dp-h320dp-land-mdpi")
+    public void compactCompatibilityKeysKeepTouchSizeAcrossNarrowWindows() throws Exception {
+        OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
+        HandyUi.preferences(activity).edit().putString("theme","dark").apply();
+        Commands commands=new Commands();
+        FrameLayout root=new FrameLayout(activity);
+        root.setBackgroundColor(HandyUi.of(activity).base);
+        InputDock dock=new InputDock(activity,root,commands);
+        dock.setAvailable(true);
+        dock.keyboard();
+        for (int w:new int[]{667,390,320,667}) {
+            layout(root,w,320);
+            int previous=-1;
+            for(String label:new String[]{"快捷键设置","打开电脑键盘","语音输入","收起键盘"}) {
+                iconTool(root,label,label.equals("打开电脑键盘"));
+                View v=required(root,label);
+                int left=0;
+                for(View current=v;current!=root;current=(View)current.getParent())
+                    left+=current.getLeft()-current.getScrollX();
+                assertTrue(label+" @ "+w+" left="+left,left>=previous && left+v.getWidth()<=w);
+                previous=left+v.getWidth();
+            }
+            if(w==390) render(root,"compat-390");
+        }
+        click(root,"收起键盘");layout(root,667,320);
+        assertNull(find(root,"收起键盘"));
+        assertTrue(commands.sent.isEmpty());
+        dock.close();
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Config(qualifiers="sw390dp-w390dp-h844dp-port-mdpi")
     public void portraitInputAndShortcutFrames() throws Exception {inputFrames(390,844,"light");}
 
