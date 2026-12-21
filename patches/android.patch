@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..1c6faa71ea82b7a073a466592a2d88ce91a0f550 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..3fb1fe5a826040d97fae886ab329bb6589c59a4c 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,47 @@
@@ -58,8 +58,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..1c6faa71ea82b7a073a466592a2d88ce
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.15.0-rc.25"
-+        versionCode = 64
++        versionName "0.15.0-rc.26"
++        versionCode = 65
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -8698,10 +8698,10 @@ index 0000000000000000000000000000000000000000..c764774d58ede3fa2232681fedfa1a96
 +}
 diff --git a/app/src/main/java/com/limelight/control/DesktopViewport.java b/app/src/main/java/com/limelight/control/DesktopViewport.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..e29de1be9aca284a43598927f7b8cf5655740a63
+index 0000000000000000000000000000000000000000..5155fd3d278e014e23ed3ab0bb06b9fba6103144
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/DesktopViewport.java
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,148 @@
 +package com.limelight.control;
 +
 +/**
@@ -8777,6 +8777,23 @@ index 0000000000000000000000000000000000000000..e29de1be9aca284a43598927f7b8cf56
 +    }
 +
 +    void reset() { place(1, 0, 0); }
++
++    boolean containsPixel(int x,int y) { return x>=0&&x<width&&y>=0&&y<height; }
++
++    /** Keep the visible centre stable across the half-step zoom buttons. */
++    boolean adjustZoom(float next) {
++        if(width<=0||!Float.isFinite(next))return false;
++        next=Math.max(1f,Math.min(Math.max(4f,factor),next));
++        float ratio=next/factor;
++        return place(next,viewWidth*.5f+(left-viewWidth*.5f)*ratio,
++                viewHeight*.5f+(top-viewHeight*.5f)*ratio);
++    }
++
++    boolean locateCursor(int x,int y) {
++        if(!containsPixel(x,y))return false;
++        float next=Math.max(2f,factor);
++        return place(next,viewWidth*.5f-(x+.5f)*fit*next,viewHeight*.5f-(y+.5f)*fit*next);
++    }
 +
 +    void reading(float scale, float x, float y) { place(scale / fit, x, y); }
 +
@@ -18942,6 +18959,188 @@ index 0000000000000000000000000000000000000000..f0951bcf64f285b0528970fdef22b5bb
 +        if(width<1||height<1||width>4096||height>4096) throw new IllegalArgumentException("desktop dimensions outside 1..4096");
 +    }
 +}
+diff --git a/app/src/main/java/com/limelight/control/LocalZoomDialog.java b/app/src/main/java/com/limelight/control/LocalZoomDialog.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..68c4cb3f7f7f512f2cc36d819705e312148b0a6b
+--- /dev/null
++++ b/app/src/main/java/com/limelight/control/LocalZoomDialog.java
+@@ -0,0 +1,176 @@
++package com.limelight.control;
++
++import android.app.Activity;
++import android.app.Dialog;
++import android.graphics.Color;
++import android.graphics.Typeface;
++import android.graphics.drawable.ColorDrawable;
++import android.view.Gravity;
++import android.view.MotionEvent;
++import android.view.View;
++import android.view.Window;
++import android.view.WindowManager;
++import android.widget.Button;
++import android.widget.FrameLayout;
++import android.widget.LinearLayout;
++import android.widget.ScrollView;
++import android.widget.TextView;
++
++import com.limelight.ui.HandyUi;
++
++/** A separate, modal window. Only the local desktop view receives pan and pinch. */
++final class LocalZoomDialog extends Dialog {
++    private final OfficeDesktopView desktop;
++    private final View chrome;
++    private final Button locate, minus, plus;
++    private final TextView percent;
++    private final int[] start=new int[2], end=new int[2];
++    private int cursorX=-1,cursorY=-1,last=-1;
++    private float priorAlpha;
++    private boolean active;
++
++    LocalZoomDialog(Activity activity,OfficeDesktopView desktop,View chrome) {
++        super(activity,android.R.style.Theme_Translucent_NoTitleBar);
++        this.desktop=desktop;
++        this.chrome=chrome;
++        HandyUi ui=HandyUi.of(activity);
++        Window window=getWindow();
++        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
++        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
++        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
++        setCanceledOnTouchOutside(false);
++        FrameLayout layer=new FrameLayout(activity);
++        layer.setMotionEventSplittingEnabled(false);
++        layer.setFitsSystemWindows(true);
++        layer.setOnTouchListener(this::gesture);
++
++        LinearLayout panel=ui.column();
++        panel.setBackground(ui.shape(ui.menu,16,ui.border));
++        panel.setPadding(ui.dp(8),ui.dp(8),ui.dp(8),ui.dp(4));
++        panel.setClickable(true); // Empty space between actions must not pan.
++        LinearLayout header=ui.row();
++        TextView hint=ui.label("本机查看 · 单指平移，双指缩放",12,ui.second,false);
++        hint.setGravity(Gravity.CENTER);
++        if(android.os.Build.VERSION.SDK_INT>=23)
++            hint.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_BALANCED);
++        header.addView(hint,ui.weight(1,-2));
++        locate=tool(ui,"scope","定位光标",()->{
++            if(active) {desktop.centerZoom(cursorX,cursorY);refresh();}
++        });
++        locate.setVisibility(View.GONE);
++        LinearLayout.LayoutParams spot=ui.box(44,44);
++        spot.setMarginStart(ui.dp(4));
++        header.addView(locate,spot);
++        panel.addView(header,ui.box(-1,-2));
++        ui.gap(panel,2);
++
++        LinearLayout scales=ui.row(),finish=ui.row();
++        minus=tool(ui,"minus.magnifyingglass","缩小",()->step(-.5f));
++        plus=tool(ui,"plus.magnifyingglass","放大",()->step(.5f));
++        scales.addView(minus,ui.box(44,44));
++        ui.gap(scales,2);
++        percent=ui.label("100%",15,ui.ink,false);
++        percent.setTypeface(Typeface.MONOSPACE);
++        percent.setGravity(Gravity.CENTER);
++        percent.setMinWidth(Math.max(ui.dp(48),(int)Math.ceil(percent.getPaint().measureText("100%"))));
++        scales.addView(percent,ui.box(-2,44));
++        ui.gap(scales,2);
++        scales.addView(plus,ui.box(44,44));
++        Button reset=ui.button("还原",HandyUi.QUIET,()->{
++            if(active){desktop.fitToScreen();dismiss();}
++        });
++        reset.setMinWidth(ui.dp(44));ui.pad(reset,5,0);
++        finish.addView(reset,ui.box(-2,44));
++        ui.gap(finish,2);
++        Button done=ui.button("完成",HandyUi.PRIMARY,()->{if(active)dismiss();});
++        done.setMinWidth(ui.dp(56));
++        finish.addView(done,ui.box(-2,44));
++        // A narrow split screen or large font gets two rows instead of smaller targets.
++        LinearLayout actions=new LinearLayout(activity) {
++            @Override protected void onMeasure(int w,int h) {
++                scales.measure(0,0);finish.measure(0,0);
++                int required=scales.getMeasuredWidth()+ui.dp(2)+finish.getMeasuredWidth();
++                boolean wrap=MeasureSpec.getMode(w)!=MeasureSpec.UNSPECIFIED&&MeasureSpec.getSize(w)<required;
++                setOrientation(wrap?VERTICAL:HORIZONTAL);
++                super.onMeasure(w,h);
++            }
++        };
++        actions.setGravity(Gravity.CENTER);
++        actions.addView(scales,ui.box(-2,-2));
++        actions.addView(new android.widget.Space(activity),ui.box(2,2));
++        actions.addView(finish,ui.box(-2,-2));
++        panel.addView(actions,ui.box(-2,-2));
++        panel.setGravity(Gravity.CENTER_HORIZONTAL);
++        // Measure the wrapped hint at its final width. Otherwise a weighted TextView
++        // can be narrowed after height measurement, clipping its last line.
++        ScrollView sheet=new ScrollView(activity) {
++            @Override protected void onMeasure(int w,int h) {
++                int width=ui.dp(260);
++                if(MeasureSpec.getMode(w)!=MeasureSpec.UNSPECIFIED)width=Math.min(width,MeasureSpec.getSize(w));
++                super.onMeasure(MeasureSpec.makeMeasureSpec(width,MeasureSpec.EXACTLY),h);
++            }
++        };
++        sheet.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
++        sheet.addView(panel,new ScrollView.LayoutParams(-1,-2));
++        FrameLayout.LayoutParams where=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.END);
++        where.setMargins(ui.dp(6),ui.dp(6),ui.dp(6),ui.dp(6));
++        layer.addView(sheet,where);
++        setContentView(layer);
++        window.setLayout(-1,-1);
++    }
++
++    private static Button tool(HandyUi ui,String symbol,String label,Runnable action) {
++        Button b=ui.button("",HandyUi.QUIET,action);
++        b.setPadding(0,0,0,0);
++        MobileIcons.icon(b,symbol,label,20);
++        return b;
++    }
++
++    @Override protected void onStart() {
++        super.onStart();
++        priorAlpha=chrome.getAlpha();
++        chrome.setAlpha(0f);
++        active=true;
++        desktop.browsing(true);
++        refresh();
++    }
++
++    @Override protected void onStop() {
++        if(active) {
++            active=false;
++            desktop.browsing(false);
++            chrome.setAlpha(priorAlpha);
++        }
++        super.onStop();
++    }
++
++    void cursor(int x,int y) {
++        cursorX=x;cursorY=y;
++        locate.setVisibility(desktop.viewport().containsPixel(x,y)?View.VISIBLE:View.GONE);
++    }
++
++    private void step(float delta) {
++        if(active){desktop.zoomStep(delta);refresh();}
++    }
++
++    private void refresh() {
++        float scale=desktop.viewport().factor();
++        int value=Math.round(100*scale);
++        if(value!=last) {last=value;percent.setText(value+"%");}
++        minus.setEnabled(scale>1f);
++        plus.setEnabled(scale<4f);
++    }
++
++    private boolean gesture(View layer,MotionEvent event) {
++        if(!active)return true;
++        layer.getLocationOnScreen(start);
++        desktop.getLocationOnScreen(end);
++        MotionEvent local=MotionEvent.obtain(event);
++        try {
++            local.offsetLocation(start[0]-end[0],start[1]-end[1]);
++            desktop.onTouchEvent(local);
++        } finally {local.recycle();}
++        refresh();
++        return true;
++    }
++}
 diff --git a/app/src/main/java/com/limelight/control/Macro.java b/app/src/main/java/com/limelight/control/Macro.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..124293640ea45199bf98c4b9b2759f290d329b54
@@ -19521,10 +19720,10 @@ index 0000000000000000000000000000000000000000..39bc80e3ae8021eeebf850364ec7fe83
 +}
 diff --git a/app/src/main/java/com/limelight/control/MobileIcons.java b/app/src/main/java/com/limelight/control/MobileIcons.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..15d8c0021c706d29107cb0127dcf89c1d4e0bdab
+index 0000000000000000000000000000000000000000..1d94454e3bab0f61b38d016efd497f1184119745
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/MobileIcons.java
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,211 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -19608,6 +19807,10 @@ index 0000000000000000000000000000000000000000..15d8c0021c706d29107cb0127dcf89c1
 +            case "lock": return R.drawable.handy_ui_lock;
 +            case "macwindow.on.rectangle": return R.drawable.handy_ui_macwindow_on_rectangle;
 +            case "magnifyingglass": return R.drawable.handy_ui_magnifyingglass;
++            case "scope": return R.drawable.handy_ui_scope;
++            case "plus.magnifyingglass": return R.drawable.handy_ui_plus_magnifyingglass;
++            case "minus.magnifyingglass": return R.drawable.handy_ui_minus_magnifyingglass;
++            case "magnifyingglass.circle.fill": return R.drawable.handy_ui_magnifyingglass_circle_fill;
 +            case "mic": return R.drawable.handy77_mic;
 +            case "minus": return R.drawable.handy_ui_minus;
 +            case "minus.circle": return R.drawable.handy_ui_minus_circle;
@@ -20878,10 +21081,10 @@ index 0000000000000000000000000000000000000000..90c0e5a18f0cd6fefffee32f3cb60983
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeActivity.java b/app/src/main/java/com/limelight/control/OfficeActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..1b8845b5c764becf35abc3017368fdc098e5aec4
+index 0000000000000000000000000000000000000000..f4e7821b382fa5bbec013efccafcb7f7fb90fb16
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeActivity.java
-@@ -0,0 +1,2644 @@
+@@ -0,0 +1,2680 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -20932,6 +21135,7 @@ index 0000000000000000000000000000000000000000..1b8845b5c764becf35abc3017368fdc0
 +    private FrameLayout mediaViewport;
 +    private ConnectionScreen connectionScreen;
 +    private OfficeDesktopView desktop;
++    private LocalZoomDialog localZoom;
 +    private OfficeVideoSurface video;
 +    private SpatialVideoLayer videoLayer;
 +    private int scaleMode;
@@ -21481,7 +21685,7 @@ index 0000000000000000000000000000000000000000..1b8845b5c764becf35abc3017368fdc0
 +            // A restored transport can be the very same object in a new
 +            // Activity. Never let a callback from its retired UI send events.
 +            private boolean ownsInput() {
-+                return !displayOnly&&pointer==local&&target!=null&&target==session&&
++                return !displayOnly&&localZoom==null&&pointer==local&&target!=null&&target==session&&
 +                        target.owner.get()==OfficeActivity.this&&target.connection==connection&&
 +                        !target.closed&&!target.failed.get()&&!target.awaitingPicture&&
 +                        connection.isInputChannelReady();
@@ -21837,8 +22041,10 @@ index 0000000000000000000000000000000000000000..1b8845b5c764becf35abc3017368fdc0
 +                actions.add(()->setRequestedOrientation(sessionOrientation=ActivityInfo.SCREEN_ORIENTATION_USER));
 +            }
 +        }
++        if(toolbarScroll!=null&&toolbarScroll.sessionRailActive())addLocalZoom(names,actions);
 +        if(!displayOnly&&session!=null&&session.controlsEnabled&&purpose==Purpose.DISPLAY) {
-+            names.add(browseOnly?"退出浏览，恢复"+(directTouch?"触控":"鼠标"):"浏览画面 · 单指平移，双指缩放");
++            names.add(browseOnly?"退出浏览，恢复"+(directTouch?"触控":"鼠标"):
++                    temporaryRoute?"浏览画面 · 关闭远程指针":"浏览画面 · 保持关闭远程指针");
 +            actions.add(()->{
 +                if(session==null||!session.controlsEnabled||purpose!=Purpose.DISPLAY)return;
 +                browseOnly=!browseOnly;
@@ -21870,12 +22076,40 @@ index 0000000000000000000000000000000000000000..1b8845b5c764becf35abc3017368fdc0
 +    private void showDisplayOptions(String title,String[] labels,Runnable[] actions) {
 +        java.util.List<String> names=new java.util.ArrayList<>(java.util.Arrays.asList(labels));
 +        java.util.List<Runnable> commands=new java.util.ArrayList<>(java.util.Arrays.asList(actions));
++        if(toolbarScroll!=null&&!toolbarScroll.sessionRailActive())addLocalZoom(names,commands);
 +        if(desktop!=null&&desktop.viewport().factor()>1f) {
 +            names.add("重置本机画面缩放");
 +            commands.add(()->{if(desktop!=null)desktop.fitToScreen();});
 +        }
 +        names.add("设置");commands.add(this::showTabletSettings);
 +        showActions(title,names.toArray(new String[0]),commands.toArray(new Runnable[0]));
++    }
++    private boolean canBrowse(Session host) {
++        return host!=null&&session==host&&host.owner.get()==this&&!host.closed&&!host.failed.get()&&
++                !controllerOnly&&purpose==Purpose.DISPLAY&&host.display&&host.firstRendered&&resumed&&
++                !backgroundPaused&&!host.awaitingPicture&&!host.awaitingState&&!host.pcRecovering&&
++                !openingFiles&&!visitingFiles&&!permissionPause&&switchTarget==null&&!isFinishing()&&
++                chrome!=null&&chrome.getVisibility()==View.VISIBLE&&desktop!=null&&desktop.canBrowse()&&localZoom==null;
++    }
++    private void addLocalZoom(java.util.List<String> labels,java.util.List<Runnable> commands) {
++        Session host=session;
++        if(!canBrowse(host))return;
++        OfficeDesktopView surface=desktop;
++        labels.add(surface.viewport().factor()>1f?"平移与缩放":"浏览与缩放");
++        commands.add(()->{
++            if(desktop!=surface||!canBrowse(host))return;
++            stopTilt();cancelInput();
++            LocalZoomDialog dialog=new LocalZoomDialog(this,surface,chrome);
++            localZoom=dialog;
++            dialog.setOnDismissListener(d->{if(localZoom==dialog)localZoom=null;});
++            if(remotePointerValid)dialog.cursor(remotePointerX,remotePointerY);
++            dialog.show();
++        });
++    }
++    private void closeLocalZoom() {
++        LocalZoomDialog dialog=localZoom;
++        localZoom=null;
++        if(dialog!=null)dialog.dismiss();
 +    }
 +    private boolean canChangeResolution() {
 +        return !temporaryRoute&&!displayOnly&&!controllerOnly&&purpose==Purpose.DISPLAY&&session!=null&&
@@ -22337,6 +22571,7 @@ index 0000000000000000000000000000000000000000..1b8845b5c764becf35abc3017368fdc0
 +        } else configureDesktop(current);
 +    }
 +    private void controlsReady(Session current, boolean ready) {
++        if(!ready&&current==session)closeLocalZoom();
 +        if (displayOnly || session != current || current.closed) return;
 +        current.controlsRequested=ready;
 +        ready=ready&&switchTarget==null&&!current.pcRecovering&&!current.awaitingState&&!current.awaitingPicture&&
@@ -22361,10 +22596,16 @@ index 0000000000000000000000000000000000000000..1b8845b5c764becf35abc3017368fdc0
 +    private void pointerDesktop(Session current, int w, int h, int x, int y, boolean fromFrame, boolean visible) {
 +        boolean changed = pointerWidth != w || pointerHeight != h;
 +        if (changed) {
++            closeLocalZoom();
 +            pointerWidth=w; pointerHeight=h; pointerFrameInitialized=false;remotePointerValid=false;localMovePending=false;
 +            if(overlay!=null)overlay.cancelInput();
 +            cursor.setDesktop(w,h);
 +            if(toolbarScroll!=null)toolbarScroll.desktopSize(w,h);
++        }
++        if (fromFrame) {
++            remotePointerValid=visible;
++            if (visible) { remotePointerX=x; remotePointerY=y; }
++            if(localZoom!=null)localZoom.cursor(visible?x:-1,visible?y:-1);
 +        }
 +        if (displayOnly || !current.connection.canUseInput()) {
 +            if (fromFrame) {
@@ -22372,10 +22613,6 @@ index 0000000000000000000000000000000000000000..1b8845b5c764becf35abc3017368fdc0
 +                if (visible) cursor.setPosition(x,y);
 +            }
 +            return;
-+        }
-+        if (fromFrame) {
-+            remotePointerValid=visible;
-+            if (visible) { remotePointerX=x; remotePointerY=y; }
 +        }
 +        if (current.connection.isVersion2()) {
 +            if (changed || (fromFrame && !pointerFrameInitialized)) {
@@ -22583,6 +22820,7 @@ index 0000000000000000000000000000000000000000..1b8845b5c764becf35abc3017368fdc0
 +        initialError="临时访问已结束，请返回电脑列表重新核对。";
 +    }
 +    private void releaseSession() {
++        closeLocalZoom();
 +        dismissStatus();
 +        backgroundPaused=false;
 +        if(connectionScreen!=null)connectionScreen.clearStill();
@@ -22624,7 +22862,7 @@ index 0000000000000000000000000000000000000000..1b8845b5c764becf35abc3017368fdc0
 +    // A focused dialog has its own window and checks that focus separately.
 +    boolean ownsClipboardSession(ControlPanel source,OfficeConnection connection) {
 +        Session current=session;
-+        return localPasteDesktop()&&source==panel&&current!=null&&connection==current.connection&&
++        return localZoom==null&&localPasteDesktop()&&source==panel&&current!=null&&connection==current.connection&&
 +                current.owner.get()==this&&resumed&&!temporaryRoute&&!displayOnly&&
 +                current.firstRendered&&current.controlsEnabled&&!current.closed&&!current.failed.get()&&
 +                !current.awaitingPicture&&!current.awaitingState&&!current.pcRecovering&&!backgroundPaused&&
@@ -22654,7 +22892,7 @@ index 0000000000000000000000000000000000000000..1b8845b5c764becf35abc3017368fdc0
 +        super.onRequestPermissionsResult(code,names,grants);
 +    }
 +    @Override public void onConfigurationChanged(Configuration config) {
-+        super.onConfigurationChanged(config);stopTilt();cancelInput();
++        super.onConfigurationChanged(config);closeLocalZoom();stopTilt();cancelInput();
 +        if (overlay != null) { overlay.refreshLayout(); overlay.setStatsOffset(dp(ConnectionScreen.barDp(this))); }
 +        if (panel != null) panel.refreshLayout();
 +        if (toolbarScroll != null) toolbarScroll.refresh();
@@ -22697,6 +22935,7 @@ index 0000000000000000000000000000000000000000..1b8845b5c764becf35abc3017368fdc0
 +    }
 +    @Override protected void onPause() {
 +        resumed = false;windowFocused=false;
++        closeLocalZoom();
 +        dismissStatus();
 +        explicitAttempt=false;cancelRelease();
 +        if(session!=null&&(session.failed.get()||session.connection.remoteEnded()))manualRetry=true;
@@ -25628,10 +25867,10 @@ index 0000000000000000000000000000000000000000..3c1b457e5028dde8fc28081edb791181
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeDesktopView.java b/app/src/main/java/com/limelight/control/OfficeDesktopView.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..6638264918b3a71a6b00a0b2c1a0348649572ff6
+index 0000000000000000000000000000000000000000..ad1b29516c57dc9e218d6638a865dafbeabc0933
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeDesktopView.java
-@@ -0,0 +1,625 @@
+@@ -0,0 +1,643 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -25677,6 +25916,7 @@ index 0000000000000000000000000000000000000000..6638264918b3a71a6b00a0b2c1a03486
 +    private DisplayGrid grid;
 +    private Rect videoCutout;
 +    private Runnable transformListener;
++    private boolean browsing;
 +    private final List<Runnable> drawComplete = new ArrayList<>(2);
 +
 +    public OfficeDesktopView(Context context) {
@@ -25765,7 +26005,24 @@ index 0000000000000000000000000000000000000000..6638264918b3a71a6b00a0b2c1a03486
 +        changed();
 +    }
 +    void beginPinch() { viewport().beginPinch(); }
++    boolean canBrowse() {
++        return !gesturesBlocked&&reading==null&&getWidth()>0&&getHeight()>0&&manual.containsPixel(0,0);
++    }
++    void browsing(boolean value) {
++        browsing=value;
++        pointer=-1;waitForNewContact=true;
++        // A pinch begun before a change of input mode must never resume afterwards.
++        beginPinch();
++        if(value&&manual.factor()==1f&&manual.adjustZoom(2f))changed();
++    }
++    void zoomStep(float delta) {
++        if(browsing&&manual.adjustZoom(manual.factor()+delta))changed();
++    }
++    void centerZoom(int x,int y) {
++        if(browsing&&manual.locateCursor(x,y))changed();
++    }
 +    void pinch(float fromX, float fromY, float toX, float toY, float ratio) {
++        if(browsing&&Float.isFinite(ratio))ratio=Math.min(ratio,Math.max(1f,4f/manual.factor()));
 +        if (viewport().pinch(fromX, fromY, toX, toY, ratio)) {
 +            manualReading = reading != null;
 +            changed();
@@ -37088,10 +37345,10 @@ index 0000000000000000000000000000000000000000..7a07078fae60e9b3dc221e01ee040605
 +}
 diff --git a/app/src/main/java/com/limelight/control/TabletSessionTools.java b/app/src/main/java/com/limelight/control/TabletSessionTools.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..6941bc93f6b066816ecc04e23d9bf66c61720dae
+index 0000000000000000000000000000000000000000..3e656711e67ea4565c4b04b555a6ad681bddd6cd
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/TabletSessionTools.java
-@@ -0,0 +1,1115 @@
+@@ -0,0 +1,1117 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -37618,6 +37875,8 @@ index 0000000000000000000000000000000000000000..6941bc93f6b066816ecc04e23d9bf66c
 +        if(title.startsWith("旋转")||title.startsWith("跟随设备"))return "rotate.right";
 +        if(title.startsWith("调整分辨率"))return "display";
 +        if(title.startsWith("还原画面"))return "arrow.down.right.and.arrow.up.left";
++        if(title.equals("浏览与缩放"))return "plus.magnifyingglass";
++        if(title.equals("平移与缩放"))return "magnifyingglass.circle.fill";
 +        if(title.startsWith("浏览")||title.startsWith("退出浏览"))return "eye";
 +        if(title.startsWith("连接状态"))return "arrow.left.arrow.right";
 +        if(title.startsWith("剪贴板"))return "doc.on.clipboard";
@@ -43782,6 +44041,19 @@ index 0000000000000000000000000000000000000000..b882e5e56ac4682a67e50eb65a36cc83
 +        android:strokeLineCap="round" android:strokeLineJoin="round"
 +        android:fillColor="#00000000" android:pathData="M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0Z M15 15L21 21"/>
 +</vector>
+diff --git a/app/src/main/res/drawable/handy_ui_magnifyingglass_circle_fill.xml b/app/src/main/res/drawable/handy_ui_magnifyingglass_circle_fill.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..f2caaed719aed04f2344c6eb4568de8d8b846f1b
+--- /dev/null
++++ b/app/src/main/res/drawable/handy_ui_magnifyingglass_circle_fill.xml
+@@ -0,0 +1,7 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp"
++    android:viewportWidth="24" android:viewportHeight="24">
++    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="0"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:fillColor="#FFFFFFFF" android:pathData="M1 12a11 11 0 1 0 22 0a11 11 0 1 0 -22 0Z M5.25 10.25A5 5 0 1 1 14.42 13L18.18 16.76A1 1 0 0 1 16.76 18.18L13 14.42A5 5 0 0 1 5.25 10.25Z M7.05 10.25a3.2 3.2 0 1 0 6.4 0a3.2 3.2 0 1 0 -6.4 0Z"/>
++</vector>
 diff --git a/app/src/main/res/drawable/handy_ui_minus.xml b/app/src/main/res/drawable/handy_ui_minus.xml
 new file mode 100644
 index 0000000000000000000000000000000000000000..68ef3d917d5deebef2c5287a0a84dbfe39b2a106
@@ -43807,6 +44079,19 @@ index 0000000000000000000000000000000000000000..99b1c431f5df43d93123f86468fabd7c
 +    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.75"
 +        android:strokeLineCap="round" android:strokeLineJoin="round"
 +        android:fillColor="#00000000" android:pathData="M2.5 12a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z M7 12H17"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy_ui_minus_magnifyingglass.xml b/app/src/main/res/drawable/handy_ui_minus_magnifyingglass.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..85c921badde414171d1d3761664440f6a896d1e3
+--- /dev/null
++++ b/app/src/main/res/drawable/handy_ui_minus_magnifyingglass.xml
+@@ -0,0 +1,7 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp"
++    android:viewportWidth="24" android:viewportHeight="24">
++    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.75"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:fillColor="#00000000" android:pathData="M2.5 10a7.5 7.5 0 1 0 15 0a7.5 7.5 0 1 0 -15 0Z M15.4 15.4L21.6 21.6 M6.6 10h6.8"/>
 +</vector>
 diff --git a/app/src/main/res/drawable/handy_ui_network.xml b/app/src/main/res/drawable/handy_ui_network.xml
 new file mode 100644
@@ -43941,6 +44226,19 @@ index 0000000000000000000000000000000000000000..29f14487653fb86838abd6bf03f33aa3
 +        android:strokeLineCap="round" android:strokeLineJoin="round"
 +        android:fillColor="#00000000" android:pathData="M2.5 12a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0Z M7 12H17M12 7V17"/>
 +</vector>
+diff --git a/app/src/main/res/drawable/handy_ui_plus_magnifyingglass.xml b/app/src/main/res/drawable/handy_ui_plus_magnifyingglass.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..331e037fdfa21fae67fe522ca37aa657d4d24aa3
+--- /dev/null
++++ b/app/src/main/res/drawable/handy_ui_plus_magnifyingglass.xml
+@@ -0,0 +1,7 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp"
++    android:viewportWidth="24" android:viewportHeight="24">
++    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.75"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:fillColor="#00000000" android:pathData="M2.5 10a7.5 7.5 0 1 0 15 0a7.5 7.5 0 1 0 -15 0Z M15.4 15.4L21.6 21.6 M6.6 10h6.8 M10 6.6v6.8"/>
++</vector>
 diff --git a/app/src/main/res/drawable/handy_ui_power.xml b/app/src/main/res/drawable/handy_ui_power.xml
 new file mode 100644
 index 0000000000000000000000000000000000000000..471d3b46938605d0e2e25f90b45fd01bd6fcb5ba
@@ -44006,6 +44304,19 @@ index 0000000000000000000000000000000000000000..3ab61b6d1cbc2a6dbf355db18338ff4d
 +    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.75"
 +        android:strokeLineCap="round" android:strokeLineJoin="round"
 +        android:fillColor="#00000000" android:pathData="M3 8C4 1 17 .2 19.5 7M19.7 2V7H14.7M9.5 11H20q2 0 2 2V19q0 2 -2 2H9.5q-2 0 -2 -2V13q0 -2 2 -2Z M3 11V20"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy_ui_scope.xml b/app/src/main/res/drawable/handy_ui_scope.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..667058f214fc50c69a02e56b911a23d615c3e7e0
+--- /dev/null
++++ b/app/src/main/res/drawable/handy_ui_scope.xml
+@@ -0,0 +1,7 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp"
++    android:viewportWidth="24" android:viewportHeight="24">
++    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.75"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:fillColor="#00000000" android:pathData="M4 12a8 8 0 1 0 16 0a8 8 0 1 0 -16 0Z M1 12h6M17 12h6M12 1v6M12 17v6 M10.5 12a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0Z"/>
 +</vector>
 diff --git a/app/src/main/res/drawable/handy_ui_square_and_arrow_down.xml b/app/src/main/res/drawable/handy_ui_square_and_arrow_down.xml
 new file mode 100644

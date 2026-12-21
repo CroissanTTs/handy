@@ -7,7 +7,7 @@
     "path": "docs/collaboration/handy-design-v2-controls.md",
     "sha256": "e24d0d358e69bade261fd46371c04c6869662e1ca255735ba55a0e251f4ff7ca"
   },
-  "android": "0.15.0-rc.25",
+  "android": "0.15.0-rc.26",
   "scope": "移动控制端，手机与平板横竖屏。逐项比对设计、源码和所覆盖的自动化场景。没有将模拟截图视作实机验证。",
   "states": {
     "aligned": "控件和交互对齐",
@@ -195,7 +195,7 @@
     {"page":"M25","row":5,"control":"传输结果、关闭","state":"aligned","evidence":"FileTransferActivity.showReceipts 区分已保存、回执未确认、失败、已取消和未开始，可重看，撤权清除旧结果。"},
     {"page":"M26","row":1,"control":"显示与控制、仅显示","state":"aligned","evidence":"OfficeActivity 首帧与输入就绪分开，OfficeToolbar 只读不显示鼠标、输入和外接键，临时访问不触发正式桌面恢复。"},
     {"page":"M26","row":2,"control":"仅控制、纯文字输入","state":"aligned","evidence":"OfficeActivity、InputDock 和 ControlPanel 在纯文字模式保留整行可点的 44 dp 输入区、麦克风与收起。停止订阅画面，禁止远端退格、修饰键及物理键转发。"},
-    {"page":"M26","row":3,"control":"兼容工具、全屏、工具栏","state":"platform","evidence":"OfficeToolbar 仅在小窗口、特大字号、临时或非桌面等条件使用兼容栏。平板头高 48、把手 44 × 60，保留 Android 控制器功能。旧串流入口的键盘折叠也改用同一键盘图形和 44 dp 热区。"},
+    {"page":"M26","row":3,"control":"兼容工具、全屏、工具栏","state":"platform","evidence":"OfficeToolbar 仅在小窗口、特大字号、临时或非桌面等条件使用兼容栏。平板头高 48、把手 44 × 60，保留 Android 控制器功能。旧串流入口的键盘折叠也改用同一键盘图形和 44 dp 热区。 LocalZoomDialog 参照 Apple 86 兼容查看面板，定位光标、缩小、放大与调整入口均有矢量图标。普通悬浮栏从画面内的设置进入，兼容工具从画面进入。"},
     {"page":"M26","row":4,"control":"兼容快捷键","state":"aligned","evidence":"ControlPanel 兼容按键面板支持左右修饰键暂存、清空和单独发送，按下一键后逆序释放，折叠或失去输入权限清空。"},
     {"page":"M26","row":5,"control":"触控手势说明","state":"aligned","evidence":"SessionOverlay 按鼠标、直接触控和本机浏览提供手势说明。TrackpadTouch 与 TabletSessionTools 处理失焦释放及浮层触点隔离。"}
   ]

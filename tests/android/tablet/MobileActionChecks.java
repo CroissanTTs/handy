@@ -11,8 +11,27 @@ import static org.junit.Assert.assertTrue;
 final class MobileActionChecks {
     private MobileActionChecks() {}
 
+    // A weighted caption may be remeasured at its final width after its parent's
+    // height was fixed. Check the actual last line, not just the touch target.
+    private static void verifyText(TextView view,String scene) {
+        android.text.Layout layout=view.getLayout();
+        if(layout==null||view.getText().length()==0||layout.getLineCount()==0)return;
+        int available=view.getHeight()-view.getCompoundPaddingTop()-view.getCompoundPaddingBottom();
+        int width=view.getWidth()-view.getCompoundPaddingLeft()-view.getCompoundPaddingRight();
+        if(available<=0||width<=0)return;
+        int last=layout.getLineCount()-1;
+        String detail=scene+" "+view.getClass().getSimpleName();
+        assertTrue(detail+" last line clipped",layout.getLineBottom(last)<=available+1);
+        for(int i=0;i<=last;i++) {
+            if(layout.getEllipsisCount(i)>0)continue; // Intentional abbreviation of long device names.
+            assertTrue(detail+" line too wide",layout.getLineMax(i)<=width+1.5f);
+        }
+    }
+
     static void verify(View view, String scene) {
         if (view.getVisibility() != View.VISIBLE || view.getAlpha() == 0f) return;
+        if(view instanceof TextView t&&!(view instanceof EditText)&&!(view instanceof LiveImeView))
+            verifyText(t,scene);
         if (view instanceof ViewGroup group) {
             for (int i = 0; i < group.getChildCount(); i++) verify(group.getChildAt(i), scene);
         }

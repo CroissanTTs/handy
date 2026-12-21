@@ -1,6 +1,6 @@
-# Handy Windows RC 29 与 Android RC 25
+# Handy Windows RC 29 与 Android RC 26
 
-Windows 解压 `Handy-Windows-0.15.0-rc.29.zip`，在完整目录中打开 `Handy.exe`。本次更新 Windows 控制端的画面解码。Android 仍可使用 `Handy-Android-0.15.0-rc.25.apk`。手机和 Mac 无需为本次解码改动重新配对。
+Windows 解压 `Handy-Windows-0.15.0-rc.29.zip`，在完整目录中打开 `Handy.exe`。本次更新 Windows 控制端的画面解码。[Android 的本机查看面板](release-android-0.15.0-rc.26.md) 可独立安装 `Handy-Android-0.15.0-rc.26.apk`，之前的 RC 25 仍然可用。手机和 Mac 无需为本次解码改动重新配对。
 
 ## 滚动长文档
 

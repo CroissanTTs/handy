@@ -92,6 +92,234 @@ public class SessionChromeParityTest {
         View item=required(root,title);
         assertTrue(title,item.isEnabled()&&item.performClick());
     }
+    @Test public void localZoomOnlyMovesTheViewportAndIgnoresRetiredButtons() throws Exception {
+        Activity a=Robolectric.buildActivity(Activity.class).setup().get();
+        HandyUi.preferences(a).edit().putString("theme","dark").apply();
+        FrameLayout chrome=new FrameLayout(a);
+        OfficeDesktopView desktop=new OfficeDesktopView(a);
+        desktop.setDesktopSize(1920,1080);
+        layout(desktop,844,390);
+        assertTrue(desktop.canBrowse());
+        LocalZoomDialog dialog=new LocalZoomDialog(a,desktop,chrome);
+        dialog.show();
+        View root=dialog.findViewById(android.R.id.content);
+        layout(root,844,390);
+        assertEquals(0f,chrome.getAlpha(),.001f);
+        assertNull(find(root,"定位光标"));
+        assertNotNull(find(root,"200%"));
+        for(String label:new String[]{"缩小","放大"}) {
+            TextView key=(TextView)required(root,label);
+            assertEquals("",key.getText().toString());
+            assertNotNull(key.getCompoundDrawables()[0]);
+        }
+        dialog.cursor(1920,0);
+        assertNull(find(root,"定位光标"));
+        dialog.cursor(1200,440);
+        layout(root,844,390);
+        render(root,"browse-dark");
+        click(root,"定位光标");
+        assertEquals(422,desktop.viewport().screenX(1200.5f),.01f);
+        assertEquals(195,desktop.viewport().screenY(440.5f),.01f);
+        dialog.cursor(-1,-1);
+        assertNull(find(root,"定位光标"));
+        click(root,"放大");
+        assertNotNull(find(root,"250%"));
+        assertEquals(422,desktop.viewport().screenX(1200.5f),.01f);
+        for(int i=0;i<3;i++)click(root,"放大");
+        assertEquals(4f,desktop.viewport().factor(),.001f);
+        assertFalse(required(root,"放大").isEnabled());
+        desktop.beginPinch();
+        desktop.pinch(400,200,400,200,1.5f);
+        assertEquals(4f,desktop.viewport().factor(),.001f);
+        View stale=required(root,"还原");
+        click(root,"完成");
+        assertFalse(dialog.isShowing());
+        assertEquals(1f,chrome.getAlpha(),.001f);
+        stale.performClick();
+        assertEquals(4f,desktop.viewport().factor(),.001f);
+        desktop.beginPinch();
+        desktop.pinch(400,200,400,200,1.5f);
+        assertEquals(6f,desktop.viewport().factor(),.001f);
+        desktop.close();
+    }
+
+    @Test public void localZoomKeepsExistingScaleAndResetClosesWithoutChangingDesktopSize() throws Exception {
+        Activity a=Robolectric.buildActivity(Activity.class).setup().get();
+        FrameLayout chrome=new FrameLayout(a);
+        OfficeDesktopView desktop=new OfficeDesktopView(a);
+        assertFalse(desktop.canBrowse());
+        desktop.setDesktopSize(1661,1080);
+        layout(desktop,390,844);
+        desktop.blockGestures(true);
+        assertFalse(desktop.canBrowse());
+        desktop.blockGestures(false);
+        desktop.beginPinch();
+        desktop.pinch(200,390,200,390,1.5f);
+        LocalZoomDialog dialog=new LocalZoomDialog(a,desktop,chrome);
+        dialog.show();
+        View root=dialog.findViewById(android.R.id.content);
+        dialog.cursor(1660,1079);
+        layout(root,390,844);
+        assertNotNull(find(root,"150%"));
+        click(root,"缩小");
+        assertFalse(required(root,"缩小").isEnabled());
+        click(root,"定位光标");
+        assertEquals(2f,desktop.viewport().factor(),.001f);
+        assertTrue(desktop.viewport().screenX(1660.5f)<390);
+        assertTrue(desktop.viewport().screenY(1079.5f)<844);
+        click(root,"还原");
+        assertFalse(dialog.isShowing());
+        assertEquals(1f,desktop.viewport().factor(),.001f);
+        assertEquals(390,desktop.viewport().screenX(1661),.01f);
+        desktop.close();
+    }
+
+    @Test public void localZoomFitsCompactWindows() throws Exception {
+        Activity a=Robolectric.buildActivity(Activity.class).setup().get();
+        HandyUi.preferences(a).edit().putString("theme","light").apply();
+        FrameLayout chrome=new FrameLayout(a);
+        OfficeDesktopView desktop=new OfficeDesktopView(a);
+        desktop.setDesktopSize(1920,1080);
+        layout(desktop,320,568);
+        LocalZoomDialog dialog=new LocalZoomDialog(a,desktop,chrome);
+        dialog.show();
+        View root=dialog.findViewById(android.R.id.content);
+        dialog.cursor(241,201);
+        for(int[] size:new int[][]{{1180,820},{390,844},{320,568},{240,320},{844,200}}) {
+            layout(root,size[0],size[1]);
+            render(root,"browse-"+size[0]);
+            for(String label:new String[]{"定位光标","缩小","放大","还原","完成"}) {
+                View button=required(root,label);
+                android.graphics.Rect rect=new android.graphics.Rect(0,0,button.getWidth(),button.getHeight());
+                ((ViewGroup)root).offsetDescendantRectToMyCoords(button,rect);
+                assertTrue(label+" "+rect,rect.left>=0&&rect.right<=size[0]&&rect.top>=0&&rect.bottom<=size[1]);
+            }
+        }
+        dialog.onBackPressed();
+        assertFalse(dialog.isShowing());
+        assertEquals(1f,chrome.getAlpha(),.001f);
+        assertEquals(2f,desktop.viewport().factor(),.001f);
+        desktop.close();
+    }
+
+    @Test public void localZoomLargeTypeRemainsReadable() throws Exception {
+        org.robolectric.RuntimeEnvironment.setFontScale(1.65f);
+        try {
+            Activity a=Robolectric.buildActivity(Activity.class).setup().get();
+            HandyUi.preferences(a).edit().putString("theme","dark").apply();
+            OfficeDesktopView desktop=new OfficeDesktopView(a);
+            desktop.setDesktopSize(1920,1080);
+            layout(desktop,280,480);
+            LocalZoomDialog dialog=new LocalZoomDialog(a,desktop,new FrameLayout(a));
+            dialog.show();
+            View root=dialog.findViewById(android.R.id.content);
+            dialog.cursor(1840,80);
+            layout(root,280,480);
+            render(root,"browse-large");
+            TextView hint=(TextView)required(root,"本机查看 · 单指平移，双指缩放");
+            int lines=hint.getLineCount();
+            assertTrue("All gesture hints must be visible, including pinch",
+                    hint.getLayout().getLineBottom(lines-1)<=hint.getHeight());
+            assertEquals(hint.getText().length(),hint.getLayout().getLineEnd(lines-1));
+            for(String title:new String[]{"还原","完成","200%"}) {
+                TextView label=(TextView)required(root,title);
+                assertEquals(title,1,label.getLineCount());
+                assertEquals(title,0,label.getLayout().getEllipsisCount(0));
+                assertTrue(title,label.getLayout().getLineWidth(0)<=label.getWidth());
+            }
+            dialog.dismiss();
+            desktop.close();
+        } finally {org.robolectric.RuntimeEnvironment.setFontScale(1f);}
+    }
+
+    private static void pan(View root,int action,int x,int y) {
+        long now=SystemClock.uptimeMillis();
+        android.view.MotionEvent e=android.view.MotionEvent.obtain(now-10,now,action,x,y,0);
+        try {root.dispatchTouchEvent(e);} finally {e.recycle();}
+    }
+
+    @Test public void zoomGestureIsLocalAndOldContactCannotContinueAfterDismiss() {
+        Activity a=Robolectric.buildActivity(Activity.class).setup().get();
+        FrameLayout chrome=new FrameLayout(a);
+        OfficeDesktopView desktop=new OfficeDesktopView(a);
+        desktop.setDesktopSize(1920,1080);
+        layout(desktop,844,390);
+        LocalZoomDialog d=new LocalZoomDialog(a,desktop,chrome);
+        d.show();
+        View root=d.findViewById(android.R.id.content);
+        layout(root,844,390);
+        float before=desktop.viewport().left();
+        pan(root,android.view.MotionEvent.ACTION_DOWN,40,200);
+        pan(root,android.view.MotionEvent.ACTION_MOVE,70,200);
+        assertEquals(before+30,desktop.viewport().left(),.01f);
+        d.dismiss();
+        pan(root,android.view.MotionEvent.ACTION_MOVE,100,200);
+        pan(desktop,android.view.MotionEvent.ACTION_MOVE,130,200);
+        assertEquals(before+30,desktop.viewport().left(),.01f);
+        desktop.close();
+    }
+
+    private static int optionIndex(AlertDialog d,String name) {
+        android.widget.ListAdapter list=d.getListView().getAdapter();
+        for(int i=0;i<list.getCount();i++)if(name.equals(list.getItem(i)))return i;
+        return -1;
+    }
+
+    @Test public void compatibilityZoomWaitsForAFrameAndRejectsRetiredViewOnlyActions() throws Exception {
+        OfficeActivity a=Robolectric.buildActivity(OfficeActivity.class).get();
+        field(a,"displayOnly",true);
+        OfficeActivity.Session session=new OfficeActivity.Session(a,"test.invalid",new TabletUiTest.Token(59));
+        OfficeDesktopView desktop=new OfficeDesktopView(a);
+        desktop.setDesktopSize(1661,1080);
+        layout(desktop,320,220);
+        field(a,"desktop",desktop);
+        field(a,"session",session);
+        field(a,"resumed",true);
+        field(a,"windowFocused",true);
+        field(a,"chrome",new FrameLayout(a));
+        android.widget.LinearLayout row=new android.widget.LinearLayout(a);
+        row.addView(new android.widget.Button(a));
+        field(a,"toolbarScroll",new OfficeToolbar(a,row,null,""));
+        try {
+            a.showDisplaySettings();
+            AlertDialog first=ShadowAlertDialog.getLatestAlertDialog();
+            assertEquals(-1,optionIndex(first,"浏览与缩放"));
+            first.dismiss();
+            session.firstRendered=true;
+            a.showDisplaySettings();
+            AlertDialog stale=ShadowAlertDialog.getLatestAlertDialog();
+            int at=optionIndex(stale,"浏览与缩放");
+            assertTrue(at>=0);
+            session.awaitingPicture=true;
+            stale.getListView().performItemClick(null,at,at);
+            ShadowLooper.idleMainLooper();
+            assertEquals(1,desktop.viewport().factor(),.001f);
+            session.awaitingPicture=false;
+            a.showDisplaySettings();
+            AlertDialog ready=ShadowAlertDialog.getLatestAlertDialog();
+            at=optionIndex(ready,"浏览与缩放");
+            assertTrue(at>=0);
+            ready.getListView().performItemClick(null,at,at);
+            ShadowLooper.idleMainLooper();
+            Field f=OfficeActivity.class.getDeclaredField("localZoom");
+            f.setAccessible(true);
+            LocalZoomDialog dialog=(LocalZoomDialog)f.get(a);
+            assertNotNull(dialog);
+            assertTrue(dialog.isShowing());
+            assertEquals(2f,desktop.viewport().factor(),.001f);
+            assertFalse(session.controlsEnabled);
+            assertFalse(session.controlsRequested);
+            dialog.dismiss();
+            ShadowLooper.idleMainLooper();
+            assertNull(f.get(a));
+            a.showDisplaySettings();
+            AlertDialog again=ShadowAlertDialog.getLatestAlertDialog();
+            assertTrue(optionIndex(again,"平移与缩放")>=0);
+            assertEquals(-1,optionIndex(again,"浏览与缩放"));
+            again.dismiss();
+        } finally {desktop.close();session.close();}
+    }
+
     private static View flyout(FrameLayout root) {
         View rail=root.getChildAt(1);
         ViewGroup layer=(ViewGroup)root.getChildAt(root.getChildCount()-1);

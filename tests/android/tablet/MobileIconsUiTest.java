@@ -47,6 +47,19 @@ public class MobileIconsUiTest {
         assertThrows(AssertionError.class,()->MobileActionChecks.verify(close,"short row"));
     }
 
+    @Test public void clippedCaptionIsDetectedEvenWithoutAnEllipsis() {
+        Activity context=Robolectric.buildActivity(Activity.class).get();
+        android.widget.TextView hint=new android.widget.TextView(context);
+        hint.setText("本机查看\n单指平移，双指缩放");
+        hint.setTextSize(18f);
+        int w=android.view.View.MeasureSpec.makeMeasureSpec(250,android.view.View.MeasureSpec.EXACTLY);
+        hint.measure(w,android.view.View.MeasureSpec.makeMeasureSpec(24,android.view.View.MeasureSpec.EXACTLY));
+        hint.layout(0,0,250,24);
+        assertThrows(AssertionError.class,()->MobileActionChecks.verify(hint,"lost second line"));
+        hint.measure(w,android.view.View.MeasureSpec.makeMeasureSpec(80,android.view.View.MeasureSpec.EXACTLY));
+        hint.layout(0,0,250,80);
+        MobileActionChecks.verify(hint,"visible text");
+    }
     private static void render(Bitmap image,String name) throws Exception {
         String path=System.getProperty("handyTabletFrames");
         if(path==null)return;

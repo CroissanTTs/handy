@@ -527,7 +527,17 @@ public final class OfficeActivityLifecycleTest {
         sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("EditorListener l,OfficeConnection connection)","EditorListener l,OfficeConnection connection,OfficeConnection localPaste)"));
         sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("public int textOpens;","public int textOpens,pastes;void pasteHere(){pastes++;}"));
         sources.compute("com/limelight/control/OfficeDesktopView.java",(key,s)->s.replace("public void fitToScreen(){}",
-                "final DesktopViewport viewport=new DesktopViewport(); DesktopViewport viewport(){return viewport;}public void fitToScreen(){}"));
+                "final DesktopViewport viewport=new DesktopViewport(); DesktopViewport viewport(){return viewport;}boolean canBrowse(){return true;}public void fitToScreen(){}"));
+        // The real dialog is exercised by SessionChromeParityTest. Retain its
+        // lifetime here so the activity's actual input and frame gates still run.
+        sources.put("com/limelight/control/LocalZoomDialog.java","""
+            package com.limelight.control;
+            final class LocalZoomDialog extends android.app.AlertDialog {
+                int x=-1,y=-1;
+                LocalZoomDialog(OfficeActivity owner,OfficeDesktopView desktop,android.view.View chrome){}
+                void cursor(int x,int y){this.x=x;this.y=y;}
+            }
+            """);
         sources.compute("android/content/SharedPreferences.java",(key,s)->s
                 .replace("public int getInt(String k,int d){return d;}","public static int cursorSize=-1;public int getInt(String k,int d){return \"desktop_cursor_size\".equals(k)&&cursorSize>=0?cursorSize:d;}")
                 .replace("public Editor putInt(String k,int v){return this;}","public Editor putInt(String k,int v){if(\"desktop_cursor_size\".equals(k))cursorSize=v;return this;}")
@@ -1256,15 +1266,27 @@ public final class OfficeActivityLifecycleTest {
                     OfficeFrame lower=new OfficeFrame(71,false,false);lower.cursorX=799;lower.cursorY=399;
                     reader(()->viewEvents.onFrame(lower));Handler.drain();viewPng.paint();
                     check(viewCursor.x==799&&viewCursor.y==399,"viewer follows cursor frames with no prior driver status");
+                    viewer.showDisplaySettings();
+                    check(!java.util.Arrays.asList(android.app.AlertDialog.options).contains("浏览与缩放"),
+                            "background viewers must not open a local review window");
+                    set(viewer,"resumed",true);
+                    viewer.showDisplaySettings();
+                    int browse=java.util.Arrays.asList(android.app.AlertDialog.options).indexOf("浏览与缩放");
+                    check(browse>=0,"view-only can review a local crop without input permission");
+                    android.app.AlertDialog.choose(browse);
+                    LocalZoomDialog magnifier=(LocalZoomDialog)get(viewer,"localZoom");
+                    check(magnifier!=null&&magnifier.x==799&&magnifier.y==399,"viewer uses the last visible cursor");
                     OfficeFrame hidden=new OfficeFrame(72,false,false);hidden.cursorVisible=false;
                     reader(()->viewEvents.onFrame(hidden));Handler.drain();viewPng.paint();
                     check(!viewCursor.shown,"viewer respects the host cursor visibility");
+                    check(magnifier.x==-1&&magnifier.y==-1,"hidden cursor also hides the locate action");
                     viewConnection.version2=false;
                     viewOverlay.input.sendMouseMove((short)4,(short)5);viewOverlay.input.sendMouseButtonDown((byte)1);
                     viewOverlay.input.sendMouseHighResScroll((short)120);viewOverlay.input.sendKeyboardInput((short)8,(byte)0,(byte)0,(byte)0);viewOverlay.input.sendUtf8Text("test");
                     check(viewConnection.inputs.isEmpty(),"view-only cannot emit input even via legacy fallback");
                     viewer.onConfigurationChanged(new android.content.res.Configuration());
                     check(viewConnection.configs.size()==1,"rotating viewer must preserve host dimensions");
+                    check(get(viewer,"localZoom")==null,"rotation retires the old viewer window");
                     android.content.SharedPreferences.resolution=null;
                     viewer.onPause();
                     OfficeActivity waiting=new OfficeActivity();set(waiting,"root",new android.widget.FrameLayout(waiting));
@@ -1405,6 +1427,18 @@ public final class OfficeActivityLifecycleTest {
                         check(advanced.stream().anyMatch(t->t.startsWith("双指滚动"))&&
                                 advanced.stream().anyMatch(t->t.startsWith("鼠标模式指针")),
                                 "Android pointer extras remain reachable from settings");
+                        int zoomIndex=advanced.indexOf("浏览与缩放");
+                        check(zoomIndex>=0,"the ordinary picture settings offer local zoom");
+                        int beforeBrowse=link.inputs.size();
+                        android.app.AlertDialog.choose(zoomIndex);
+                        LocalZoomDialog crop=(LocalZoomDialog)get(tablet,"localZoom");
+                        check(crop!=null,"the admitted session opens the zoom panel");
+                        pad.input.sendMouseMove((short)5,(short)8);
+                        pad.input.sendMouseButtonDown((byte)1);
+                        pad.input.sendMouseHighResScroll((short)120);
+                        check(link.inputs.size()==beforeBrowse,"local review cannot forward pointer gestures");
+                        crop.dismiss();
+                        check(get(tablet,"localZoom")==null,"return ownership after local review");
                         floating.rail=false;
                         if(startHover){tablet.showPointerSettings();android.app.AlertDialog.choose(2);}
                         int actualX=(Integer)get(tablet,"remotePointerX");
