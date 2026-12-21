@@ -151,8 +151,10 @@ private struct ClockSink {
             try await Task.sleep(nanoseconds: 50_000_000)
         }
         guard finished, !failed, sentText, split else { throw LabError.invalid }
+        let samples = WindowSink.controllerSamples()
         try output(["times": times, "sequences": sequences, "split": split,
-                    "refresh_limit": limit.rawValue, "controller_decode": WindowSink.controllerSamples()],
+                    "refresh_limit": limit.rawValue, "controller_decode": samples.all,
+                    "video_stages": samples.video],
                    to: dir.appendingPathComponent("sink.json"))
     }
 

@@ -11,18 +11,26 @@ enum WindowSink {
     private static let measureController = ProcessInfo.processInfo.environment["LAB_REFRESH_LIMIT"] != nil
     private static let lock = NSLock()
     private static var controllerTrace = [[Double]]()
+    private static var videoTrace = [[Double]]()
 
-    static func record(_ sequence: UInt32, milliseconds: Double) {
+    static func record(_ sequence: UInt32, milliseconds: Double, video: PCVideoFrameTiming?) {
         if measureController {
             let time = labClock()
-            lock.withLock { controllerTrace.append([Double(sequence), time, milliseconds]) }
+            lock.withLock {
+                controllerTrace.append([Double(sequence), time, milliseconds])
+                if let video {
+                    videoTrace.append([Double(sequence), video.decode * 1000, video.conversion * 1000])
+                }
+            }
         } else {
             decoded.append([Double(sequence), milliseconds])
         }
     }
 
     // PCConnection delivers to the main actor while PCSession can still decode.
-    static func controllerSamples() -> [[Double]] { lock.withLock { controllerTrace } }
+    static func controllerSamples() -> (all: [[Double]], video: [[Double]]) {
+        lock.withLock { (controllerTrace, videoTrace) }
+    }
 
     static func run(_ dir: URL, _ key: Curve25519.Signing.PrivateKey, _ port: UInt16, _ pin: String,
                     scene: String, view: Bool) throws {

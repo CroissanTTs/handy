@@ -40,6 +40,32 @@ class Measurements(unittest.TestCase):
         self.assertEqual((row['pixels_s'], row['decoded_s'], row['accepted_s']), (2, 2, 1))
         self.assertEqual((row['coalesced'], row['peak_down_kB_s']), (2, .3))
         self.assertEqual(row['decode_ms'], [1.5, 1.5])
+        self.assertNotIn('avc', row)  # Historical sink, no separate measurements.
+        stages = [[n, n / 10, (8 - n) / 20] for n in range(2, 8)]
+        costs = check(c=dict(client, video_stages=stages))['avc']
+        # Include images 4 and 6, which were decoded but never handed to the UI.
+        # Exclude 2 and 7 outside the decode window, and V packet 1.
+        self.assertEqual(costs, dict(frames=4, vt_ms=[.4, .6], rgb_ms=[.15, .25],
+                                     mean_vt_ms=.45, mean_rgb_ms=.175))
+        for bad in (None, stages[:-1], stages[1:], list(reversed(stages)), [[1, 0, 0], *stages],
+                    [[2, 0], *stages[1:]], [[2, 1, .25], *stages[1:-1], [6, 1, .25]],
+                    [[2, 0, float('nan')], *stages[1:]], [[2, -1, 0], *stages[1:]],
+                    [[2, .8, .8], *stages[1:]], [[2, True, 0], *stages[1:]]):
+            with self.assertRaises(ValueError):
+                check(c=dict(client, video_stages=bad))
+        # The same delivered sequences must contribute to every stage of the budget.
+        # Slow superseded frames and out-of-window samples can still affect decode_ms.
+        work = [[t-.001, 1, 3] if n in (3, 5) else [t-.001, 3, 1] for n, t in frames]
+        staged = check(h=dict(host, times=work))['mean_callback_ms']
+        self.assertEqual(staged, dict(frames=2, source=1, encode=3, delivery=9.5,
+                                      decode=1.5, handoff=6, total=21))
+        for bad in (work[:-1], [*work[:2], [12, 1, 3], *work[3:]],
+                    [[10, -1, 6], *work[1:]], [[10, 2, float('inf')], *work[1:]]):
+            with self.assertRaises(ValueError):
+                check(h=dict(host, times=bad))
+        with self.assertRaises(ValueError):
+            check(h=dict(host, times=work), c=dict(client, controller_decode=[
+                [n, t+.010, 12] for n, t in frames]))
         self.assertEqual(row['capture_to_callback_ms'], [21, 21])
         self.assertEqual(row['capture_to_ack_ms'], [25, 25])
         self.assertEqual(row['decode_to_callback_ms'], [6, 6])
@@ -53,11 +79,15 @@ class Measurements(unittest.TestCase):
         self.assertEqual(all_frames['worst_adjacent_gap_ms']['kinds'], 'HH')
         self.assertEqual(all_frames['worst_adjacent_gap_ms']['capture'], 600)
         self.assertEqual(all_frames['worst_adjacent_gap_ms']['callback'], 600)
+        self.assertEqual(all_frames['worst_adjacent_gap_ms']['source_offsets'], [3000, 3600])
         self.assertNotIn('rendered_s', row)
         deltas = dict(host, packets=[[t, 110, 'F'] for t in times])
         for scene in ('scroll60', 'drag60'):
             change = controller_window(30, deltas, client, lane, lane, begin=2, end=4, scene=scene)
             self.assertEqual((change['scene'], change['video']), (scene, 0))
+            tiles = controller_window(30, deltas, dict(client, video_stages=[]), lane, lane,
+                                      begin=2, end=4, scene=scene)
+            self.assertNotIn('avc', tiles)
         with self.assertRaises(ValueError):
             check(h=deltas)
         for value in (0, 60):

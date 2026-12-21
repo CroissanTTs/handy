@@ -472,6 +472,32 @@ def controller_limit(scene, choice, drop_one=False):
     return {'auto': 0, '30': 30, '60': 60}[choice]
 
 
+def _callback_budget(work, starts, decoded, durations, callbacks, shown):
+    """Match source, encoding and reception for the same main-actor callbacks."""
+    if not isinstance(work, list) or len(work) != len(starts):
+        raise ValueError('unmatched controller work')
+    # The host samples its ready time and derives the start from the same durations.
+    # JSON and the different clock magnitudes can introduce sub-microsecond rounding.
+    for n, entry in enumerate(work, 1):
+        if (not isinstance(entry, list) or len(entry) != 3
+                or any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in entry)
+                or abs(1000 * (entry[0] - starts[n]) - entry[1] - entry[2]) > .001):
+            raise ValueError('inconsistent controller work')
+    stages = []
+    for n in shown:
+        ready, source, encode = work[n - 1]
+        # Includes sending, both queues, the shaped link, receive and sample setup.
+        # It is not a one-way network clock.
+        delivery = 1000 * (decoded[n] - ready) - durations[n]
+        if delivery < 0:
+            raise ValueError('reception precedes encoding')
+        stages.append((source, encode, delivery, durations[n], 1000 * (callbacks[n] - decoded[n]),
+                       1000 * (callbacks[n] - starts[n])))
+    keys = ('source', 'encode', 'delivery', 'decode', 'handoff', 'total')
+    return dict(frames=len(stages), **{k: round(sum(v) / len(v), 3)
+                                      for k, v in zip(keys, zip(*stages), strict=True)})
+
+
 def controller_window(limit, host, client, down, up, begin=2, end=18, *, scene='full60'):
     """Synthetic motion through PCConnection. An acceptance is a main-actor callback."""
     if (scene not in MOTION or type(limit) is not int or limit not in (0, 30, 60)
@@ -520,7 +546,8 @@ def controller_window(limit, host, client, down, up, begin=2, end=18, *, scene='
         raise ValueError('missing controller acceptance or acknowledgement')
     subset = [n for n, t in decoded.items() if lo <= t < hi]
     durations = {n: ms for n, _, ms in client['controller_decode']}
-    if not subset or any(not math.isfinite(ms) or ms < 0 for ms in durations.values()):
+    if not subset or any(type(ms) not in (int, float) or not math.isfinite(ms) or ms < 0
+                         for ms in durations.values()):
         raise ValueError('invalid controller decoder timings')
 
     def ms(values):
@@ -546,7 +573,8 @@ def controller_window(limit, host, client, down, up, begin=2, end=18, *, scene='
                    decode=1000 * (decoded[b] - decoded[a]), callback=interval)
         stalls[next(stage for stage, value in gap.items() if value > 40)] += 1
         if worst is None or interval > worst['callback']:
-            worst = dict(gap, packet_bytes=[left[1], right[1]], kinds=left[2] + right[2])
+            worst = dict(gap, packet_bytes=[left[1], right[1]], kinds=left[2] + right[2],
+                         source_offsets=[round(1000 * (starts[n] - starts[1]), 2) for n in (a, b)])
     if worst:
         for stage in ('capture', 'write', 'decode', 'callback'):
             worst[stage] = round(worst[stage], 2)
@@ -563,6 +591,29 @@ def controller_window(limit, host, client, down, up, begin=2, end=18, *, scene='
                worst_adjacent_gap_ms=worst, first_capture_callback_ms=first,
                startup_max_callback_gap_ms=startup_gap, session_peak_down_kB_s=session_peak,
                peak_down_kB_s=peak_rate(down, lo, hi), hardware=host.get('hardware'))
+    if 'times' in host:
+        row['mean_callback_ms'] = _callback_budget(host['times'], starts, decoded, durations, callbacks, shown)
+    # Legacy traces have no stage samples. New traces cover each decoded H packet,
+    # including frames coalesced before a main-actor callback. Use decode time here.
+    if 'video_stages' in client:
+        expected = [n for n in decoded if packets[int(n) - 1][2] == 'H']
+        stages = client['video_stages']
+        if not isinstance(stages, list) or len(stages) != len(expected):
+            raise ValueError('unmatched video stages')
+        selected = set(subset)
+        vt, rgb = [], []
+        for n, entry in zip(expected, stages, strict=True):
+            if (not isinstance(entry, list) or len(entry) != 3
+                    or any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in entry)
+                    or entry[0] != n or entry[1] + entry[2] > durations[n] + 1e-6):
+                raise ValueError('invalid video stages')
+            if n in selected:
+                vt.append(entry[1])
+                rgb.append(entry[2])
+        if vt:
+            row['avc'] = dict(frames=len(vt), vt_ms=ms(vt), rgb_ms=ms(rgb),
+                              mean_vt_ms=round(sum(vt) / len(vt), 3),
+                              mean_rgb_ms=round(sum(rgb) / len(rgb), 3))
     return row
 
 
