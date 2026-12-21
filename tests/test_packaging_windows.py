@@ -164,6 +164,7 @@ def test_reviewed_source_list_matches_product_inputs():
             'docs/collaboration/windows-apple-rc23.md', 'docs/release-0.15.0-rc.23.md',
             'patches/apple-77-double-click.patch', 'tests/test_device_grants.py',
             'patches/apple-78-device-check.patch', 'tests/pc_wheel_controls.py',
+            'patches/apple-78-interop.patch', 'docs/handy-design/DESIGN.md',
             'docs/collaboration/mobile-keyboard-75.md',
             'patches/apple-75-same-size-state.patch', 'tests/test_pc_mac_surfaces.py',
             'patches/apple-75-mobile-check.patch',

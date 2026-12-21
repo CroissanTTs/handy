@@ -55,6 +55,15 @@ def read_mark(image):
     return sum(1 << bit for bit in range(8) if image.getpixel((48 + 32 * bit, 16))[0] > 127)
 
 
+def stages(applied, captures, sends, paints):
+    """Marker latency includes scheduling. It does not measure physical scanout."""
+    first = min(captures.values(), default=None)
+    turn = next((i for i, (_, delta) in enumerate(applied) if delta * applied[0][1] < 0), None)
+    shown = None if turn is None else next((t for t, seq in paints if seq > turn), None)
+    return dict(capture_first_ms=None if first is None else round((first-applied[0][0])*1000, 1),
+                reverse_marker_ms=None if shown is None else round((shown-sends[turn])*1000, 1))
+
+
 class Trial(Scene):
     def __init__(self, rounds, video_seconds, rtt, down):
         super().__init__()
@@ -62,6 +71,7 @@ class Trial(Scene):
         self.lock = threading.Lock()
         self.rounds, self.video_seconds = rounds, video_seconds
         self.strokes, self.sends, self.paints = [], [], []
+        self.captures = {}
         self.video = False
         self.index = -1
         self.exact = None
@@ -89,7 +99,9 @@ class Trial(Scene):
     async def read(self):
         with self.lock:
             strokes, video = list(self.strokes), self.video
-        now = clock()
+            now = clock()
+            if strokes:
+                self.captures.setdefault(len(strokes), now)
         if video:
             self.current = 'motion'
             image, _ = await super().read()
@@ -130,6 +142,7 @@ class Trial(Scene):
         self.sends, self.paints, self.exact = [], [], None
         with self.lock:
             self.strokes = []
+            self.captures = {}
             self.video = self.name == 'video-full'
         self.initial = self.page_at(self.base_top).crop(TEXT)
         self.final = self.page_at(self.position(1, [(0, n) for n in self.deltas])).crop(TEXT)
@@ -155,6 +168,7 @@ class Trial(Scene):
         start, last = self.sends[0], self.sends[-1]
         with self.lock:
             applied = list(self.strokes)
+            captures = dict(self.captures)
         if tuple(delta for _, delta in applied) != self.deltas:
             raise AssertionError('Lost, reordered or repeated wheel input')
         if not self.paints or self.paints[-1][1] != len(self.deltas):
@@ -170,6 +184,8 @@ class Trial(Scene):
             feedback.setdefault(seq, (t-self.sends[seq-1])*1000)
         with self.link.down.lock:
             packets = sorted((t, size) for t, size in self.link.down.delivered if start <= t < now)
+        with self.link.up.lock:
+            upload = sum(size for t, size in self.link.up.delivered if start <= t < now)
         total = sum(size for _, size in packets)
         print(json.dumps(dict(scene=self.name, refresh=self.refresh, round=1 if self.video else self.index//len(SCROLLS)+1,
             hz=round(len(active)/(stop-start), 2), active_s=round(stop-start, 3), sample_s=round(now-start, 3),
@@ -180,6 +196,7 @@ class Trial(Scene):
             tls_bytes=total, tls_kB_s=round(total/1000/(now-start), 2), peak_tls_kB_s=peak_kb(packets),
             cpu_core_pct=round(100*(time.process_time()-self.cpu)/(now-start), 1),
             applied_p95_ms=p95([(a-b)*1000 for (a, _), b in zip(applied, self.sends)]),
+            tls_up_bytes=upload, **stages(applied, captures, self.sends, self.paints),
             codec=self.desk.status.get('status_codec'), coalesced=stats['skipped']-self.before['skipped'])), flush=True)
         self.prepare()
 

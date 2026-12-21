@@ -224,6 +224,7 @@ def scroll_receipt(host, info, setup, pattern, refresh):
     start = scene.strokes[0][0]
     end = scene.strokes[-1][0]+3.2
     packets = sorted((t,n) for t,n in host.link.down.delivered if start <= t < end)
+    upload = sum(n for t,n in host.link.up.delivered if start <= t < end)
     times = sorted(int(t)/1000 for t in info['scrollUs'].split(','))
     if not times or len(times) >= 120 or int(info['firstUs']) < 0:
         raise AssertionError('Missing first draw or overwritten presentation history')
@@ -234,7 +235,8 @@ def scroll_receipt(host, info, setup, pattern, refresh):
                 first_ms=round(int(info['firstUs'])/1000, 1), first_250=sum(t < 250 for t in times),
                 gap_p95_ms=p95(gaps), max_gap_ms=round(max(gaps), 1),
                 sharp_ms=round(int(info['sharpUs'])/1000, 1) if int(info['sharpUs']) >= 0 else None,
-                presented=len(times), tls_bytes=sum(n for _,n in packets), peak_tls_kB_s=peak_kb(packets))
+                presented=len(times), tls_bytes=sum(n for _,n in packets), tls_up_bytes=upload,
+                peak_tls_kB_s=peak_kb(packets))
 
 
 def check_side_rail(host, info, mac, pointer):

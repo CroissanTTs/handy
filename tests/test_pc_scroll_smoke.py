@@ -7,6 +7,19 @@ from PIL import Image
 from tests.pc_scroll_smoke import SIZE, TEXT, Trial, mark, peak_kb, p95, read_mark
 
 
+def test_first_capture_and_reverse_use_the_affected_sequence_even_if_feedback_skips_a_sample():
+    from tests.pc_scroll_smoke import stages
+
+    applied = [(1.005, 120), (1.025, -10), (1.042, -10)]
+    samples = {1:1.014, 3:1.052}
+    # The first visible marker after reversal may include a later input.
+    result = stages(applied, samples, [1.0,1.02,1.04], [(1.069,1),(1.091,3)])
+    assert result == dict(capture_first_ms=9.0, reverse_marker_ms=71.0)
+    assert stages(applied, {}, [1.0,1.02,1.04], [(1.069,1)]) == dict(
+        capture_first_ms=None, reverse_marker_ms=None)
+    assert stages(applied[:1], {1:1.014}, [1.0], [(1.069,1)])['reverse_marker_ms'] is None
+
+
 def test_relative_and_positioned_wheel_keep_exact_signed_native_records():
     from tests.pc_wheel_controls import TRACES, streams
 

@@ -1,0 +1,170 @@
+diff --git a/scripts/check-apple-windows.py b/scripts/check-apple-windows.py
+--- a/scripts/check-apple-windows.py
++++ b/scripts/check-apple-windows.py
+@@ -39,6 +39,7 @@
+ REVIEWED_015_RC20 = "f8b390f8ac9bb8c1e79a0ddda11753b5cf0d9de2"
+ REVIEWED_015_RC21 = "99c65b4a2a214eabb31aeab21d8fceafb2528fb5"
+ REVIEWED_015_RC22 = "b5f19948093b7fdc3822f2ac9132e3263938573f"
++REVIEWED_015_RC23 = "ef5f752d43bf745ff950a82cdfa7a6252e62c572"
+ REVIEWED_015_DISPLAY_PHASE = "cfbee367b9953d2fc1c2904776246363d657d993"
+ ROOT = Path(__file__).resolve().parents[1]
+ CASES = (
+@@ -78,8 +79,8 @@
+ 
+ def limit_interop_codecs(peer, reviewed):
+     """Only the reviewed private functional fixture can use the one-worker codecs."""
+-    if reviewed not in (REVIEWED_015_RC20, REVIEWED_015_RC21, REVIEWED_015_RC22):
+-        raise ValueError("A single codec worker requires a reviewed RC 20–22 fixture")
++    if reviewed not in (REVIEWED_015_RC20, REVIEWED_015_RC21, REVIEWED_015_RC22, REVIEWED_015_RC23):
++        raise ValueError("A single codec worker requires a reviewed RC 20–23 fixture")
+     for filename, old, new, expected in (
+         ("office_video.py", "self.workers = 4 if width * height >= 1280 * 720 and (os.cpu_count() or 1) >= 8 else 2",
+          "self.workers = 1", 1),
+@@ -166,6 +167,8 @@
+                            help="check Windows 0.15 RC 18 with an optional Mac IME position")
+     candidate.add_argument("--rc15-19", action="store_true",
+                            help="check Windows 0.15 RC 19 with 104 physical keys")
++    candidate.add_argument("--rc15-23", action="store_true",
++                           help="check Windows 0.15 RC 23 with device file scopes and Mac regional keys")
+     candidate.add_argument("--rc15-22", action="store_true",
+                            help="check Windows 0.15 RC 22 with same-size replacement and paste limits")
+     candidate.add_argument("--rc15-21", action="store_true",
+@@ -175,9 +178,9 @@
+     candidate.add_argument("--pc-phase", choices=("off", "on"),
+                            help="W-031, fixed experimental peer and prepared mobile video only")
+     parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "caret", "handoff", "both"), const="both",
+-                        help="test isolated TLS desktops with Windows RC 12 or RC 14–22")
++                        help="test isolated TLS desktops with Windows RC 12 or RC 14–23")
+     parser.add_argument("--low-load-interop", action="store_true",
+-                        help="extend RC 20–22 desktop or Catalyst checks with one video worker in the disposable copy")
++                        help="extend RC 20–23 desktop or Catalyst checks with one video worker in the disposable copy")
+     parser.add_argument("--paste-only", action="store_true",
+                         help="exercise explicit mobile Paste against the in-memory 0.15 RC 19–21 receiver")
+     parser.add_argument("--input-only", action="store_true",
+@@ -191,22 +194,22 @@
+     parser.add_argument("--prepared-motion", action="store_true",
+                         help="use the 16-frame ping-pong source from Windows video_path_probe")
+     args = parser.parse_args()
+-    recovery_peer = args.rc15_21 or args.rc15_22
++    recovery_peer = args.rc15_21 or args.rc15_22 or args.rc15_23
+     handoff_peer = args.rc15_20 or recovery_peer
+     if args.low_load_interop and (not (args.rc15 or args.rc15_link) or not handoff_peer
+                                  or args.input_only or args.sessions_only):
+-        parser.error("--low-load-interop requires full --rc15 or --rc15-link checks with --rc15-20 through --rc15-22")
++        parser.error("--low-load-interop requires full --rc15 or --rc15-link checks with --rc15-20 through --rc15-23")
+     full_keys = args.rc15_19 or handoff_peer
+     caret_peer = args.rc15_17 or args.rc15_18 or full_keys
+     pause_peer = args.rc15_12 or args.rc15_14 or args.rc15_15 or args.rc15_16 or caret_peer
+     if args.sessions_only and (not args.rc15 or not pause_peer or args.input_only):
+-        parser.error("--sessions-only requires --rc15 and --rc15-12 or --rc15-14 through --rc15-22 without --input-only")
++        parser.error("--sessions-only requires --rc15 and --rc15-12 or --rc15-14 through --rc15-23 without --input-only")
+     if args.sessions_only == "handoff" and not handoff_peer:
+-        parser.error("--sessions-only handoff requires --rc15 and --rc15-20 through --rc15-22")
++        parser.error("--sessions-only handoff requires --rc15 and --rc15-20 through --rc15-23")
+     if args.sessions_only == "caret" and not caret_peer:
+-        parser.error("--sessions-only caret requires --rc15 and --rc15-17 through --rc15-22")
++        parser.error("--sessions-only caret requires --rc15 and --rc15-17 through --rc15-23")
+     if args.paste_only and not (args.rc15_link and full_keys):
+-        parser.error("--paste-only requires --rc15-link and --rc15-19 through --rc15-22")
++        parser.error("--paste-only requires --rc15-link and --rc15-19 through --rc15-23")
+     if args.input_only and not args.rc15:
+         parser.error("--input-only requires --rc15")
+     film = args.rc15_video or args.rc15_video_mobile
+@@ -292,10 +295,11 @@
+                     reviewed = REVIEWED_015_RC19
+                     os.environ["HANDY_PC_RC19_FIXTURE"] = "1"
+                     if handoff_peer:
+-                        reviewed = (REVIEWED_015_RC22 if args.rc15_22 else
++                        reviewed = (REVIEWED_015_RC23 if args.rc15_23 else
++                                    REVIEWED_015_RC22 if args.rc15_22 else
+                                     REVIEWED_015_RC21 if args.rc15_21 else REVIEWED_015_RC20)
+                         os.environ["HANDY_PC_RC20_FIXTURE"] = "1"
+-                        if reviewed == REVIEWED_015_RC22:
++                        if reviewed in (REVIEWED_015_RC22, REVIEWED_015_RC23):
+                             os.environ["HANDY_PC_RC22_FIXTURE"] = "1"
+                 os.environ["HANDY_PC_CARET_FIXTURE"] = "1"
+             os.environ["HANDY_PC_RC12_FIXTURE"] = "1"
+diff --git a/scripts/check-android-mac-lock.py b/scripts/check-android-mac-lock.py
+--- a/scripts/check-android-mac-lock.py
++++ b/scripts/check-android-mac-lock.py
+@@ -24,6 +24,7 @@
+     ("810eade0e7d270222b5785a072e6bf4dfe5693c0", "3484896dec78e9fafc9e1a5ebc7b973aa4addd129489d30bda3918c604d95f67"),
+     ("7de816733394062b063cd5b4f8f32631116f9c44", "b7cdc9400bdd5c961cfc257dac624d9fe5c1dad29ba7e15c7dc312c664d78f8d"),
+ )
++RC14 = (("ef5f752d43bf745ff950a82cdfa7a6252e62c572", "1344c5832ba564b89e4246df0090897b95434bc65294cb86aa8e3606cc6cb3ca"),)
+ PROVIDER = "986b0fb92ec10e0c66b43e036ce0077e6150cfaecd1db9fb92b56672e157afe5"
+ SOURCES = """ChineseUi ConfirmedPaste DesktopRelease FileTransfer HostAddress MobileSyncLink
+ OfficeAuth OfficeChannel OfficeConnection OfficeFrame OfficeFrameOrder OfficeInputQueue
+@@ -60,13 +61,13 @@
+ }
+ 
+ 
+-def sources(commit, digest):
++def sources(commit, digest, names=SOURCES):
+     patch = subprocess.check_output(["git", "cat-file", "blob", commit + ":patches/android.patch"], cwd=ROOT)
+     if hashlib.sha256(patch).hexdigest() != digest:
+         raise ValueError("Unexpected Android patch")
+     parts = patch.decode().split("diff --git ")
+     files = {}
+-    for name in SOURCES:
++    for name in names:
+         path = f"app/src/main/java/com/limelight/control/{name}.java"
+         block, = (v for v in parts if v.startswith(f"a/{path} b/{path}\nnew file mode "))
+         _, added = block.split("\n@@ ", 1)
+@@ -75,9 +76,12 @@
+ 
+ 
+ def run(temporary, provider, idle, policy, patches, covers=False):
+-    first, latest = (sources(*spec) for spec in patches)
+-    if first != latest:
+-        raise ValueError("The two Android transports now need separate tests")
++    if patches == RC14:
++        latest = sources(*RC14[0], names=[*SOURCES, "RegionalKey"])
++    else:
++        first, latest = (sources(*spec) for spec in patches)
++        if first != latest:
++            raise ValueError("The two Android transports now need separate tests")
+     jar = temporary / "provider.jar"
+     data = provider.read_bytes()
+     if hashlib.sha256(data).hexdigest() != PROVIDER:
+@@ -96,8 +100,11 @@
+     subprocess.run([jdk / "javac", *("-J" + option for option in limits), "-proc:none", "-encoding", "UTF-8",
+                     "-cp", jar, "-d", temporary, *sorted(temporary.glob("*.java")),
+                     ROOT / "scripts/android-lock/LockViewer.java"], env=java_env, cwd=temporary, check=True, timeout=45)
+-    versions = "12/13" if patches == RC12_RC13 else "10/11"
+-    print(f"Verified identical RC {versions} sources for the {len(SOURCES)} transport classes", flush=True)
++    if patches == RC14:
++        print(f"Verified RC 14 sources for {len(latest)} transport classes", flush=True)
++    else:
++        versions = "12/13" if patches == RC12_RC13 else "10/11"
++        print(f"Verified identical RC {versions} sources for the {len(SOURCES)} transport classes", flush=True)
+     session = temporary / "session"
+     session.mkdir(mode=0o700)
+     env = dict(os.environ, HANDY_ANDROID_LOCK_HOST=str(session))
+@@ -134,18 +141,21 @@
+ def main():
+     parser = argparse.ArgumentParser(description=__doc__)
+     parser.add_argument("--provider", type=Path, required=True, help="local bcprov-jdk18on-1.85.2.jar")
+-    parser.add_argument("--rc13", action="store_true", help="test the reviewed RC 12 and RC 13 transport")
++    build = parser.add_mutually_exclusive_group()
++    build.add_argument("--rc14", action="store_true", help="test the pinned RC 14 transport")
++    build.add_argument("--rc13", action="store_true", help="test the reviewed RC 12 and RC 13 transport")
+     parser.add_argument("--idle", action="store_true", help="hold the synthetic lock beyond the Android media timeout")
+     parser.add_argument("--policy", choices=("office", "auto", "video"), default="office")
+-    parser.add_argument("--covers", action="store_true", help="Mac app lock covers and two local returns, with --rc13")
++    parser.add_argument("--covers", action="store_true", help="Mac app lock covers and two local returns, with --rc13 or --rc14")
+     args = parser.parse_args()
+-    if args.covers and (not args.rc13 or args.policy != "office" or args.idle):
+-        parser.error("--covers needs --rc13 and the standard office test without --idle")
++    if args.covers and (not (args.rc13 or args.rc14) or args.policy != "office" or args.idle):
++        parser.error("--covers needs --rc13 or --rc14 and the standard office test without --idle")
+     if sys.platform != "darwin":
+         parser.error("Requires a Mac, Xcode and JDK 21")
+     os.nice(15)
+     with tempfile.TemporaryDirectory(prefix="handy-android-lock-") as temporary:
+-        run(Path(temporary), args.provider, args.idle, args.policy, RC12_RC13 if args.rc13 else PATCHES, args.covers)
++        patches = RC14 if args.rc14 else RC12_RC13 if args.rc13 else PATCHES
++        run(Path(temporary), args.provider, args.idle, args.policy, patches, args.covers)
+ 
+ 
+ if __name__ == "__main__":

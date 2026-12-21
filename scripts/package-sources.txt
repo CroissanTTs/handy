@@ -30,6 +30,7 @@ patches/apple-75-same-size-state.patch
 patches/apple-75-mobile-check.patch
 patches/apple-77-double-click.patch
 patches/apple-78-device-check.patch
+patches/apple-78-interop.patch
 docs/collaboration/mobile-appearance-73.md
 docs/collaboration/windows-apple-rc20.md
 docs/collaboration/windows-apple-rc21.md
