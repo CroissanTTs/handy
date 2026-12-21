@@ -1,6 +1,6 @@
 # Handy 交互设计 V2
 
-[**移动端逐控件表与原稿索引**](handy-design-v2-controls.md) · Apple 80–87 修订、入口、图形语义、热区、横竖屏与深浅主题。Android 共用本表，旧图中的状态和操作以新版控件表为准。
+[**移动端逐控件表与原稿索引**](handy-design-v2-controls.md) · Apple 80–88 修订、入口、图形语义、热区、横竖屏与深浅主题。Android 共用本表，旧图中的状态和操作以新版控件表为准。
 
 [**80 交互稿**](handy-design-v2.html#v80) · [接管](handy-design-v2.html#v80-busy) · [中断](handy-design-v2.html#v80-end) · [桌面动效](handy-design-v2.html#v80-live) · [键盘](handy-design-v2.html#v80-keys) · [协议与实施顺序](apple-windows-controls.md)
 
@@ -18,7 +18,15 @@
 
 图稿来自隐藏的 Catalyst 测试窗口和合成桌面。用 `nice -n 19 python3 -IB scripts/check-mobile-layout.py --keyboard-headers-only` 依次验证两条系统路径共 18 个布局，加 `--home-samples .tmp/keyboard-samples` 导出到未使用的目录。控件按 44 点最小热区检查。系统 16 以上的原生粘贴按钮无法在此离屏绘制，导出时用虚线框和图标标注实测的 44×44 布局槽。标注只进样张。系统按钮外观、启用状态和粘贴效果待实机复核。导出和原型都不触发粘贴。
 
-[Android RC 29](https://github.com/CroissanTTs/handy/blob/7f90ae076db2f7177b2016c8c3fa5b7dbf03ed15/docs/collaboration/windows-apple-android-rc29.md) 引用的 Apple 87 快照覆盖 157 项，122 项对齐、35 项平台差异，新增的 M26.6–12 已对齐。当前 175 项还需逐条核对 M11.5、M26.13–20、M27.1–9。键盘原稿更新不改变这 175 项的编号。
+[Android RC 30](https://github.com/CroissanTTs/handy/blob/5ea5277e1c7d3981dcb88f75b6c04cdbbd6d62d0/docs/collaboration/windows-apple-android-rc30.md) 已按 Apple 87 的 27 组 175 项复核，记录 137 项对齐，38 项平台差异。相对 RC 29 新覆盖 M11.5、M26.13–20、M27.1–9，其中 15 项对齐。新增的三项差异为 M26.17 的体感校准、M26.19 的实际解码与呈现统计、M27.4 对不能确认暂停的旧主机保留断开确认。这三项沿用各自平台行为。
+
+RC 30 的控件校对快照早于本节补图。键盘标题仍以本节为准。[Android 的键盘测试](https://github.com/CroissanTTs/handy/blob/85d99df50c1822fa0a0b7c2944e18b4887053e7a/tests/android/tablet/KeyboardParityTest.java#L429-L477)区分本机粘贴与剪贴板面板，并核对修饰状态、撤权和窄屏配色入口。Android 额外启用操作键后可用带读屏名的调色盘图标，热区至少 44 dp。请按实际授权与系统分别核对窄屏、短屏、横屏和切换设备，避免旧回调发送到新设备。
+
+在 Apple 分支运行 `nice -n 19 python3 -IB scripts/check-handy-mobile-controls.py --android-rc30`。控件行和稿件差异分开列出。相对该快照，M16、M17 新增七张图，另有三张同名图片替换，五个页面的说明或跳转更新。两组数字有重叠。此核对不包含 Android 实机。
+
+## 88 光标定位
+
+Mac、iPhone 和 iPad 继续使用当前外形和显示设置。连续移动和换图不做过渡动画，光标尖端应对准输入位置。切分辨率或切换电脑时先清除旧坐标。选择显示光标的移动端在旋转、键盘避让和本机缩放后复查三档大小。[移动端测量方法](handy-frame-efficiency.md#移动端指针与桌面刷新) · [Mac 端测量方法](handy-frame-efficiency.md#mac-控制端的画面和光标)
 
 ## 87 会话标签、切机和兼容工具
 

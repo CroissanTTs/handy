@@ -73,8 +73,12 @@ def palette(common):
     return result
 
 
+def sheets_in(html):
+    return json.loads(html.split('id="sheets">', 1)[1].split('</script>', 1)[0])
+
+
 def read_matrix(body, html):
-    sheets = json.loads(html.split('id="sheets">', 1)[1].split('</script>', 1)[0])
+    sheets = sheets_in(html)
     check(DESKTOP <= set(sheets), 'Missing Mac-only sheets')
     for key in sheets:
         check(re.fullmatch(r'[\w-]+', key), f'Unexpected sheet ID {key}')
@@ -164,10 +168,39 @@ ANDROID_REFERENCES = {
          '287ff96642a760dabea0a217924d50365f91e60d63cc65020dc48faa914bb93b'),
     29: ('7f90ae076db2f7177b2016c8c3fa5b7dbf03ed15', '78b8124b3f7e21aa0b9334ba3ff99212d110ad91', 87,
          'c572050697550024c4f0b12f1b159817ac6eba6c59f9f0a414688f9c9eac0d61'),
+    30: ('5ea5277e1c7d3981dcb88f75b6c04cdbbd6d62d0', '579e2a42ed20c9e385811aec2092431b134737ec', 87,
+         '9a3c2ae91a1537c72cc3163ee3141e2fbcdd89d5e8d313bed8e249fb11a63746'),
 }
 
 
-def android_comparison(pages, rc):
+def artwork_changes(before, after, old, new, png):
+    """Keep changes to linked originals separate from changes to the numbered rows."""
+    def index(groups):
+        return {p['id']: p['originals'] for p in groups}
+
+    previous, current = index(before), index(after)
+    a = set(old) - DESKTOP
+    b = set(new) - DESKTOP
+    replaced = a & b & png
+    metadata = {key for key in a & b if old[key] != new[key]}
+    modified = (a ^ b) | replaced | metadata
+    pages = sorted(code for code in previous.keys() | current.keys()
+                   if previous.get(code) != current.get(code) or
+                   modified.intersection(current.get(code, [])))
+    return dict(pages=pages, added=sorted(b - a), removed=sorted(a - b),
+                replaced=sorted(replaced), metadata=sorted(metadata))
+
+
+def original_changes(revision, before, after, original, html):
+    folder = (DOCS / 'handy-design-v2').relative_to(ROOT).as_posix()
+    paths = subprocess.check_output(['git', '--no-replace-objects', 'diff', '--no-ext-diff',
+                                     '--no-textconv', '--no-renames', '--name-only', '-z',
+                                     revision, '--', folder], cwd=ROOT)
+    png = {Path(path).stem for path in paths.decode().split('\0') if path.endswith('.png')}
+    return artwork_changes(before, after, sheets_in(original), sheets_in(html), png)
+
+
+def android_comparison(pages, rc, html):
     """Check the cited Apple snapshot against the Android audit, not device rendering."""
     peer, revision, build, digest = ANDROID_REFERENCES[rc]
     name = PAGE.relative_to(ROOT).as_posix()
@@ -202,26 +235,33 @@ def android_comparison(pages, rc):
     states = Counter(r['state'] for r in rows)
     check(all(r['evidence'].strip() for r in rows) and states == Counter(audit['summary']),
           'Missing Android evidence or inconsistent totals')
-    if rc in (25, 26, 27, 28, 29):
-        # RC 29 adds seven local zoom controls to the earlier snapshot.
+    if 25 <= rc <= 30:
+        # RC 29 adds zoom controls. RC 30 adds the switcher, compact toolbar and session tabs.
         # Compare exact row sets. RC 27 resolved the four A-062 differences.
         design = (DOCS / 'handy-design-v2.md').read_text(encoding='utf-8')
         section = design.partition('## Android RC 25 与 Apple 86\n')[2].split('\n## ', 1)[0]
         decisions = re.findall(r'\bM\d{2}\.\d+\b', section)
         expected = [f"{r['page']}.{r['row']}" for r in rows if r['state'] == 'platform']
         resolved = ['M09.2', 'M11.3', 'M12.4', 'M14.1'] if rc >= 27 else []
+        if rc == 30:
+            # Android keeps calibrated motion, decoder metrics and the older host's pause policy.
+            decisions.extend(('M26.17', 'M26.19', 'M27.4'))
         check(Counter(decisions) == Counter(expected + resolved),
               f'Missing, duplicate or unexpected RC {rc} platform row')
         if resolved:
             aligned = {f"{r['page']}.{r['row']}" for r in rows if r['state'] == 'aligned'}
             check(set(resolved) <= aligned, 'Android A-062 alignment incomplete')
-            check(states == Counter(aligned=122 if rc == 29 else 115, platform=35),
+            totals = {29: (122, 35), 30: (137, 38)}
+            matched, platform = totals.get(rc, (115, 35))
+            check(states == Counter(aligned=matched, platform=platform),
                   'Unexpected Android alignment totals')
-            if rc == 29:
+            if rc >= 29:
                 check({f'M26.{n}' for n in range(6, 13)} <= aligned, 'Missing local zoom alignment')
     changed = [f'{code}.{i}' for code, i in sorted(old.keys() | current.keys())
                if old.get((code, i)) != current.get((code, i))]
-    return dict(android=audit['android'], reference=revision, states=audit['summary'], changed=changed)
+    artwork = original_changes(revision, baseline, pages, original.decode('utf-8'), html)
+    return dict(android=audit['android'], reference=revision, states=audit['summary'],
+                changed=changed, artwork=artwork)
 
 
 def main():
@@ -236,7 +276,7 @@ def main():
     html = (DOCS / 'handy-design-v2.html').read_text(encoding='utf-8')
     report = read_matrix(PAGE.read_text(encoding='utf-8'), html)
     if args.android:
-        report['comparison'] = android_comparison(report['pages'], args.android)
+        report['comparison'] = android_comparison(report['pages'], args.android, html)
     if args.page:
         report['pages'] = [p for p in report['pages'] if p['id'] == args.page.upper()]
         if not report['pages']:
@@ -249,6 +289,11 @@ def main():
         if args.android:
             comparison = report['comparison']
             print(comparison['android'], comparison['states'], 'Changed Apple rows:', ', '.join(comparison['changed']) or 'none')
+            art = comparison['artwork']
+            print('Changed mobile originals:', ', '.join(art['pages']) or 'none')
+            for kind in ('added', 'removed', 'replaced', 'metadata'):
+                if art[kind]:
+                    print('  ' + kind, ', '.join(art[kind]))
 
 
 if __name__ == '__main__':
