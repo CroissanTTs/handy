@@ -146,10 +146,18 @@ def rows(text):
         yield cells
 
 
-def android_rc22(pages, html):
+# Each Android audit refers to an immutable Apple design snapshot.
+ANDROID_REFERENCES = {
+    22: ('8ee7481a8aa0b82ee48b551e505c330fdb4407e2', '9808d8f221327036cebe8c8af464961469b74bb5', 84,
+         'a6d48bac09f0b65d0776f44d8242bf6a6304a65d481bca44032fb74bfdac6326'),
+    23: ('bbf410b9b5c01ec82c615ef7622596fd33215c9d', '40ff2d4eeb98147866804ef66fa08c2f632c5031', 85,
+         '533b17df4261d0054f3be3ac70ee5539502cce313253edf53f9a2600fca8bb09'),
+}
+
+
+def android_comparison(pages, html, rc):
     """Check the cited Apple snapshot against the Android audit, not device rendering."""
-    peer = '8ee7481a8aa0b82ee48b551e505c330fdb4407e2'
-    revision = '9808d8f221327036cebe8c8af464961469b74bb5'
+    peer, revision, build, digest = ANDROID_REFERENCES[rc]
     name = PAGE.relative_to(ROOT).as_posix()
 
     def blob(commit, path):
@@ -157,12 +165,12 @@ def android_rc22(pages, html):
 
     audit = json.loads(blob(peer, 'docs/collaboration/android-v2-controls.json'))
     ref = audit['reference']
-    check(audit['android'] == '0.15.0-rc.22' and ref['revision'] == revision
-          and ref['build'] == 84 and ref['path'] == name, 'Unexpected Android design reference')
+    check(audit['android'] == f'0.15.0-rc.{rc}' and ref['revision'] == revision
+          and ref['build'] == build and ref['path'] == name, 'Unexpected Android design reference')
     source = blob(revision, name)
-    # RC 22 recorded the hash of a Windows checkout. Compare both byte
+    # The audits recorded the hash of a Windows checkout. Compare both byte
     # representations explicitly. Do not strip whitespace or rewrite either file.
-    check(hashlib.sha256(source).hexdigest() == 'a6d48bac09f0b65d0776f44d8242bf6a6304a65d481bca44032fb74bfdac6326'
+    check(hashlib.sha256(source).hexdigest() == digest
           and hashlib.sha256(source.replace(b'\n', b'\r\n')).hexdigest() == ref['sha256'],
           'Android did not use the cited control table')
     baseline = read_matrix(source.decode('utf-8'), html)['pages']
@@ -188,13 +196,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--json', action='store_true', help='emit UTF-8 JSON to stdout only')
     parser.add_argument('--page', help='emit one page, e.g. M16 (implies --json)')
-    parser.add_argument('--android-rc22', action='store_true',
-                        help='compare the Android RC 22 audit with its source and list newer Apple rows')
+    group = parser.add_mutually_exclusive_group()
+    for rc in ANDROID_REFERENCES:
+        group.add_argument(f'--android-rc{rc}', action='store_const', dest='android', const=rc,
+                           help=f'compare the Android RC {rc} audit with its source and list newer Apple rows')
     args = parser.parse_args()
     html = (DOCS / 'handy-design-v2.html').read_text(encoding='utf-8')
     report = read_matrix(PAGE.read_text(encoding='utf-8'), html)
-    if args.android_rc22:
-        report['comparison'] = android_rc22(report['pages'], html)
+    if args.android:
+        report['comparison'] = android_comparison(report['pages'], html, args.android)
     if args.page:
         report['pages'] = [p for p in report['pages'] if p['id'] == args.page.upper()]
         if not report['pages']:
@@ -204,7 +214,7 @@ def main():
     else:
         print(len(report['pages']), 'pages,', sum(len(p['controls']) for p in report['pages']),
               'controls, all source ranges and originals verified')
-        if args.android_rc22:
+        if args.android:
             comparison = report['comparison']
             print(comparison['android'], comparison['states'], 'Changed Apple rows:', ', '.join(comparison['changed']) or 'none')
 

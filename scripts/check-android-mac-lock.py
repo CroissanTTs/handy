@@ -34,6 +34,7 @@ RC19_RC20 = (("aeda512dfa435b15f7faf6407eec43f4a67beeab", "071942a1bcf256a74419d
              ("474fceb5552dab220a55b21da5732c1fe049df09", "d0eb251c84810150e925e2f5b3a472953f85802ee0142752a4225b22d21c5540"))
 RC21 = (("7c6b4068b441bd0a94939c9a1edeee53ce788141", "fef75e2de210362db303d3769f5027f699599224b0ac2f47736d14f1a091f35b"),)
 RC21_RC22 = (*RC21, ("ac743af50371ebc77309192acd7fcf355cb800b8", "6e24222ef03796f5dd902cf50d5a1d3cf95cb78d4ad20c4ec71d3d7c50c10756"))
+RC22_RC23 = (RC21_RC22[-1], ("bbf410b9b5c01ec82c615ef7622596fd33215c9d", "5c8ae77e767242fca15e02d9f112d9c25a1c2e07e62ab8e11617f0d0590eca8c"))
 PROVIDER = "986b0fb92ec10e0c66b43e036ce0077e6150cfaecd1db9fb92b56672e157afe5"
 SOURCES = """ChineseUi ConfirmedPaste DesktopRelease FileTransfer HostAddress MobileSyncLink
 OfficeAuth OfficeChannel OfficeConnection OfficeFrame OfficeFrameOrder OfficeInputQueue
@@ -85,11 +86,12 @@ def sources(commit, digest, names=SOURCES):
 
 
 def run(temporary, provider, idle, policy, patches, covers=False):
-    if patches in (RC15_RC16, RC16_RC17, RC19_RC20, RC21_RC22):
+    if patches in (RC15_RC16, RC16_RC17, RC19_RC20, RC21_RC22, RC22_RC23):
         names = [*SOURCES, "RegionalKey", "DesktopPresence"]
         first, latest = (sources(*spec, names=names) for spec in patches)
-        if first != latest:
-            raise ValueError("The two Android transports now need separate tests")
+        changed = {name for name in names if first[name] != latest[name]}
+        if changed != ({"PcPairing"} if patches == RC22_RC23 else set()):
+            raise ValueError("Unexpected difference between the pinned Android transports")
     elif patches == RC21:
         latest = sources(*RC21[0], names=[*SOURCES, "RegionalKey", "DesktopPresence"])
     elif patches == RC14:
@@ -119,6 +121,8 @@ def run(temporary, provider, idle, policy, patches, covers=False):
     if patches in (RC15_RC16, RC16_RC17, RC19_RC20, RC21_RC22):
         pair = {RC15_RC16: "15/16", RC16_RC17: "16/17", RC19_RC20: "19/20", RC21_RC22: "21/22"}[patches]
         print(f"Verified identical RC {pair} sources for {len(latest)} transport classes", flush=True)
+    elif patches == RC22_RC23:
+        print(f"Verified RC 23 sources for {len(latest)} transport classes. Only PcPairing differs from RC 22.", flush=True)
     elif patches == RC21:
         print(f"Verified RC 21 sources for {len(latest)} transport classes", flush=True)
     elif patches == RC14:
@@ -129,7 +133,7 @@ def run(temporary, provider, idle, policy, patches, covers=False):
     session = temporary / "session"
     session.mkdir(mode=0o700)
     env = dict(os.environ, HANDY_ANDROID_LOCK_HOST=str(session))
-    references = covers and patches in (RC14, RC15_RC16, RC16_RC17, RC19_RC20, RC21, RC21_RC22)
+    references = covers and patches in (RC14, RC15_RC16, RC16_RC17, RC19_RC20, RC21, RC21_RC22, RC22_RC23)
     if references:
         env["HANDY_ANDROID_REFERENCE_COVERS"] = "1"
     else:
@@ -169,6 +173,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--provider", type=Path, required=True, help="local bcprov-jdk18on-1.85.2.jar")
     build = parser.add_mutually_exclusive_group()
+    build.add_argument("--rc23", action="store_true", help="compare RC 22/23 and run RC 23 with the reviewed renewal change")
     build.add_argument("--rc22", action="store_true", help="compare the pinned RC 21/22 transports and run RC 22")
     build.add_argument("--rc21", action="store_true", help="use pinned RC 21 with explicit invitation scopes")
     build.add_argument("--rc20", action="store_true", help="compare the pinned RC 19/20 transports and run RC 20")
@@ -178,15 +183,15 @@ def main():
     build.add_argument("--rc13", action="store_true", help="test the reviewed RC 12 and RC 13 transport")
     parser.add_argument("--idle", action="store_true", help="hold the synthetic lock beyond the Android media timeout")
     parser.add_argument("--policy", choices=("office", "auto", "video"), default="office")
-    parser.add_argument("--covers", action="store_true", help="Mac app lock covers and two local returns, with --rc13, --rc14, --rc16, --rc17, --rc20, --rc21 or --rc22")
+    parser.add_argument("--covers", action="store_true", help="Mac app lock covers and two local returns, with --rc13, --rc14, --rc16, --rc17, --rc20, --rc21, --rc22 or --rc23")
     args = parser.parse_args()
-    if args.covers and (not (args.rc13 or args.rc14 or args.rc16 or args.rc17 or args.rc20 or args.rc21 or args.rc22) or args.policy != "office" or args.idle):
-        parser.error("--covers needs --rc13, --rc14, --rc16, --rc17, --rc20, --rc21 or --rc22 and the standard office test without --idle")
+    if args.covers and (not (args.rc13 or args.rc14 or args.rc16 or args.rc17 or args.rc20 or args.rc21 or args.rc22 or args.rc23) or args.policy != "office" or args.idle):
+        parser.error("--covers needs --rc13, --rc14, --rc16, --rc17, --rc20, --rc21, --rc22 or --rc23 and the standard office test without --idle")
     if sys.platform != "darwin":
         parser.error("Requires a Mac, Xcode and JDK 21")
     os.nice(15)
     with tempfile.TemporaryDirectory(prefix="handy-android-lock-") as temporary:
-        patches = (RC21_RC22 if args.rc22 else RC21 if args.rc21 else RC19_RC20 if args.rc20 else
+        patches = (RC22_RC23 if args.rc23 else RC21_RC22 if args.rc22 else RC21 if args.rc21 else RC19_RC20 if args.rc20 else
                    RC16_RC17 if args.rc17 else RC15_RC16 if args.rc16 else
                    RC14 if args.rc14 else
                    RC12_RC13 if args.rc13 else PATCHES)

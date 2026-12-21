@@ -1,12 +1,22 @@
 # Windows 与 Mac 双向控制
 
-## W-061 及 Apple 86 的指定访问计划
+## W-061 与 Apple 86 指定访问
 
-[Windows RC 28](https://github.com/CroissanTTs/handy/blob/67190ff/docs/collaboration/windows-apple-rc28.md) 和 Android RC 22 的来源固定为 [ac743af](https://github.com/CroissanTTs/handy/tree/ac743af50371ebc77309192acd7fcf355cb800b8)。85 安装包继续使用独立安全码。候选 86 的控件位置和交互见同一份 [M06 第 3 行](handy-design-v2-controls.md#m06)。文件页沿用 [M24 第 1 行](handy-design-v2-controls.md#m24)。
+[Apple 实现与测试](https://github.com/CroissanTTs/handy/commit/5fe3c629e285a70b1a2d4929ba3bd9e2a6b923f4) · [Windows RC 28](https://github.com/CroissanTTs/handy/blob/67190ff/docs/collaboration/windows-apple-rc28.md) · [Android RC 23](https://github.com/CroissanTTs/handy/blob/bbf410b9b5c01ec82c615ef7622596fd33215c9d/docs/collaboration/windows-apple-android-rc23.md)
 
-- 只有机主在临时接收器中选中该控制端后，才可用已保存的设备密钥和主机证书建立指定访问。此用途的名称固定为 `Handy Apple/Selected-v1`，与安全码访客、普通配对互斥。桌面及其附属输入都携带同一标记。仅文件只能使用 files-v2。没有接管、设备名、共享发现、自动续连、自动重配或剪贴板。
-- 目标未选中、旧版不支持、证书或身份变更、过期和撤权时终止访问。旧文件页不得在恢复普通共享后复用常用授权。普通设备列表中的长期配对不受影响。对方没有声明兼容时，用户可另行选择本次安全码。
-- 验收分开记录本次安全码与指定身份。只用合成回环核对通道、切换目标和文件页。横竖屏、系统输入法、文件选择器及辅助功能还需真机观察。
+- 日常使用从「我的电脑」打开原配对。临时邀请默认核对本次安全码，独立生成本次身份。Apple 85 只有这条访客入口。Apple 86 的 Mac、iPhone 和 iPad 在「临时邀请」下新增 [M06 第 3 行](handy-design-v2-controls.md#m06)。移动端从已保存电脑的「更多」进入「邀请与诊断」。先选用途，仅当 Windows RC 28 机主在临时共享中选中本设备时才打开「机主已指定这台设备」，点击「使用指定身份连接」。收起、离开、换电脑或提交后复位。应用不自动判断机主是否选中，最终由机主端核准。
+- 指定访问仅在已核对的主机证书和原签名身份下使用 `Handy Apple/Selected-v1`。只用于 adaptive-v3/v4、匹配桌面的 input-v1 和 files-v2。关闭重新配对、自动重连、接管、设备资料交换、修改显示分辨率和共享剪贴板。仅查看时不开放输入和文件。普通接收器、错误身份、旧版与已过期访问不能转成常用配对。拒绝后如需本次安全码，由双方另行选择。
+- [M24 第 1 行](handy-design-v2-controls.md#m24)保持文件页原布局。Apple 86 在临时通道中断或超时后清除目录、选择和文件选择器，提示连接中断，不能用旧页重试。权限拒绝和证书失效单独提示。保留已确认或结果未确认的上传提示，不自动重传。普通配对保留网络恢复后的刷新能力。Android RC 23 已对齐授权或身份失效，网络中断后的临时页还请对照本行。两端共用原控件表与交互稿。
+
+合成测试采用本机隔离的 TLS、图像、文件和按键，不触发系统授权。
+
+| 对端与入口 | 结果 |
+| --- | --- |
+| [ac743af](https://github.com/CroissanTTs/handy/tree/ac743af50371ebc77309192acd7fcf355cb800b8) 的 Windows RC 28，`scripts/check-apple-windows.py --rc15 --rc15-28 --low-load-interop` | 93 项通过，含原安全码访客和普通配对。指定访问的 16 项可单独用 `--sessions-only selected` 代替最后一个参数。覆盖仅查看、控制、仅文件、临时桌面打开文件并恢复、超额能力、换身份、缺少原身份、错误证书、普通接收器、关闭、过期、撤权。旧页在同一端口恢复普通共享后未获得常用文件授权。 |
+| Windows RC 27，`--rc15 --rc15-27 --sessions-only selected` | 桌面和文件均拒绝新标记，无重配、降级或读取。 |
+| Mac 与移动界面 | Mac 离屏测试覆盖临时页和普通页的拒绝、中断、超时与刷新。UIKit 以 254、320、420、680 点实测内容区，检查两种连接方式、未保存目标隐藏开关和按钮间距。系统字体、触控、辅助功能、实际横竖屏和文件选择器还需现场验收。 |
+| Android RC 22（ac743af）和 [RC 23](https://github.com/CroissanTTs/handy/tree/bbf410b9b5c01ec82c615ef7622596fd33215c9d) | 各用 `scripts/check-android-mac-lock.py` 的固定版本参数及 `--covers`。JVM 查看和控制各确认 9 帧、7 次保护画面、2 次桌面恢复。RC 23 的 20 个传输类中只有 PcPairing 与 RC 22 有差异。未测真实锁屏。 |
+| [共用移动控件表](handy-design-v2-controls.md) | `scripts/check-handy-mobile-controls.py` 分别用 `--android-rc22` 和 `--android-rc23` 校验 Windows 记录的文件字节、页序和源码。RC 22 以 84 为基线，记录 107 项一致、43 项差异。RC 23 以 85 为基线，记录 108 项一致、42 项差异。两份记录相对本轮表格均仅 M06.3、M24.1 更新，不等价于逐项实机通过。 |
 
 ## Apple 85 与 Windows RC 27、Android RC 22
 
