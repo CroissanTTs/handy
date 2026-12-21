@@ -15,15 +15,15 @@ async function run(){
   page.setDefaultTimeout(6000)
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
   await page.goto(sheet)
-  assert.equal(await page.inputValue("#build"),"86")
-  assert.equal(await page.inputValue("#suite"),"rc28a25")
+  assert.equal(await page.inputValue("#build"),"87")
+  assert.equal(await page.inputValue("#suite"),"rc29a28")
   const routes75=['androidmac','pcmac','phone','pad','androidpc','macpc','phonepc','padpc']
   // RC 23 and Android 14 have their own history. Old hashes must still
   // decode using the original schema, even after another build is selected.
   const openRelease = async(build,route,suite='rc23a14')=>{
     await page.goto(sheet+'#apple'+build+'-'+route+(suite?'-'+suite:''))
     const newest=Math.max(...build.split('mac').map(Number))
-    const expected=suite||(newest>=86?'rc28a25':newest>=85?'rc27a22':newest>=84?'rc26a20':newest>=83?'rc25a17':newest>=81?'rc24a16':newest>=79?'rc23a14':'rc22a13')
+    const expected=suite||(newest>=87?'rc29a28':newest>=86?'rc28a25':newest>=85?'rc27a22':newest>=84?'rc26a20':newest>=83?'rc25a17':newest>=81?'rc24a16':newest>=79?'rc23a14':'rc22a13')
     await page.waitForFunction(([b,r,s])=>$('build').value===b&&$('route').value===r&&$('suite').value===s,[build,route,expected])
     return page.evaluate(id=>({ids:[...document.querySelectorAll('#list [data-id]')].map(el=>el.dataset.id),
       key:storeKey(id),version:version(id),input:!$('inputModeField').hidden}),route)
@@ -34,6 +34,71 @@ async function run(){
     '84','84mac79','84mac80','84mac81','84mac82','84mac83','82mac84','80mac84','78mac84','75mac84',
     '85','85mac79','85mac80','85mac81','85mac82','85mac83','85mac84','84mac85','83mac85','82mac85','80mac85','78mac85','75mac85',
     '86','86mac85','86mac84','86mac83','86mac82','86mac81','86mac80','86mac79','85mac86','84mac86','83mac86','82mac86','81mac86','80mac86','79mac86','78mac86','75mac86']
+  if(process.argv.length===2||process.argv.includes('--rc29')){
+    const newBuilds=['87','87mac86','87mac85','87mac84','87mac83','87mac82','87mac81','87mac80','87mac79',
+      '86mac87','85mac87','84mac87','83mac87','82mac87','81mac87','80mac87','79mac87','78mac87','75mac87']
+    const builds=[...appleBuilds,...newBuilds]
+    for(const build of builds){
+      for(const route of routes75){
+        const android=route.startsWith('android'),toWindows=route.endsWith('pc')
+        const controller=Number(route==='macpc'?build.slice(-2):build.slice(0,2))
+        const host=Number(build.slice(-2))
+        const mobile=!android&&!['pcmac','macpc'].includes(route)&&controller>=87
+        const peerKeys=[]
+        for(const androidBuild of [25,26,27,28]){
+          const {ids,key,version}=await openRelease(build,route,'rc29a'+androidBuild)
+          assert.equal(new Set(ids).size,ids.length,key)
+          assert.equal(ids.includes('send87'),!toWindows&&host>=87,key)
+          assert.equal(ids.includes('retained87'),!android&&(route==='pcmac'||controller>=87),key)
+          assert.equal(ids.includes('zoom87'),mobile||android&&androidBuild>=26,key)
+          assert.equal(ids.includes('sessions87'),mobile||android&&androidBuild>=27,key)
+          assert.equal(ids.includes('compact87'),mobile||android&&androidBuild>=28,key)
+          assert.equal(ids.includes('selected86'),toWindows&&!android&&controller>=86,key)
+          assert.equal(ids.includes('inputs25'),android,key)
+          if(route.includes('pc'))assert(version.includes('Windows 0.15 RC 29'),version)
+          else assert(!version.includes('Windows'),version)
+          if(android)assert(version.includes('Android 0.15 RC '+androidBuild),version)
+          else assert(!version.includes('Android'),version)
+          peerKeys.push(key)
+        }
+        assert.equal(new Set(peerKeys).size,android?4:1,route)
+      }
+    }
+    const mac25=await openRelease('87','androidmac','rc29a25')
+    assert.equal(mac25.key,(await openRelease('87','androidmac','rc28a25')).key)
+    assert.notEqual((await openRelease('87','androidpc','rc29a25')).key,
+                    (await openRelease('87','androidpc','rc28a25')).key)
+    const pad=await openRelease('87mac79','padpc','')
+    assert.equal(await page.inputValue('#suite'),'rc29a28')
+    await page.click('[data-id=retained87] [data-status=issue]')
+    await page.selectOption('#suite','rc29a26')
+    assert(page.url().endsWith('#apple87mac79-padpc-rc29a26'))
+    await page.reload()
+    assert.match(await page.inputValue('#note'),/连续滚动与恢复　有问题/)
+    assert.equal((await openRelease('87','padpc','rc29a27')).key,pad.key)
+    assert.notEqual((await openRelease('87','padpc','rc28a25')).key,pad.key)
+    assert.doesNotMatch(await page.inputValue('#note'),/连续滚动与恢复　有问题/)
+    await openRelease('87','padpc','rc29a28')
+    await page.click('[data-id=retained87] [data-status=pending]')
+    const old=await openRelease('75mac87','pcmac','rc28a25')
+    assert(!old.ids.includes('retained87')&&old.ids.includes('send87'))
+    assert.notEqual(old.key,(await openRelease('75mac87','pcmac','')).key)
+    const android=await openRelease('87','androidpc','rc29a27')
+    await page.click('[data-id=sessions87] [data-status=issue]')
+    await openRelease('87','androidpc','rc29a28')
+    assert.doesNotMatch(await page.inputValue('#note'),/切换电脑与仅显示　有问题/)
+    assert.equal(android.key,(await openRelease('86','androidpc','rc29a27')).key)
+    assert.match(await page.inputValue('#note'),/切换电脑与仅显示　有问题/)
+    await page.click('[data-id=sessions87] [data-status=pending]')
+    const local=await openRelease('87mac79','phone','rc29a26')
+    await page.click('[data-id=zoom87] [data-status=issue]')
+    assert.equal(local.key,(await openRelease('87mac79','phone','rc28a25')).key)
+    assert.match(await page.inputValue('#note'),/放大定位与悬浮控件　有问题/)
+    await page.click('[data-id=zoom87] [data-status=pending]')
+    assert.deepEqual(bad,[])
+    console.log(4*builds.length*routes75.length+' RC 29 / Android 25 to 28 routes, scroll, zoom, sessions and history checks passed')
+    if(process.argv.includes('--rc29'))return
+  }
   // Compare actual endpoints. Android 22 to Mac keeps the RC 27 record.
   // An Apple viewer on Windows RC 28 never inherits an RC 27 result.
   for(const build of appleBuilds){
@@ -1289,8 +1354,8 @@ async function run(){
   await page.goto(pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href)
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
-  assert.equal(await page.inputValue("#build"),"86")
-  assert.equal(await page.inputValue("#suite"),"rc28a25")
+  assert.equal(await page.inputValue("#build"),"87")
+  assert.equal(await page.inputValue("#suite"),"rc29a28")
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{
     await page.goto(sheet+'#apple'+build+'-'+route)

@@ -4,7 +4,12 @@
 
 ## Apple 87 的滚动与切换电脑
 
+[iPad 控制 Windows](collaboration/handy-device-check.html#apple87-padpc-rc29a28) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple87-phone-rc29a28) · [Windows 控制 Mac](collaboration/handy-device-check.html#apple87-pcmac-rc29a28) · [Android 控制 Mac](collaboration/handy-device-check.html#apple87-androidmac-rc29a28) · [Mac 控制 Windows](collaboration/handy-device-check.html#apple87-macpc-rc29a28)
+
+[iPad 控制 Mac](collaboration/handy-device-check.html#apple87-pad-rc29a28) · [iPhone 控制 Windows](collaboration/handy-device-check.html#apple87-phonepc-rc29a28) · [Android 控制 Windows](collaboration/handy-device-check.html#apple87-androidpc-rc29a28)
+
 - 本轮核对 Windows 0.15 RC 29、Android 0.15 RC 28，移动端继续支持 iOS 和 iPadOS 15.0。原先使用预览版的设备请使用相同身份的升级包，避免创建第二个应用。
+- 下载后用浏览器打开[验收页](collaboration/handy-device-check.html)，也可从本地仓库直接打开。可选 87 与旧端混装、Windows RC 29 搭配 Android RC 25 至 28。换了实际参与的控制端或被控端才新建记录。87 与 86 可单独复核，不会把以前的通过项带到新版本。
 - 在桌面内点信号旁的切换按钮，列表只切换连接。点「连接另一台电脑」回到设备页，点顶部标签名称切回原连接，叉号只关闭该标签。紧凑高度下列表自己滚动，当前项保持可见。「仅显示」会话从设备详情切回时仍保留原权限。[共用原稿与控件表](collaboration/handy-design-v2-controls.md#m27)
 - Mac 发送连续滚动时优先检查上一段运动区域，仍逐像素核对。Apple 接收端在大幅竖直移动时复用备用画布，固定栏保持原位置。暂停和空闲时释放备用画布。请核对图文混排、转向、视口切换和恢复后的第一帧。[合成能耗对照](collaboration/handy-frame-efficiency.md#apple-87-的接收端滚动)
 - [双向合成回环](collaboration/apple-windows-controls.md#apple-87-与-windows-rc-29android-rc-26)未包含显示扫描。Mac 发送的两轮 1080p 视频中，输入到取帧 P95 为 37.39 和 37.96 ms。仍需在真机验证每秒下载峰值、实际显示频率和输入到可见反馈。
