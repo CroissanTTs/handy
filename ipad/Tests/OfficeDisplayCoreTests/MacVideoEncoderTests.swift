@@ -578,6 +578,78 @@ final class MacVideoEncoderTests: XCTestCase {
         }
     }
 
+    func testIdleHardwareExpiresWithoutAnotherCapture() async throws {
+        let page = try MacTestPicture.motionSequence(space: true)
+        let base = try page(0)
+        weak var allocated: VTCompressionSession?
+        let enc = MacFrameEncoder(strategy: .auto, dictionary: true, cadence: .smooth) {
+            session, buffer, time, duration, props, info, done in
+            allocated = session
+            return MacVideoEncoder.submit(session, buffer, time, duration, props, info, done)
+        }
+        let first = try await enc.encode(base, sequence: 1, at: 0)
+        guard first?.hardwareVideo == true else { throw XCTSkip("Requires hardware H.264") }
+        _ = try await enc.encode(base, sequence: 2, at: 0.9)
+        let repair = try await enc.encode(base, sequence: 2, at: 1.55)
+        XCTAssertEqual(repair?.isRepair, true)
+        XCTAssertNotNil(allocated)
+        try await Task.sleep(for: .milliseconds(3300))
+        withExtendedLifetime(enc) {
+            XCTAssertNil(allocated, "A static screen cannot keep a spare compression session alive")
+        }
+    }
+
+    func testIdleHardwareCanResumeOnlyWithAnIndependentPicture() async throws {
+        let page = try MacTestPicture.motionSequence(space: true)
+        let base = try page(0), moved = try page(1)
+        enum Case: CaseIterable { case quick, expired, reconfigured, dropped, missingKey }
+        for scenario in Case.allCases {
+            var submissions = [Int64]()
+            let enc = MacFrameEncoder(strategy: .auto, dictionary: true, cadence: .smooth) {
+                session, buffer, time, duration, props, info, done in
+                submissions.append(time.value)
+                if time.value > 0 && submissions.count == 2 {
+                    XCTAssertNotNil(props, "Reusing hardware must explicitly request an IDR")
+                    if scenario == .dropped {
+                        done(noErr, [.frameDropped], nil)
+                        return noErr
+                    }
+                    if scenario == .missingKey {
+                        return MacVideoEncoder.submit(session, buffer, time, duration, nil, info, done)
+                    }
+                }
+                return MacVideoEncoder.submit(session, buffer, time, duration, props, info, done)
+            }
+            let first = try await enc.encode(base, sequence: 1, at: 0)
+            let original = try XCTUnwrap(first)
+            XCTAssertTrue(original.isVideo)
+            let decoder = PCDecoder(dictionary: true)
+            _ = try decoder.decode(.h264, original.wire.dropFirst(5))
+            _ = try await enc.encode(base, sequence: 2, at: 0.9)
+            let still = try await enc.encode(base, sequence: 2, at: 1.55)
+            let repair = try XCTUnwrap(still)
+            XCTAssertTrue(repair.isRepair)
+            _ = try decoder.decode(.tiles, repair.wire.dropFirst(5))
+            if scenario == .reconfigured {
+                await enc.reconfigure(rate: .kbps2048, strategy: .auto)
+                await enc.reconfigure(rate: .kbps4096, strategy: .auto)
+            }
+            let next = try await enc.encode(moved, sequence: 3, at: scenario == .expired ? 5 : 2, motionHint: true)
+            let resumed = try XCTUnwrap(next)
+            let retained = original.hardwareVideo == true && scenario != .expired && scenario != .reconfigured
+            XCTAssertEqual(Array(submissions.prefix(2)), [0, retained ? 1 : 0], "\(scenario)")
+            XCTAssertTrue(resumed.isVideo)
+            if resumed.isVideo {
+                let unit = try AVCAccessUnit(resumed.wire.dropFirst(24))
+                XCTAssertTrue(unit.isIDR && unit.sps != nil && unit.pps != nil)
+                XCTAssertEqual(try decoder.decode(.h264, resumed.wire.dropFirst(5))?.sequence, 3)
+            }
+            if retained && scenario == .dropped {
+                XCTAssertEqual(submissions, [0, 1, 0], "A failed restart must create a fresh hardware session")
+            }
+        }
+    }
+
     // Fixed synthetic desktop pair. Compare the two media paths on identical
     // surfaces. The pacing value is a byte charge, not input-to-display latency.
     func testHorizontalDesktopSwitchStartsWithOneDecodableGroup() async throws {

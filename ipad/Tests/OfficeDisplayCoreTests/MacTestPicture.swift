@@ -96,6 +96,61 @@ enum MacTestPicture {
         }
     }
 
+    /// Same synthetic 240 x 135 panning gradient and 8-bit input marker as
+    /// Windows RC 24 pc_scroll_smoke. Nearest-neighbour at 1920 x 1080.
+    static func videoPlane(_ step: Int, inputs: Int) throws -> HostPicture {
+        let width = 1920, height = 1080
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let bits = CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        let canvas = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                            bytesPerRow: width * 4, space: space, bitmapInfo: bits))
+        let pixels = try XCTUnwrap(canvas.data).assumingMemoryBound(to: UInt32.self)
+        for y in 0..<135 {
+            let row = pixels + y * width * 8
+            let sy = (y + 135 - step / 3 % 135) % 135
+            for x in 0..<240 {
+                let sx = (x + 240 - step % 240) % 240
+                let red = (sx * 5 + sy) & 255, green = (sy * 4 + sx) & 255, blue = (sx + sy) & 255
+                var pixel = UInt32(0xff000000 | red << 16 | green << 8 | blue)
+                if y < 4, (4..<36).contains(x) {
+                    pixel = inputs & (1 << ((x - 4) / 4)) == 0 ? 0xff000000 : 0xffffffff
+                }
+                for i in 0..<8 { row[x * 8 + i] = pixel }
+            }
+            for i in 1..<8 { (row + i * width).update(from: row, count: width) }
+        }
+        return HostPicture(image: try XCTUnwrap(canvas.makeImage()), cursor: nil)
+    }
+
+    /// A fixed 24-step, 1080p source. Render only the currently due image,
+    /// keeping two source pages rather than a queue of full-size bitmaps.
+    static func motionSequence(space: Bool, markerX: Int = 8) throws -> (Int) throws -> HostPicture {
+        let width = 1920, height = 1080
+        let left = try scrolling(0, width: width, height: height)
+        let right = try scrolling(37, width: width, height: height)
+        return { phase in
+            precondition((0...24).contains(phase))
+            let page = try space ? left : scrolling(phase * 32, width: width, height: height)
+            return try draw(width, height) { canvas in
+                let x = space ? width * phase / 24 : 0
+                canvas.saveGState()
+                canvas.translateBy(x: 0, y: CGFloat(height))
+                canvas.scaleBy(x: 1, y: -1)
+                canvas.draw(page.image, in: CGRect(x: -x, y: 0, width: width, height: height))
+                if x > 0 {
+                    canvas.draw(right.image, in: CGRect(x: width - x, y: 0, width: width, height: height))
+                }
+                canvas.restoreGState()
+                // Fixed header outside the scrolling text. The viewer reads
+                // only the centres, away from chroma and quantisation edges.
+                for bit in 0..<5 {
+                    canvas.setFillColor(gray: phase & (1 << bit) == 0 ? 0 : 1, alpha: 1)
+                    canvas.fill(CGRect(x: markerX + 32 * bit, y: 8, width: 32, height: 32))
+                }
+            }
+        }
+    }
+
     /// Fixed title bar, striped sidebar and footer around a scrolling document.
     static func scrolling(_ offset: Int, width: Int = 1920, height: Int = 1080,
                           edit: Bool = false) throws -> HostPicture {

@@ -247,8 +247,154 @@ def test_windows_handoff_mac(tmp_path, monkeypatch):
         last.result(timeout=5)
 
 
+def motion_phase(image, gesture):
+    """An in-band five-bit stripe identifies changes after the real Windows decoder."""
+    assert image.size == (1920, 1080)
+    # Move only the counter to compare an update above the sidebar with
+    # the identical scroll and a counter above the body of the document.
+    marker_x = 512 if gesture == "wheelBody24" else 8
+    shades = [sum(image.getpixel((marker_x + 16 + 32 * i, 24))[:3]) / 3 for i in range(5)]
+    assert all(v < 80 or v > 175 for v in shades), "ambiguous phase marker"
+    return sum(1 << i for i, v in enumerate(shades) if v > 175)
+
+
+def sustained_response(viewer, gesture, start, before):
+    # ACK every consumed image, including unchanged lossless repairs. Do not
+    # equate sequential transport IDs with distinct source frames or panel Hz.
+    changes = []
+    first_decode = first_receiver = None
+    phase = 0
+    while phase != 24:
+        remaining = start + 5 - time.monotonic()
+        assert remaining > 0, (gesture, changes)
+        frame = viewer.frames.get(timeout=remaining)
+        received = time.monotonic()
+        ready = time.perf_counter()
+        value = motion_phase(frame[1], gesture)
+        if value and first_decode is None:
+            # RC 23 keeps arrival time and decode duration until the ACK.
+            # Read only the synthetic frame's timing on the viewer's own clock.
+            with viewer._lock:
+                arrived, decode = viewer._pending[frame[0]]
+            first_decode = round(decode * 1000, 2)
+            first_receiver = round((ready - arrived) * 1000, 2)
+        assert viewer.presented(frame[0])
+        assert phase <= value <= 24, (gesture, changes, value)
+        if value != phase:
+            phase = value
+            changes.append((value, round((received - start) * 1000, 2)))
+    assert len(changes) > 1, "got only the final image"
+    after = viewer.traffic.snapshot()
+    down = after["received_bytes"] - before["received_bytes"]
+    media = after["media_bytes"] - before["media_bytes"]
+    assert down >= media > 0
+    times = [p[1] for p in changes]
+    print(f"motion24 {gesture} changes={len(changes)} first_ms={times[0]} "
+          f"max_gap_ms={max(round(b - a, 2) for a, b in zip(times, times[1:]))} "
+          f"last_ms={times[-1]} receiver_ms={first_receiver} decode_ms={first_decode} "
+          f"down_bytes={down} media_bytes={media} phases={changes}", flush=True)
+
+
+def video_link(stack, monkeypatch, port):
+    """Run the RC 24 test link on the viewer side of both loopback sockets."""
+    import socket
+    from types import SimpleNamespace
+    from tests.office_emulator_benchmark import SyntheticLink
+    from windows import pc_client
+
+    link = SyntheticLink(4, 10_000)
+    # The Swift host is a different process. At the viewer end of the link
+    # raw -> pair is downlink, so swap the two directional queues once.
+    link.up, link.down = link.down, link.up
+
+    class LocalEnd(socket.socket):
+        def setsockopt(self, level, option, *args):
+            # The link configures TCP_NODELAY on the real TCP endpoint. This
+            # socketpair endpoint is local and has no TCP options.
+            if level == socket.IPPROTO_TCP and option == socket.TCP_NODELAY:
+                return
+            return super().setsockopt(level, option, *args)
+
+    def connect(target, timeout):
+        assert target == ("127.0.0.1", port)
+        raw = stack.enter_context(socket.create_connection(target, timeout=timeout))
+        local = stack.enter_context(link.attach(raw))
+        end = LocalEnd(fileno=local.detach())
+        end.settimeout(timeout)
+        return end
+
+    transport = SimpleNamespace(**vars(socket))
+    transport.create_connection = connect
+    monkeypatch.setattr(pc_client, "socket", transport)
+    return link.up
+
+
+def video16_response(viewer, downlink):
+    """Match RC 24's 16-second moving gradient, 71 inputs, and TLS byte window.
+
+    Acknowledgement follows synchronous consumption, without a GUI or display
+    scanout. Measure what arrived at the decoder and keep that distinction.
+    """
+    from math import ceil
+
+    def marker(image):
+        assert image.size == (1920, 1080)
+        return sum(1 << n for n in range(8) if image.getpixel((48 + n * 32, 16))[0] > 127)
+
+    def p95(values):
+        return round(sorted(values)[ceil(.95 * len(values)) - 1], 2)
+
+    warm = time.perf_counter() + 2.2
+    while time.perf_counter() < warm:
+        number, image, *_ = viewer.frames.get(timeout=3)
+        assert marker(image) == 0 and viewer.presented(number)
+    sends, decoded, gaps, decode_ms = [], {}, [], []
+    previous = None
+    start = time.perf_counter()
+    end = start + 16
+    frames = 0
+    while True:
+        now = time.perf_counter()
+        if now >= end:
+            break
+        due = start + len(sends) * .225 if len(sends) < 71 else end
+        if now >= due:
+            sends.append(now)
+            viewer.send(dict(type="pointer_wheel", x=400, y=400, vertical=120, horizontal=0))
+            continue
+        try:
+            frame = viewer.frames.get(timeout=due - now)
+        except Empty:
+            continue
+        ready = time.perf_counter()
+        with viewer._lock:
+            _, duration = viewer._pending[frame[0]]
+        value = marker(frame[1])
+        assert viewer.presented(frame[0])
+        if ready >= end:
+            break
+        assert 0 <= value <= len(sends)
+        if value:
+            decoded.setdefault(value, ready)
+        if previous is not None:
+            gaps.append(1000 * (ready - previous))
+        previous = ready
+        frames += 1
+        decode_ms.append(duration * 1000)
+    delays = [1000 * (seen - sends[n - 1]) for n, seen in decoded.items()]
+    assert len(sends) == 71 and frames > 1 and delays and min(delays) >= 0
+    rate = downlink.kb_per_second(start, end)
+    assert rate > 0
+    print(f"video16 rtt_ms=4 cap_mbps=10 ack={frames} decoder_hz={frames/16:.2f} "
+          f"markers={len(delays)}/71 feedback_p95_ms={p95(delays)} decode_p95_ms={p95(decode_ms)} "
+          f"gap_p95_ms={p95(gaps)} gap_max_ms={max(gaps):.2f} tls_down_kBps={rate}", flush=True)
+    # A missing input marker is a failure, never silently censor slow input.
+    assert len(delays) == 71
+
+
 @pytest.mark.skipif(os.environ.get("HANDY_PC_MOTION_FIXTURE") != "1", reason="Use the one-worker motion fixture")
-@pytest.mark.parametrize("gesture", ["space", "wheel"])
+@pytest.mark.parametrize("gesture", ["video16"] if os.environ.get("HANDY_PC_VIDEO16_FIXTURE") == "1"
+                         else ["space", "wheel", "space24", "wheel24", "wheelBody24"])
 def test_windows_motion_mac(tmp_path, monkeypatch, gesture):
     """Use the actual receiver and its split input path, never system events or a live display."""
     from concurrent.futures import ThreadPoolExecutor
@@ -273,24 +419,51 @@ def test_windows_motion_mac(tmp_path, monkeypatch, gesture):
 
         peer.prepare(approve)
         assert not peer.temporary
+        downlink = video_link(stack, monkeypatch, port) if gesture == "video16" else None
         viewer = Desktop(peer, ack_on_paint=True)
         pool = stack.enter_context(ThreadPoolExecutor(max_workers=1))
         stack.callback(viewer.cancel)
         task = pool.submit(viewer.run, configuration("auto"))
         first = viewer.frames.get(timeout=5)
         assert viewer.presented(first[0]) and viewer.split_input and viewer.dict_tiles
-        assert viewer.codec == "jpeg"
-        if gesture == "space":
+        if downlink is not None:
+            video16_response(viewer, downlink)
+            (tmp_path / "end").touch()
+            viewer.cancel()
+            task.result(timeout=5)
+            return
+        sustained = gesture.endswith("24")
+        # The full-size striped page crosses the 200 ms JPEG startup budget.
+        # The original small canvas deliberately keeps its JPEG first image.
+        assert viewer.codec == ("h264" if sustained else "jpeg")
+        wait("initial ACK", lambda: (tmp_path / "acknowledged").is_file())
+        if sustained:
+            assert motion_phase(first[1], gesture) == 0
+            # Allow the initial picture and static repairs to drain before input.
+            until = time.monotonic() + 2.6
+            while (remaining := until - time.monotonic()) > 0:
+                try:
+                    repair = viewer.frames.get(timeout=remaining)
+                except Empty:
+                    break
+                assert motion_phase(repair[1], gesture) == 0 and viewer.presented(repair[0])
+            before = viewer.traffic.snapshot()
+        if gesture.startswith("space"):
+            start = time.monotonic()
             for code, down in [(0x19d, True), (0x1cd, True), (0x1cd, False), (0x19d, False)]:
                 viewer.send(dict(type="key", code=code, down=down))
         else:
             viewer.send(dict(type="pointer_wheel", x=22, y=13, vertical=120, horizontal=0))
             time.sleep(.04)
+            start = time.monotonic()
             viewer.send(dict(type="pointer_wheel", x=22, y=13, vertical=-120, horizontal=0))
-        moved = viewer.frames.get(timeout=5)
-        assert viewer.presented(moved[0]) and moved[0] == first[0] + 1
-        assert viewer.codec == "h264" and moved[1].size == first[1].size
-        assert moved[1].tobytes() != first[1].tobytes()
+        if sustained:
+            sustained_response(viewer, gesture, start, before)
+        else:
+            moved = viewer.frames.get(timeout=5)
+            assert viewer.presented(moved[0]) and moved[0] == first[0] + 1
+            assert viewer.codec == "h264" and moved[1].size == first[1].size
+            assert moved[1].tobytes() != first[1].tobytes()
         (tmp_path / "end").touch()
         viewer.cancel()
         task.result(timeout=5)

@@ -205,6 +205,12 @@ struct MacFrameWindow {
             default: break
             }
         }
+        // The input router already delivered Control. Sampling its unchanged
+        // desktop now can consume the only idle wake before the arrow arrives.
+        // A display update, the next key, or Control-up still wakes normally.
+        if primary, !animated, idleWait, pcTiles, responsive,
+           case .key(let code, true) = input, let key = PCKeys.receivedMacKey(code),
+           key == 59 || key == 62 { return false }
         switch input {
         case .button, .click, .key, .text:
             lastEdit = now

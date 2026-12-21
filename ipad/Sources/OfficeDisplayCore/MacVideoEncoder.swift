@@ -157,15 +157,16 @@ final class MacVideoEncoder {
     /// Skip one encoder tick without advancing the wire sequence.
     struct Dropped: Error {}
 
-    func encode(_ bitmap: CGContext, area: PCRegion? = nil) throws -> Picture {
+    func encode(_ bitmap: CGContext, area: PCRegion? = nil, restart: Bool = false) throws -> Picture {
         // The region header needs eight additional bytes. A padded picture
         // that cannot fit must be discarded, never relabelled as full H1.
         let limit = self.limit - (area == nil ? 0 : 8)
         let output = Output()
         let time = CMTime(value: index, timescale: Int32(fps))
+        let independent = restart || index == 0
         let force = [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary
         let status = submitFrame(session, try buffer(bitmap, area: area), time,
-            CMTime(value: 1, timescale: time.timescale), index == 0 ? force : nil, nil) { status, flags, sample in
+            CMTime(value: 1, timescale: time.timescale), independent ? force : nil, nil) { status, flags, sample in
                 output.store(status, flags, sample)
             }
         guard status == noErr,
@@ -173,7 +174,7 @@ final class MacVideoEncoder {
         else { throw Self.invalid }
         guard let sample = try output.read() else {
             // Never wait indefinitely for a first picture or a stalled encoder.
-            guard canSkip else { throw Self.invalid }
+            guard !independent, canSkip else { throw Self.invalid }
             canSkip = false
             index += 1
             throw Dropped()
@@ -199,7 +200,7 @@ final class MacVideoEncoder {
         }
         let sps = try parameter(0), pps = try parameter(1)
         let picture = try Self.annexB(data, length: Int(length), sps: sps, pps: pps, limit: limit)
-        guard index > 0 || picture.idr else { throw Self.invalid }
+        guard !independent || picture.idr else { throw Self.invalid }
         canSkip = true
         index += 1
         return picture

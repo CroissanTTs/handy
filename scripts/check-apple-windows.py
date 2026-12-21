@@ -180,12 +180,14 @@ def main():
                            help="check Windows 0.15 RC 20 with desktop handoff and confirmed paste")
     candidate.add_argument("--pc-phase", choices=("off", "on"),
                            help="W-031, fixed experimental peer and prepared mobile video only")
-    parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "caret", "handoff", "motion", "both"), const="both",
-                        help="test isolated TLS desktops with Windows RC 12 or RC 14–23")
+    parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "caret", "handoff", "motion", "video", "both"), const="both",
+                        help="test isolated TLS desktops with Windows RC 12 or RC 14–24")
+    parser.add_argument("--release-motion", action="store_true",
+                        help="build the synthetic motion or video host with Swift release optimizations and one worker")
     parser.add_argument("--low-load-interop", action="store_true",
-                        help="extend RC 20–23 desktop or Catalyst checks with one video worker in the disposable copy")
+                        help="extend RC 20–24 desktop or Catalyst checks with one video worker in the disposable copy")
     parser.add_argument("--paste-only", action="store_true",
-                        help="exercise explicit mobile Paste against the in-memory 0.15 RC 19–21 receiver")
+                        help="exercise explicit mobile Paste against the in-memory 0.15 RC 19–24 receiver")
     parser.add_argument("--input-only", action="store_true",
                         help="check paired desktop pointer, shortcuts and input recovery only (with --rc15)")
     parser.add_argument("--source-cadence", action="store_true",
@@ -207,6 +209,10 @@ def main():
     pause_peer = args.rc15_12 or args.rc15_14 or args.rc15_15 or args.rc15_16 or caret_peer
     if args.sessions_only and (not args.rc15 or not pause_peer or args.input_only):
         parser.error("--sessions-only requires --rc15 and --rc15-12 or --rc15-14 through --rc15-24 without --input-only")
+    if args.release_motion and args.sessions_only not in ("motion", "video"):
+        parser.error("--release-motion requires --sessions-only motion or video")
+    if args.sessions_only == "video" and not (args.release_motion and args.rc15_24):
+        parser.error("--sessions-only video requires --rc15 --rc15-24 --release-motion")
     if args.sessions_only == "motion" and not (args.rc15_23 or args.rc15_24):
         parser.error("--sessions-only motion requires --rc15 and either --rc15-23 or --rc15-24")
     if args.sessions_only == "handoff" and not handoff_peer:
@@ -255,7 +261,8 @@ def main():
                  "HANDY_GUEST_FIXTURE", "HANDY_GUEST_ROLE", "HANDY_PC_RC9_FIXTURE", "HANDY_PC_RC12_FIXTURE",
                  "HANDY_PC_RC14_FIXTURE", "HANDY_PC_RC16_FIXTURE", "HANDY_PC_CARET_FIXTURE",
                  "HANDY_PC_RC19_FIXTURE", "HANDY_PC_RC20_FIXTURE", "HANDY_PC_RC22_FIXTURE",
-                 "HANDY_PC_RC24_FIXTURE", "HANDY_PC_MOTION_FIXTURE", "HANDY_MOTION_HOST", "HANDY_MOTION_GESTURE",
+                 "HANDY_PC_RC24_FIXTURE", "HANDY_PC_MOTION_FIXTURE", "HANDY_RELEASE_MOTION",
+                 "HANDY_MOTION_HOST", "HANDY_MOTION_GESTURE", "HANDY_PC_VIDEO16_FIXTURE",
                  "HANDY_TABS_HOST", "HANDY_TABS_VIEWER", "HANDY_LOCK_HOST", "HANDY_CARET_HOST", "HANDY_CARET_MODE"):
         os.environ.pop(flag, None)
     if styled:
@@ -345,10 +352,14 @@ def main():
                 if not entry.isfile() or not (entry.name.endswith(".py") or entry.name in design):
                     raise ValueError("Unexpected receiver archive entry")
                 archive.extract(entry, peer, filter="data")
-        if args.low_load_interop or args.sessions_only == "motion":
+        if args.low_load_interop or args.sessions_only in ("motion", "video"):
             limit_interop_codecs(peer, reviewed)
             if args.rc15_23 or args.rc15_24:
                 os.environ["HANDY_PC_MOTION_FIXTURE"] = "1"
+                if args.release_motion:
+                    os.environ["HANDY_RELEASE_MOTION"] = "1"
+                    if args.sessions_only == "video":
+                        os.environ["HANDY_PC_VIDEO16_FIXTURE"] = "1"
         (peer / "tests/__init__.py").touch()
         sys.path[:0] = [str(peer), str(ROOT)]
         from tests import pc_synthetic_host, test_office_server, test_office_session_v3
@@ -492,7 +503,9 @@ def main():
                               "scripts/test_apple_diagnostics.py::test_guest_entry[clipboard]"])
         if pause_peer and mobile is None and not args.input_only:
             sessions = ["scripts/test_apple_multisession.py"]
-            if args.sessions_only == "motion":
+            if args.sessions_only == "video":
+                sessions = ["scripts/test_apple_multisession.py::test_windows_motion_mac"]
+            elif args.sessions_only == "motion":
                 sessions = ["scripts/test_apple_multisession.py::test_windows_motion_mac",
                             "scripts/test_apple_loopback.py::test_mac_scroll_replay"]
             elif args.sessions_only in ("swift", "windows"):

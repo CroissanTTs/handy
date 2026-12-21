@@ -898,6 +898,28 @@ final class MacFrameWindowTests: XCTestCase {
         XCTAssertEqual(w.remaining(at: 1.042), 0.123, accuracy: 0.0001)
     }
 
+    func testControlPrefixDoesNotSpendTheIdleWakeBeforeItsArrow() throws {
+        for control in [17, 0x11d, 0x19d] {
+            var w = MacFrameWindow(pipelineVideo: true, pcTiles: true, cadence: .smooth)
+            try w.sent(start: 0, now: 0, bytes: 1000, delta: false)
+            _ = w.written(1)
+            _ = try w.acknowledge(1, at: 0.012)
+            _ = try w.skipped(start: 1, now: 1.001)
+            XCTAssertTrue(w.idleWait)
+            XCTAssertFalse(w.noteInput(.key(control, true), at: 1.060))
+            XCTAssertTrue(w.idleWait)
+            XCTAssertFalse(w.expectsMotion(at: 1.060))
+            var released = w, changed = w, ordinary = w
+            XCTAssertTrue(released.noteInput(.key(control, false), at: 1.061))
+            XCTAssertTrue(changed.noteDisplayChange(at: 1.061))
+            XCTAssertTrue(ordinary.noteInput(.key(67, true), at: 1.061))
+            XCTAssertTrue(w.noteInput(.key(0x1cd, true), at: 1.061, animated: true))
+            XCTAssertEqual(w.remaining(at: 1.061), 0)
+            XCTAssertTrue(w.expectsMotion(at: 1.061))
+            XCTAssertEqual(w.sequence, 1)
+        }
+    }
+
     func testAnimatedInputRequiresClearAcknowledgedWindowAndExpiresWithoutReplay() throws {
         var w = MacFrameWindow(pipelineVideo: true, pcTiles: true, cadence: .smooth)
         try w.sent(start: 0, now: 0, bytes: 1000, delta: false)

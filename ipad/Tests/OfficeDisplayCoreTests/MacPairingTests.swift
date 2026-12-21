@@ -86,6 +86,8 @@ final class MacPairingTests: XCTestCase {
         var changing = false
         var conflicts: [PCDesktopConflict] = []
         var incoming = [PCInput]()
+        var onSecondInput: (() -> Void)?
+        var firstDisplayAcknowledged = false
         var loginInputs = [(UUID, PCInput)]()
         var wakes = 0
         var splitParent: String?
@@ -116,7 +118,11 @@ final class MacPairingTests: XCTestCase {
                     captures += 1
                     if let nextPicture { return try await nextPicture() }
                     return try pattern.capture()
-                }, input: { [weak self] in if let value = $0 { self?.incoming.append(value) } },
+                }, input: { [weak self] in
+                    guard let self, let value = $0 else { return }
+                    self.incoming.append(value)
+                    if self.incoming.count == 2 { self.onSecondInput?() }
+                },
                 event: { [weak self] in
                     switch $0 {
                     case .listening(let number): self?.port = NWEndpoint.Port(rawValue: number)
@@ -124,6 +130,8 @@ final class MacPairingTests: XCTestCase {
                         self?.reviews += 1
                         self?.pending = (id, code)
                     case .authorized: self?.approvals += 1
+                    case .metrics(let stats) where stats.firstAckMS != nil:
+                        self?.firstDisplayAcknowledged = true
                     case .resizing(let value): self?.changing = value
                     case .fileSessions(let count): self?.fileSessions = count
                     case .disconnected: self?.unlinked += 1
@@ -1913,22 +1921,62 @@ final class MacPairingTests: XCTestCase {
     @MainActor
     func testWindowsViewerStartsMotionOnMac() async throws {
         let env = ProcessInfo.processInfo.environment
+        let cases = ["space", "wheel", "space24", "wheel24", "wheelBody24", "video16"]
         guard env["HANDY_PC_MOTION_FIXTURE"] == "1", let path = env["HANDY_MOTION_HOST"],
-              let kind = env["HANDY_MOTION_GESTURE"], ["space", "wheel"].contains(kind) else {
+              let kind = env["HANDY_MOTION_GESTURE"], cases.contains(kind) else {
             throw XCTSkip("Use scripts/check-apple-windows.py --rc15 --rc15-23 --sessions-only motion")
         }
         let root = URL(fileURLWithPath: path)
         let host = try Host()
-        let expected: [PCInput] = kind == "space"
-            ? [.key(0x19d, true), .key(0x1cd, true), .key(0x1cd, false), .key(0x19d, false)]
-            : [.scrollAt(x: 22, y: 13, vertical: 120, horizontal: 0),
-               .scrollAt(x: 22, y: 13, vertical: -120, horizontal: 0)]
-        let base = try MacTestPicture.motion(0), moved = try MacTestPicture.motion(1)
+        let space = kind.hasPrefix("space")
+        let video = kind == "video16"
+        let expected: [PCInput]
+        if video {
+            expected = Array(repeating: .scrollAt(x: 400, y: 400, vertical: 120, horizontal: 0), count: 71)
+        } else if space {
+            expected = [.key(0x19d, true), .key(0x1cd, true), .key(0x1cd, false), .key(0x19d, false)]
+        } else {
+            expected = [.scrollAt(x: 22, y: 13, vertical: 120, horizontal: 0),
+                        .scrollAt(x: 22, y: 13, vertical: -120, horizontal: 0)]
+        }
         var ticks = 0
-        host.nextPicture = { [unowned host] in
-            if host.incoming.count >= 2 { ticks += 1 }
-            // Model two stale display surfaces before the compositor catches up.
-            return ticks > 2 ? moved : base
+        var triggered: TimeInterval?
+        var waitMS = 0.0, drawMS = 0.0
+        if video {
+            host.nextPicture = { [unowned host] in
+                ticks += 1
+                return try MacTestPicture.videoPlane(ticks, inputs: host.incoming.count)
+            }
+        } else if kind.hasSuffix("24") {
+            host.onSecondInput = { triggered = ProcessInfo.processInfo.systemUptime }
+            let frame = try MacTestPicture.motionSequence(space: space, markerX: kind == "wheelBody24" ? 512 : 8)
+            var current = try frame(0)
+            var start: TimeInterval?
+            host.nextPicture = { [unowned host] in
+                guard let triggered, host.incoming.count >= 2 else { return current }
+                let now = ProcessInfo.processInfo.systemUptime
+                let origin = start ?? now
+                start = origin
+                // Advance by elapsed time, never by capture count. A slow
+                // sender must skip stale positions and still deliver the last.
+                let due = min(24, 1 + Int((now - origin) * 60))
+                if due > ticks {
+                    current = try frame(due)
+                    if ticks == 0 {
+                        waitMS = (now - triggered) * 1000
+                        drawMS = (ProcessInfo.processInfo.systemUptime - now) * 1000
+                    }
+                    ticks = due
+                }
+                return current
+            }
+        } else {
+            let base = try MacTestPicture.motion(0), moved = try MacTestPicture.motion(1)
+            host.nextPicture = { [unowned host] in
+                if host.incoming.count >= 2 { ticks += 1 }
+                // Model two stale display surfaces before the compositor catches up.
+                return ticks > 2 ? moved : base
+            }
         }
         try await host.listen(cadence: .smooth)
         defer { host.receiver.stop() }
@@ -1939,11 +1987,19 @@ final class MacPairingTests: XCTestCase {
         let (id, code) = try XCTUnwrap(host.pending)
         guard try String(contentsOf: approval, encoding: .utf8) == code else { return XCTFail("Loopback mismatch") }
         try host.receiver.remember(id)
-        try await host.waitUntil(seconds: 8) { host.incoming.count >= expected.count && ticks > 2 }
+        // Input and frame ACKs use independent sockets. Wait for the host's
+        // receipt before testing a gesture on an already drawn desktop.
+        try await host.waitUntil { host.firstDisplayAcknowledged }
+        try Data().write(to: root.appendingPathComponent("acknowledged"))
+        try await host.waitUntil(seconds: video ? 28 : 8) { host.incoming.count >= expected.count && ticks > 2 }
         XCTAssertEqual(host.incoming, expected)
         XCTAssertEqual(host.reviews, 1)
         try await host.waitUntil(seconds: 8) { FileManager.default.fileExists(atPath: root.appendingPathComponent("end").path) }
         XCTAssertEqual(host.incoming, expected)
+        if kind.hasSuffix("24") {
+            XCTAssertEqual(ticks, 24)
+            print(String(format: "source24 %@ input_to_capture_ms=%.2f draw_ms=%.2f", kind, waitMS, drawMS))
+        }
     }
 
     @MainActor

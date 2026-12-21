@@ -106,6 +106,7 @@ actor MacFrameEncoder {
     private struct Scroll {
         let destination: Region
         let offset: Int  // Source row minus destination row.
+        let changed: Range<Int>  // Includes edits outside the moving document.
     }
 
     /// ScreenCaptureKit supplies sRGB BGRA. In premultiplied storage its
@@ -233,11 +234,11 @@ actor MacFrameEncoder {
         }
 
         // Exclude fixed sidebars, including those with a different pattern on each row.
-        // All columns outside the result are byte-identical at their original positions.
-        private func changedColumns(from base: Bitmap) -> Range<Int> {
+        // All columns outside the result match at their original positions on these rows.
+        private func changedColumns(from base: Bitmap, rows: Range<Int>? = nil) -> Range<Int> {
             let bytes = context.data!, old = base.context.data!
             var left = width, right = 0
-            for y in 0..<height {
+            for y in rows ?? (0..<height) {
                 let a = bytes + y * width * 4, b = old + y * width * 4
                 if left > 0, memcmp(a, b, left * 4) != 0 {
                     var x = 0
@@ -319,7 +320,14 @@ actor MacFrameEncoder {
                     return key
                 }
             }
-            func estimate(_ prior: [UInt64], _ current: [UInt64]) -> (Int, Vote)? {
+            func aligned(_ vote: Vote, _ offset: Int, in range: Range<Int>) -> Bool {
+                func matches(_ y: Int) -> Bool {
+                    let start = (y * width + range.lowerBound) * 4
+                    return memcmp(bytes + start, old + start + offset * pitch, range.count * 4) == 0
+                }
+                return matches(vote.first) && matches(vote.last)
+            }
+            func estimate(_ prior: [UInt64], _ current: [UInt64], verify: Range<Int>? = nil) -> (Int, Vote)? {
                 var rows = [UInt64: [Int]]()
                 for (y, key) in prior.enumerated() { rows[key, default: []].append(y) }
                 var votes: [Int: Vote] = [:]
@@ -331,12 +339,21 @@ actor MacFrameEncoder {
                         votes[delta] = (vote.count + 1, vote.first, y)
                     }
                 }
-                guard let (offset, vote) = votes.max(by: {
-                    if $0.value.count != $1.value.count { return $0.value.count < $1.value.count }
-                    if abs($0.key) == abs($1.key) { return $0.key < $1.key }
-                    return abs($0.key) > abs($1.key)
-                }), vote.count >= minimumVotes, vote.last - vote.first >= 63 else { return nil }
-                return (offset, vote)
+                // Only the retry checks alternatives. Bound the work even for
+                // rows with many identical sampled patterns.
+                for _ in 0..<(verify == nil ? 1 : 4) {
+                    guard let (offset, vote) = votes.max(by: {
+                        if $0.value.count != $1.value.count { return $0.value.count < $1.value.count }
+                        if abs($0.key) == abs($1.key) { return $0.key < $1.key }
+                        return abs($0.key) > abs($1.key)
+                    }), vote.count >= minimumVotes, vote.last - vote.first >= 63 else { return nil }
+                    if let verify, !aligned(vote, offset, in: verify) {
+                        votes.removeValue(forKey: offset)
+                        continue
+                    }
+                    return (offset, vote)
+                }
+                return nil
             }
 
             let cache = base.fingerprints
@@ -347,28 +364,43 @@ actor MacFrameEncoder {
             if shift == nil, columns.count >= 256 {
                 // A changing sidebar or gutter can spoil every full-width
                 // fingerprint. Try the interior once, on the same sample grid.
-                // COPY and the byte-for-byte residual check still span both edges.
+                // The byte-for-byte residual check still spans both edges.
                 let trim = min(64, columns.count / 16) / step * step
                 let body = (columns.lowerBound + trim)..<(columns.upperBound - trim)
                 shift = estimate(fingerprintsFor(old, body), fingerprintsFor(bytes, body))
             }
-            guard let (offset, vote) = shift else { return nil }
+            guard var (offset, vote) = shift else { return nil }
+
+            // A clock or badge above the viewport can extend the full damage
+            // bounds into a fixed sidebar. Copy only across the document rows.
+            // Residuals still compare *all* damage, including both side margins.
+            let rows = vote.first..<(vote.last + 1)
+            let body = rows.count == height ? columns : changedColumns(from: base, rows: rows)
+            guard body.count >= 64 else { return nil }
+            // Repeating rows can give more votes to a nearby line whose end
+            // differs by just one pixel. Recheck a few candidates against the
+            // document itself. The residual scan remains authoritative.
+            if !aligned(vote, offset, in: body),
+               let refined = estimate(body == columns ? prior : fingerprintsFor(old, body),
+                                      body == columns ? current : fingerprintsFor(bytes, body), verify: body) {
+                (offset, vote) = refined
+            }
 
             // Repeated blank rows cannot vote but can still belong to the move.
             // Extend across exact matches, trimming unchanged outer margins.
             func edge(from anchor: Int, by step: Int) -> Int {
                 var end = anchor, y = anchor + step
                 while (0..<height).contains(y), (0..<height).contains(y + offset) {
-                    let start = (y * width + columns.lowerBound) * 4
-                    if memcmp(bytes + start, old + start + offset * width * 4, columns.count * 4) != 0 { break }
-                    if memcmp(bytes + start, old + start, columns.count * 4) != 0 { end = y }
+                    let start = (y * width + body.lowerBound) * 4
+                    if memcmp(bytes + start, old + start + offset * width * 4, body.count * 4) != 0 { break }
+                    if memcmp(bytes + start, old + start, body.count * 4) != 0 { end = y }
                     y += step
                 }
                 return end
             }
             let top = edge(from: vote.first, by: -1), bottom = edge(from: vote.last, by: 1)
-            let target = Region(x: columns.lowerBound, y: top, width: columns.count, height: bottom - top + 1)
-            return Scroll(destination: target, offset: offset)
+            let target = Region(x: body.lowerBound, y: top, width: body.count, height: bottom - top + 1)
+            return Scroll(destination: target, offset: offset, changed: columns)
         }
 
         // Compare against the exact result of applying COPY to the previous capture.
@@ -379,8 +411,13 @@ actor MacFrameEncoder {
             let moved = p.y..<(p.y + p.height)
             let width = self.width, height = self.height
             var regions = [Region](), area = 0
-            for x in stride(from: p.x, to: p.x + p.width, by: 64) {
-                let w = min(64, p.x + p.width - x)
+            // Split at COPY boundaries so a tile never mixes source row offsets.
+            let right = p.x + p.width
+            var x = scroll.changed.lowerBound
+            while x < scroll.changed.upperBound {
+                let inside = x >= p.x && x < right
+                let end = x < p.x ? p.x : (inside ? right : scroll.changed.upperBound)
+                let w = min(64, end - x)
                 var first: Int?, last = 0
                 for y in 0...height {
                     if let start = first, y == height || y - start == 64 {
@@ -391,12 +428,13 @@ actor MacFrameEncoder {
                         first = nil
                     }
                     if y == height { break }
-                    let source = moved.contains(y) ? y + scroll.offset : y
+                    let source = inside && moved.contains(y) ? y + scroll.offset : y
                     if memcmp(bytes + (y * width + x) * 4, old + (source * width + x) * 4, w * 4) != 0 {
                         if first == nil { first = y }
                         last = y
                     }
                 }
+                x += w
             }
             return regions
         }
@@ -633,6 +671,12 @@ actor MacFrameEncoder {
     }
     private var videoScrollCheck: ScrollCheck?
     private var videoEncoder: MacVideoEncoder?
+    // One short-lived hardware session after a quiet repair. The viewer
+    // may have discarded every video reference, so require an IDR on reuse.
+    private static let standbySeconds: TimeInterval = 3
+    private var standby: (encoder: MacVideoEncoder, since: TimeInterval, expiry: Task<Void, Never>)? {
+        didSet { oldValue?.expiry.cancel() }
+    }
     private let submitVideo: MacVideoEncoder.Submit
     private let cadence: MacStreamCadence
 
@@ -649,6 +693,33 @@ actor MacFrameEncoder {
         if regions && dictionary { regionBasis = PCRegionBasis() }
         self.rateKbps = rateKbps
         self.strategy = Self.strategy(strategy, rateKbps: rateKbps)
+    }
+
+    deinit { standby?.expiry.cancel() }
+
+    private func park(_ encoder: MacVideoEncoder, at now: TimeInterval) {
+        // Release even when a static capture source stops producing frames.
+        // The task holds neither the encoder nor its owner across the sleep.
+        let expiry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(Self.standbySeconds)) } catch { return }
+            await self?.expireStandby()
+        }
+        standby = (encoder, now, expiry)
+    }
+
+    private func expireStandby() {
+        // Check after the actor hop in case a newer allocation replaced it.
+        if !Task.isCancelled { standby = nil }
+    }
+
+    private func restartHardware(_ bitmap: Bitmap, at now: TimeInterval) -> MacVideoEncoder.Picture? {
+        guard let standby else { return nil }
+        self.standby = nil
+        // A dropped or non-IDR restart must fall back to a fresh encoder.
+        guard (0..<Self.standbySeconds).contains(now - standby.since),
+              let key = try? standby.encoder.encode(bitmap.context, restart: true) else { return nil }
+        videoEncoder = standby.encoder
+        return key
     }
 
     private func newBatch() -> Batch {
@@ -683,6 +754,7 @@ actor MacFrameEncoder {
         tileRunBegan = nil
         videoScrollCheck = nil
         videoEncoder = nil
+        standby = nil
         if let remaining = repair?.remainingBytes {
             repair?.remainingBytes = min(remaining, 4 * rateKbps * 125)
         }
@@ -929,6 +1001,7 @@ actor MacFrameEncoder {
             cache = Cache()
             repair = nil
             videoEncoder = nil
+            standby = nil
             motionWindow = nil
             lastSmoothVideo = nil
             tileRunBegan = nil
@@ -998,7 +1071,12 @@ actor MacFrameEncoder {
                 repair = Repair(width: w, height: h, rateKbps: rateKbps, area: area)
             }
             // Both viewers must be able to discard the AVC predictor on any non-video frame.
+            if isRepair, smoothVideo, strategy == .auto, regionBasis == nil,
+               let videoEncoder, videoEncoder.hardware == true {
+                park(videoEncoder, at: now)
+            }
             if kind != .h264 { videoEncoder = nil }
+            if kind != .tiles { standby = nil }
             tileRunBegan = kind == .h264 ? tileCandidate : nil
             videoScrollCheck = kind == .h264 ? nextCheck : nil
             if kind == .h264, smoothVideo { lastSmoothVideo = now }
@@ -1170,6 +1248,10 @@ actor MacFrameEncoder {
         let anticipated = motionHint && smoothVideo && regionBasis == nil
         let useAVC = strategy == .video || (strategy == .auto && (repeated || anticipated))
         if startAVC || (previous != nil && min(w, h) >= 64 && useAVC) {
+            if anticipated, let key = restartHardware(bitmap, at: now) {
+                return packet(.h264, body: key.body, idr: key.idr)
+            }
+            standby = nil
             do {
                 let encoder = try videoEncoder ?? MacVideoEncoder(width: w, height: h, rateKbps: rateKbps,
                                                                   extendedGroup: dictionary, cadence: cadence,

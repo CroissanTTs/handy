@@ -25,6 +25,9 @@ ROOT = Path(__file__).resolve().parents[1]
 def mac_test_bundle():
     """Build once per run. Native Apple peers share a test process, never a TLS identity."""
     build = ["swift", "build", "-j", "1", "-Xswiftc", "-j1", "--package-path", "ipad"]
+    if os.environ.get("HANDY_RELEASE_MOTION") == "1":
+        assert os.environ.get("HANDY_PC_MOTION_FIXTURE") == "1"
+        build.extend(["-c", "release", "-Xswiftc", "-enable-testing", "-Xswiftc", "-num-threads", "-Xswiftc", "1"])
     subprocess.run(build + ["--build-tests"], cwd=ROOT, check=True, timeout=180)
     products = Path(subprocess.check_output(build + ["--show-bin-path"], cwd=ROOT, text=True).strip())
     bundle = products / "OfficeDisplayCorePackageTests.xctest"

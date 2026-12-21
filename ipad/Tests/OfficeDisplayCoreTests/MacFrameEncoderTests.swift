@@ -808,6 +808,54 @@ final class MacFrameEncoderTests: XCTestCase {
         XCTAssertEqual(try rgb(decoded.image), try rgb(moved.image))
     }
 
+    func testVideoPlaneMatchesWindowsGradientAndWrapsAtBothEdges() throws {
+        for step in [1, 3, 239, 240, 405, 1283] {
+            let frame = try MacTestPicture.videoPlane(step, inputs: 69)
+            let bytes = try rgb(frame.image)
+            func color(_ x: Int, _ y: Int) -> [UInt8] {
+                let i = (y * 1920 + x) * 4
+                return Array(bytes[i..<(i + 3)])
+            }
+            for bit in 0..<8 {
+                let expected: UInt8 = 69 & (1 << bit) == 0 ? 0 : 255
+                XCTAssertEqual(color(48 + 32 * bit, 16), [expected, expected, expected])
+            }
+            for (x, y) in [(0, 0), (1919, 1079), (176, 32), (903, 412)] {
+                let a = (x / 8 - step % 240 + 240) % 240
+                let b = (y / 8 - step / 3 % 135 + 135) % 135
+                XCTAssertEqual(color(x, y), [UInt8(truncatingIfNeeded: a * 5 + b),
+                                            UInt8(truncatingIfNeeded: b * 4 + a), UInt8(truncatingIfNeeded: a + b)])
+            }
+        }
+    }
+
+    func testDocumentScrollKeepsChangingHeaderOutsideTheCopiedSidebar() async throws {
+        for markerX in [8, 1752] {
+            let page = try MacTestPicture.motionSequence(space: false, markerX: markerX)
+            let encoder = MacFrameEncoder(), decoder = PCDecoder()
+            let start = try page(0)
+            let first = try await encode(encoder, 1, start)
+            var last = try decode(first, decoder, .visual, 1)
+            _ = try await encoder.encode(start, sequence: 2, at: 0)
+            for tick in 1...16 {
+                guard let packet = try await encoder.encode(start, sequence: last.sequence + 1,
+                                                            at: Double(tick)) else { break }
+                last = try decode(packet, decoder, .tiles, last.sequence + 1)
+            }
+            XCTAssertEqual(try rgb(last.image), try rgb(start.image))
+            // Include two or three intervals in a single update after a delayed ACK.
+            for phase in [1, 2, 3, 4, 5, 6, 7, 8, 7, 6, 5, 4, 3, 2, 1, 0, 1, 4, 7, 9, 11, 8, 5, 3, 0] {
+                let next = try page(phase), sequence = last.sequence + 1
+                let packet = try await encode(encoder, sequence, next)
+                guard packet.isScroll else {
+                    return XCTFail("Changing marker at \(markerX) displaced the document copy at step \(phase)")
+                }
+                last = try decode(packet, decoder, .tiles, sequence)
+                XCTAssertEqual(try rgb(last.image), try rgb(next.image), "step \(phase), header \(markerX)")
+            }
+        }
+    }
+
     func testFullHDScrollReusesPixelsInBothDirections() async throws {
         let encoder = MacFrameEncoder(), decoder = PCDecoder()
         let original = try MacTestPicture.scrolling(0)
