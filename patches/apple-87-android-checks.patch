@@ -1,0 +1,133 @@
+diff --git a/scripts/check-android-mac-lock.py b/scripts/check-android-mac-lock.py
+index 761163ce0d978c05005097cee2f781feeee35848..db5b802f1994067eda0d6442cfdd1b970d11bea3 100644
+--- a/scripts/check-android-mac-lock.py
++++ b/scripts/check-android-mac-lock.py
+@@ -38,6 +38,9 @@ RC22_RC23 = (RC21_RC22[-1], ("bbf410b9b5c01ec82c615ef7622596fd33215c9d", "5c8ae7
+ RC23_RC24 = (RC22_RC23[-1], ("3888dd812e5c22db40c4272609cf54ec04d50f5a", "883fcc6fc2ccb263eb35d687dee127d52ba7a6673bd0fc6a979525ea76c3838c"))
+ RC24_RC25 = (RC23_RC24[-1], ("af35258e30e2f9422601799b5c04bbd3b1113429", "e4b05c91ed8b1b6af24609145b366ec07e655277d7876d390277fa78556b57c9"))
+ RC25_RC26 = (RC24_RC25[-1], ("5aa03714e04ace635cbad59a791c07be6c03791e", "e6100bfdce86d222c48cb203c89bf4b626c66df99b025bce63a6c958eb2712cd"))
++RC26_RC27 = (RC25_RC26[-1], ("da68f392eb52966526745f9a6032f4494b4f4573", "85cc13024ce81ea4b6014e13fa9e7d9c4c2ef28a17bbf2e8b2f1294030383b07"))
++RC27_RC28 = (RC26_RC27[-1], ("7fd2efb1d72123797d1de16c8d09129d0eadb9ab", "82c289cee4d8f8d230c63d0c8161448d651f7c0cfbdd7761e63b39c9eeb0006f"))
++RC28_RC29 = (RC27_RC28[-1], ("7f90ae076db2f7177b2016c8c3fa5b7dbf03ed15", "1067a59bea686adbf5a5d6b5bba884c241fe875c3f4592542a7fd8773b0cb017"))
+ PROVIDER = "986b0fb92ec10e0c66b43e036ce0077e6150cfaecd1db9fb92b56672e157afe5"
+ SOURCES = """ChineseUi ConfirmedPaste DesktopRelease FileTransfer HostAddress MobileSyncLink
+ OfficeAuth OfficeChannel OfficeConnection OfficeFrame OfficeFrameOrder OfficeInputQueue
+@@ -89,11 +92,13 @@ def sources(commit, digest, names=SOURCES):
+ 
+ 
+ def run(temporary, provider, idle, policy, patches, covers=False):
+-    if patches in (RC15_RC16, RC16_RC17, RC19_RC20, RC21_RC22, RC22_RC23, RC23_RC24, RC24_RC25, RC25_RC26):
++    if patches in (RC15_RC16, RC16_RC17, RC19_RC20, RC21_RC22, RC22_RC23,
++                   RC23_RC24, RC24_RC25, RC25_RC26, RC26_RC27, RC27_RC28, RC28_RC29):
+         names = [*SOURCES, "RegionalKey", "DesktopPresence"]
+         first, latest = (sources(*spec, names=names) for spec in patches)
+         changed = {name for name in names if first[name] != latest[name]}
+-        if changed != ({"PcPairing"} if patches == RC22_RC23 else set()):
++        expected = {RC22_RC23: {"PcPairing"}, RC26_RC27: {"PcPairing", "OfficeConnection"}}
++        if changed != expected.get(patches, set()):
+             raise ValueError("Unexpected difference between the pinned Android transports")
+     elif patches == RC21:
+         latest = sources(*RC21[0], names=[*SOURCES, "RegionalKey", "DesktopPresence"])
+@@ -121,10 +126,15 @@ def run(temporary, provider, idle, policy, patches, covers=False):
+     subprocess.run([jdk / "javac", *("-J" + option for option in limits), "-proc:none", "-encoding", "UTF-8",
+                     "-cp", jar, "-d", temporary, *sorted(temporary.glob("*.java")),
+                     ROOT / "scripts/android-lock/LockViewer.java"], env=java_env, cwd=temporary, check=True, timeout=45)
+-    if patches in (RC15_RC16, RC16_RC17, RC19_RC20, RC21_RC22, RC23_RC24, RC24_RC25, RC25_RC26):
++    if patches in (RC15_RC16, RC16_RC17, RC19_RC20, RC21_RC22, RC23_RC24,
++                   RC24_RC25, RC25_RC26, RC27_RC28, RC28_RC29):
+         pair = {RC15_RC16: "15/16", RC16_RC17: "16/17", RC19_RC20: "19/20", RC21_RC22: "21/22",
+-                RC23_RC24: "23/24", RC24_RC25: "24/25", RC25_RC26: "25/26"}[patches]
++                RC23_RC24: "23/24", RC24_RC25: "24/25", RC25_RC26: "25/26",
++                RC27_RC28: "27/28", RC28_RC29: "28/29"}[patches]
+         print(f"Verified identical RC {pair} sources for {len(latest)} transport classes", flush=True)
++    elif patches == RC26_RC27:
++        print(f"Verified RC 27 sources for {len(latest)} transport classes. "
++              "Only PcPairing and OfficeConnection differ from RC 26.", flush=True)
+     elif patches == RC22_RC23:
+         print(f"Verified RC 23 sources for {len(latest)} transport classes. Only PcPairing differs from RC 22.", flush=True)
+     elif patches == RC21:
+@@ -137,7 +147,8 @@ def run(temporary, provider, idle, policy, patches, covers=False):
+     session = temporary / "session"
+     session.mkdir(mode=0o700)
+     env = dict(os.environ, HANDY_ANDROID_LOCK_HOST=str(session))
+-    references = covers and patches in (RC14, RC15_RC16, RC16_RC17, RC19_RC20, RC21, RC21_RC22, RC22_RC23, RC23_RC24, RC24_RC25, RC25_RC26)
++    references = covers and patches in (RC14, RC15_RC16, RC16_RC17, RC19_RC20, RC21, RC21_RC22,
++                                      RC22_RC23, RC23_RC24, RC24_RC25, RC25_RC26, RC26_RC27, RC27_RC28, RC28_RC29)
+     if references:
+         env["HANDY_ANDROID_REFERENCE_COVERS"] = "1"
+     else:
+@@ -177,6 +188,9 @@ def main():
+     parser = argparse.ArgumentParser(description=__doc__)
+     parser.add_argument("--provider", type=Path, required=True, help="local bcprov-jdk18on-1.85.2.jar")
+     build = parser.add_mutually_exclusive_group()
++    build.add_argument("--rc29", action="store_true", help="compare RC 28 and 29 transports and run RC 29")
++    build.add_argument("--rc28", action="store_true", help="compare RC 27 and 28 transports and run RC 28")
++    build.add_argument("--rc27", action="store_true", help="compare RC 26 and 27 transports and run RC 27")
+     build.add_argument("--rc26", action="store_true", help="compare RC 25 and 26 transports and run RC 26")
+     build.add_argument("--rc25", action="store_true", help="compare RC 24 and 25 transports and run RC 25")
+     build.add_argument("--rc24", action="store_true", help="compare RC 23 and 24 transports and run RC 24")
+@@ -190,15 +204,17 @@ def main():
+     build.add_argument("--rc13", action="store_true", help="test the reviewed RC 12 and RC 13 transport")
+     parser.add_argument("--idle", action="store_true", help="hold the synthetic lock beyond the Android media timeout")
+     parser.add_argument("--policy", choices=("office", "auto", "video"), default="office")
+-    parser.add_argument("--covers", action="store_true", help="Mac app lock covers and two local returns, with --rc13, --rc14, --rc16, --rc17, --rc20, --rc21, --rc22, --rc23, --rc24, --rc25 or --rc26")
++    parser.add_argument("--covers", action="store_true", help="Mac app lock covers and two local returns, with --rc13, --rc14, --rc16, --rc17, --rc20, --rc21, --rc22, --rc23, --rc24, --rc25, --rc26, --rc27, --rc28 or --rc29")
+     args = parser.parse_args()
+-    if args.covers and (not (args.rc13 or args.rc14 or args.rc16 or args.rc17 or args.rc20 or args.rc21 or args.rc22 or args.rc23 or args.rc24 or args.rc25 or args.rc26) or args.policy != "office" or args.idle):
+-        parser.error("--covers needs --rc13, --rc14, --rc16, --rc17, --rc20, --rc21, --rc22, --rc23, --rc24, --rc25 or --rc26 and the standard office test without --idle")
++    if args.covers and (not (args.rc13 or args.rc14 or args.rc16 or args.rc17 or args.rc20 or args.rc21 or args.rc22 or args.rc23 or args.rc24 or args.rc25 or args.rc26
++                          or args.rc27 or args.rc28 or args.rc29) or args.policy != "office" or args.idle):
++        parser.error("--covers needs --rc13, --rc14, --rc16, --rc17, --rc20, --rc21, --rc22, --rc23, --rc24, --rc25, --rc26, --rc27, --rc28 or --rc29 and the standard office test without --idle")
+     if sys.platform != "darwin":
+         parser.error("Requires a Mac, Xcode and JDK 21")
+     os.nice(15)
+     with tempfile.TemporaryDirectory(prefix="handy-android-lock-") as temporary:
+-        patches = (RC25_RC26 if args.rc26 else RC24_RC25 if args.rc25 else
++        patches = (RC28_RC29 if args.rc29 else RC27_RC28 if args.rc28 else RC26_RC27 if args.rc27 else
++                   RC25_RC26 if args.rc26 else RC24_RC25 if args.rc25 else
+                    RC23_RC24 if args.rc24 else RC22_RC23 if args.rc23 else
+                    RC21_RC22 if args.rc22 else RC21 if args.rc21 else RC19_RC20 if args.rc20 else
+                    RC16_RC17 if args.rc17 else RC15_RC16 if args.rc16 else
+diff --git a/scripts/check-handy-mobile-controls.py b/scripts/check-handy-mobile-controls.py
+index 594a631be985be3e2f66c7063aaab3f37ebfaf67..23ce842e67eea76001dbe7e5775b987210bb2e90 100644
+--- a/scripts/check-handy-mobile-controls.py
++++ b/scripts/check-handy-mobile-controls.py
+@@ -158,6 +158,12 @@ ANDROID_REFERENCES = {
+          '287ff96642a760dabea0a217924d50365f91e60d63cc65020dc48faa914bb93b'),
+     26: ('5aa03714e04ace635cbad59a791c07be6c03791e', '94a0c6c8c56d08d26e48f4fb9046a147b133342b', 86,
+          '287ff96642a760dabea0a217924d50365f91e60d63cc65020dc48faa914bb93b'),
++    27: ('da68f392eb52966526745f9a6032f4494b4f4573', '74bde8f506e01db64f75cbdb724748fa1465d479', 86,
++         '287ff96642a760dabea0a217924d50365f91e60d63cc65020dc48faa914bb93b'),
++    28: ('7fd2efb1d72123797d1de16c8d09129d0eadb9ab', '74bde8f506e01db64f75cbdb724748fa1465d479', 86,
++         '287ff96642a760dabea0a217924d50365f91e60d63cc65020dc48faa914bb93b'),
++    29: ('7f90ae076db2f7177b2016c8c3fa5b7dbf03ed15', '78b8124b3f7e21aa0b9334ba3ff99212d110ad91', 87,
++         'c572050697550024c4f0b12f1b159817ac6eba6c59f9f0a414688f9c9eac0d61'),
+ }
+ 
+ 
+@@ -196,14 +202,21 @@ def android_comparison(pages, rc):
+     states = Counter(r['state'] for r in rows)
+     check(all(r['evidence'].strip() for r in rows) and states == Counter(audit['summary']),
+           'Missing Android evidence or inconsistent totals')
+-    if rc in (25, 26):
+-        # The cross-platform decisions live in V2 alongside the original
+-        # matrix. Both Android versions cite the same Apple source revision.
++    if rc in (25, 26, 27, 28, 29):
++        # Keep earlier audits tied to the RC 25 decision list in V2.
++        # RC 27 closed four exceptions. The RC 29 additions are all local UI.
+         design = (DOCS / 'handy-design-v2.md').read_text(encoding='utf-8')
+         section = design.partition('## Android RC 25 与 Apple 86\n')[2].split('\n## ', 1)[0]
+         decisions = re.findall(r'\bM\d{2}\.\d+\b', section)
+         expected = [f"{r['page']}.{r['row']}" for r in rows if r['state'] == 'platform']
+-        check(Counter(decisions) == Counter(expected), 'Missing, duplicate or unexpected RC 25 platform row')
++        if rc >= 27:
++            closed = ['M09.2', 'M11.3', 'M12.4', 'M14.1']
++            aligned = {f"{r['page']}.{r['row']}" for r in rows if r['state'] == 'aligned'}
++            check(set(closed) <= aligned, 'A-062 controls must be aligned')
++            expected.extend(closed)
++            check(states == Counter(aligned=122 if rc == 29 else 115, platform=35),
++                  'Unexpected aligned or platform totals')
++        check(Counter(decisions) == Counter(expected), 'Missing, duplicate or unexpected platform row')
+     changed = [f'{code}.{i}' for code, i in sorted(old.keys() | current.keys())
+                if old.get((code, i)) != current.get((code, i))]
+     return dict(android=audit['android'], reference=revision, states=audit['summary'], changed=changed)

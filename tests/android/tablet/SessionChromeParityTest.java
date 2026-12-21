@@ -56,18 +56,27 @@ public class SessionChromeParityTest {
         }
     }
     private static void render(View root,String name) throws Exception {
+        render(root,name,null);
+    }
+    private static void render(View root,String name,OfficeDesktopView desktop) throws Exception {
         MobileActionChecks.verify(root,name);
         String path=System.getProperty("handyTabletFrames");
-        if(path==null)return;
-        File dir=new File(path);
-        assertTrue(dir.isDirectory()||dir.mkdirs());
+        if(path==null&&desktop==null)return;
         Bitmap frame=Bitmap.createBitmap(root.getWidth(),root.getHeight(),Bitmap.Config.ARGB_8888);
-        try(FileOutputStream out=new FileOutputStream(new File(dir,"session-"+name+".png"))) {
+        try {
             Canvas canvas=new Canvas(frame);
-            canvas.drawColor(0xff415064);
-            if(name.startsWith("zoom87-"))drawZoomReference(canvas);
+            canvas.drawColor(desktop==null?0xff415064:0xff000000);
+            if(desktop!=null) {
+                desktop.draw(canvas);
+                assertDoubled(frame,true);
+            }
             root.draw(canvas);
-            assertTrue(frame.compress(Bitmap.CompressFormat.PNG,100,out));
+            if(path==null)return;
+            File dir=new File(path);
+            assertTrue(dir.isDirectory()||dir.mkdirs());
+            try(FileOutputStream out=new FileOutputStream(new File(dir,"session-"+name+".png"))) {
+                assertTrue(frame.compress(Bitmap.CompressFormat.PNG,100,out));
+            }
         } finally {frame.recycle();}
     }
     private static void field(OfficeActivity activity,String name,Object value) throws Exception {
@@ -389,31 +398,43 @@ public class SessionChromeParityTest {
     }
 
     /** Generated 16:9 reference under the live Android panel. No captured pixels. */
-    private static void drawZoomReference(Canvas c) {
-        int w=c.getWidth(),h=c.getHeight();
+    // Sample midway between the 1x and 2x content edges. In all five window shapes it
+    // belongs to the desktop at 2x, without reading a control or text pixel.
+    private static void assertDoubled(Bitmap frame, boolean zoomed) {
+        int w=frame.getWidth(),h=frame.getHeight(),x=w/2,y=h/2;
         float fit=Math.min(w/1920f,h/1080f);
-        float left=(w-1920*fit)*.5f,top=(h-1080*fit)*.5f;
-        c.drawColor(0xff000000);
-        c.save();
-        c.clipRect(left,top,w-left,h-top);
-        c.drawColor(0xff172532);
-        android.graphics.Paint ink=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        ink.setColor(0xff32404b);
-        ink.setStrokeWidth(Math.max(1f,fit*4));
-        for(int i=0;i<=20;i++) {
-            c.drawLine(left+i*192*fit,top,left+i*192*fit,h-top,ink);
-            c.drawLine(left,top+i*144*fit,w-left,top+i*144*fit,ink);
+        if(w*1080>h*1920)x=Math.round((w-1920*fit+Math.max(0,w-3840*fit))/4);
+        else y=Math.round((h-1080*fit+Math.max(0,h-2160*fit))/4);
+        assertEquals(w+"x"+h+" sampled at "+x+","+y,zoomed,
+                (frame.getPixel(x,y)&0xffffff)!=0);
+    }
+
+    private static void applyZoomReference(OfficeDesktopView desktop) throws Exception {
+        int w=1920,h=1080;
+        // A synthetic video base and a cursor-only update take the same
+        // apply/draw path as a PC picture, without starting a connection.
+        byte[] update=java.nio.ByteBuffer.allocate(19).put((byte)1).put((byte)2).putInt(1)
+                .putShort((short)w).putShort((short)h).putInt(0).put((byte)0).putInt(0).array();
+        try(OfficeDesktopView.Batch batch=new OfficeDesktopView.Batch(OfficeFrame.parse(update),true,false,true)) {
+            batch.videoBase=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+            Canvas c=new Canvas(batch.videoBase);
+            c.drawColor(0xff172532);
+            android.graphics.Paint ink=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            ink.setColor(0xff32404b);
+            ink.setStrokeWidth(2);
+            for(int x=0;x<=w;x+=240)c.drawLine(x,0,x,h,ink);
+            for(int y=0;y<=h;y+=240)c.drawLine(0,y,w,y,ink);
+            ink.setColor(0xffffb468);
+            c.drawRect(0,0,w,5,ink);
+            c.drawRect(0,h-5,w,h,ink);
+            ink.setTextAlign(android.graphics.Paint.Align.CENTER);
+            ink.setTextSize(64);
+            ink.setColor(0xfffbfbfb);
+            c.drawText("合成桌面   1920 × 1080",w*.5f,h*.5f+12,ink);
+            ink.setTextSize(40);
+            c.drawText("仅核对布局，读数为示例",w*.5f,h*.5f+90,ink);
+            desktop.apply(batch);
         }
-        ink.setColor(0xffffb468);
-        ink.setStrokeWidth(Math.max(1,fit*8));
-        c.drawRect(left,top,w-left,top+Math.max(1,fit*5),ink);
-        ink.setTextAlign(android.graphics.Paint.Align.CENTER);
-        ink.setTextSize(88*fit);
-        ink.setColor(0xfffbfbfb);
-        c.drawText("合成桌面   1920 × 1080",w*.5f,h*.5f-20*fit,ink);
-        ink.setTextSize(54*fit);
-        c.drawText("仅核对布局，读数为示例",w*.5f,h*.5f+92*fit,ink);
-        c.restore();
     }
 
     @Test public void localZoomPreservesAndCanReduceAnExistingHigherAndroidMagnification() {
@@ -459,7 +480,7 @@ public class SessionChromeParityTest {
             Activity a=Robolectric.buildActivity(Activity.class).setup().get();
             HandyUi.preferences(a).edit().putString("theme",w==390||w==820?"light":"dark").apply();
             OfficeDesktopView desktop=new OfficeDesktopView(a);
-            desktop.setDesktopSize(1920,1080);
+            applyZoomReference(desktop);
             layout(desktop,w,h);
             LocalZoomDialog dialog=new LocalZoomDialog(a,desktop,new FrameLayout(a));
             dialog.show();
@@ -477,7 +498,17 @@ public class SessionChromeParityTest {
                 assertEquals(58,required(root,"完成").getWidth());
                 assertEquals(46,required(root,"完成").getHeight());
                 assertEquals(cursor?104:75,bounds.height(),3);
-                render(root,"zoom87-"+w);
+                assertEquals(2f,desktop.viewport().factor(),.001f);
+                required(root,"200%");
+                render(root,"zoom87-"+w,desktop);
+                click(root,"还原");
+                assertEquals(1f,desktop.viewport().factor(),.001f);
+                Bitmap restored=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+                try {
+                    restored.eraseColor(0xff000000);
+                    desktop.draw(new Canvas(restored));
+                    assertDoubled(restored,false);
+                } finally {restored.recycle();}
             } finally {dialog.dismiss();desktop.close();}
         }
     }

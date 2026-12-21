@@ -15,6 +15,8 @@
 
 [SessionChromeParityTest](../../tests/android/tablet/SessionChromeParityTest.java) 覆盖手势隔离、定位、倍率边界及面板显隐。[MobileWindowRangeTest](../../tests/android/tablet/MobileWindowRangeTest.java) 用两种方向及密度、四档字号、三种用途、两套主题和每次 28 步缩放窗口，检查兼容工具的热区、图标和边界。225 项 Android 界面测试通过。另在 277 个布局状态记录 6,113 个可见动作，最小触控边长 44 dp。离线检查使用合成桌面，不能代表真机键盘、系统读屏或跨机连接的表现。
 
+缩放样图由真正的 OfficeDesktopView 合成 1920 × 1080 测试画布。390 × 844、844 × 390、820 × 1180、1180 × 820、320 × 568 五种尺寸都在适配和放大边缘之间取样，检查 200% 时能看到桌面、还原后同一点回到黑边。未读取真实设备。
+
 补丁重建树为 `21a741c8a84c49e3f17b01bad6e26188d586735e`，补丁 SHA-256 为 `1067a59bea686adbf5a5d6b5bba884c241fe875c3f4592542a7fd8773b0cb017`。与 RC 28 相比，改动限于版本号、OfficeActivity、LocalZoomDialog、OfficeDesktopView 和 DesktopViewport。配对、传输、文件权限及按键协议不变。
 
-[安装与使用](../release-android-0.15.0-rc.29.md) · [兼容工具栏](windows-apple-android-rc28.md) · [会话标签和配对](windows-apple-android-rc27.md)
+[安装与使用](../release-android-0.15.0-rc.29.md) · [兼容工具栏](windows-apple-android-rc28.md) · [会话标签和配对](windows-apple-android-rc27.md) · [Apple 87 复核脚本](windows-apple-check-87-android29.md)

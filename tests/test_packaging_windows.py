@@ -196,6 +196,7 @@ def test_reviewed_source_list_matches_product_inputs():
             'patches/apple-82-visit-interop.patch',
             'patches/apple-84-interop.patch', 'patches/apple-85-interop.patch',
             'patches/apple-86-mobile.patch', 'docs/collaboration/windows-apple-check-86.md',
+            'patches/apple-87-android-checks.patch', 'docs/collaboration/windows-apple-check-87-android29.md',
             'docs/handy-design/DESIGN.md',
             'docs/collaboration/mobile-keyboard-75.md',
             'patches/apple-75-same-size-state.patch', 'tests/test_pc_mac_surfaces.py',
