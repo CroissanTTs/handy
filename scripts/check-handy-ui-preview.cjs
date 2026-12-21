@@ -16,14 +16,14 @@ async function run(){
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
   await page.goto(sheet)
   assert.equal(await page.inputValue("#build"),"86")
-  assert.equal(await page.inputValue("#suite"),"rc28a24")
+  assert.equal(await page.inputValue("#suite"),"rc28a25")
   const routes75=['androidmac','pcmac','phone','pad','androidpc','macpc','phonepc','padpc']
   // RC 23 and Android 14 have their own history. Old hashes must still
   // decode using the original schema, even after another build is selected.
   const openRelease = async(build,route,suite='rc23a14')=>{
     await page.goto(sheet+'#apple'+build+'-'+route+(suite?'-'+suite:''))
     const newest=Math.max(...build.split('mac').map(Number))
-    const expected=suite||(newest>=86?'rc28a24':newest>=85?'rc27a22':newest>=84?'rc26a20':newest>=83?'rc25a17':newest>=81?'rc24a16':newest>=79?'rc23a14':'rc22a13')
+    const expected=suite||(newest>=86?'rc28a25':newest>=85?'rc27a22':newest>=84?'rc26a20':newest>=83?'rc25a17':newest>=81?'rc24a16':newest>=79?'rc23a14':'rc22a13')
     await page.waitForFunction(([b,r,s])=>$('build').value===b&&$('route').value===r&&$('suite').value===s,[build,route,expected])
     return page.evaluate(id=>({ids:[...document.querySelectorAll('#list [data-id]')].map(el=>el.dataset.id),
       key:storeKey(id),version:version(id),input:!$('inputModeField').hidden}),route)
@@ -43,7 +43,7 @@ async function run(){
       const host=Number(build.slice(-2))
       const appleView=!android&&route!=='pcmac'&&controller>=86
       const peerKeys=[]
-      for(const androidBuild of [22,23,24]){
+      for(const androidBuild of [22,23,24,25]){
         const {ids,key,version}=await openRelease(build,route,'rc28a'+androidBuild)
         assert.equal(new Set(ids).size,ids.length,key)
         assert.equal(ids.includes('selected86'),toWindows&&appleView,key)
@@ -53,17 +53,19 @@ async function run(){
         assert.equal(ids.includes('selected21'),route==='androidpc',key)
         assert.equal(ids.includes('keyboard22'),android,key)
         assert.equal(ids.includes('scope23'),android&&androidBuild>=23,key)
-        assert.equal(ids.includes('dock24'),android&&androidBuild===24,key)
-        assert.equal(ids.includes('files24'),android&&androidBuild===24,key)
+        assert.equal(ids.includes('files24'),android&&androidBuild>=24,key)
+        assert.equal(ids.includes('dock24'),android&&androidBuild>=24,key)
+        assert.equal(ids.includes('invitation24'),route==='androidpc'&&androidBuild>=24,key)
+        assert.equal(ids.includes('inputs25'),android&&androidBuild>=25,key)
         if(route.includes('pc'))assert(version.includes('Windows 0.15 RC 28'),version)
         if(android)assert(version.includes('Android 0.15 RC '+androidBuild),version)
         peerKeys.push(key)
       }
-      assert.equal(new Set(peerKeys).size,android?3:1,route)
+      assert.equal(new Set(peerKeys).size,android?4:1,route)
     }
   }
   const invite=await openRelease('86mac79','padpc','')
-  assert.equal(await page.inputValue('#suite'),'rc28a24')
+  assert.equal(await page.inputValue('#suite'),'rc28a25')
   assert.match(await page.locator('[data-id=selected86]').innerText(),/机主已指定这台设备/)
   await page.click('[data-id=selected86] [data-status=issue]')
   await page.reload()
@@ -88,16 +90,27 @@ async function run(){
   await page.reload()
   assert.match(await page.inputValue('#note'),/重新授权用途　有问题/)
   await page.click('[data-id=scope23] [data-status=pending]')
+  assert.deepEqual(bad,[])
+  const latest=await openRelease('86','androidpc','')
+  assert.match(latest.version,/Android 0\.15 RC 25/)
+  assert.match(await page.locator('[data-id=inputs25]').innerText(),/邀请地址.*快捷键名称.*原草稿.*Shift/)
+  await page.click('[data-id=inputs25] [data-status=issue]')
   await openRelease('86','androidpc','rc28a24')
+  assert.doesNotMatch(await page.inputValue('#note'),/输入框边缘与键帽读屏/)
   await page.click('[data-id=dock24] [data-status=issue]')
   await openRelease('86','androidpc','rc28a23')
   assert.doesNotMatch(await page.inputValue('#note'),/短横屏键盘停靠/)
+  await openRelease('86','androidpc','rc28a25')
+  await page.reload()
+  assert.match(await page.inputValue('#note'),/输入框边缘与键帽读屏　有问题/)
+  assert.doesNotMatch(await page.inputValue('#note'),/短横屏键盘停靠　有问题/)
+  await page.click('[data-id=inputs25] [data-status=pending]')
   await openRelease('85','androidpc','rc28a24')
   await page.reload()
   assert.match(await page.inputValue('#note'),/短横屏键盘停靠　有问题/)
   await page.click('[data-id=dock24] [data-status=pending]')
   assert.deepEqual(bad,[])
-  console.log(3*appleBuilds.length*routes75.length+' RC 28 / Android 22, 23 and 24 routes, selected visits, reauthorization, scroll and history checks passed')
+  console.log(4*appleBuilds.length*routes75.length+' RC 28 / Android 22 to 25 routes, keyboard targets, file permissions and history checks passed')
   if(process.argv.includes('--rc28'))return
   // Android 21 and 22 have the same RC 27 Windows peer. Keep the two
   // Android records distinct, but don't split Apple-to-Windows evidence.
@@ -1277,7 +1290,7 @@ async function run(){
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
   assert.equal(await page.inputValue("#build"),"86")
-  assert.equal(await page.inputValue("#suite"),"rc28a24")
+  assert.equal(await page.inputValue("#suite"),"rc28a25")
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{
     await page.goto(sheet+'#apple'+build+'-'+route)

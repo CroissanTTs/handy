@@ -4,9 +4,9 @@
 
 ## Apple 86 的滚动与临时邀请
 
-[iPad 控制 Windows](collaboration/handy-device-check.html#apple86-padpc-rc28a24) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple86-phone-rc28a24) · [Windows 控制 Mac](collaboration/handy-device-check.html#apple86-pcmac-rc28a24) · [Android 控制 Mac](collaboration/handy-device-check.html#apple86-androidmac-rc28a24) · [Mac 控制 Windows](collaboration/handy-device-check.html#apple86-macpc-rc28a24)
+[iPad 控制 Windows](collaboration/handy-device-check.html#apple86-padpc-rc28a25) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple86-phone-rc28a25) · [Windows 控制 Mac](collaboration/handy-device-check.html#apple86-pcmac-rc28a25) · [Android 控制 Mac](collaboration/handy-device-check.html#apple86-androidmac-rc28a25) · [Mac 控制 Windows](collaboration/handy-device-check.html#apple86-macpc-rc28a25)
 
-- 推荐配套 Windows 0.15 RC 28 和 Android 0.15 RC 24。iOS 和 iPadOS 最低 15.0。日常使用从「我的电脑」连接，保留原配对。
+- 推荐配套 Windows 0.15 RC 28 和 Android 0.15 RC 25。iOS 和 iPadOS 最低 15.0。日常使用从「我的电脑」连接，保留原配对。
 - Mac 发送端会复用已补清的窄栏正文。iPhone、iPad、Mac 控制端在滚动时直接移动像素，减少裁剪和重绘。验收时在图文混排页面小幅滚动、快速折返、停住补清，留意旧帧残影、缺行和图片模糊。[画面与能耗对照](collaboration/handy-frame-efficiency.md#apple-86-的接收端滚动)仅覆盖合成素材和本机回环，仍需实机确认。
 - 「临时邀请」默认核对本次安全码。若 Windows RC 28 机主在临时共享中明确选中本机，可在已配对电脑的「临时邀请」选择用途，开启「机主已指定这台设备」，点击「使用指定身份连接」。移动端从电脑详情的「更多」打开「邀请与诊断」。指定身份不会自动重连、接管、调整远端分辨率或共享剪贴板。
 - 临时文件访问结束或中断，目录和待选文件随旧页失效。请关闭旧页再接受新邀请，或从「我的电脑」使用原配对。具体范围见[跨端约定](collaboration/apple-windows-controls.md#w-061-与-apple-86-指定访问)。

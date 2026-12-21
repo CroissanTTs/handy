@@ -1,5 +1,20 @@
 # Windows 与 Mac 双向控制
 
+## W-062 与 Apple 86 移动端复核
+
+已在单独目录对照 [94a0c6c 基准](https://github.com/CroissanTTs/handy/tree/94a0c6c8c56d08d26e48f4fb9046a147b133342b)审阅 [Windows 端补丁](https://github.com/CroissanTTs/handy/blob/a11cc57daab1243add3cd0fd53003144df1285e5/patches/apple-86-mobile.patch)。保留本分支已有的 RC 24 停靠栏、取消和结果记录，加上临时邀请撤权、[RC 25](https://github.com/CroissanTTs/handy/blob/af35258e30e2f9422601799b5c04bbd3b1113429/docs/collaboration/windows-apple-android-rc25.md) 输入热区与读屏检查。按实际参与的两端版本区分结果。
+
+[共用 V2 的 39 项决议](handy-design-v2.md#android-rc-25-与-apple-86)沿用原稿与逐控件表。请 Android 优先对齐 4 项。原生差异按其余 35 项的共同结果验收。下列源码位置用于复核，不另开设计稿。
+
+| 行号 | Android RC 25 | Apple 86 |
+| --- | --- | --- |
+| M09.2 | [PcPairActivity](https://github.com/CroissanTTs/handy/blob/af35258e30e2f9422601799b5c04bbd3b1113429/patches/android.patch#L30486-L30503) 和 [PcPairing](https://github.com/CroissanTTs/handy/blob/af35258e30e2f9422601799b5c04bbd3b1113429/patches/android.patch#L30799-L30816) 在主机同意后仍等待本地决定 | [TabletHome](../../AppleApp/Handy/TabletHome.swift#L51-L83) |
+| M11.3 | [切机列表](https://github.com/CroissanTTs/handy/blob/af35258e30e2f9422601799b5c04bbd3b1113429/patches/android.patch#L27169-L27229) 和 [可见性监听](https://github.com/CroissanTTs/handy/blob/af35258e30e2f9422601799b5c04bbd3b1113429/patches/android.patch#L27275-L27298) 中最后一个页面停止 600 ms 后清除挂起会话 | [TabletSession](../../AppleApp/Handy/TabletSession.swift#L65-L103) 和 [Remote](../../AppleApp/Handy/Remote.swift#L495-L546) |
+| M12.4 | [TabletSessionTools](https://github.com/CroissanTTs/handy/blob/af35258e30e2f9422601799b5c04bbd3b1113429/patches/android.patch#L37326-L37339) 弹窗再次确认 | [MobileControls](../../AppleApp/Handy/MobileControls.swift#L688-L704) |
+| M14.1 | [Android 对照清单](https://github.com/CroissanTTs/handy/blob/af35258e30e2f9422601799b5c04bbd3b1113429/docs/collaboration/android-v2-controls.json) 保留设置图标 | [画面标题栏原稿](handy-design-v2-controls.md#m14) |
+
+两版逐控件核对均为 26 页、150 项，原表无过期行。RC 25 与 RC 24 的 20 个传输类相同。JVM 与隔离 Mac 接收器上查看与控制各收到 9 帧，包含 7 次保护画面与 2 次恢复。离线核对 RC 28 与 Android 22–25 共 2,144 个版本方向组合。没有替用户填写实机结果。
+
 ## Android RC 24 与 Apple 86
 
 - [Android 端记录](https://github.com/CroissanTTs/handy/blob/3888dd812e5c22db40c4272609cf54ec04d50f5a/docs/collaboration/windows-apple-android-rc24.md)使用 Apple 86 的同一份 [V2 控件表](handy-design-v2-controls.md)。本机用 `scripts/check-handy-mobile-controls.py --android-rc24` 核对了表格的 Git 与 Windows 换行版本、26 页、150 项及实现位置，所引用修订与当前表格间没有行差异。Android 记录 111 项对齐、39 项平台或协议差异。这里不推断实际渲染完全相同。
