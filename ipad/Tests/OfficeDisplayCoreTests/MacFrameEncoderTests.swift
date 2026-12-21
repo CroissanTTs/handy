@@ -198,6 +198,102 @@ final class MacFrameEncoderTests: XCTestCase {
         XCTAssertEqual(try rgb(last.image), try rgb(moved.image))
     }
 
+    func testNarrowScrollWaitsForExactPixelsThenCopiesAndRepairsInBothDirections() async throws {
+        let width = 1366, height = 768, left = 320, right = 512
+        func page(_ offset: Int, edit: Bool = false) throws -> HostPicture {
+            try MacTestPicture.draw(width, height) { canvas in
+                canvas.setFillColor(gray: 1, alpha: 1)
+                canvas.fill(CGRect(x: 0, y: 0, width: width, height: height))
+                // Narrow text area with a fixed neighbour at each edge.
+                for y in stride(from: 0, to: height + 80, by: 13) {
+                    canvas.setFillColor(gray: 0, alpha: 1)
+                    canvas.fill(CGRect(x: left, y: y - offset, width: 140 + y * 29 % 51, height: 5))
+                }
+                if edit {
+                    canvas.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+                    canvas.fill(CGRect(x: left + 75, y: 335, width: 1, height: 1))
+                }
+            }
+        }
+        for dictionary in [false, true] {
+            let encoder = MacFrameEncoder(strategy: .auto, dictionary: dictionary, cadence: .smooth)
+            let decoder = PCDecoder(dictionary: dictionary)
+            let preview = try await encoder.encode(page(0), sequence: 1, at: 0)
+            try decode(XCTUnwrap(preview), decoder, .visual, 1)
+            let first = try await encoder.encode(page(9), sequence: 2, at: 0.25)
+            let initial = try XCTUnwrap(first)
+            XCTAssertFalse(initial.isScroll, "Finish the visible strips of the first JPEG before reusing them")
+            XCTAssertGreaterThanOrEqual(initial.patches, 24)
+            var last = try decode(initial, decoder, .tiles, 2)
+            let next = try page(18, edit: true)
+            do {
+                _ = try await encoder.encode(next, sequence: 3, at: 0.26, deltaLimit: 24)
+                XCTFail("A deferred COPY must leave its previous surface and cache intact")
+            } catch is MacFrameEncoder.NeedsDrain { }
+            let final = try page(0)
+            for (i, source) in [next, try page(27), try page(18), final].enumerated() {
+                let number = last.sequence + 1
+                let result = try await encoder.encode(source, sequence: number, at: 0.28 + Double(i) / 60)
+                let packet = try XCTUnwrap(result)
+                XCTAssertTrue(packet.isScroll, "Did not reuse the narrow scrolling pane at step \(i)")
+                XCTAssertLessThan(packet.patches, initial.patches / 2)
+                last = try decode(packet, decoder, .tiles, number)
+                let actual = try rgb(last.image), expected = try rgb(source.image)
+                // Exact text and a one-pixel edit between sampled columns.
+                for y in 0..<height {
+                    let bytes = ((y * width + left) * 4)..<((y * width + right) * 4)
+                    guard actual[bytes] == expected[bytes] else {
+                        return XCTFail("Text or the interleaved edit changed on row \(y)")
+                    }
+                }
+            }
+            for t in 1...16 {
+                let number = last.sequence + 1
+                if let packet = try await encoder.encode(final, sequence: number, at: Double(t)) {
+                    XCTAssertTrue(packet.isRepair)
+                    last = try decode(packet, decoder, .tiles, number)
+                }
+            }
+            XCTAssertEqual(try rgb(last.image), try rgb(final.image))
+        }
+    }
+
+    func testNarrowScrollDoesNotCopySkippedPhotoAfterRepairScanEnds() async throws {
+        let photo = try textured(columns: 1, rows: 1, noisyLines: 40).image
+        func page(_ offset: Int) throws -> HostPicture {
+            try MacTestPicture.draw(832, 512) { canvas in
+                canvas.setFillColor(gray: 1, alpha: 1)
+                canvas.fill(CGRect(x: 0, y: 0, width: 832, height: 512))
+                for y in stride(from: 0, to: 580, by: 13) {
+                    canvas.setFillColor(gray: 0, alpha: 1)
+                    canvas.fill(CGRect(x: 256, y: y - offset, width: 84 + y * 29 % 44, height: 4))
+                }
+                canvas.draw(photo, in: CGRect(x: 256, y: 192 - offset, width: 64, height: 64))
+            }
+        }
+        let encoder = MacFrameEncoder(strategy: .office), decoder = PCDecoder()
+        let original = try page(0)
+        var last = try decode(try await encode(encoder, 1, original), decoder, .visual, 1)
+        var repaired = 0
+        for tick in 1...8 {
+            let n = last.sequence + 1
+            if let p = try await encoder.encode(original, sequence: n, at: Double(tick)) {
+                repaired += p.patches
+                last = try decode(p, decoder, .tiles, n)
+            }
+        }
+        XCTAssertEqual(repaired, 13 * 8 - 1)
+        XCTAssertNotEqual(try rgb(last.image), try rgb(original.image))
+        for offset in [9, 18] {
+            let moved = try page(offset), n = last.sequence + 1
+            let result = try await encoder.encode(moved, sequence: n, at: 9 + Double(offset) / 60)
+            let p = try XCTUnwrap(result)
+            XCTAssertEqual(p.isScroll, offset == 18, "Only reuse the photograph once the remote pixels are exact")
+            last = try decode(p, decoder, .tiles, n)
+            XCTAssertEqual(try rgb(last.image), try rgb(moved.image))
+        }
+    }
+
     func testQuietScrollSharpensTextWithinOneTickAndYieldsToNewInput() async throws {
         let page = try MacTestPicture.scrolling(0, width: 768, height: 512)
         let moved = try MacTestPicture.scrolling(37, width: 768, height: 512)

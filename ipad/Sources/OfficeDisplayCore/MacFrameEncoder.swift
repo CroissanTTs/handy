@@ -749,6 +749,20 @@ actor MacFrameEncoder {
             return Region(x: x, y: y, width: min(64, bitmap.width - x), height: min(64, bitmap.height - y))
         }
 
+        // COPY uses pixels already in the viewer. During the first
+        // repairs a narrow update can afford to replace its whole pane.
+        // Reuse it only after all source tiles have been made exact.
+        func needsSourceRepair(_ scroll: Scroll) -> Bool {
+            let p = scroll.destination
+            let top = p.y + scroll.offset
+            for row in (top / 64)...((top + p.height - 1) / 64) {
+                for col in (p.x / 64)...((p.x + p.width - 1) / 64) {
+                    if pending[row * columns + col] { return true }
+                }
+            }
+            return false
+        }
+
         mutating func covered(_ regions: [Region]) {
             for p in regions { pending[(p.y / 64) * columns + p.x / 64] = false }
         }
@@ -889,11 +903,24 @@ actor MacFrameEncoder {
         }
     }
 
+    /// Finishing a scan does not make skipped photographs lossless.
+    /// Keep their source map for COPY, without buying another repair pass.
+    private func saveRepair(_ plan: Repair) {
+        if plan.next < plan.pending.count, plan.remainingBytes >= 40 {
+            repair = plan
+        } else if plan.pending.contains(true) {
+            repair = plan
+            repair?.remainingBytes = 0
+        } else {
+            repair = nil
+        }
+    }
+
     /// A blinking caret or animated icon should not hold the whole page at JPEG quality.
     /// Append only after all current changes fit. No extra packet, capture or byte credit.
     private func restoreBackground(_ bitmap: Bitmap, to batch: inout Batch, at now: TimeInterval,
                                    lastInput: TimeInterval?, limit: Int) throws {
-        guard var plan = repair else { return }
+        guard var plan = repair, plan.remainingBytes > 0 else { return }
         guard let since = plan.quietSince else {
             repair?.quietSince = now
             return
@@ -918,12 +945,12 @@ actor MacFrameEncoder {
         }
         plan.remainingBytes -= batch.body.count - initial
         while plan.next < plan.pending.count, !plan.pending[plan.next] { plan.next += 1 }
-        repair = plan.next == plan.pending.count || plan.remainingBytes < 40 ? nil : plan
+        saveRepair(plan)
     }
 
     private func nextRepair(_ bitmap: Bitmap, at now: TimeInterval, lastInput: TimeInterval?,
                             afterScroll: Bool, deltaLimit: Int?) throws -> Batch? {
-        guard var plan = repair else { return nil }
+        guard var plan = repair, plan.remainingBytes > 0 else { return nil }
         guard let since = plan.quietSince else {
             repair?.quietSince = now
             return nil
@@ -955,7 +982,7 @@ actor MacFrameEncoder {
             plan.next += 1
         }
         if batch.count > 0 { plan.remainingBytes -= 24 + batch.body.count }
-        repair = plan.next == plan.pending.count || plan.remainingBytes < 40 ? nil : plan
+        saveRepair(plan)
         return batch.count > 0 ? batch : nil
     }
 
@@ -1296,6 +1323,30 @@ actor MacFrameEncoder {
         // Keep isolated edits lossless, even for a noisy individual tile.
         let motionLimit = recentVideo && videoEncoder != nil
             ? min(limit, rateKbps * 125 / cadence.rawValue - 24) : limit
+        func scrollPacket(from prior: Bitmap, replacing tileCount: Int? = nil) throws -> Encoded? {
+            guard let scroll = bitmap.scroll(from: prior) else { return nil }
+            if tileCount != nil, repair?.needsSourceRepair(scroll) == true { return nil }
+            guard let regions = bitmap.residuals(from: prior, after: scroll) else { return nil }
+            // With an affordable ordinary update, require a clear saving
+            // before allocating a second batch or displacing cache entries.
+            if let tileCount, regions.count * 2 > tileCount { return nil }
+            try Task.checkCancellation()
+            var batch = newBatch()
+            let p = scroll.destination
+            for n in [p.x, p.y + scroll.offset, p.x, p.y, p.width, p.height] {
+                batch.body.put(UInt16(n))
+            }
+            for region in regions {
+                if try batch.append(region, from: bitmap, limit: motionLimit) != .added { break }
+            }
+            if batch.count == regions.count, batch.body.count <= motionLimit, !keepPredictor(scroll: scroll) {
+                commit(batch, scroll: scroll)
+                repair?.moved(scroll)
+                return packet(.tiles, body: batch.body, patches: batch.count, references: batch.references,
+                              scroll: scroll)
+            }
+            return nil
+        }
         if let previous, let regions = reused ? [] : bitmap.changes(from: previous) {
             // A cursor on an unchanged page is not desktop motion. At 60 Hz share
             // only the remainder of this tick with the pending lossless scan.
@@ -1305,7 +1356,7 @@ actor MacFrameEncoder {
                 // A speculative capture cannot start repairs or replace a cursor packet.
                 if earlyEdit { return nil }
                 if point != cursor {
-                    if pointerRepair, repair != nil {
+                    if pointerRepair, (repair?.remainingBytes ?? 0) > 0 {
                         var batch = newBatch()
                         try restoreBackground(bitmap, to: &batch, at: now, lastInput: lastInput, limit: limit)
                         if batch.count > 0 {
@@ -1323,6 +1374,13 @@ actor MacFrameEncoder {
             }
             if earlyEdit, regions.count > 8 { throw NeedsDrain() }
             if regions.count <= 4 || !keepPredictor() {
+                // A narrow scrolling pane can still fit in 64 tiles. Keep
+                // small edits, early input and the live video predictor cheap.
+                if !earlyEdit, !recentVideo, regions.count >= 12,
+                   let first = regions.first, let last = regions.last, last.y - first.y >= 192,
+                   let result = try scrollPacket(from: previous, replacing: regions.count) {
+                    return result
+                }
                 var batch = newBatch()
                 let tileLimit = regions.count <= 4 ? limit : motionLimit
                 for p in regions {
@@ -1343,23 +1401,8 @@ actor MacFrameEncoder {
                     return packet(.tiles, body: batch.body, patches: batch.count, references: batch.references)
                 }
             }
-        } else if !earlyEdit, let previous, let scroll = bitmap.scroll(from: previous),
-                  let regions = bitmap.residuals(from: previous, after: scroll) {
-            try Task.checkCancellation()
-            var batch = newBatch()
-            let p = scroll.destination
-            for n in [p.x, p.y + scroll.offset, p.x, p.y, p.width, p.height] {
-                batch.body.put(UInt16(n))
-            }
-            for region in regions {
-                if try batch.append(region, from: bitmap, limit: motionLimit) != .added { break }
-            }
-            if batch.count == regions.count, batch.body.count <= motionLimit, !keepPredictor(scroll: scroll) {
-                commit(batch, scroll: scroll)
-                repair?.moved(scroll)
-                return packet(.tiles, body: batch.body, patches: batch.count, references: batch.references,
-                              scroll: scroll)
-            }
+        } else if !earlyEdit, let previous, let result = try scrollPacket(from: previous) {
+            return result
         }
 
         guard deltaLimit == nil else { throw NeedsDrain() }
