@@ -15,7 +15,7 @@ from windows.pc_ime import CaretAnchor
 from windows.host_ui import FONT, LINE, SOFT, TINT
 from windows.pc_ui import BG, CARD, MINT, TEXT, Job, Reconnect, _theme
 from windows import visuals as v
-from windows import pc_recovery, window_caption
+from windows import pc_notice_ui as notices, pc_recovery, window_caption
 
 EXIT_IMMERSIVE = object()
 
@@ -175,6 +175,7 @@ class SessionBar(tk.Frame):
 
 class Viewer:
     foreground = True
+    interruption = None
     tab_bar = legacy_prompt = None
     immersive = chrome_visible = False
     chrome_height = 0
@@ -232,7 +233,7 @@ class Viewer:
             self.window.geometry(resume.geometry)
         if getattr(resume, 'maximized', False):
             self.window.state('zoomed')
-        self.reconnect_option = tk.BooleanVar(self.window, resume is not None)
+        self.reconnect_option = tk.BooleanVar(self.window, resume is not None and getattr(resume, 'auto_retry', True))
         self.connected_at = time.monotonic()
         self.interactive = features.supports('input')
         self._binding = pc_recovery.Binding.current(job.peer, features)
@@ -508,6 +509,8 @@ class Viewer:
             return True
         if self._binding.matches(self.job.peer, self.desktop.receiver) and self.address == self._binding.address:
             return True
+        self.interruption = notices.Interruption(
+            self.address, notices.target_label(self.address, self.display_name), 'identity')
         self.close('本地设备或授权记录已变化，请重新连接')
         return False
 
@@ -600,7 +603,9 @@ class Viewer:
                          maximized=self._maximized if self.full else self.window.state() == 'zoomed',
                          diagnostics=bool(getattr(self, 'diagnostics', None) and self.diagnostics.get()),
                          text_detail=self.desktop.text_detail,
-                         keep_local_display=self.desktop.local_display_override)
+                         keep_local_display=self.desktop.local_display_override,
+                         target=notices.target_label(self.address, self.display_name),
+                         auto_retry=self.reconnect_option.get() if hasattr(self, 'reconnect_option') else True)
 
     def reconnect_legacy(self):
         if (self.foreground and self.current() and self.desktop.legacy_wait
@@ -1413,12 +1418,20 @@ class Viewer:
         started = time.perf_counter()
         if self.job.done.is_set():
             plan = None
+            end = getattr(self.job, 'end_reason', None) or 'unknown'
             if (self.foreground and not self.desktop.legacy_wait and not self.temporary
                     and self.reconnect_option.get() and getattr(self.job, 'retryable', False)
+                    and end in ('transport', 'network', 'unknown')
                     and self.job.peer.fingerprint):
                 prior = self.job.resume
                 attempts = prior.attempts if prior and time.monotonic() - self.connected_at < 60 else 0
                 plan = self.reconnect_plan(attempts)
+            manual = plan
+            if (manual is None and self._binding is not None and not self.temporary
+                    and end in ('transport', 'network', 'unknown')):
+                manual = self.reconnect_plan()
+            self.interruption = notices.Interruption(
+                self.address, notices.target_label(self.address, self.display_name), end, manual)
             reason = self.job.error or '连接已结束'
             if self.desktop.legacy_wait:
                 reason = '兼容模式  ·  ' + reason + '，请手动重连'

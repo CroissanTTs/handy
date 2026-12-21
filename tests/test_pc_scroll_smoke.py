@@ -61,6 +61,31 @@ def test_peer_wheel_accumulates_identically_in_both_directions_and_discards_stal
         assert rows[-1] == (-2*sign, 'units')
 
 
+def test_remote_canvas_preserves_small_deltas_without_list_quantization_or_an_extra_detent():
+    from windows.pc_viewer import Viewer
+    from tests.pc_wheel_controls import TRACES
+
+    sent = []
+    canvas = object()
+    view = SimpleNamespace(
+        over_chrome=lambda event: False, point=lambda event: (47, 88),
+        engaged=True, clip_job=None, resume_wait=False, pending_move=(1, 2),
+        window=SimpleNamespace(focus_get=lambda: canvas), canvas=canvas,
+        desktop=SimpleNamespace(send=sent.append))
+    deltas = [delta for trace in TRACES.values() for delta in trace] + [1, -1, 120, -240, 13, -9]
+    for shift in (0, 1):
+        sent.clear()
+        for delta in deltas:
+            Viewer.wheel(view, SimpleNamespace(delta=delta, state=shift))
+        expected = [dict(type='pointer_wheel', x=47, y=88, vertical=0 if shift else delta,
+                         horizontal=delta if shift else 0) for delta in deltas]
+        assert sent == expected and view.pending_move is None
+    sent.clear()
+    view.engaged = False
+    Viewer.wheel(view, SimpleNamespace(delta=120, state=0))
+    assert not sent
+
+
 def test_any_one_second_tls_window_is_half_open_and_decimal():
     assert peak_kb([]) == 0
     assert peak_kb([(0, 800), (.8, 200), (1, 720), (1.25, 220)]) == 1.14
@@ -98,3 +123,31 @@ def test_initial_scroll_marker_without_moved_text_and_late_repair_do_not_fake_fi
     trial.paint(1.23, steady)
     trial.paint(1.34, steady)
     assert trial.paints[0] == (1.02, 1) and trial.exact == 1.23
+
+
+def test_space_feedback_counts_motion_in_either_direction_and_restores_exact_pixels():
+    trial = Trial(1, 0, 4, 10000, phases=True)
+    for direction in (37, 39):
+        path = [(1., direction)]
+        initial = trial.transition(1., path).crop(TEXT)
+        first = trial.transition(1.016, path).crop(TEXT)
+        assert initial == trial.page_at(trial.base_top).crop(TEXT)
+        assert initial != first and first != trial.destination.crop(TEXT)
+        assert trial.transition(1.32, path) == trial.destination
+        assert trial.transition(2., path) == trial.destination
+
+
+def test_clock_does_not_join_fragments_from_different_frames_or_assume_a_cumulative_ack():
+    from tests.pc_feedback import FrameClock
+    timing = FrameClock()
+    timing.record(2, capture=1., encode=1.004, encoded=1.007, written=1.012)
+    timing.record(2, decode=1.021, decoded=1.025, drawing=1.028, paint=1.032)
+    timing.record(4, capture=1.05, encoded=1.054, written=1.059, paint=1.08, ack=1.092)
+    timing.record(3, capture=1.02, decode=1.022, decoded=1.06)
+    timing.record(5, capture=1.1, ack=2.)  # Adjacent sample window.
+    report = timing.report(1., 1.1)
+    assert (report['captured_packets'], report['submitted'], report['confirmed']) == (3, 2, 1)
+    assert report['capture_write_p95_ms'] == 12 and report['decode_rgb_p95_ms'] == 4
+    assert report['draw_p95_ms'] == 4 and report['ack_p95_ms'] == 12
+    assert report['encode_p95_ms'] == 3 and report['avc_p95_ms'] is None
+    assert timing.report(3, 4)['ack_p95_ms'] is None

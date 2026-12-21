@@ -162,6 +162,9 @@ def test_reviewed_source_list_matches_product_inputs():
             'docs/collaboration/windows-apple-rc21.md',
             'docs/collaboration/windows-apple-rc22.md', 'docs/release-0.15.0-rc.22.md',
             'docs/collaboration/windows-apple-rc23.md', 'docs/release-0.15.0-rc.23.md',
+            'docs/collaboration/windows-apple-rc24.md', 'docs/release-0.15.0-rc.24.md',
+            'windows/pc_presence_ui.py', 'windows/pc_notice_ui.py',
+            'tests/test_desktop_presence.py', 'tests/test_pc_status_ui.py',
             'docs/collaboration/handy-click-check.html', 'tests/pc_click_page_smoke.py',
             'patches/apple-77-double-click.patch', 'tests/test_device_grants.py',
             'patches/apple-78-device-check.patch', 'tests/pc_wheel_controls.py',
@@ -170,7 +173,9 @@ def test_reviewed_source_list_matches_product_inputs():
             'patches/apple-75-same-size-state.patch', 'tests/test_pc_mac_surfaces.py',
             'patches/apple-75-mobile-check.patch',
             'tests/pc_scroll_smoke.py', 'tests/test_pc_scroll_smoke.py',
+            'tests/pc_feedback.py',
             'tests/android/tablet/DesktopKeyboardTest.java',
+            'tests/android/tablet/DesktopPresenceUiTest.java',
             'docs/handy-design/assets/brand/android/res/mipmap-anydpi-v21/ic_handy.xml'} <= wanted
     for setting in ('receiver-manual', 'network-manual', 'pc-picture.json'):
         assert release.omitted(setting)
@@ -248,10 +253,10 @@ def test_names_and_transport_compatibility():
     assert release.EXECUTABLE in intro
     assert release.product_name(release.BUILD, True)+'.zip' in intro
     assert release.android_filename(release.BUILD) in intro
-    assert release.BUILD == '0.15.0-rc.23'
-    assert release.ANDROID_BUILD == '0.15.0-rc.14'
-    assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.23'
-    assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.23'
+    assert release.BUILD == '0.15.0-rc.24'
+    assert release.ANDROID_BUILD == '0.15.0-rc.15'
+    assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.24'
+    assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.24'
     with pytest.raises(TypeError):
         release.package(pc=True)
     for path in ('windows/start.cmd', 'windows/rtsp-10s-baseline.cmd', 'windows/rtsp-60s-test.cmd',
@@ -288,7 +293,7 @@ def test_hidden_freeze_has_correct_entrypoint_and_helper(tmp_path, monkeypatch):
                          'InternalName': 'Handy', 'OriginalFilename': 'Handy.exe',
                          'ProductVersion': release.BUILD, 'FileVersion': release.BUILD}.items():
         assert f"StringStruct('{field}', '{value}')" in resource
-    assert 'filevers=(0, 15, 0, 23)' in resource and 'prodvers=(0, 15, 0, 23)' in resource
+    assert 'filevers=(0, 15, 0, 24)' in resource and 'prodvers=(0, 15, 0, 24)' in resource
     assert Path(command[command.index('--icon') + 1]).name == 'Handy.ico'
     root=tmp_path/'scratch'/'interface'
     assert (root/'windows/art/icons.png').is_file()
@@ -312,7 +317,7 @@ def test_fixture_archive_and_source_scope(tmp_path, voice, windows_only, with_vo
         if not (tmp_path/filename).exists():
             put(tmp_path/filename, b'fixture')
     put(tmp_path/'scripts/package-sources.txt', '\n'.join(files).encode())
-    put(tmp_path/'docs/release-0.15.0-rc.23.md', b'new release')
+    put(tmp_path/'docs/release-0.15.0-rc.24.md', b'new release')
     for private in ('scripts/unreviewed.py', 'windows/user.key', 'docs/personal.md', 'tests/.cache/test.py',
                     'android/local.properties', 'windows/__pycache__/host.pyc', 'voice/injected.dll'):
         put(tmp_path/private, b'private')
@@ -328,7 +333,7 @@ def test_fixture_archive_and_source_scope(tmp_path, voice, windows_only, with_vo
         assert {name for name in entries if name.startswith('voice/')} == (
             {'voice/' + name for name in voice} if with_voice else set())
         assert {name for name in entries if name.startswith('source/')} == {
-            'source/' + name for name in files + ['docs/release-0.15.0-rc.23.md']}
+            'source/' + name for name in files + ['docs/release-0.15.0-rc.24.md']}
         assert {x for x in entries if x.endswith('.exe')} == set()
         assert {'start.cmd', 'firewall.ps1', 'Handy-桌面交互验收.html'} <= entries
         if windows_only:
@@ -414,7 +419,7 @@ def test_unified_android_apk_is_independent_of_windows_voice(tmp_path, include_v
                 release.copy_apk(tmp_path, stage, release.BUILD, include_voice)
             assert not stage.exists()
     standalone = release.copy_apk(tmp_path, stage, release.BUILD, include_voice)
-    assert standalone.name == 'Handy-Android-0.15.0-rc.14.apk'
+    assert standalone.name == 'Handy-Android-0.15.0-rc.15.apk'
     assert 'docs/handy-design/assets/brand/android/res/mipmap-anydpi-v26/ic_handy.xml' in set(
         release.source_paths(release.ROOT, release.BUILD))
     assert (stage/'Android'/standalone.name).read_bytes() == standalone.read_bytes() == apk.read_bytes()

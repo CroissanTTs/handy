@@ -213,6 +213,25 @@ public final class OfficeActivityLifecycleTest {
                 }
             }
             """);
+        sources.put("com/limelight/control/ChineseUi.java","""
+            package com.limelight.control;
+            final class ChineseUi {static String desktopConflict(String s){return null;}}
+            """);
+        sources.put("com/limelight/control/DesktopAlerts.java","""
+            package com.limelight.control;
+            import android.app.AlertDialog;
+            import android.app.Activity;
+            final class DesktopAlerts {
+                static String title,detail;
+                static String target(String name){return name==null?"这台电脑":name;}
+                static AlertDialog show(Activity page,String heading,String message,Runnable back,String action,Runnable accept){
+                    title=heading;detail=message;AlertDialog.positive=AlertDialog.neutral=null;
+                    AlertDialog.Builder dialog=new AlertDialog.Builder(page).setNegativeButton("返回",(d,n)->back.run());
+                    if(accept!=null)dialog.setPositiveButton(action,(d,n)->accept.run());
+                    return dialog.show();
+                }
+            }
+            """);
         sources.put("com/limelight/control/DesktopRelease.java","""
             package com.limelight.control;
             final class DesktopRelease {
@@ -223,6 +242,7 @@ public final class OfficeActivityLifecycleTest {
                 boolean cancelled;
                 boolean available(){return !cancelled&&calls==0;}
                 long remainingMs(){return 55000;}
+                String owner(Binding binding){return "书房平板";}
                 void cancel(){cancelled=true;}
                 Result request(Binding verifier){
                     try{verifier.verify();}catch(Exception error){throw new AssertionError(error);}
@@ -397,11 +417,15 @@ public final class OfficeActivityLifecycleTest {
                 public static int barDp(android.content.Context c){return c.getResources().getConfiguration().orientation==2?40:48;}
                 public static int shortcutDp(android.content.Context c){return c.getResources().getConfiguration().orientation==2?72:86;}
                 public String phase,stage; public Integer code; public boolean retryEnabled;
+                Object image;
+                void clearStill(){image=null;}
+                void recovering(Object bitmap,String label){begin();phase=label;image=bitmap;}
                 public final Runnable retry,back;
                 public ConnectionScreen(android.app.Activity a,String name,String mode,Runnable retry,Runnable back){super(a);this.retry=retry;this.back=back;}
                 public void begin(){phase="connect";stage=null;code=null;retryEnabled=false;setVisibility(VISIBLE);}
                 public void progress(String title,String message){phase=title;}
                 public void showNotice(String title,String message){begin();retryEnabled=true;progress(title,message);}
+                public void interrupted(){phase="连接中断";image=null;setVisibility(VISIBLE);}
                 public void showFailure(String stage,int code,String message,boolean connected,boolean retryable){this.stage=stage;this.code=code;retryEnabled=retryable;setVisibility(VISIBLE);}
                 public void hide(){setVisibility(GONE);}
             }
@@ -489,8 +513,7 @@ public final class OfficeActivityLifecycleTest {
                 "public String deviceType;boolean network;boolean transportInterrupted(){return network;}boolean hasDesktopSizes(){return resolution;}boolean hostChangedSize(){return false;}int localLimit;void presentationLimit(int hz){localLimit=hz;}"));
         sources.compute("com/limelight/control/OfficeDesktopView.java",(key,s)->s.replace("public void fitToScreen(){}",
                 "int restored;void restoreCrop(DesktopViewport saved){restored++;}public void fitToScreen(){}"));
-        sources.compute("com/limelight/control/ConnectionScreen.java",(key,s)->s.replace("public final Runnable retry,back;",
-                "public final Runnable retry,back;Object image;void clearStill(){image=null;}void recovering(Object bitmap,String label){begin();phase=label;image=bitmap;}").replace("void hide(){setVisibility(GONE);}","void hide(){clearStill();setVisibility(GONE);}"));
+        sources.compute("com/limelight/control/ConnectionScreen.java",(key,s)->s.replace("void hide(){setVisibility(GONE);}","void hide(){clearStill();setVisibility(GONE);}"));
         sources.put("com/limelight/control/PictureSettings.java","""
             package com.limelight.control;
             import android.content.Context;
@@ -1692,6 +1715,7 @@ public final class OfficeActivityLifecycleTest {
         for(String name:new String[]{"OfficePicture.java","OfficeRecovery.java","OfficePresentation.java"})
             arguments.add(source.resolve(name).toString());
         arguments.add(source.resolve("DesktopReleaseDialog.java").toString());
+        arguments.add(source.resolve("DesktopNotice.java").toString());
         arguments.add("tests/java/OfficeReleaseUiTest.java");
         arguments.add("tests/java/OfficeRecoveryUiTest.java");
         for(Map.Entry<String,String> entry:sources.entrySet()) {

@@ -14,13 +14,16 @@ from windows.office_adaptive import VIDEO_HEADER
 from windows.office_delta import HEADER, COPY, PATCH, TILE, MAX_FRAME
 from windows.office_input import validate_input
 from windows.office_input_queue import LatestInputQueue
-from windows.pc_client import DesktopEnded, PeerError, ResumeBusy, SessionBusy, StreamLost, StreamWake, STREAM_TIMEOUT
+from windows.pc_client import (AccessRevoked, AuthorizationRequired, DesktopEnded, DesktopReplaced,
+                               IdentityChanged, PeerError, ResumeBusy, SessionBusy, StreamLost, StreamWake,
+                               STREAM_TIMEOUT)
 from windows.pc_controls import fit
 from windows.pc_ime import caret_hint
 
 
 MEDIA_PONG_INTERVAL = 3.0
 INPUT_FENCE_TIMEOUT = 15.0
+END_GRACE = .20
 MEDIA_COMMANDS = frozenset(('ack', 'pong', 'video_error', 'stop', 'config', 'display_pause'))
 RETIRE_DECODER = object()
 CONTROL_FEATURES = frozenset(('input', 'input-v1', 'display-mode', 'viewport', 'clipboard-v1', 'ime-caret-v1',
@@ -118,7 +121,7 @@ class ReceiverFeatures:
     def supports(self, name):
         # A legacy v3 endpoint can omit the platform. Its pause and input
         # ordering is unknown even if a capability string is present.
-        if name == 'display-pause-v1' and self.platform not in ('windows', 'macos'):
+        if name in ('display-pause-v1', 'desktop-end-v1') and self.platform not in ('windows', 'macos'):
             return False
         if not self._request_control and name in CONTROL_FEATURES:
             return False
@@ -443,6 +446,8 @@ class Desktop:
         self.split_input = False
         self._media_commands = None
         self._input_error = None
+        self._input_deadline = 0
+        self._ending = False
         self._opening = False
         self.ack_on_paint = ack_on_paint
         self.viewport = None
@@ -523,7 +528,8 @@ class Desktop:
             self._enqueue(event)
 
     def _suspended(self):
-        return not self._foreground or self._pause_pending is not None or self.paused or self.legacy_wait
+        return (self._ending or self._input_error is not None or not self._foreground
+                or self._pause_pending is not None or self.paused or self.legacy_wait)
 
     def set_foreground(self, active):
         """Retire local input and pictures immediately, even while an ACK is in flight."""
@@ -757,7 +763,11 @@ class Desktop:
 
     def _take(self, commands):
         with self._lock:
+            if self._ending:
+                return []
             if self._input_error is not None:
+                if commands is self._media_commands and time.monotonic() < self._input_deadline:
+                    return []  # Read the other lane's terminal receipt without sending input.
                 raise self._input_error
             if self._pause_since is not None and time.monotonic() - self._pause_since > STREAM_TIMEOUT:
                 raise StreamLost('远端未确认画面暂停或恢复，连接已中断')
@@ -1021,6 +1031,8 @@ class Desktop:
                     # including a partially written TLS batch. Never redirect
                     # it to the media queue or push it ahead of a click.
                     with self._lock:
+                        if self._ending:
+                            continue
                         try:
                             self.commands.put_nowait(dict(ping, type='pong'))
                             if 'fence' in ping and self.waiting_for_fence:
@@ -1033,7 +1045,25 @@ class Desktop:
             with self._lock:
                 if not self.peer.cancelled.is_set():
                     self._input_error = exc
+                    self.waiting_for_frame = True
+                    if isinstance(exc, (OSError, StreamLost, DesktopEnded)) and not isinstance(exc, DesktopReplaced):
+                        self._input_deadline = time.monotonic() + END_GRACE
                     media_wake.notify()
+
+    def _end_reason(self, media, input_worker):
+        """A deliberate remote end outranks a transport error on the sibling lane."""
+        with self._lock:
+            self._ending = self.waiting_for_frame = True
+        if (input_worker is not None and not self._local_stop.is_set()
+                and not self.peer.cancelled.is_set() and self._input_error is None
+                and isinstance(media, (OSError, StreamLost, DesktopEnded))
+                and not isinstance(media, DesktopReplaced)):
+            input_worker.join(END_GRACE)
+        for category in (DesktopReplaced, (IdentityChanged, AccessRevoked, AuthorizationRequired), DesktopEnded):
+            for reason in (media, self._input_error):
+                if isinstance(reason, category):
+                    return reason
+        return media
 
     def cancel(self):
         # Detach both TCP streams now. A full decode queue can leave the TLS
@@ -1119,6 +1149,9 @@ class Desktop:
                 if ready.get('codec') != channel.codec or ready.get('tile') != 64:
                     raise PeerError('接收端没有启用兼容的桌面协议')
                 self.receiver = ReceiverFeatures(ready, request_control=control)
+                if (config.get('role') == 'display' and config.get('display') is True
+                        and self.receiver.supports('desktop-end-v1')):
+                    channel.send({'type': 'desktop_end_support'})
                 self.pause_supported = (config.get('role') == 'display' and config.get('display') is True
                                         and channel.codec in ('adaptive-v3', 'adaptive-v4')
                                         and self.receiver.supports('display-pause-v1'))
@@ -1158,12 +1191,15 @@ class Desktop:
                             self._display_paused(value)
                         continue
                     self._queue_picture(kind, value)
-        except (OSError, StreamLost):
+        except (OSError, PeerError) as exc:
             # shutdown can race a TLS write already inside the OS. Only a
             # local stop retires this class of error. Denials still propagate.
-            if isinstance(self._input_error, DesktopEnded):
-                raise self._input_error
-            if not self._local_stop.is_set():
+            reason = self._end_reason(exc, input_worker)
+            if isinstance(reason, (DesktopEnded, AccessRevoked, AuthorizationRequired, IdentityChanged)):
+                # A decoder failure in cleanup cannot turn this into a retry.
+                self.error = reason
+                raise reason
+            if not self._local_stop.is_set() or not isinstance(reason, (OSError, StreamLost)):
                 raise
         finally:
             self.peer.cancel()

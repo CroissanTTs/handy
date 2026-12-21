@@ -35,7 +35,8 @@ import java.util.List;
 
 import static org.junit.Assert.*;
 
-/** Local views and dialogs only. No service, target computer, physical keyboard or clipboard. */
+/** Apple 80, handy-design-v2.html#v80-keys and A-058.
+ * Local views and dialogs only. No service, target computer, physical keyboard or clipboard. */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=34,application=Application.class,qualifiers="sw768dp-w1024dp-h768dp-land-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -128,6 +129,7 @@ public class DesktopKeyboardTest {
         keyboard.actionPage(true,false,()->toggled[0]=true);
         layout(keyboard,1024,314);
         assertNull(find(keyboard,"扩展"));
+        assertNotNull(key(keyboard,"配列与配色"));
         click(keyboard,"操作");
         assertTrue(toggled[0]);
         render(keyboard,"win-wide");
@@ -200,7 +202,22 @@ public class DesktopKeyboardTest {
         dock.tabletRail(true);dock.setAvailable(true);
         layout(host,1024,768);
         dock.keyboard();layout(host,1024,768);
+        assertNull(find(host,"配列与配色"));
         click(host,"打开电脑键盘");layout(host,1024,768);
+        assertNotNull(key(host,"配列与配色"));
+        click(board(host),"左 Ctrl");
+        click(host,"配列与配色");
+        dock.onBlur();
+        AlertDialog appearance=dialog();
+        View sheet=appearance.getWindow().getDecorView();
+        assertTrue(key(sheet,"Windows").isSelected());
+        click(sheet,"试按 Q，不发送输入");
+        click(sheet,"回到键盘");
+        ShadowLooper.idleMainLooper();
+        layout(host,1024,768);
+        assertTrue(dock.typing());
+        assertNull(find(host,"取消已选修饰键"));
+        assertTrue(sent.isEmpty());
         View win=board(host);
         View stale=key(win,"V");
         click(win,"左 Ctrl");
@@ -463,16 +480,21 @@ public class DesktopKeyboardTest {
         HandyUi ui=HandyUi.of(activity);
         KeyboardSettings page=new KeyboardSettings(ui);
         layout(page,380,680);
-        assertTrue(key(page,"86 键").isSelected());
+        assertEquals(13,checkTargets(key(page,"试按键帽，不发送输入")).size());
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE,key(page,"黑白").getAccessibilityLiveRegion());
         assertTrue(key(page,"机械键盘 黑白").isSelected());
         assertFalse(new KeyboardOptions(ui,false).travel);
         assertEquals(0,KeyboardOptions.depth(false,false,false),0);
         assertEquals(0,KeyboardOptions.depth(true,true,true),0);
-        assertEquals(3.5f,KeyboardOptions.depth(false,true,false),0);
+        assertEquals(4f,KeyboardOptions.depth(false,true,false),0);
         assertEquals(1.5f,KeyboardOptions.depth(true,true,false),0);
         render(page,"settings-win");
-        click(page,"72 键");click(page,"机械键盘 雾蓝");
-        View travel=key(page,"按键下沉特效");
+        click(page,"查看完整配列");
+        assertTrue(key(page,"86 键").isSelected());
+        click(page,"72 键");click(page,"返回配色");
+        click(page,"机械键盘 雾蓝");
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE,key(page,"雾蓝").getAccessibilityLiveRegion());
+        View travel=key(page,"按键特效");
         assertTrue(travel.isEnabled()&&travel.isClickable());
         travel.performClick(); // CompoundButton toggles before notifying an optional click listener.
         click(page,"Mac");layout(page,380,680);
@@ -480,23 +502,31 @@ public class DesktopKeyboardTest {
         assertTrue(key(page,"MacBook Pro 深空黑").isSelected());
         click(page,"MacBook Neo 银色");layout(page,380,680);
         int neo=new KeyboardOptions(ui,true).colors.cap;
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE,key(page,"Neo 银色").getAccessibilityLiveRegion());
         click(page,"MacBook Air 银色");layout(page,380,680);
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE,key(page,"Air 银色").getAccessibilityLiveRegion());
         assertNotEquals(neo,new KeyboardOptions(ui,true).colors.cap);
+        render(page,"settings-mac");
+        click(page,"查看完整配列");layout(page,380,680);
         click(page,"左 Shift");assertTrue(key(page,"左 Shift").isSelected());
         click(page,"A");assertFalse(key(page,"左 Shift").isSelected());
-        render(page,"settings-mac");
+        render(page,"settings-layout");
         KeyboardSettings reopened=new KeyboardSettings(ui);
         layout(reopened,320,640);
-        assertTrue(key(reopened,"72 键").isSelected());
         assertTrue(key(reopened,"机械键盘 雾蓝").isSelected());
+        click(reopened,"查看完整配列");
+        assertTrue(key(reopened,"72 键").isSelected());
+        click(reopened,"返回配色");
         click(reopened,"Mac");
         assertTrue(key(reopened,"MacBook Air 银色").isSelected());
         HandyUi.preferences(activity).edit().putString(KeyboardOptions.MAC_FINISH,"FOG_BLUE")
                 .putString(KeyboardOptions.PC_FINISH,"GRAPHITE").putInt(KeyboardOptions.SIZE,87)
                 .putString(KeyboardOptions.REGION,"absent").apply();
         page=new KeyboardSettings(ui);
-        assertTrue(key(page,"86 键").isSelected());
         assertTrue(key(page,"机械键盘 黑白").isSelected());
+        click(page,"查看完整配列");
+        assertTrue(key(page,"86 键").isSelected());
+        click(page,"返回配色");
         click(page,"Mac");
         assertTrue(key(page,"MacBook Pro 深空黑").isSelected());
         assertEquals(DesktopKeys.Region.MAINLAND,new KeyboardOptions(ui,true).region);
@@ -525,6 +555,13 @@ public class DesktopKeyboardTest {
             KeyboardSettings.show(ui,()->closed[0]++);
             AlertDialog settings=dialog();
             View root=settings.getWindow().getDecorView();
+            assertNotNull(key(root,"配列与配色"));
+            ShadowLooper.idleMainLooper(240,java.util.concurrent.TimeUnit.MILLISECONDS);
+            View trial=key(root,"试按 U，不发送输入");
+            Rect visible=new Rect();
+            assertTrue(trial.getGlobalVisibleRect(visible));
+            assertEquals(visible.toString(),trial.getWidth(),visible.width());
+            click(root,"查看完整配列");ShadowLooper.idleMainLooper();
             assertTrue(key(root,"86 键").getHeight()>=44);
             assertTrue(key(root,"左 Shift").getWidth()>=44);
             click(root,"Mac");
@@ -570,6 +607,7 @@ public class DesktopKeyboardTest {
         HandyUi ui=new HandyUi(activity,false);
         KeyboardSettings page=new KeyboardSettings(ui);
         click(page,"Mac");
+        click(page,"查看完整配列");
         layout(page,320,220);
         render(page,"settings-short");
         View body=key(page,"自定义键帽文字");
@@ -641,5 +679,239 @@ public class DesktopKeyboardTest {
         click(board,"V");
         assertEquals(List.of("[286]","[302]","[303]"),sent);
         keyboard.close();
+    }
+
+    @Test public void liveAppearanceOpensTheTargetPageAndNeverSendsTrialKeys() {
+        var controller=Robolectric.buildActivity(Activity.class).setup();
+        try {
+            Activity activity=controller.get();
+            List<String> sent=new ArrayList<>();
+            DesktopKeyboard keyboard=new DesktopKeyboard(activity,keys->sent.add(Arrays.toString(keys)));
+            activity.setContentView(keyboard);
+            for(boolean mac:new boolean[]{true,false}) {
+                keyboard.open(mac,true);
+                ShadowLooper.idleMainLooper();
+                View stale=key(board(keyboard),"Q");
+                click(board(keyboard),mac?"左 Cmd":"左 Ctrl");
+                click(keyboard,"配列与配色");
+                AlertDialog settings=dialog();
+                View root=settings.getWindow().getDecorView();
+                assertTrue(key(root,mac?"Mac":"Windows").isSelected());
+                View sample=key(root,"试按键帽，不发送输入");
+                List<View> trial=new ArrayList<>();
+                caps(sample,trial);
+                assertEquals(13,trial.size());
+                for(View cap:trial)assertTrue(cap.performClick());
+                stale.performClick();
+                click(root,mac?"MacBook Neo 柑橘黄色":"机械键盘 松绿");
+                assertTrue(key(root,mac?"MacBook Neo 柑橘黄色":"机械键盘 松绿").isSelected());
+                click(root,"回到键盘");ShadowLooper.idleMainLooper();
+                assertFalse(settings.isShowing());
+                assertNull(find(keyboard,"取消已选修饰键"));
+                stale.performClick();
+                assertTrue(sent.isEmpty());
+                click(board(keyboard),"Q");
+                assertEquals(List.of("[272]"),sent);
+                sent.clear();
+            }
+            click(keyboard,"配列与配色");
+            AlertDialog settings=dialog();
+            keyboard.open(true,true);ShadowLooper.idleMainLooper();
+            assertFalse(settings.isShowing());
+            click(keyboard,"配列与配色");
+            settings=dialog();
+            View root=settings.getWindow().getDecorView();
+            click(root,"查看完整配列");
+            click(root,"自定义键帽文字");
+            AlertDialog caps=dialog();
+            click(caps.getWindow().getDecorView(),"A");
+            AlertDialog caption=dialog();
+            keyboard.close();ShadowLooper.idleMainLooper();
+            assertFalse(caption.isShowing());
+            assertFalse(caps.isShowing());
+            assertFalse(settings.isShowing());
+            assertTrue(sent.isEmpty());
+        } finally {controller.pause().stop().destroy();}
+    }
+
+    @Test public void changingColorsKeepsTheCurrentPageAndScrollButChangingLayoutResetsIt() {
+        var controller=Robolectric.buildActivity(Activity.class).setup();
+        try {
+            Activity activity=controller.get();
+            DesktopKeyboard keyboard=new DesktopKeyboard(activity,keys->fail("settings sent input"));
+            activity.setContentView(keyboard,new ViewGroup.LayoutParams(320,184));
+            keyboard.open(false,true);
+            ShadowLooper.idleMainLooper();
+            HorizontalScrollView across=(HorizontalScrollView)board(keyboard).getParent();
+            ScrollView vertical=(ScrollView)across.getParent();
+            across.scrollTo(75,0);
+            vertical.scrollTo(0,32);
+            click(keyboard,"配列与配色");
+            View settings=dialog().getWindow().getDecorView();
+            click(settings,"机械键盘 复古米白");
+            click(settings,"回到键盘");
+            ShadowLooper.idleMainLooper();
+            assertEquals(75,across.getScrollX());
+            assertEquals(32,vertical.getScrollY());
+            click(keyboard,"扩展");
+            click(keyboard,"配列与配色");
+            settings=dialog().getWindow().getDecorView();
+            key(settings,"按键特效").performClick();
+            assertTrue(new KeyboardOptions(HandyUi.of(activity),false).travel);
+            click(settings,"回到键盘");
+            ShadowLooper.idleMainLooper();
+            assertTrue(key(keyboard,"扩展").isSelected());
+            assertNotNull(key(board(keyboard),"数字键盘 0"));
+            click(keyboard,"配列与配色");
+            settings=dialog().getWindow().getDecorView();
+            click(settings,"查看完整配列");
+            click(settings,"104 键");
+            click(settings,"回到键盘");
+            ShadowLooper.idleMainLooper();
+            assertNull(find(keyboard,"扩展"));
+            assertNotNull(key(board(keyboard),"主键区 回车"));
+            assertNotNull(key(board(keyboard),"数字键盘 0"));
+            keyboard.close();
+        } finally {controller.pause().stop().destroy();}
+    }
+
+    @Test
+    public void narrowAndWidePreviewsShowTheWholeSampleAndTheNamedPalette() throws Exception {
+        Activity activity=Robolectric.buildActivity(Activity.class).get();
+        for(boolean dark:new boolean[]{false,true})for(boolean mac:new boolean[]{false,true}) {
+            KeyboardSettings page=new KeyboardSettings(new HandyUi(activity,dark));
+            if(mac)click(page,"Mac");
+            for(int width:new int[]{320,360,540,620}) {
+                layout(page,width,width>400?440:590);
+                View sample=key(page,"试按键帽，不发送输入");
+                Rect first=box(key(sample,"试按 Q，不发送输入"),page);
+                Rect last=box(key(sample,"试按 U，不发送输入"),page);
+                Rect enter=box(key(sample,mac?"试按 return，不发送输入":"试按 Enter，不发送输入"),page);
+                assertTrue(first.toString(),first.width()>=44&&first.height()>=44&&first.left>=0);
+                assertTrue(last+" in "+width,last.right<=width);
+                assertTrue(enter.toString(),enter.width()>=88&&enter.bottom>first.bottom&&enter.right<=width);
+                int chosen=0;
+                int firstRow=0,top=-1;
+                for(KeyboardOptions.Finish finish:KeyboardOptions.Finish.values()) {
+                    if(mac!=finish.mac())continue;
+                    View tile=key(page,finish.family.title+" "+finish.title);
+                    assertTrue(tile.getWidth()>=44&&tile.getHeight()>=44);
+                    int y=box(tile,page).top;
+                    if(top<0)top=y;
+                    if(top==y)firstRow++;
+                    var chip=(android.graphics.drawable.GradientDrawable)
+                            ((TextView)tile).getCompoundDrawablesRelative()[0];
+                    assertEquals(finish.colors(false).plate,chip.getColors()[1]);
+                    if(tile.isSelected())chosen++;
+                }
+                assertEquals(width<450?2:width==540?3:4,firstRow);
+                assertEquals(1,chosen);
+                if(width==320||width==620)render(page,"v80-"+(mac?"mac":"win")+"-"+width+(dark?"-dark":"-light"));
+            }
+        }
+    }
+
+    @Test public void compactHeaderAlwaysKeepsSeparateActionsAndAtLeast44dp() throws Exception {
+        Activity activity=Robolectric.buildActivity(Activity.class).get();
+        DesktopKeyboard keyboard=new DesktopKeyboard(activity,keys->fail("header sent input"));
+        keyboard.open(false,true);
+        keyboard.actionPage(true,false,()->{});
+        for(int width:new int[]{280,320,390,640,844,1024}) {
+            layout(keyboard,width,220);
+            click(board(keyboard),"左 Ctrl");
+            layout(keyboard,width,220);
+            List<Rect> occupied=new ArrayList<>();
+            for(String label:new String[]{"主键盘","扩展","取消已选修饰键","单发修饰键","配列与配色","操作"}) {
+                Rect bounds=box(key(keyboard,label),keyboard);
+                assertTrue(label+" at "+width+" "+bounds,bounds.width()>=44&&bounds.height()>=44&&
+                        bounds.left>=0&&bounds.right<=width);
+                for(Rect earlier:occupied)assertFalse(Rect.intersects(earlier,bounds));
+                occupied.add(bounds);
+            }
+            if(width==280||width==390)render(keyboard,"v80-header-"+width);
+            keyboard.cancel();
+        }
+        keyboard.close();
+    }
+
+    @Test public void reducedMotionKeepsTheHighlightAndModifierLatchWithoutMovingKeys() {
+        Activity activity=Robolectric.buildActivity(Activity.class).get();
+        // Robolectric's in-memory settings provider only.
+        android.provider.Settings.Global.putFloat(activity.getContentResolver(),
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,0);
+        HandyUi.preferences(activity).edit().putBoolean(KeyboardOptions.PRESS,true).apply();
+        HandyUi ui=HandyUi.of(activity);
+        assertTrue(new KeyboardOptions(ui,false).reduceMotion);
+        assertNotNull(key(new KeyboardSettings(ui),"系统已关闭动画，按键仅显示高亮。"));
+        DesktopKeyboard keyboard=new DesktopKeyboard(activity,keys->fail("local latch sent input"));
+        keyboard.open(false,true);layout(keyboard,844,314);
+        View cap=key(board(keyboard),"左 Shift");
+        click(board(keyboard),"左 Shift");
+        Bitmap before=draw(cap,false),pressed=draw(cap,true);
+        try {
+            assertTrue(cap.isSelected());
+            assertNotEquals(before.getPixel(48,12),pressed.getPixel(48,12));
+            assertNotEquals(0,pressed.getPixel(48,2));
+            assertEquals(0,cap.getTranslationY(),0);
+        } finally {before.recycle();pressed.recycle();keyboard.close();}
+    }
+
+    @Test public void travelCanReverseAndNeverDelaysAKey() {
+        var controller=Robolectric.buildActivity(Activity.class).setup();
+        try {
+            Activity activity=controller.get();
+            HandyUi.preferences(activity).edit().putBoolean(KeyboardOptions.PRESS,true).apply();
+            assertTrue(HandyMotion.enabled(activity));
+            List<String> sent=new ArrayList<>();
+            DesktopKeyboard keyboard=new DesktopKeyboard(activity,keys->sent.add(Arrays.toString(keys)));
+            activity.setContentView(keyboard);
+            keyboard.open(false,true);
+            ShadowLooper.idleMainLooper(240,java.util.concurrent.TimeUnit.MILLISECONDS);
+            View space=key(board(keyboard),"空格");
+            Rect initial=box(space,keyboard);
+            Bitmap rest=draw(space,false),start=draw(space,true);
+            assertNotEquals(rest.getPixel(50,22),start.getPixel(50,22));
+            assertNotEquals(0,start.getPixel(50,2));
+            space.performClick();
+            assertEquals(List.of("[313]"),sent);
+            ShadowLooper.idleMainLooper(120,java.util.concurrent.TimeUnit.MILLISECONDS);
+            Bitmap down=draw(space,true);
+            assertEquals(0,down.getPixel(50,2));
+            space.setPressed(false);
+            ShadowLooper.idleMainLooper(24,java.util.concurrent.TimeUnit.MILLISECONDS);
+            space.setPressed(true);
+            ShadowLooper.idleMainLooper(24,java.util.concurrent.TimeUnit.MILLISECONDS);
+            space.setPressed(false);
+            ShadowLooper.idleMainLooper(120,java.util.concurrent.TimeUnit.MILLISECONDS);
+            Bitmap end=draw(space,false);
+            assertTrue(rest.sameAs(end));
+            assertEquals(initial,box(space,keyboard));
+            assertEquals(1,sent.size());
+            rest.recycle();start.recycle();down.recycle();end.recycle();
+            keyboard.close();
+        } finally {controller.pause().stop().destroy();}
+    }
+
+    @Test @Config(instrumentedPackages="com.limelight.nvstream.jni",shadows=LauncherIconUiTest.NoNativeAudio.class)
+    public void localSettingsEntryOpensTheSameTrialAndUpdatesItsSummary() {
+        var controller=Robolectric.buildActivity(Activity.class).setup();
+        try {
+            Activity activity=controller.get();
+            HandyUi ui=HandyUi.of(activity);
+            android.widget.LinearLayout body=ui.column();
+            new WorkspaceTools(ui,new HandyDevices(activity),(a,t,v)->fail("unexpected action"),
+                    ()->fail("unexpected navigation")).populate(body,true,false,null);
+            activity.setContentView(body);
+            ShadowLooper.idleMainLooper();
+            click(body,"配列与配色，Windows 86 键 · Mac 中国大陆 · 拼音");
+            AlertDialog dialog=dialog();
+            View content=dialog.getWindow().getDecorView();
+            assertTrue(key(content,"Windows").isSelected());
+            assertNotNull(key(content,"试按键帽，不发送输入"));
+            click(content,"查看完整配列");click(content,"104 键");click(content,"完成");
+            ShadowLooper.idleMainLooper();
+            assertFalse(dialog.isShowing());
+            assertNotNull(key(body,"配列与配色，Windows 104 键 · Mac 中国大陆 · 拼音"));
+        } finally {controller.pause().stop().destroy();}
     }
 }

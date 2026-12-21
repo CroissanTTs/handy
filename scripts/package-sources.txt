@@ -36,6 +36,7 @@ docs/collaboration/windows-apple-rc20.md
 docs/collaboration/windows-apple-rc21.md
 docs/collaboration/windows-apple-rc22.md
 docs/collaboration/windows-apple-rc23.md
+docs/collaboration/windows-apple-rc24.md
 docs/collaboration/handy-click-check.html
 docs/collaboration/mobile-keyboard-75.md
 docs/collaboration/windows-apple-rc9.md
@@ -128,6 +129,7 @@ docs/release-0.15.0-rc.20.md
 docs/release-0.15.0-rc.21.md
 docs/release-0.15.0-rc.22.md
 docs/release-0.15.0-rc.23.md
+docs/release-0.15.0-rc.24.md
 docs/release-android-0.15.0-rc.11.md
 docs/release-0.2.0.md
 docs/release-0.3.0.md
@@ -188,6 +190,7 @@ scripts/voice.lock.json
 tests/HandyNetworkTest.cs
 tests/android/tablet/TabletUiTest.java
 tests/android/tablet/DesktopKeyboardTest.java
+tests/android/tablet/DesktopPresenceUiTest.java
 tests/android/tablet/DragBadgeUiTest.java
 tests/android/tablet/PictureSettingsUiTest.java
 tests/android/tablet/LauncherIconUiTest.java
@@ -306,6 +309,7 @@ tests/pc_click_page_smoke.py
 tests/pc_shortcut_smoke.py
 tests/pc_performance_smoke.py
 tests/pc_scroll_smoke.py
+tests/pc_feedback.py
 tests/pc_wheel_controls.py
 tests/pc_region_probe.py
 tests/pc_sessions_window_smoke.py
@@ -540,6 +544,8 @@ windows/pc_pairing.py
 windows/pc_picture.py
 windows/picture_editor.py
 windows/pc_recovery.py
+windows/pc_presence_ui.py
+windows/pc_notice_ui.py
 windows/pc_share.py
 windows/pc_share_rule.py
 windows/pc_ui.py
@@ -584,6 +590,8 @@ tests/test_device_directory.py
 tests/test_device_name_vectors.py
 tests/test_desktop_release_client.py
 tests/test_desktop_release_host.py
+tests/test_desktop_presence.py
+tests/test_pc_status_ui.py
 tests/test_device_names.py
 tests/test_gui_handover.py
 tests/test_instance.py

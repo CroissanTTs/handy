@@ -17,7 +17,7 @@ from windows.pc_client import (FILE_PERMISSION, AccessRevoked, AuthorizationRequ
                                SessionBusy, address_of, discover, transient)
 from windows.pc_desktop import Desktop, configuration
 from windows.pc_controls import WindowMessages
-from windows import pc_recovery, window_caption
+from windows import pc_notice_ui as notices, pc_presence_ui as status_ui, pc_recovery, window_caption
 from windows.host_ui import (TINT, DARK, FONT, INK as BG, LINE, MINT, PANEL as CARD, SOFT as MUTED,
                              WHITE as TEXT, Theme)
 
@@ -521,6 +521,8 @@ class Reconnect:
     diagnostics: bool = False
     text_detail: bool = None
     keep_local_display: bool = False
+    target: str = ''
+    auto_retry: bool = True
     delays = (800, 1800, 4000)
 
 
@@ -557,6 +559,7 @@ class Job:
         self.rejected = False
         self.authorization_required = False
         self.desktop_offer = None
+        self.conflict = self.end_reason = None
         self.releasing = False
         self.access_changed = False
         self.changed = None
@@ -566,6 +569,10 @@ class Job:
             try:
                 self.result = operation(self)
             except Exception as exc:
+                self.end_reason = notices.cause(exc)
+                if self.end_reason in ('locked', 'busy'):
+                    self.conflict = ('host_locked' if self.end_reason == 'locked'
+                                     else getattr(exc, 'reason', None) or 'unspecified')
                 self.retryable = transient(exc)
                 self.rejected = isinstance(exc, RemoteRejection)
                 self.authorization_required = isinstance(exc, AuthorizationRequired)
@@ -608,6 +615,8 @@ class Hub:
     closed = False
     picture_address = None
     busy_offer = busy_dialog = None
+    _owner_job = _offer_timer = _owner_confirmed = None
+    _visible_notice = _notice_dialog = _pending_notice = None
     _connecting = None
 
     @cached_property
@@ -620,6 +629,10 @@ class Hub:
 
     @cached_property
     def retries(self):
+        return {}
+
+    @cached_property
+    def interruptions(self):
         return {}
 
     @cached_property
@@ -656,6 +669,9 @@ class Hub:
 
     def __init__(self, root, data, local, search=True):
         self.setup_connections(data, local)
+        self.presence = status_ui.DirectoryPresence(self.data)
+        self._status_rows = {}
+        self._status_due = 0
         self.window, body = panel(root, '连接电脑', 'hub')
         self.window.protocol('WM_DELETE_WINDOW', self.dismiss)
         t = _theme(self.window)
@@ -696,6 +712,7 @@ class Hub:
         caption = row(peers, (0, u(9)))
         _title(caption, '设备列表', 'network')
         self.scan = button(caption, '搜索局域网', self.search, side='right')
+        button(caption, '刷新状态', lambda: self._table_status(manual=True), side='right')
         t.label(caption, '双击打开桌面，可同时连接多台', 13, MUTED).pack(side='left', padx=u(15))
         actions = tk.Frame(peers, bg=CARD)
         actions.pack(side='bottom', fill='x')
@@ -732,6 +749,10 @@ class Hub:
         if self.viewers or self.retries or self.transfers:
             if self.job:
                 self.cancel()
+            if self.busy_offer or self._owner_job:
+                self._clear_offer()
+            if getattr(self, 'presence', None):
+                self.presence.pause()
             self.window.withdraw()
         else:
             self.close()
@@ -798,14 +819,111 @@ class Hub:
                     dialog.expire_visit()
         if self.closed:
             return
-        if not self.job:
-            self.note.set(self.device_label(address) + '  ·  ' + reason)
+        failure = getattr(viewer, 'interruption', None)
+        if isinstance(failure, notices.Interruption) and plan is None:
+            self._record_interruption(failure, foreground=viewer.foreground)
+        if not self.job and (not self.embedded or getattr(viewer, 'foreground', True)):
+            self.note.set(failure.explanation if self.embedded and isinstance(failure, notices.Interruption)
+                          else self.device_label(address) + '  ·  ' + reason)
         if plan:
-            self.reconnect(plan, detached=True, previous=viewer)
+            self.reconnect(plan, detached=True, previous=viewer, failure=failure)
         else:
             self.refresh()
         if not self.viewers and not self.retries and not self.embedded and self.window.state() == 'withdrawn':
             self.show()
+
+    def _record_interruption(self, failure, *, foreground):
+        if self.closed or failure.address in self.viewers:
+            return
+        old = self.interruptions.get(failure.address)
+        if old is not None:
+            self.dismiss_interruption(old, refresh=False)
+        self.interruptions[failure.address] = failure
+        if foreground and getattr(self, 'current_viewer', None) is None:
+            self._pending_notice = failure
+
+    def _failed_retry(self, plan, reason, *, exhausted=False):
+        failure = notices.Interruption(plan.address, plan.target or self._target_label(plan.address),
+                                       reason, plan, exhausted)
+        self._record_interruption(failure, foreground=True)
+        if not self.job:
+            self.note.set(failure.explanation)
+
+    def dismiss_interruption(self, failure, *, refresh=True):
+        if self.interruptions.get(failure.address) is not failure:
+            return
+        del self.interruptions[failure.address]
+        if self._pending_notice is failure:
+            self._pending_notice = None
+        if self._visible_notice is failure:
+            self._hide_notice()
+        if refresh and not self.closed:
+            if not self.job and self.note.get() == failure.explanation:
+                self.note.set('')
+            self.refresh()
+
+    def _hide_notice(self):
+        """Keep the failed tab, but release the modal grab before another canvas is shown."""
+        self._visible_notice = None
+        dialog, self._notice_dialog = self._notice_dialog, None
+        if dialog is not None:
+            dialog.destroy()
+
+    def show_interruption(self, failure):
+        """Called by a tab click or after the *foreground* desktop closes."""
+        ip = failure.address
+        if (self.closed or self.interruptions.get(ip) is not failure or self.job
+                or ip in self.viewers or ip in self.retries or self._notice_dialog is not None
+                or self.busy_dialog is not None or self._owner_job):
+            return
+        self.show()
+        if self.selected() != ip:
+            self.address.set(ip)
+        self._pending_notice = failure
+
+    def _poll_notice(self):
+        item = self._pending_notice
+        if (item is None or self.closed or self.job or self._owner_job or self.busy_dialog
+                or self._notice_dialog or not isinstance(self.window, tk.Misc)
+                or getattr(self, 'current_viewer', None) is not None
+                or (self.embedded and self.home.current != 'devices')
+                or not notices.foreground(self.window)):
+            return
+        if self.interruptions.get(item.address) is not item:
+            self._pending_notice = None
+            return
+        self._pending_notice = None
+        self._visible_notice = item
+        if self.selected() != item.address:
+            self.address.set(item.address)
+        action = None
+        if item.retryable and self._still_paired(item):
+            action = '重新连接'
+        self._notice_dialog = notices.Notice(
+            self.window, _theme(self.window), '连接中断', item.explanation,
+            lambda: self.dismiss_interruption(item), action,
+            lambda: self._retry_interruption(item))
+
+    def _still_paired(self, item):
+        plan = item.plan
+        return (plan is not None and plan.address == item.address
+                and pc_recovery.paired(self.data, item.address, plan.fingerprint, plan.public_id))
+
+    def _retry_interruption(self, item):
+        ip = item.address
+        if (self.closed or self.interruptions.get(ip) is not item or self._visible_notice is not item
+                or self.job or not item.retryable or ip in self.viewers or ip in self.retries):
+            return
+        if self.selected() != ip:
+            self.dismiss_interruption(item)
+            return
+        if not self._still_paired(item):
+            self._failed_retry(item.plan, 'identity')
+            self.refresh()
+            return
+        self.dismiss_interruption(item, refresh=False)
+        self.address.set(ip)
+        self.start('desktop', resume=replace(item.plan, attempts=0))
 
     def selected(self):
         try:
@@ -816,19 +934,24 @@ class Hub:
     def _buttons(self):
         address = self.selected()
         self.connect_button.configure(text='切换到桌面' if address in self.viewers else '远程桌面')
-        self.cancel_button.state(['!disabled' if self.job or address in self.retries else 'disabled'])
+        self.cancel_button.state(['!disabled' if self.job or self._owner_job or address in self.retries else 'disabled'])
 
     def refresh(self):
         try:
             known = pc_pairing.read_map(self.book)
         except (ValueError, OSError) as exc:
+            if hasattr(self, 'presence'):
+                self.known = {}
+                self.presence.pause()
             self.note.set(message(exc))
             return
+        self.known = known
         count = len(self.viewers)
         self.heading.configure(text=f'连接电脑  ·  {count} 台在线' if count else '连接电脑')
         self.tile_button.state(['!disabled' if count >= 2 else 'disabled'])
         self._buttons()
         self.devices.delete(*self.devices.get_children())
+        self._status_rows = {}
         addresses = dict.fromkeys([*self.viewers, *self.retries, *known, *self.nearby])
         if addresses:
             self.empty_hint.place_forget()
@@ -844,7 +967,42 @@ class Hub:
                 plan = self.retries[ip].plan
                 state = f'重连中 {plan.attempts}/{len(plan.delays)}'
             tags = ('active',) if ip in self.viewers else ('waiting',) if ip in self.retries else ()
-            self.devices.insert('', 'end', values=(ip, state, '已发现' if ip in self.nearby else '—'), tags=tags)
+            self._status_rows[ip] = self.devices.insert(
+                '', 'end', values=(ip, state, '已发现' if ip in self.nearby else '—'), tags=tags)
+        if hasattr(self, 'presence'):
+            self._paint_table(addresses)
+
+    def _paint_table(self, changed):
+        for ip in changed:
+            item = self._status_rows.get(ip)
+            if not item:
+                continue
+            if ip in self.viewers or ip in self.retries:
+                state = 'connected' if ip in self.viewers else 'recovering'
+            else:
+                pin = self.known.get(ip)
+                if status_ui.eligible(ip, pin, self.local):
+                    state = self.presence.value(ip, pin)
+                else:
+                    state = 'unpaired' if ip in self.known else 'nearby' if ip in self.nearby else 'new'
+                self.devices.set(item, 'record', '●  ' + status_ui.badge(state)[0])
+            tag = 'status_' + state
+            self.devices.tag_configure(tag, foreground=status_ui.badge(state)[1])
+            self.devices.item(item, tags=(tag,))
+
+    def _table_status(self, *, manual=False):
+        """The standalone picker has no embedded Devices page or tab navigation."""
+        if self.closed or self.embedded or not hasattr(self, 'presence'):
+            return
+        now = time.monotonic()
+        if not manual and now < self._status_due:
+            return
+        visible = (not self.job and not self._owner_job and not self.busy_dialog
+                   and not self._notice_dialog and notices.foreground(self.window))
+        changed = self.presence.step(self.known, self._status_rows if visible else None, self.local,
+                                     {*self.viewers, *self.retries}, manual=manual)
+        self._status_due = now + (.04 if self.presence.running else .2)
+        self._paint_table(changed)
 
     def search(self):
         if self.searching:
@@ -887,9 +1045,18 @@ class Hub:
             self.address.set(self.devices.set(item, 'ip'))
             self.start('desktop')
 
-    def _clear_offer(self):
+    def _clear_offer(self, *, taking=None):
         self.renewal = self.changed = None
+        if self.busy_offer is not None and self.busy_offer is not taking:
+            self.busy_offer.discard()
         self.busy_offer = None
+        self._owner_confirmed = None
+        if self._offer_timer is not None:
+            self.window.after_cancel(self._offer_timer)
+            self._offer_timer = None
+        if self._owner_job is not None:
+            self._owner_job.peer.cancel()
+            self._owner_job = None
         if self.busy_dialog is not None:
             self.busy_dialog.destroy()
             self.busy_dialog = None
@@ -900,6 +1067,8 @@ class Hub:
         if self.closed:
             return
         target = self.selected()
+        if self._pending_notice is not None and self._pending_notice.address != target:
+            self._pending_notice = None
         if target != self.picture_address:
             if target in self.picture_settings or self.picture_address in self.picture_settings:
                 rate, adapt = self.picture_settings.get(target, (4096, False))
@@ -916,6 +1085,9 @@ class Hub:
         if hasattr(self, 'connect_button'):
             self._buttons()
 
+    def _target_label(self, address):
+        return notices.target_label(address, self.device_label(address))
+
     def _offer(self, job):
         if self.closed or self.job or job.peer.address in self.viewers or job.peer.address in self.retries:
             return
@@ -924,13 +1096,16 @@ class Hub:
         except PeerError:
             return
         peer = job.peer
-        if address != peer.address or getattr(peer, 'temporary', False) is True:
+        if address != peer.address:
+            return
+        if (getattr(peer, 'temporary', False) is True
+                and not isinstance(getattr(job, 'conflict', None), str)):
             return
         if job.changed:
             self.changed = (address, *job.changed)
             self.recover_button.configure(text='核对指纹')
         elif (getattr(job, 'desktop_offer', None) is not None and self.mode == 'desktop'
-              and not job.resume and not self._has_transfer(address)):
+              and not job.resume and not self._has_transfer(address) and not peer.temporary):
             offer = job.desktop_offer
             if offer.address != address or offer.expires <= time.monotonic():
                 return
@@ -940,9 +1115,20 @@ class Hub:
 
             def expire():
                 if not self.closed and self.busy_offer is offer:
+                    self._offer_timer = None
                     self._clear_offer()
                     self.note.set('桌面状态可能已变化，请重新连接')
-            self.window.after(max(1, ceil((offer.expires - time.monotonic()) * 1000)), expire)
+                    self._buttons()
+            self._offer_timer = self.window.after(max(1, ceil((offer.expires - time.monotonic()) * 1000)), expire)
+            if isinstance(self.window, tk.Misc):
+                self._confirm_release(offer)
+                return
+        elif (isinstance(getattr(job, 'conflict', None), str) and self.mode == 'desktop'
+              and not job.resume and isinstance(self.window, tk.Misc)):
+            self.busy_dialog = notices.Notice(
+                self.window, _theme(self.window), '设备使用中',
+                notices.occupancy(self._target_label(address), job.conflict), self._clear_offer)
+            return
         elif (job.authorization_required and self.mode == 'desktop' and
               peer.phase == 'auth' and peer.fingerprint and peer.public_id and not peer.renewal):
             self.renewal = Renewal(address, peer.fingerprint, peer.public_id, dict(self.config))
@@ -973,34 +1159,57 @@ class Hub:
             self._clear_offer()
             self.note.set('桌面状态已变化，请重新连接')
             return
-        t = _theme(self.window)
-        box = self.busy_dialog = tk.Toplevel(self.window, bg=BG, padx=t.u(22), pady=t.u(18))
-        box.title('处理桌面占用  ·  Handy')
-        box.transient(self.window)
-        box.resizable(False, False)
-        t.label(box, '另一台设备正在使用桌面', 19, TEXT, bold=True, bg=BG).pack(anchor='w')
-        t.label(box, self.device_label(offer.address), 15, MINT, bg=BG,
-                wraplength=t.u(410)).pack(anchor='w', pady=t.u(9))
-        t.label(box, '断开会立即结束对方的远程操作。电脑上的应用会继续运行，原有配对保留。', 14,
-                MUTED, bg=BG, wraplength=t.u(410)).pack(anchor='w')
-        actions = row(box, (t.u(18), 0))
+        if self._owner_job is not None:
+            return
+        self.note.set('正在核对控制设备…')
+        peer = Peer(self.data, offer.address, offer.port)
+        self._owner_job = Job(peer, lambda _: peer.desktop_owner(offer))
+        self.cancel_button.state(['!disabled'])
+        if self.embedded:
+            self.update_selection()
+
+    def _poll_owner(self):
+        job, offer = self._owner_job, self.busy_offer
+        if job is None:
+            return
+        if not offer or not self._current_offer(offer):
+            self._clear_offer()
+            self.note.set('桌面状态已变化，请重新连接')
+            self._buttons()
+            return
+        if not job.done.is_set():
+            return
+        if self.embedded and not notices.foreground(self.window):
+            return  # Remain cancellable and honor the original, unextended offer deadline.
+        self._owner_job = None
+        self._buttons()
+        if (job.error or job.peer.cancelled.is_set() or not isinstance(job.result, str)
+                or not job.result or not pc_recovery.paired(self.data, offer.address,
+                                                           offer.fingerprint, offer.public_id)):
+            self._clear_offer()
+            self.note.set('未能确认当前桌面状态，请重新连接')
+            return
+        self._owner_confirmed = offer
+        self.note.set('设备使用中')
+        self._show_release(offer, job.result)
+
+    def _show_release(self, offer, owner):
+        if self._owner_confirmed is not offer or not self._current_offer(offer):
+            return
 
         def keep():
             if self.busy_offer is offer:
                 self._clear_offer()
                 self.note.set('已保留原桌面连接')
 
-        def choose(mode):
-            if self.busy_offer is offer:
-                self.start(mode, release=offer)
+        def choose():
+            if self.busy_offer is offer and self._owner_confirmed is offer:
+                self.start('desktop', release=offer)
 
-        cancel = button(actions, '取消', keep)
-        button(actions, '断开并连接', lambda: choose('desktop'), True, side='right')
-        button(actions, '仅断开', lambda: choose('release'), side='right', style='Outline.TButton')
-        box.protocol('WM_DELETE_WINDOW', keep)
-        box.bind('<Escape>', lambda _: keep())
-        box.grab_set()
-        cancel.focus_set()
+        self.busy_dialog = notices.Notice(
+            self.window, _theme(self.window), '设备使用中',
+            notices.occupancy(self._target_label(offer.address), offer.reason, owner),
+            keep, '断开并连接', choose)
 
     def _has_transfer(self, address):
         # Extra file windows are keyed by window id, not by address.
@@ -1008,6 +1217,8 @@ class Hub:
 
     def _current_offer(self, offer):
         return (not self.closed and not self.job and self.busy_offer is offer
+                and offer.reason in ('desktop_active', 'desktop_paused')
+                and (not self.embedded or (self.home.current == 'devices' and self.current_viewer is None))
                 and self.selected() == offer.address and time.monotonic() < offer.expires
                 and offer.address not in self.viewers and offer.address not in self.retries
                 and not self._has_transfer(offer.address))
@@ -1048,6 +1259,10 @@ class Hub:
                     except (ValueError, OSError):
                         result = '已移除地址，但未能清理设备名称与共享发现设置。'
             self._clear_offer()
+            if ip in self.interruptions:
+                self.dismiss_interruption(self.interruptions[ip], refresh=False)
+            if getattr(self, 'presence', None):
+                self.presence.forget(ip)
             self.picture_settings.pop(ip, None)
             self._picture_owners.pop(ip, None)
             if self.picture_address == ip:
@@ -1058,7 +1273,8 @@ class Hub:
         except (PeerError, ValueError, OSError) as exc:
             self.note.set(message(exc))
 
-    def reconnect(self, plan, *, reason=None, detached=False, previous=None, screen=None):
+    def reconnect(self, plan, *, reason=None, detached=False, previous=None, screen=None,
+                  failure=None):
         address = plan.address
         if (self.closed or address in self.viewers or address in self.retries
                 or (self.job and (not detached or self.job.peer.address == address))):
@@ -1068,8 +1284,12 @@ class Hub:
         if plan.attempts >= len(plan.delays):
             if screen is not None:
                 screen.close()
-            if not self.job:
+            if isinstance(failure, notices.Interruption):
+                self._failed_retry(plan, failure.reason, exhausted=True)
+            elif not self.job:
                 self.note.set(self.device_label(address) + ' 自动重连未成功，' + (reason or '请检查网络后手动连接'))
+            if detached:
+                self.refresh()
             return
         delay = plan.delays[plan.attempts]
         plan = replace(plan, attempts=plan.attempts+1)
@@ -1139,7 +1359,9 @@ class Hub:
         if not valid:
             self.cancel_retry(plan.address)
             if not self.closed:
-                if not self.job:
+                if connected or getattr(attempt.screen, 'identity_changed', False) is True:
+                    self._failed_retry(plan, 'identity')
+                elif not self.job:
                     self.note.set('恢复窗口或配对状态已变化，自动重连已停止')
                 self.refresh()
         return valid
@@ -1157,13 +1379,14 @@ class Hub:
                 continue
             if job.done.is_set():
                 del self.retries[address]
-                if job.retryable:
-                    self.reconnect(attempt.plan, reason=job.error, detached=True, screen=screen)
+                end_reason = getattr(job, 'end_reason', None) or 'unknown'
+                if job.retryable and attempt.plan.auto_retry:
+                    failure = notices.Interruption(address, self._target_label(address), end_reason, attempt.plan)
+                    self.reconnect(attempt.plan, reason=job.error, detached=True, screen=screen, failure=failure)
                 else:
                     if screen is not None:
                         screen.close()
-                    if not self.job:
-                        self.note.set(self.device_label(address) + '  ·  ' + (job.error or '自动重连已停止'))
+                    self._failed_retry(attempt.plan, end_reason)
                 self.refresh()
             elif not job.peer.cancelled.is_set() and not attempt.desktop.frames.empty():
                 if not self._retry_valid(attempt, force=True, connected=True):
@@ -1198,10 +1421,26 @@ class Hub:
         self.rate_box.state(state)
         self.adapt_box.state(state)
 
+    def _interrupted_before_paint(self, job, desktop):
+        """The host admitted this desktop but ended it before Tk opened its canvas."""
+        peer = job.peer
+        plan = None
+        if peer.fingerprint and peer.public_id and not peer.temporary:
+            config = dict(self.config)
+            control = desktop.receiver.supports('input')
+            if not control:
+                config.update(input=False, adapt=False)
+            plan = Reconnect(peer.address, peer.fingerprint, config, control, False,
+                             public_id=peer.public_id, auto_retry=False)
+        item = notices.Interruption(peer.address, self._target_label(peer.address), job.end_reason, plan)
+        self._record_interruption(item, foreground=True)
+        self.note.set(item.explanation)
+        self.refresh()
+
     def start(self, mode, *, resume=None, renewal=None, control=True, temporary=False, file_address=None,
               release=None):
         self.show_search_note = False
-        if self.closed or self.job:
+        if self.closed or self.job or self._owner_job:
             return
         if mode == 'release' and release is None:
             return
@@ -1209,6 +1448,8 @@ class Hub:
             if self.busy_offer is not release:
                 return
             if (not self._current_offer(release) or mode not in ('desktop', 'release') or temporary
+                    or (isinstance(self.window, tk.Misc) and
+                        (self._owner_confirmed is not release or mode != 'desktop'))
                     or file_address is not None or resume or renewal or not control):
                 self._clear_offer()
                 self.note.set('桌面状态已变化，请重新连接')
@@ -1249,7 +1490,11 @@ class Hub:
             self._clear_offer()
             self.note.set('目标已变化，请重新连接')
             return
-        self._clear_offer()
+        self._clear_offer(taking=release)
+        if getattr(self, 'presence', None):
+            self.presence.pause()
+        if mode == 'desktop' and ip in self.interruptions:
+            self.dismiss_interruption(self.interruptions[ip], refresh=False)
         peer = (Peer(self.data, ip, temporary=True) if temporary else
                 Peer(self.data, ip, resume_pin=resume.fingerprint if resume else None))
         if resume:
@@ -1342,8 +1587,12 @@ class Hub:
                 dialog.reload()
 
     def cancel(self):
+        checking = self._owner_job is not None
         self._clear_offer()
-        if self.job:
+        if checking:
+            self.note.set('已保留原桌面连接')
+            self._buttons()
+        elif self.job:
             releasing = getattr(self.job, 'releasing', False) is True
             if self.desktop is not None:
                 self.cancel_retry(self.job.peer.address)
@@ -1367,6 +1616,9 @@ class Hub:
         if self.closed:
             return
         self.poll_retries()
+        self._poll_owner()
+        self._poll_notice()
+        self._table_status()
         if not self.results.empty():
             self.nearby = self.results.get()
             self.searching = False
@@ -1381,15 +1633,28 @@ class Hub:
                 self._connecting.show(*pc_recovery.opening_text(self, job))
             if job.done.is_set():
                 self._finish_opening()
+                desktop = getattr(self, 'desktop', None)
                 self.job = self.desktop = None
                 self._display_controls(True)
                 self.refresh()
                 self.cancel_button.state(['disabled'])
                 self.note.set(job.error or ('已断开原桌面' if self.mode == 'release' else '已完成'))
-                if job.resume and job.retryable:
+                if job.resume and isinstance(getattr(job, 'end_reason', None), str):
+                    if job.retryable and job.resume.auto_retry:
+                        failure = notices.Interruption(job.resume.address, self._target_label(job.resume.address),
+                                                       job.end_reason, job.resume)
+                        self.reconnect(job.resume, reason=job.error, detached=True, failure=failure)
+                    else:
+                        self._failed_retry(job.resume, job.end_reason)
+                        self.refresh()
+                elif job.resume and job.retryable:
                     self.reconnect(job.resume, reason=job.error)
+                elif (desktop is not None and isinstance(getattr(job, 'end_reason', None), str)
+                      and job.peer.phase in ('frame', 'stream')):
+                    self._interrupted_before_paint(job, desktop)
                 elif job.error and (job.authorization_required or job.changed
-                                    or getattr(job, 'desktop_offer', None)):
+                                    or getattr(job, 'desktop_offer', None)
+                                    or isinstance(getattr(job, 'conflict', None), str)):
                     self._offer(job)
                 guest = getattr(job.peer, 'temporary', False) is True
                 if guest and (job.error or self.mode != 'files'):
@@ -1417,8 +1682,12 @@ class Hub:
         if self.closed:
             return
         self.closed = True
+        if getattr(self, 'presence', None):
+            self.presence.close()
         self.window.after_cancel(self.timer)
         self.cancel()
+        for item in tuple(self.interruptions.values()):
+            self.dismiss_interruption(item, refresh=False)
         for address in tuple(self.retries):
             self.cancel_retry(address)
         for viewer in tuple(self.viewers.values()):

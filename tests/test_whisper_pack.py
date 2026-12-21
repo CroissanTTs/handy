@@ -363,7 +363,7 @@ def test_compile_activity_and_real_file_recognizer_if_sdk_cached(tmp_path):
                          ' public static final int HandyGraphiteStream=1, HandyIvoryStream=2; } }', encoding='utf8')
     subprocess.run([tool('javac'), '-encoding', 'UTF-8', '--release', '17', '-d', tmp_path, '-cp',
                     os.pathsep.join(map(str,[api,jar])), helper, resources, MAIN.parent/'ui/HandyUi.java',
-                    MAIN/'ConnectionScreen.java', MAIN/'ChineseUi.java',
+                    MAIN/'ConnectionScreen.java', MAIN/'HandyMotion.java', MAIN/'ChineseUi.java',
                     MAIN/'WhisperPack.java', MAIN/'WhisperVocabulary.java', MAIN/'WhisperPackActivity.java', MAIN/'OfflineVoice.java',
                     VOICE/'WhisperModel.java'], check=True, timeout=40)
     bytecode = subprocess.check_output([tool('javap'), '-cp', jar, '-p', '-c',

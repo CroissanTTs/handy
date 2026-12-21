@@ -8,7 +8,7 @@ from tkinter import ttk
 
 from PIL import Image, ImageTk
 
-from windows import pc_pairing, visuals as v, window_caption
+from windows import pc_notice_ui as notices, pc_pairing, visuals as v, window_caption
 from windows.pc_controls import fit
 
 
@@ -123,6 +123,7 @@ class Curtain:
         self.still = still
         self._next_check = 0
         self._compact = self._restoring = False
+        self.identity_changed = False
         self._unit = theme.u
         self.photo = self._text = None
         self._redraw = None
@@ -134,8 +135,8 @@ class Curtain:
             self.image.place(x=0, y=0, relwidth=1, relheight=1)
         shell.bind('<Configure>', self._resize)
         u = theme.u
-        card = tk.Frame(shell, bg=v.PANEL, padx=u(20), pady=u(14),
-                        highlightbackground=v.LINE, highlightthickness=1)
+        card = self.card = tk.Frame(shell, bg=v.PANEL, padx=u(20), pady=u(14),
+                                    highlightbackground=v.LINE, highlightthickness=1)
         card.place(relx=.5, rely=.5, anchor='center')
         self.title = theme.label(card, '', 17, v.INK, bold=True)
         self.title.grid(row=0, column=0)
@@ -145,7 +146,8 @@ class Curtain:
         self.progress = ttk.Progressbar(card, mode='indeterminate', length=u(220),
                                         style='Transfer.Horizontal.TProgressbar')
         self.progress.grid(row=2, column=0)
-        self.progress.start(50)
+        if not notices.reduced_motion():
+            self.progress.start(50)
         self.stop = theme.button(card, '取消', cancel, 'Outline.TButton')
         self.stop.bind('<Escape>', lambda _: cancel() or 'break')
         self.stop.bind('<Tab>', lambda _: 'break')
@@ -159,6 +161,16 @@ class Curtain:
             self.detail.configure(text=detail)
 
     def restoring(self, note='正在等待新的画面'):
+        if not self._restoring:
+            self.card.place_configure(relx=.5, rely=1, y=-self._unit(12), anchor='s')
+            if isinstance(self.card, tk.Misc):
+                def fade(p):
+                    self.title.configure(fg=notices.mix(v.PANEL, v.INK, p))
+                    self.detail.configure(fg=notices.mix(v.PANEL, v.TEXT, p))
+                if self.card.winfo_viewable():
+                    notices.animate(self.card, 140, fade)
+                else:
+                    self.card.bind('<Map>', lambda _: notices.animate(self.card, 140, fade), add='+')
         self._restoring = True
         if self.still is not None:
             note = '上次画面 · 暂不可操作\n' + note
@@ -171,6 +183,7 @@ class Curtain:
         if force or now >= self._next_check:
             self._next_check = now + 1
             if not paired(data, plan.address, plan.fingerprint, plan.public_id):
+                self.identity_changed = True
                 return False
             if self.still is not None and under_pressure():
                 self.discard()
@@ -193,7 +206,8 @@ class Curtain:
                 self.title.configure(text=self._text[0])
                 self.detail.grid()
                 self.progress.grid()
-                self.progress.start(50)
+                if not notices.reduced_motion():
+                    self.progress.start(50)
                 self.stop.grid(row=3, column=0, padx=0, pady=(u(12), 0))
         if self.still is not None and self._redraw is None:
             self._redraw = self.shell.after_idle(self._draw)

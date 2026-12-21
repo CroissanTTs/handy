@@ -4,7 +4,6 @@ import secrets
 import socket
 import sys
 import time
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -107,6 +106,7 @@ def test_hub_two_step_pinned_release_and_no_replay(tmp_path, monkeypatch, case):
     tls, pin = host(tmp_path, 'test-apple')
     original = admitted(tmp_path, pin)
     hub = picker(tmp_path)
+    hub.connect_button = Mock()
     message = refusal(reason='desktop_paused' if case == 'only' else 'desktop_active')
     token = message['release']
     real_connect = socket.create_connection
@@ -229,10 +229,20 @@ def test_disconnect_is_terminal_on_both_lanes():
 
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='Windows Tk theme')
-def test_real_hidden_confirmation_opens_cancels_and_routes_each_action(tmp_path):
+def test_real_hidden_confirmation_opens_cancels_and_routes_each_action(tmp_path, monkeypatch, request):
     """Exercise the actual ttk labels, buttons and modal lifecycle without a network."""
+    import gc
     import tkinter as tk
     from tkinter import ttk
+    from windows import host_ui, pc_notice_ui
+    monkeypatch.setattr(host_ui, 'watch_captions', lambda _: None)
+    monkeypatch.setattr(pc_notice_ui, 'reduced_motion', lambda: True)
+    monkeypatch.setattr(pc.Peer, 'desktop_owner', lambda *_: '书房平板')
+    monkeypatch.setattr(pc.Peer, 'connect', lambda *_a, **_kw: pytest.fail('unexpected network'))
+    gc.collect()  # Keep retirement of any previous hidden Tk session ahead of Tcl startup.
+    # After the test frame releases hub, widgets and callbacks, retire the
+    # Tcl interpreter on its creator thread before any receiver threads run.
+    request.addfinalizer(gc.collect)
     root = tk.Tk()
     root.withdraw()
     try:
@@ -240,15 +250,21 @@ def test_real_hidden_confirmation_opens_cancels_and_routes_each_action(tmp_path)
         hub.window = root
         root.handy_theme = pc_ui.Theme(root, 1.25)
         hub.start = Mock()
-        for name, mode in [('取消', None), ('仅断开', 'release'), ('断开并连接', 'desktop')]:
-            hub.busy_offer = offer = SimpleNamespace(address=WIN, expires=time.monotonic()+20)
+        hub.device_label = lambda _: '工作电脑'
+        hub.connect_button = Mock()
+        for name, mode in [('返回', None), ('断开并连接', 'desktop')]:
+            hub.busy_offer = offer = read_offer(admitted(tmp_path), refusal())
             hub._confirm_release(offer)
+            assert hub._owner_job.done.wait(2)
+            hub._poll_owner()
             box = hub.busy_dialog
             box.withdraw()
             root.update_idletasks()
             buttons = {w.cget('text'): w for row in box.winfo_children() for w in row.winfo_children()
                        if isinstance(w, ttk.Button)}
-            assert set(buttons) == {'取消', '仅断开', '断开并连接'}
+            assert set(buttons) == {'返回', '断开并连接'}
+            assert box.explanation.cget('text') == '「书房平板」正在控制「工作电脑」。继续将断开它的桌面连接。'
+            assert box.back is buttons['返回']
             assert box.winfo_reqwidth() <= 720
             hub._confirm_release(offer)
             assert hub.busy_dialog is box
@@ -258,6 +274,7 @@ def test_real_hidden_confirmation_opens_cancels_and_routes_each_action(tmp_path)
                 hub.start.assert_not_called()
                 assert hub.busy_dialog is hub.busy_offer is None
             else:
+                buttons[name].invoke()  # Repeated activation is a no-op while connecting.
                 hub.start.assert_called_once_with(mode, release=offer)
                 hub.start.reset_mock()
                 hub._clear_offer()

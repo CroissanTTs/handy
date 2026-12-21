@@ -34,6 +34,7 @@ MOBILE_REGIONS_ALPN = 'handy-mobile-regions-v1'
 MOBILE_60_ALPN = 'handy-mobile-60-v1'
 SPATIAL_ALPN = 'handy-spatial-v1'
 DISPLAY_PAUSE = 'display-pause-v1'
+DESKTOP_END = 'desktop-end-v1'
 # Legacy mobile ready objects have an exact schema. Only these explicit
 # offers extend the corresponding device-hint route with a capability list.
 _MOBILE_PAUSE_PROTOCOLS = {
@@ -409,6 +410,7 @@ class _ViewSession:
         self.capture = None
         self.version3 = 'role' in config
         self.pc_ready = {}
+        self.desktop_end_confirmed = None  # False once offered on the primary ready.
         self.pause = None
         self.split_control = self.split = self.round_trip = None
         self.pc_lease = None
@@ -434,6 +436,12 @@ class _ViewSession:
         self.first_packet = self.first_frame_logged = self.first_ack = False
         self.sampling_fps=0
         self.delivery_changed = asyncio.Event()
+
+    def announced(self):
+        if self.split is not None:
+            self.split.announced.set()
+        if DESKTOP_END in self.pc_ready.get('capabilities', ()):
+            self.desktop_end_confirmed = False
 
     def update(self, config):
         if config != self.config:
@@ -975,6 +983,8 @@ class OfficeReceiver:
             protocols = ([*_HINT_PROTOCOLS, pc_pairing.PC_TILES_ALPN, pc_pairing.PC_SPLIT_ALPN,
                           MOBILE_60_ALPN, MOBILE_REGIONS_ALPN, MOBILE_EDIT_ALPN, SPATIAL_ALPN, device_names.ALPN]
                          if self.pc_split else [SPATIAL_ALPN])
+            if self.pc_split and self.display_release_timeout and not self.pc_pairs.temporary_guest:
+                protocols.insert(0, pc_pairing.DESKTOP_STATUS_ALPN)
             context.set_alpn_protocols(protocols)
         context.load_cert_chain(self.data / 'credentials/cert.pem', self.data / 'credentials/key.pem')
         cert = x509.load_pem_x509_certificate((self.data / 'credentials/cert.pem').read_bytes())
@@ -1280,18 +1290,71 @@ class OfficeReceiver:
 
     def _desktop_reason(self):
         # The caller holds both the slot and pairing locks, on the host loop.
-        if not self.display_release_timeout or self.pc_pairs.temporary_guest or self.pc_pairs.visit():
+        if not self.display_release_timeout or self.pc_pairs.temporary_guest or self.pc_pairs.has_visit():
             return 'temporary_access'
         if self.reviewing_files() or self.pc_pairs.reviews():
             return 'approval_pending'
         if self._release_transfers:
             return 'transfer_active'
+        if self._active:
+            legacy = self._name_sessions.get(self._active)
+            if legacy and legacy[1].is_set() and not legacy[2].is_set():
+                return 'desktop_active'
+            return 'desktop_transition'
+        if self._viewer is None:
+            if self._collaborators:
+                return 'controller_active'
+            if self._release_desktop is None and self._viewer_release is None:
+                return 'idle'
+            return 'desktop_transition'
         if len(self._collaborators) > 1:
             return 'controller_active'
         active = self._release_desktop
         if active is None or active.view.claim is not self._viewer:
             return 'desktop_transition'
         return active.reason
+
+    async def _desktop_query(self, public, auth):
+        """Read the regular receiver's grants without entering any admission or lease path."""
+        with self._claim_lock, pc_pairing.LOCK:
+            if (not self.display_release_timeout or self.pc_pairs.temporary_guest
+                    or self.pc_pairs.requires_invitation(auth['name'])):
+                return dict(type='error', code=-2)
+            try:
+                access = self.pc_pairs.require(public)
+            except (OSError, ValueError):
+                return dict(type='error', code=-2)
+            if not access.view:
+                return dict(type='error', code=-6)
+            if auth['codec'] == pc_pairing.DESKTOP_STATUS:
+                state = self._desktop_reason() if self._desktop_available() else 'host_locked'
+                return dict(type='desktop_status', state=state)
+            active = self._release_desktop
+            owner = self._verified_owner(active, public, auth['session'])
+            if owner is None:
+                return dict(type='error', code=-4)
+
+        # The signed, paired name and the name profile are displayable sources.
+        # Never consult local aliases, discovery cards or connection addresses.
+        def lookup():
+            profile = device_names.label(self.data, 'pc:' + owner.hex())
+            return pc_pairing.desktop_owner_name(profile) or pc_pairing.desktop_owner_name(
+                self.pc_pairs.saved_name(owner))
+
+        try:
+            name = await asyncio.to_thread(lookup)
+        except (OSError, ValueError):
+            return dict(type='error', code=-4)
+        with self._claim_lock, pc_pairing.LOCK:
+            if self._verified_owner(active, public, auth['session']) != owner:
+                return dict(type='error', code=-4)
+            return dict(type='desktop_owner', controller_name=name)
+
+    def _verified_owner(self, active, public, token):
+        # The same claim and pairing locks protect release and both sides of the lookup.
+        if active is not None and self._release_desktop is active:
+            eligible = self._desktop_reason() in ('desktop_active', 'desktop_paused')
+            return active.owner(public, token, self._desktop_available, eligible=eligible)
 
     def _desktop_conflict(self, lease, control):
         # Only called for paired PC displays after the initial config. In
@@ -1450,7 +1513,7 @@ class OfficeReceiver:
                 active = None
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             if active is not None and active.requested.is_set():
-                return await self._terminal(writer, lock, dict(type='disconnect'), tasks)
+                return await self._terminal(writer, lock, active.disconnect(), tasks)
             for task in done:
                 task.result()
         finally:
@@ -1617,6 +1680,9 @@ class OfficeReceiver:
             fields = set(auth)
             pc = auth.get('type') == 'pc_auth'
             alpn = writer.get_extra_info('ssl_object').selected_alpn_protocol() if ssl.HAS_ALPN else None
+            query = auth.get('codec') in pc_pairing.DESKTOP_QUERIES
+            if query != (alpn == pc_pairing.DESKTOP_STATUS_ALPN) or (query and not pc):
+                raise _SessionError(-2, 'Invalid desktop query protocol')
             name_channel = alpn == device_names.ALPN
             if name_channel != (auth.get('codec') == device_names.CODEC):
                 raise _SessionError(-2, 'Invalid device name protocol')
@@ -1639,6 +1705,11 @@ class OfficeReceiver:
                     cert = pc_pairing.verify(auth, self._host_hash, nonce)
                 except Exception as exc:
                     raise _SessionError(-2, 'Invalid PC identity') from exc
+                if query:
+                    stage = 'desktop_query'
+                    reply = await self._desktop_query(cert, auth)
+                    await self._terminal(writer, lock, reply)
+                    return
                 if auth['codec'] == pc_pairing.DESKTOP_RELEASE:
                     stage = 'desktop_release'
                     if alpn is not None or self.pc_pairs.requires_invitation(auth['name']):
@@ -1932,6 +2003,9 @@ class OfficeReceiver:
                     if access.files:
                         features.extend(('files-v1', 'files-v2'))
                     if not controller:
+                        if (release_capable and self.display_release_timeout and configuration['display']
+                                and access.control and split_control is not False):
+                            features.append(DESKTOP_END)
                         features.append('reconfigure')
                         if access.control and not visit and self.allow_remote_resize and split_control is not False:
                             features.extend(['display-mode', 'viewport'])
@@ -2008,7 +2082,7 @@ class OfficeReceiver:
                     tasks.append(loop.create_task(active_desktop.requested.wait()))
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             if active_desktop is not None and active_desktop.requested.is_set():
-                notified = await self._terminal(writer, lock, dict(type='disconnect'), tasks)
+                notified = await self._terminal(writer, lock, active_desktop.disconnect(), tasks)
                 if split is not None:
                     try:
                         await _timed(split.finished.wait(), 1.2)
@@ -2124,6 +2198,12 @@ class OfficeReceiver:
                 return
             if view is not None and view.pc_lease is not None and view.pc_lease.cancelled.is_set():
                 raise _StageFailure('authorization', _SessionError(-4, 'Authorization revoked'))
+            if value.get('type') == 'desktop_end_support':
+                if (side or view is None or view.desktop_end_confirmed is not False
+                        or set(value) != {'type'}):
+                    raise ProtocolError('Unexpected desktop end confirmation')
+                view.desktop_end_confirmed = True
+                continue  # Never an input, heartbeat or frame acknowledgment.
             pong = value.get('type') == 'pong'
             ack = value.get('type') == 'ack'
             config = value.get('type') == 'config'
@@ -2429,7 +2509,7 @@ class OfficeReceiver:
                     await self._write(writer, lock, b'J', {'type':'ready','width':initial_width,'height':initial_height,
                         'fps_limit':60,'tile':64,'codec':('adaptive-v4' if view.split_control is not None else
                                                          'adaptive-v3' if view.version3 else 'adaptive-v2'),
-                        **view.pc_ready}, queued=view.split.announced.set if view.split else None)
+                        **view.pc_ready}, queued=view.announced)
                     announced = True
                 options = {'enabled': config['display'] and config['adapt']}
                 if config.get('display_target') == 'viewport':

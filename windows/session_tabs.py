@@ -3,7 +3,7 @@ from collections import Counter
 from hashlib import sha256
 import tkinter as tk
 
-from windows import visuals as v
+from windows import pc_notice_ui, visuals as v
 
 
 def labels(titles):
@@ -59,6 +59,7 @@ class SessionTabs(tk.Frame):
         if width < u(125):
             return
         titles = [(w, self.hub.device_label(ip)) for ip, w in self.hub.viewers.items() if not w.closed]
+        titles.extend((notice, '中断 · ' + notice.caption) for notice in self.hub.interruptions.values())
         active = self.owner
         count = max(1, (width - u(167)) // max(1, u(132)))
         size = min(u(216), max(u(74), (width - u(116 if len(titles)<=count else 164)) // max(1, min(count, len(titles)))))
@@ -98,10 +99,13 @@ class SessionTabs(tk.Frame):
             tab = tk.Frame(self, width=size-u(4), bg=v.TINT if selected else v.SOFT)
             tab.pack(side='left', fill='y', padx=(0,u(4)), pady=u(4))
             tab.pack_propagate(False)
-            item(tab, '×', lambda w=viewer: self.hub.end_viewer(w), selected=selected,
+            failed = isinstance(viewer, pc_notice_ui.Interruption)
+            close = self.hub.dismiss_interruption if failed else self.hub.end_viewer
+            show = self.hub.show_interruption if failed else self.hub.switch
+            item(tab, '×', lambda w=viewer, fn=close: fn(w), selected=selected,
                  close=True).pack(side='right', fill='y', padx=(0,u(6)))
             label = fit(name, max(7, (size-u(37)) // max(1,u(13))))
-            item(tab, label, lambda w=viewer: self.hub.switch(w),
+            item(tab, label, lambda w=viewer, fn=show: fn(w),
                  selected=selected).pack(fill='both', expand=True)
 
 
@@ -124,9 +128,9 @@ class SessionNavigation:
     def refresh_tabs(self):
         if self.tab_row is None or self.closed:
             return
-        if self.viewers:
+        if self.viewers or self.interruptions:
             if not self.tab_row.winfo_manager():
-                self.tab_row.pack(before=self.hero, fill='x', pady=(0, self.t.u(10)))
+                self.tab_row.pack(before=self.directory, fill='x', pady=(0, self.t.u(10)))
             self.tab_row.update_tabs()
         else:
             self.tab_row.pack_forget()
@@ -155,6 +159,13 @@ class SessionNavigation:
         if self.closed or self.viewers.get(viewer.address) is not viewer or viewer.closed:
             return
         if self.current_viewer is not viewer:
+            if getattr(self, 'presence', None):
+                self.presence.pause()
+            self._pending_notice = None
+            if self._notice_dialog is not None:
+                self._hide_notice()
+            if self._owner_job or self.busy_offer:
+                self._clear_offer()
             # A foreground choice supersedes a retry still queued on a failed tab.
             for address in tuple(self.retries):
                 self.cancel_retry(address)
@@ -196,4 +207,6 @@ class SessionNavigation:
         for ip, entry in self.viewers.items():
             marker = '✓  ' if entry is active else '    '
             options.append((marker + self.device_label(ip), lambda w=entry: self.switch(w)))
+        for notice in self.interruptions.values():
+            options.append(('中断 · ' + notice.caption, lambda n=notice: self.show_interruption(n)))
         menu_at(anchor, options)

@@ -145,6 +145,8 @@ def run(strategy, seconds, viewport, rate=4096, refresh=0, *, workload=None):
                                 echoed.setdefault(x, now)
                         return accepted
                     desk.presented = observe
+                    if getattr(workload, 'timing', None) is not None:
+                        workload.timing.viewer(viewer)
                     def move():
                         if scene.current == 'cursor':
                             x = len(issued) + 1

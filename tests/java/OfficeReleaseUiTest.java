@@ -32,12 +32,37 @@ public final class OfficeReleaseUiTest {
         check(current.connection.manualDesktop,"Only manual desktop entries should offer release");
         DesktopRelease offer=new DesktopRelease();
         current.connection.release=offer;
+        AlertDialog.positive=AlertDialog.neutral=null;
         current.onError("desktop_active",-3,"占用");Handler.drain();
-        check(session(app)==null&&offer.calls==0&&screen(app).retryEnabled,"Refusal does not release");
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+        while(AlertDialog.positive==null&&System.nanoTime()<deadline){Handler.drain();Thread.sleep(2);}
+        check(session(app)==null&&offer.calls==0&&AlertDialog.positive!=null&&AlertDialog.neutral==null,
+                "Refusal does not release and has exactly one destructive action");
+        check(DesktopAlerts.title.equals("设备使用中")&&DesktopAlerts.detail.contains("「书房平板」正在控制"),
+                "Show the verified owner on this offer only");
         return offer;
     }
     public static void run(X509Certificate pin)throws Exception {
-        for(String action:new String[]{"cancel","background","switch","release","reconnect","stale","lost","identity"}) {
+        for(boolean forget:new boolean[]{false,true}) {
+            OfficeActivity owner=new OfficeActivity();
+            String client="b".repeat(64);
+            set(owner,"pcClient",client);
+            OfficeActivity.Session parked=new OfficeActivity.Session(owner,"fixture.invalid",pin);
+            parked.connection.paused=true;
+            parked.owner.clear();
+            check(OfficeSessions.park(owner,parked),"Park a signed, authenticated desktop");
+            parked.connection.ended=true;
+            parked.onError("desktop_replaced",0,"private log text");
+            // A list refresh may collect the failed session before its main-thread callback.
+            check(!OfficeSessions.held(pin,client),"Failed tab was not retired");
+            Handler.drain();
+            check(OfficeSessions.takeNotice(pin,null)==null&&OfficeSessions.takeNotice(pin,"c".repeat(64))==null,
+                    "A different pairing must not see this notice");
+            if(forget)OfficeSessions.invalidate(pin,client);
+            check(OfficeSessions.takeNotice(pin,client)==(forget?null:DesktopNotice.REPLACED)&&
+                    OfficeSessions.takeNotice(pin,client)==null,"Deliver once or forget the notice");
+        }
+        for(String action:new String[]{"cancel","background","switch","reconnect","stale","lost","identity"}) {
             OfficeActivity app=page(pin,null);
             DesktopRelease offer=refuse(app);
             DialogInterface.OnClickListener select=AlertDialog.positive;
@@ -51,8 +76,7 @@ public final class OfficeReleaseUiTest {
                 if(action.equals("lost"))offer.outcome=DesktopRelease.Result.UNCONFIRMED;
                 if(action.equals("stale"))offer.outcome=DesktopRelease.Result.STALE;
                 if(action.equals("identity"))offer.outcome=DesktopRelease.Result.IDENTITY;
-                if(action.equals("release"))AlertDialog.neutral.onClick(new AlertDialog(),-3);
-                else select.onClick(new AlertDialog(),-1);
+                select.onClick(new AlertDialog(),-1);
                 select.onClick(new AlertDialog(),-1);
                 long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
                 while(!offer.cancelled&&System.nanoTime()<until) {Handler.drain();Thread.sleep(2);}
@@ -72,15 +96,32 @@ public final class OfficeReleaseUiTest {
         OfficeActivity.Session original=session(app);
         original.connection.ended=true;
         original.onError("desktop_disconnected",0,"断开");Handler.drain();
-        check(screen(app).phase.contains("已断开")&&session(app)==null,"Remote end must be terminal");
+        check(DesktopAlerts.title.equals("连接中断")&&DesktopAlerts.detail.contains("已结束")&&session(app)==null,
+                "Remote end must be terminal");
         Bundle state=new Bundle();app.onSaveInstanceState(state);
         app.onPause();app.onResume();
         check(session(app)==null,"No automatic recovery of the disconnected owner");
         app.onPause();app.onDestroy();
         OfficeActivity restored=page(pin,state);
-        check(session(restored)==null&&screen(restored).retryEnabled,"No silent takeover after recreation");
-        screen(restored).retry.run();
+        check(session(restored)==null&&AlertDialog.positive!=null&&DesktopAlerts.detail.contains("已结束"),
+                "No silent takeover after recreation");
+        AlertDialog.positive.onClick(new AlertDialog(),-1);
         check(session(restored).connection.manualDesktop,"A real tap can start a new attempt");
         restored.onPause();restored.onDestroy();
+        for(String stage:new String[]{"desktop_replaced","identity","access"}) {
+            OfficeActivity terminal=page(pin,null);
+            OfficeActivity.Session live=session(terminal);
+            live.firstRendered=true;
+            live.connection.ended=stage.equals("desktop_replaced");
+            live.onError(stage,stage.equals("access")?-4:0,"private log text");Handler.drain();
+            String reason=stage.equals("access")?"权限":stage.equals("identity")?"身份":"接管";
+            check(DesktopAlerts.title.equals("连接中断")&&DesktopAlerts.detail.contains(reason)&&
+                    !DesktopAlerts.detail.contains("private log")&&AlertDialog.positive==null,"Safe reason for "+stage);
+            terminal.onPause();terminal.onResume();
+            check(session(terminal)==null&&DesktopAlerts.detail.contains(reason),"Do not auto-reconnect "+stage);
+            screen(terminal).retry.run();
+            check(session(terminal)==null,"A stale retry must be ignored "+stage);
+            terminal.onPause();terminal.onDestroy();
+        }
     }
 }

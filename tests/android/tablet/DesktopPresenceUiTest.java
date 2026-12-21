@@ -1,0 +1,134 @@
+package com.limelight.control;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.Application;
+import android.content.Context;
+import android.provider.Settings;
+import android.view.View;
+
+import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.LooperMode;
+
+import java.security.cert.X509Certificate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+
+import static com.limelight.control.DesktopPresence.State;
+import static org.junit.Assert.*;
+import org.robolectric.shadows.ShadowLooper;
+
+/** Apple 80 directory/confirmation contract. No sockets, DNS, or app credentials. */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=34,application=Application.class,qualifiers="sw320dp-w320dp-h640dp-port-mdpi",
+        instrumentedPackages="com.limelight.nvstream.jni",shadows=LauncherIconUiTest.NoNativeAudio.class)
+@LooperMode(LooperMode.Mode.PAUSED)
+public class DesktopPresenceUiTest {
+    static PcIdentity.Entry entry(int n,int cert)throws Exception {
+        var init=PcIdentity.class.getDeclaredConstructor(Context.class,String.class,
+                X509Certificate.class,Ed25519PrivateKeyParameters.class);
+        init.setAccessible(true);
+        byte[] seed=new byte[32];seed[0]=(byte)n;
+        return new PcIdentity.Entry(init.newInstance(RuntimeEnvironment.getApplication(),"fixture-"+n+".invalid",
+                new TabletUiTest.Token(cert),new Ed25519PrivateKeyParameters(seed,0)));
+    }
+    static void advance(int ms) {ShadowLooper.idleMainLooper(ms,TimeUnit.MILLISECONDS);}
+
+    @Test public void visibleOnlySerialDebouncedAndNoLateDelivery()throws Exception {
+        PcIdentity.Entry a=entry(1,1),b=entry(2,2),replacement=entry(1,3);
+        List<Runnable> queue=new ArrayList<>();
+        List<String> calls=new ArrayList<>();
+        WorkspacePresence model=new WorkspacePresence(queue::add,(peer,probe)->{
+            calls.add(peer.host);return peer==a?State.IDLE:State.BUSY;
+        },()->{});
+        model.show(List.of(a,a,b));
+        assertEquals(State.CHECKING,model.state(a));
+        advance(199);assertTrue(queue.isEmpty());
+        advance(1);assertEquals(1,queue.size());
+        model.refresh();advance(300);assertEquals(1,queue.size());
+        queue.remove(0).run();advance(0);
+        assertEquals(State.IDLE,model.state(a));
+        advance(119);assertTrue(queue.isEmpty());
+        advance(1);assertEquals(1,queue.size());
+        model.hide();
+        queue.remove(0).run();advance(120_000);
+        assertTrue(queue.isEmpty());
+        assertEquals(State.CHECKING,model.state(b));
+        assertEquals(State.UNKNOWN,model.state(a));
+        model.show(List.of(a));advance(200);
+        model.show(List.of(replacement));advance(200);
+        queue.remove(0).run();advance(0);
+        assertEquals(State.CHECKING,model.state(replacement));
+        queue.remove(0).run();advance(0);
+        assertEquals(State.BUSY,model.state(replacement));
+        assertEquals(State.CHECKING,model.state(a));
+        model.clear();advance(150_000);
+        assertEquals(4,calls.size());assertTrue(queue.isEmpty());
+    }
+
+    @Test public void legacyBackoffAndManualRefreshPreserveFreshLabels()throws Exception {
+        PcIdentity.Entry a=entry(1,1),legacy=entry(2,2);
+        List<Runnable> queue=new ArrayList<>();
+        WorkspacePresence model=new WorkspacePresence(queue::add,(peer,p)->peer==a?State.IDLE:State.UNKNOWN,()->{});
+        model.show(List.of(a,legacy));advance(200);queue.remove(0).run();advance(120);
+        queue.remove(0).run();advance(1);
+        assertEquals(State.IDLE,model.state(a));assertEquals(State.UNKNOWN,model.state(legacy));
+        model.hide();advance(1000);model.show(List.of(a,legacy));advance(500);
+        assertTrue(queue.isEmpty());advance(20_000);
+        assertEquals(1,queue.size());queue.remove(0).run();advance(160);
+        assertTrue(queue.isEmpty());
+        model.refresh();advance(1);
+        assertEquals(State.IDLE,model.state(a));assertEquals(1,queue.size());
+        queue.remove(0).run();advance(119);assertTrue(queue.isEmpty());
+        advance(1);assertEquals(1,queue.size());
+        queue.remove(0).run();advance(0);
+        model.clear();advance(120_000);
+        assertTrue(queue.isEmpty());
+    }
+
+    @Test public void labelsMatchTheSharedTable() {
+        assertEquals(0xff16734f,State.IDLE.color(false));
+        assertEquals(0xff76cda5,State.IDLE.color(true));
+        assertEquals(0xff935200,State.CONTROLLED.color(false));
+        assertEquals(0xffffbd67,State.BUSY.color(true));
+        assertEquals(0xff9abada,State.UNKNOWN.color(true));
+        assertEquals(0xff60636a,State.OFFLINE.color(false));
+        assertNotEquals(State.IDLE.label,State.CONNECTED.label);
+        assertEquals("状态未知",State.UNKNOWN.label);
+        assertEquals("访问受限",State.LOCKED.label);
+    }
+
+    @Test @Config(sdk={21,34}) public void safeButtonAndReducedMotion() {
+        var owner=Robolectric.buildActivity(Activity.class).setup();
+        Activity page=owner.get();
+        List<String> result=new ArrayList<>();
+        Settings.Global.putFloat(page.getContentResolver(),Settings.Global.ANIMATOR_DURATION_SCALE,0f);
+        try {
+            assertFalse(HandyMotion.enabled(page));
+            for(String title:List.of("设备使用中","连接中断")) {
+                AlertDialog dialog=DesktopAlerts.show(page,title,"「书房平板」正在控制「工作电脑」。继续将断开它的桌面连接。",
+                        ()->result.add("back"),"断开并连接",()->result.add("release"));
+                advance(16);
+                assertEquals(1f,dialog.getWindow().getDecorView().getScaleX(),0f);
+                assertTrue(dialog.getButton(-2).hasFocus());
+                assertEquals("返回",dialog.getButton(-2).getText());
+                assertEquals(View.GONE,dialog.getButton(-3).getVisibility());
+                dialog.getButton(-2).performClick();advance(16);
+            }
+            assertEquals(List.of("back","back"),result);
+            assertEquals("这台电脑",DesktopAlerts.target("user@example.invalid"));
+            assertEquals("这台电脑",DesktopAlerts.target("192.0.2.8"));
+            assertEquals("工作电脑",DesktopAlerts.target("工作电脑"));
+        } finally {
+            Settings.Global.putFloat(page.getContentResolver(),Settings.Global.ANIMATOR_DURATION_SCALE,1f);
+            owner.pause().stop().destroy();
+        }
+    }
+}

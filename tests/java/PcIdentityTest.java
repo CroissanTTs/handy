@@ -76,16 +76,16 @@ public final class PcIdentityTest {
         }
         public void onError(String stage,int code,String message) {failedStage=stage;error=code;}
         public void onClosed() {closed.countDown();}
-        void verify(boolean split,boolean rejectSide) throws Exception {
-            verify(split,rejectSide,"mac");
+        void verify(boolean split,String rejectStage) throws Exception {
+            verify(split,rejectStage,"mac");
         }
-        void verify(boolean split,boolean rejectSide,String expectedKind) throws Exception {
+        void verify(boolean split,String rejectStage,String expectedKind) throws Exception {
             channel.start();
             try {
                 check(closed.await(8,TimeUnit.SECONDS));
                 check(expectedKind.equals(kind));
                 check(channel.isVersion4()==split&&!channel.isInputChannelReady());
-                if(rejectSide)check("input".equals(failedStage)&&error==-1&&frames==0);
+                if(rejectStage!=null)check(rejectStage.equals(failedStage)&&error==-1&&frames==0);
                 else check(error==-6&&frames==(controller?0:2));
             } finally {channel.close();}
         }
@@ -163,7 +163,7 @@ public final class PcIdentityTest {
             if(mode.equals("guestControlWin")||mode.equals("hostViewWin")) {
                 new Once().verify(context,port,handle,mode.equals("guestControlWin"));
             } else if(mode.equals("guestLegacy")||mode.equals("hostSplit")) {
-                new Desktop(context,port,handle).verify(mode.equals("hostSplit"),false);
+                new Desktop(context,port,handle).verify(mode.equals("hostSplit"),null);
             } else if(mode.equals("guestRevoked")) {
                 PcIdentity.forget(context,previous);
                 reject(()->handle.auth(fp,nonce,"adaptive-v4",null));
@@ -273,13 +273,14 @@ public final class PcIdentityTest {
         System.out.println(saved.auth(fingerprint,nonce,"adaptive-v3"));
         System.out.println(saved.auth(fingerprint,nonce,"files-v2"));
         if(mode.equals("desktop")) {
-            new Desktop(context,port,peer,false).verify(false,false);
-            new Desktop(context,port,peer,false).verify(true,false);
-            new Desktop(context,port,peer,true).verify(false,false);
+            new Desktop(context,port,peer,false).verify(false,null);
+            new Desktop(context,port,peer,false).verify(true,null);
+            new Desktop(context,port,peer,true).verify(false,null);
             // The next input connection loses ALPN, then another one replaces the TLS certificate.
-            for(int i=0;i<2;i++)new Desktop(context,port,peer,false).verify(true,true);
-            new Desktop(context,port,peer,false).verify(true,false,"air");
-            new Desktop(context,port,peer,true).verify(false,false,"air");
+            new Desktop(context,port,peer,false).verify(true,"input");
+            new Desktop(context,port,peer,false).verify(true,"identity");
+            new Desktop(context,port,peer,false).verify(true,null,"air");
+            new Desktop(context,port,peer,true).verify(false,null,"air");
         }
         PcPairing changed=new PcPairing(context,address,port);
         reject(()->changed.run(code->{throw new AssertionError("displayed approval on replaced cert");}));

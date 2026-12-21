@@ -10,9 +10,11 @@ import socket
 import tempfile
 import threading
 import time
+import unicodedata
 import uuid
 import weakref
 
+from windows import device_names
 from windows.file_permissions import forget_pc
 
 from cryptography.hazmat.primitives import serialization
@@ -20,8 +22,13 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 
 LOCK = threading.RLock()
 DESKTOP_RELEASE = 'desktop-release-v1'
+DESKTOP_STATUS_ALPN = 'handy-desktop-status-v1'
+DESKTOP_STATUS = 'desktop-status-v1'
+DESKTOP_OWNER = 'desktop-owner-v1'
+DESKTOP_QUERIES = (DESKTOP_STATUS, DESKTOP_OWNER)
+_SESSION_CHANNELS = ('input-v1', DESKTOP_RELEASE, DESKTOP_OWNER)
 CHANNELS = ('pair', 'adaptive-v3', 'adaptive-v4', 'input-v1', 'files-v1', 'files-v2', 'clipboard-v1', 'device-name-v1',
-            DESKTOP_RELEASE)
+            DESKTOP_RELEASE, *DESKTOP_QUERIES)
 PC_SPLIT_ALPN = 'handy-pc-v4'
 PC_TILES_ALPN = 'handy-pc-tiles-v1'
 WINDOWS_NAME_PREFIX = 'Handy Windows - '
@@ -30,6 +37,22 @@ _GUEST_NAMES = frozenset((WINDOWS_GUEST, 'Handy Apple Guest', 'Handy Android Gue
 _SCOPED = 'restricted-v1:'
 _LEASES = weakref.WeakSet()
 VISIT_SECONDS = 15 * 60
+
+
+def desktop_owner_name(value):
+    """One alert only. Filter on both sides, before disclosure and before display."""
+    if not isinstance(value, str):
+        return ''
+    try:
+        name = device_names.normalize(value.removeprefix(WINDOWS_NAME_PREFIX))
+    except ValueError:
+        return ''
+    text = unicodedata.normalize('NFKC', name)
+    if (text in _GUEST_NAMES or text in ('Handy', 'Handy Apple', 'Handy Android', 'Handy Android v2',
+                                         'Handy Windows', 'Handy Windows -')
+            or any(c in text for c in '.:/\\@「」<>。') or text.isdecimal()):
+        return ''
+    return name
 
 
 def accepts_temporary(name):
@@ -158,8 +181,9 @@ def challenge(host, nonce, codec, name, *, session=None):
             or codec not in CHANNELS or not re.fullmatch(r'[\w. -]{1,63}', name) or not name.strip()):
         raise ValueError('无效的电脑身份')
     fields = ['LRPC1', host, nonce, codec, name]
-    if codec in ('input-v1', DESKTOP_RELEASE):
-        if not isinstance(session, str) or not re.fullmatch('[A-Za-z0-9_-]{43}', session):
+    if codec in _SESSION_CHANNELS:
+        if (not isinstance(session, str) or not re.fullmatch('[A-Za-z0-9_-]{43}', session)
+                or codec == DESKTOP_OWNER and session == nonce):
             raise ValueError('缺少有效的画面连接标识')
         fields.append(session)
     elif session is not None:
@@ -187,7 +211,7 @@ def proof(key, host, nonce, codec, *, session=None, name=None):
 
 def verify(auth, host, nonce):
     fields = {'type', 'key', 'name', 'signature', 'codec'}
-    if auth.get('codec') in ('input-v1', DESKTOP_RELEASE):
+    if auth.get('codec') in _SESSION_CHANNELS:
         fields.add('session')
     if (set(auth) != fields or auth['type'] != 'pc_auth'
             or not re.fullmatch('[0-9a-f]{64}', auth['key']) or not re.fullmatch('[0-9a-f]{128}', auth['signature'])):
@@ -226,6 +250,11 @@ class PcPairs:
             if self._visit and self._visit.cancelled.is_set():
                 self._visit = None
             return self._visit
+
+    def has_visit(self):
+        """Read-only occupancy checks must not retire or extend even a stale visit."""
+        with LOCK:
+            return self._visit is not None and not self._visit.cancelled.is_set()
 
     def end_visit(self, expected=None):
         with LOCK:
@@ -452,6 +481,10 @@ class PcPairs:
         if clipboard and not access.clipboard:
             raise PermissionError('电脑尚未授权')
         return access
+
+    def saved_name(self, public):
+        with LOCK:
+            return self._read(read_map(self.path), public.hex())[0]
 
     def lease(self, public):
         with LOCK:

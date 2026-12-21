@@ -81,12 +81,21 @@ class Desktop:
         self.closing, self.released = closing, released
         self.compatible = compatible
         self.requested = asyncio.Event()
+        self._report_replacement = False
         self._offers = {}
 
     def clear(self):
         for offer in self._offers.values():
             offer.expiry.cancel()
         self._offers.clear()
+
+    def disconnect(self):
+        # Legacy Android accepts only the single-field disconnect. Never infer
+        # optional fields from a device name, pairing or prior status request.
+        notice = dict(type='disconnect')
+        if self._report_replacement:
+            notice['reason'] = 'desktop_replaced'
+        return notice
 
     @property
     def reason(self):
@@ -107,7 +116,7 @@ class Desktop:
                 return 'desktop_transition'
         return 'desktop_active'
 
-    def _allowed(self, claimant, available):
+    def _allowed(self, claimant, available, *, read_only=False):
         view, owner = self.view, self.view.pc_lease
         if (not self.compatible or owner is None or owner.public == claimant.public or view.split_control is False
                 or not owner.access.view or not owner.access.control
@@ -126,7 +135,8 @@ class Desktop:
                 return True
         except (OSError, ValueError):
             return False
-        self.clear()  # Protection invalidates earlier offers too.
+        if not read_only:
+            self.clear()  # Protection invalidates earlier offers too.
         return False
 
     def offer(self, lease, available):
@@ -140,16 +150,28 @@ class Desktop:
         self._offers[lease.public] = _Offer(token, lease, expiry)
         return token
 
-    def consume(self, public, value, available, *, eligible):
+    def _verified(self, public, value, available, *, eligible, consume):
         offer = self._offers.get(public)
         if offer is None or not secrets.compare_digest(offer.value, value):
             return False
-        del self._offers[public]
-        offer.expiry.cancel()
-        if (not eligible or not self._allowed(offer.lease, available)
-                or asyncio.get_running_loop().time() >= offer.expiry.when()):
+        if consume:
+            del self._offers[public]
+            offer.expiry.cancel()
+        return (eligible and self._allowed(offer.lease, available, read_only=not consume)
+                and asyncio.get_running_loop().time() < offer.expiry.when())
+
+    def owner(self, public, value, available, *, eligible):
+        """Use the same live grants, OS protection and deadline without changing the offer."""
+        if self._verified(public, value, available, eligible=eligible, consume=False):
+            return self.view.pc_lease.public
+
+    def consume(self, public, value, available, *, eligible):
+        if not self._verified(public, value, available, eligible=eligible, consume=True):
             return False
         self.clear()
+        # Both lanes use the same decision, even if a late confirmation
+        # arrives after one of them has already started closing.
+        self._report_replacement = self.view.desktop_end_confirmed is True
         self.requested.set()
         self.closing.set()
         self.view.worker.close()

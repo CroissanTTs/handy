@@ -868,6 +868,7 @@ class AdaptiveEncoder:
         self._cost_sample_time = None
         self._motion_probe = None
         self._expensive_since = self._quiet_since = None
+        self._scroll_still = None
         self._switch_time = None
         self._force_png = False
         self.pc_tiles = False
@@ -961,6 +962,7 @@ class AdaptiveEncoder:
                 (self.image_cost_ewma >= 32768 or self.image_rate_ewma >= 131072))
 
     def _close_video(self):
+        self._scroll_still = None
         self._window = None
         self._motion_probe = None
         if self.video_encoder is not None:
@@ -1560,6 +1562,16 @@ class AdaptiveEncoder:
             return dirty >= total * .55 and new.getcolors(64) is None
         return self._video_region or (box[2]-box[0]) * (box[3]-box[1]) >= total * .6
 
+    def _pc_scroll_settled(self, now, wheel):
+        """Require repeated adjacent unchanged captures, not elapsed network time."""
+        if (self._scroll_still is None or self._scroll_still[0] != wheel
+                or not 0 < now - self._scroll_still[2] <= .16):
+            self._scroll_still = wheel, now, now, 1
+            return False
+        _, first, _, count = self._scroll_still
+        self._scroll_still = wheel, first, now, count + 1
+        return count >= 2 and now - first >= .20 and now - wheel >= .25
+
     def _encode_strategy(self, image, cursor, now, last_scroll=None):
         """Office is exact; auto/video classify PNG cost before choosing output.
 
@@ -1777,12 +1789,21 @@ class AdaptiveEncoder:
         # Only a recently scrolled page that actually stopped is eligible.
         # Keep the normal movie dwell on slow routes, pending frames,
         # continuing animation, or a scroll unrelated to the last picture.
-        if (last_scroll is not None and active_video and not changed and not constrained
-                and (self.pc_cadence or mobile_avc) and self.strategy == 'auto'
-                and self.limit_kbps == 4096 and .45 <= now-last_scroll <= 1.25
-                and self.last_change >= last_scroll-.1 and now-self.last_change >= .45
-                and not self.policy.delivery()[0]):
+        scroll_idle = (last_scroll is not None and active_video and not changed and not constrained
+                       and (self.pc_cadence or mobile_avc) and self.strategy == 'auto'
+                       and self.limit_kbps == 4096 and 0 <= now-last_scroll <= 1.25
+                       and self.last_change >= last_scroll-.1 and not self.policy.delivery()[0])
+        if scroll_idle and now-last_scroll >= .45 and now-self.last_change >= .45:
             dwell = .45
+        # On the negotiated PC path, a burst of identical samples is a
+        # stronger signal than two widely separated samples. A later movie
+        # frame, another detent, or ACK debt discards all early evidence.
+        if (scroll_idle and self.pc_cadence and self.dict_tiles and self.pc_tiles
+                and not self.mobile_tiles and self.last_change <= last_scroll + .20):
+            if self._pc_scroll_settled(now, last_scroll):
+                dwell = .20
+        else:
+            self._scroll_still = None
         settled = self._quiet_since is not None and now - self._quiet_since >= dwell
         leaving_video = self._force_png or (active_video and (not can_video or settled))
         window = None

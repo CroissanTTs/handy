@@ -155,6 +155,95 @@ public final class PcDesktopReleaseTest implements OfficeConnection.Listener {
         }
     }
 
+    private static void presence(PcIdentity key)throws Exception {
+        String fingerprint=OfficeAuth.fingerprint(key.pin);
+        reject(()->key.auth(fingerprint,FIRST,"desktop-status-v1",TOKEN));
+        reject(()->key.auth(fingerprint,FIRST,"desktop-owner-v1"));
+        reject(()->key.auth(fingerprint,TOKEN,"desktop-owner-v1",TOKEN));
+        for(String label:new String[]{"", "Handy Android v2","Handy Apple","Handy Apple Guest",
+                "Handy Windows - ", "127.0.0.1","100:aaaa","1\u202e2","user@domain","a\nb","1234",
+                "「消息」","<table>","/tmp/name","abc\\d","a".repeat(33),"\u200B","\uE012","\u0301"}) {
+            check(DesktopPresence.name(label).equals("另一台设备"));
+        }
+        check(DesktopPresence.name("Handy Windows - 书房平板").equals("书房平板"));
+        check(DesktopPresence.name(" e\u0301cole ").equals("école"));
+        String ready="{\"type\":\"desktop_status\",\"state\":\"idle\"}";
+        for (String state:new String[]{"idle","desktop_active","desktop_paused","controller_active",
+                "approval_pending","transfer_active","temporary_access","desktop_transition","host_locked",
+                "bogus","old","wrong","extra","restricted","unpaired","revoked","timeout","failed"}) {
+            ByteArrayOutputStream wrote=new ByteArrayOutputStream();
+            OfficeChannel.Connector connector=(channel,h,pin,secure)->{
+                check(java.util.Arrays.equals(channel.protocols(),new String[]{"handy-desktop-status-v1"}));
+                if(state.equals("timeout"))throw new java.net.SocketTimeoutException();
+                if(state.equals("failed"))throw new IOException();
+                channel.selectProtocol(state.equals("old")?null:"handy-desktop-status-v1");
+                String status=switch(state) {
+                    case "extra" -> ready.replace("}",",\"release\":\""+TOKEN+"\"}");
+                    case "restricted" -> "{\"type\":\"error\",\"code\":-4}";
+                    case "unpaired" -> "{\"type\":\"error\",\"code\":-2}";
+                    default -> ready.replace("idle",state);
+                };
+                channel.bind(new ByteArrayInputStream(packets(hello(state.equals("wrong")?"wrong":fingerprint,FIRST),status)),
+                        wrote,n->{});
+            };
+            DesktopPresence probe=new DesktopPresence(connector);
+            AtomicInteger checks=new AtomicInteger();
+            String result=probe.check(HOST,key.pin,key::auth,()->{
+                if(checks.incrementAndGet()==2&&state.equals("revoked"))throw new GeneralSecurityException();
+            }).name();
+            check(result.equals(switch(state) {
+                case "idle" -> "IDLE";
+                case "desktop_active","desktop_paused" -> "CONTROLLED";
+                case "controller_active","approval_pending","transfer_active","temporary_access","desktop_transition" -> "BUSY";
+                case "host_locked" -> "LOCKED";
+                case "restricted" -> "RESTRICTED";
+                case "unpaired","revoked" -> "UNPAIRED";
+                case "timeout" -> "OFFLINE";
+                case "wrong" -> "IDENTITY";
+                default -> "UNKNOWN";
+            }));
+            boolean shouldWrite=!java.util.Set.of("timeout","failed","wrong","old","revoked").contains(state);
+            check((wrote.size()!=0)==shouldWrite);
+            if(shouldWrite) {
+                var fields=OfficeAuth.parseMessage(java.util.Arrays.copyOfRange(wrote.toByteArray(),5,wrote.size()));
+                check(fields.keySet().equals(java.util.Set.of("type","key","signature","name","codec")));
+                check(fields.get("codec").equals("desktop-status-v1"));
+            }
+        }
+        for(String test:new String[]{"current","changed","legacy","nonce","extra","cancel","invalid","expired"}) {
+            AtomicLong clock=new AtomicLong();
+            AtomicInteger calls=new AtomicInteger();
+            ByteArrayOutputStream wrote=new ByteArrayOutputStream();
+            OfficeChannel.Connector connector=(channel,h,pin,secure)->{
+                check(calls.incrementAndGet()==1&&channel.protocols().length==1);
+                channel.selectProtocol(test.equals("legacy")?null:"handy-desktop-status-v1");
+                String owner="{\"type\":\"desktop_owner\",\"controller_name\":\"书房平板\"}";
+                if(test.equals("changed"))owner="{\"type\":\"error\",\"code\":-4}";
+                if(test.equals("invalid"))owner=owner.replace("书房平板","name@example");
+                if(test.equals("extra"))owner=owner.replace("}",",\"nonce\":\""+NEXT+"\"}");
+                if(test.equals("expired"))clock.set(TimeUnit.SECONDS.toNanos(60));
+                channel.bind(new ByteArrayInputStream(packets(hello(fingerprint,test.equals("nonce")?FIRST:NEXT),
+                        owner)),wrote,n->{});
+            };
+            DesktopRelease offer=DesktopRelease.offer(HOST,key.pin,connector,key::auth,FIRST,"desktop_paused",TOKEN,clock::get);
+            if(test.equals("cancel"))offer.cancel();
+            String result=offer.owner(()->{});
+            if(test.equals("current"))check(result.equals("书房平板")&&offer.available());
+            else if(test.equals("legacy")||test.equals("invalid"))check("另一台设备".equals(result)&&offer.available());
+            else check(result==null&&!offer.available());
+            check(calls.get()==(test.equals("cancel")?0:1));
+            check((wrote.size()>0)==java.util.Set.of("current","changed","invalid","extra").contains(test));
+            if(wrote.size()>0) {
+                var fields=OfficeAuth.parseMessage(java.util.Arrays.copyOfRange(wrote.toByteArray(),5,wrote.size()));
+                check(fields.get("codec").equals("desktop-owner-v1")&&fields.get("session").equals(TOKEN));
+            }
+            offer.cancel();
+            check(offer.request(()->{})==DesktopRelease.Result.STALE);
+        }
+        DesktopPresence cancelled=new DesktopPresence((c,h,p,s)->{throw new AssertionError();});
+        cancelled.cancel();
+        check(cancelled.check(HOST,key.pin,key::auth,()->{})==DesktopPresence.State.UNKNOWN);
+    }
     public static void main(String[] args)throws Exception {
         File directory=new File(args[0]);
         int port=Integer.parseInt(args[1]);
@@ -172,14 +261,38 @@ public final class PcDesktopReleaseTest implements OfficeConnection.Listener {
         PcIdentity.Entry stored=PcIdentity.saved(context).get(0);
         PcIdentity key=PcIdentity.open(context,HOST,stored.pin,stored.client);
         if(mode.equals("matrix")) {matrix(context,key);return;}
+        if(mode.equals("presence")) {presence(key);return;}
         OfficeChannel.Connector dial=(channel,host,pin,notify)->OfficeChannel.connect(channel,host,pin,notify,port);
+        DesktopRelease.Binding bound=()->PcIdentity.open(context,HOST,stored.pin,stored.client);
+        if(mode.startsWith("status-")) {
+            DesktopPresence.State outcome=new DesktopPresence(dial).check(HOST,key.pin,key::auth,bound);
+            check(outcome.name().equals(mode.substring("status-".length())));
+            return;
+        }
+        if(mode.startsWith("windows"))
+            check(new DesktopPresence(dial).check(HOST,key.pin,key::auth,bound)==DesktopPresence.State.CONTROLLED);
         PcDesktopReleaseTest main=new PcDesktopReleaseTest(context,key,dial,"manual");
         DesktopRelease offer=main.denied();
         if(mode.startsWith("disconnect")) {
             check(offer==null&&main.connection.remoteEnded()&&!main.connection.isInputChannelReady());
+            check(mode.contains("replaced")=="desktop_replaced".equals(main.stage));
+            check(!main.connection.transportInterrupted());
             return;
         }
         check(main.code==-3&&offer!=null);
+        if(mode.startsWith("windows") || mode.startsWith("owner-")) {
+            String owner=offer.owner(bound);
+            if(mode.equals("owner-stale")) {
+                check(owner==null&&!offer.available()&&offer.request(bound)==DesktopRelease.Result.STALE);
+                return;
+            }
+            check(owner!=null&&offer.available()&&offer.owner(bound)==null);
+            if(mode.equals("owner-cancel")||mode.equals("owner-old")) {
+                check(owner.equals(mode.equals("owner-old")?"另一台设备":"书房平板"));
+                offer.cancel();check(offer.request(bound)==DesktopRelease.Result.STALE);
+                return;
+            }
+        }
         if(mode.equals("forgotten"))PcIdentity.forget(context,stored);
         DesktopRelease.Result result=offer.request(()->PcIdentity.open(context,HOST,stored.pin,stored.client));
         check(result==switch(mode) {
@@ -197,6 +310,7 @@ public final class PcDesktopReleaseTest implements OfficeConnection.Listener {
                 check(next.errors==0&&next.connection.takeDesktopRelease()==null);
                 if(mode.equals("windows-paused"))check(next.connection.setDisplayPaused(true));
                 check(next.closed.await(7,TimeUnit.SECONDS)&&next.connection.remoteEnded());
+                check("desktop_replaced".equals(next.stage));
                 check(!next.connection.isInputChannelReady()&&next.connection.takeDesktopRelease()==null);
             } finally {next.connection.close();}
         }

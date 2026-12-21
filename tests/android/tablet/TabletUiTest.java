@@ -916,20 +916,20 @@ public class TabletUiTest {
         assertNull(find(home,"文件传输"));
         assertNull(find(home,"连接桌面"));
         render(home,"devices-portrait");
-        click(home,"选择 MacBook Pro，在线");
+        click(home,"选择 MacBook Pro，状态未知");
         layout(home,768,1024);
         assertTrue(sent.isEmpty());
-        assertNull(find(home,"选择 工作电脑，在线"));
+        assertNull(find(home,"选择 工作电脑，状态未知"));
         render(home,"details-portrait");
         click(home,"连接桌面");click(home,"仅键鼠");click(home,"浏览 MacBook Pro 的文件");
         assertEquals(List.of("desktop sample-2","controller sample-2","files sample-2"),sent);
         resize(home,1024,768);
         render(home,"devices-landscape");
-        View row=required(home,"选择 MacBook Pro，在线");
+        View row=required(home,"选择 MacBook Pro，状态未知");
         assertTrue(row.isSelected());
         assertTrue(x(row)+row.getWidth()<x(required(home,"连接桌面")));
         View stale=required(home,"浏览 MacBook Pro 的文件");
-        click(home,"选择 工作电脑，在线");
+        click(home,"选择 工作电脑，状态未知");
         layout(home,1024,768);
         assertTrue(stale.performClick());
         assertEquals(3,sent.size());
@@ -939,7 +939,7 @@ public class TabletUiTest {
         assertNotNull(find(home,"浏览 工作电脑 的文件"));
         assertTrue(home.backToDevices());
         layout(home,768,1024);
-        assertTrue(required(home,"选择 工作电脑，在线").isSelected());
+        assertTrue(required(home,"选择 工作电脑，状态未知").isSelected());
         assertFalse(home.backToDevices());
         assertEquals(4,sent.size());
     }
@@ -949,9 +949,28 @@ public class TabletUiTest {
             HandyWorkspace home=new HandyWorkspace(app,(act,t,anchor)->{});
             home.submit(List.of(computer(1),computer(2)));
             layout(home,size[0],size[1]);
+            View selected=required(home,"选择 工作电脑，状态未知");
+            if(size[0]<=650) {
+                assertNull(find(home,"连接桌面"));
+                assertNull(find(home,"鼠标"));
+                render(home,"list-"+size[0]);
+                assertTrue(selected.performClick());
+                layout(home,size[0],size[1]);
+                assertNull(find(home,"选择 工作电脑，状态未知"));
+            } else {
+                assertTrue(selected.performClick());
+                layout(home,size[0],size[1]);
+                assertSame(selected,required(home,"选择 工作电脑，状态未知"));
+            }
             assertNotNull(find(home,"鼠标"));assertNotNull(find(home,"文件传输"));
             assertNotNull(find(home,"连接桌面"));
             render(home,"phone-"+size[0]);
+            if(size[0]<=650) {
+                assertTrue(home.backToDevices());
+                layout(home,size[0],size[1]);
+                assertTrue(required(home,"选择 工作电脑，状态未知").isSelected());
+                assertFalse(home.backToDevices());
+            }
         }
     }
 

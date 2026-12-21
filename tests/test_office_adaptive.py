@@ -556,6 +556,44 @@ def test_v3_leaving_h_on_strategy_or_geometry_repairs_with_full_png(monkeypatch)
         e.close()
 
 
+@pytest.mark.parametrize('case', ['steady', 'two_samples', 'gap', 'pending', 'new_wheel',
+                                  'changed', 'no_wheel', 'constrained', 'legacy', 'mobile', 'small_budget'])
+def test_only_verified_pc_scroll_stillness_can_exit_avc_early(monkeypatch, case):
+    from windows.office_video import H264Encoder
+    monkeypatch.setattr(H264Encoder, 'encode', lambda *args: b'\0\0\0\1\x65\x01')
+    e = v3('auto', 1024 if case == 'small_budget' else 4096)
+    e.pc_cadence = e.dict_tiles = e.pc_tiles = case not in ('legacy', 'mobile')
+    e.mobile_tiles = case == 'mobile'
+    still = Image.new('RGB', (640, 480), 'white')
+    try:
+        e.encode(still, now=0)
+        e.encode(still, now=.4)
+        page = noise(7, still.size)
+        assert e.encode(page, now=2.0)[0][0] == b'H'
+        wheel = None if case == 'no_wheel' else 1.98
+        assert not e.encode(page, now=2.04, last_scroll=wheel)
+        if case != 'two_samples':
+            assert not e.encode(page, now=2.07 if case == 'gap' else 2.14, last_scroll=wheel)
+        if case == 'pending':
+            monkeypatch.setattr(e.policy, 'delivery', lambda: (1, 31, False))
+        if case == 'constrained':
+            monkeypatch.setattr(e.policy, 'constrained', lambda: True)
+        if case == 'new_wheel':
+            wheel = 2.25
+        if case == 'changed':
+            page = noise(8, still.size)
+        frames = e.encode(page, now=2.27, last_scroll=wheel)
+        if case == 'steady':
+            assert frames and frames[0][0] == b'F'
+            assert Decoder().apply([p for _, p in frames]).tobytes() == page.tobytes()
+            assert not e.encode(page, now=2.30, last_scroll=wheel)
+        else:
+            assert e.video_encoder is not None
+            assert all(kind == b'H' for kind, _ in frames)
+    finally:
+        e.close()
+
+
 @pytest.mark.parametrize('reason', ['settled', 'no_wheel', 'video', 'stale', 'debt',
                                    'route', 'changed_again', 'still_scrolling', 'low_rate'])
 def test_auto_finishes_a_scroll_only_after_observed_stillness(monkeypatch, reason):
