@@ -2,6 +2,8 @@
 
 [打开交互稿](handy-design-v2.html) · [功能栏对照](handy-design-v2.html#padbar) · [虚拟键盘](handy-design-v2.html#pc86) · [Mac 授权](handy-design-v2.html#approve) · [竞品与滚动实验](handy-reference-study.md)
 
+**77 增补**　[移动端功能栏、信号与切机](handy-77.html) · [Android 实施规格](handy-mobile-parity.md) · [Mac 保护画面](handy-77.html#lock)。下文保留 76 的实际基线。
+
 本稿用于第一版产品跨端对齐。Windows 的[原设计包](https://github.com/CroissanTTs/handy/blob/7d6cdae2ef3c12c44957196794f677bf345ecdb0/docs/handy-design/README.md#L1-L17)已经使用“2.0”编号。这里的 **交互 V2** 固定在 Apple 76 的实现，属于同一产品的交互修订。发生差异时，先看本稿标注的最终行为和实际实现，再参考原包中的视觉资产。系统权限、输入契约和明确拒绝的范围始终有效。
 
 ## 怎样阅读

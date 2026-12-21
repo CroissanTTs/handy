@@ -80,8 +80,10 @@ public struct PCTransportTiming: Sendable {
         if input {
             inputMS = sample
         } else {
-            primaryMS = sample
-            primaryTime = sample != nil && now.isFinite ? now : nil
+            // Android DesktopTiming treats values above 120 seconds as invalid.
+            // The one-bar threshold is 120 milliseconds, independent of this limit.
+            primaryMS = seconds <= 120 ? sample : nil
+            primaryTime = primaryMS != nil && now.isFinite ? now : nil
         }
         reports += 1
     }

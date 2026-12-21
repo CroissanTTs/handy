@@ -22,6 +22,21 @@ final class PCClientTimingTests: XCTestCase {
         XCTAssertEqual(timing.signalBars(at: 29), 0)
     }
 
+    func testInvalidDesktopSampleClearsExpiryWithoutChangingInputRTT() {
+        var timing = PCTransportTiming()
+        timing.record(seconds: 0.024, input: true, at: 19)
+        timing.record(seconds: 120, input: false, at: 20)
+        XCTAssertEqual(timing.signalBars(at: 20), 1)
+        timing.record(seconds: 120.000001, input: false, at: 21)
+        XCTAssertEqual(timing.signalBars(at: 21), 0)
+        XCTAssertNil(timing.primaryMS)
+        XCTAssertNil(timing.primaryExpiry)
+        XCTAssertEqual(timing.inputMS, 24)
+        timing.record(seconds: 0.120, input: false, at: 22)
+        XCTAssertEqual(timing.signalBars(at: 22), 1)
+        XCTAssertEqual(timing.primaryExpiry, 25)
+    }
+
     func testSkippedUIFrameIsTimedAtTheCumulativeAcceptanceIncludingWrap() throws {
         var value = PCInputFeedback()
         value.note(.click(41, 5, 1, false), at: 1)

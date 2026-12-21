@@ -1,0 +1,225 @@
+{
+  "version": 77,
+  "scope": "mobile.desktop",
+  "units": "pt/dp",
+  "baseline": {
+    "apple": "2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d",
+    "android": "7d6cdae2ef3c12c44957196794f677bf345ecdb0"
+  },
+  "signal": {
+    "source": "activeDesktopPrimaryTcpRtt",
+    "expiresMs": 3000,
+    "maxMicros": 120000000,
+    "belowMicros": [
+      30000,
+      60000,
+      120000
+    ],
+    "activeByBars": [
+      null,
+      "#FF8C82",
+      "#FFB45F",
+      "#78E8BD",
+      "#78E8BD"
+    ],
+    "other": "#FFFFFF",
+    "inactiveOpacity": 0.24,
+    "unknownOpacity": 0.49,
+    "barHeights": [
+      5,
+      9,
+      13,
+      17
+    ],
+    "barWidth": 3.5,
+    "gap": 2.5,
+    "radius": 1.5,
+    "tests": [
+      {
+        "rttMicros": 1,
+        "ageMs": 0,
+        "bars": 4
+      },
+      {
+        "rttMicros": 29999,
+        "ageMs": 2999,
+        "bars": 4
+      },
+      {
+        "rttMicros": 30000,
+        "ageMs": 0,
+        "bars": 3
+      },
+      {
+        "rttMicros": 59999,
+        "ageMs": 0,
+        "bars": 3
+      },
+      {
+        "rttMicros": 60000,
+        "ageMs": 0,
+        "bars": 2
+      },
+      {
+        "rttMicros": 119999,
+        "ageMs": 0,
+        "bars": 2
+      },
+      {
+        "rttMicros": 120000,
+        "ageMs": 0,
+        "bars": 1
+      },
+      {
+        "rttMicros": 120000000,
+        "ageMs": 4,
+        "bars": 1
+      },
+      {
+        "rttMicros": 120000001,
+        "ageMs": 0,
+        "bars": 0
+      },
+      {
+        "rttMicros": 0,
+        "ageMs": 3,
+        "bars": 0
+      },
+      {
+        "rttMicros": -1,
+        "ageMs": 0,
+        "bars": 0
+      },
+      {
+        "rttMicros": 30001,
+        "ageMs": -1,
+        "bars": 0
+      },
+      {
+        "rttMicros": 18000,
+        "ageMs": 3000,
+        "bars": 0
+      },
+      {
+        "rttMicros": 45999,
+        "ageMs": 3020,
+        "bars": 0
+      },
+      {
+        "rttMicros": null,
+        "ageMs": 0,
+        "bars": 0
+      }
+    ]
+  },
+  "capsule": {
+    "width": 104,
+    "height": 48,
+    "signal": 48,
+    "sessions": 56,
+    "left": 12,
+    "rightKeepClear": 94,
+    "vertical": 10,
+    "background": "#0F0F0F",
+    "alpha": 0.36,
+    "reduceTransparencyAlpha": 0.96,
+    "borderWhite": 0.26,
+    "stroke": 0.75,
+    "drag": 5,
+    "allowedEdges": [
+      "top",
+      "left",
+      "bottom"
+    ],
+    "snapMs": 180,
+    "whenMotionReducedMs": 0
+  },
+  "dock": {
+    "states": [
+      "closed",
+      "system",
+      "computer",
+      "bar",
+      "folded",
+      "editing",
+      "voice"
+    ],
+    "height": 44,
+    "foldedHeight": 44,
+    "foldOnlyFrom": "bar",
+    "handle": "leading",
+    "touch": 44,
+    "platformTouchPreferred": 48,
+    "toolBox": [
+      36,
+      34,
+      9
+    ],
+    "handleBox": [
+      32,
+      32,
+      10
+    ],
+    "glyph": 18,
+    "badge": 15,
+    "caption": 14,
+    "chip": [
+      40,
+      32,
+      9
+    ],
+    "gap": 4,
+    "inset": 6,
+    "source": "savedForActiveTarget",
+    "targets": [
+      "windows",
+      "mac"
+    ],
+    "empty": [],
+    "buttons": [
+      "sliders",
+      "keyboardV",
+      "mic",
+      "keyboardToggle"
+    ],
+    "keyboardToggle": {
+      "bar": "keyboardShow",
+      "computer": "keyboardHide",
+      "system": "keyboardHide"
+    },
+    "fold": "collapseLeft",
+    "unfold": "expandRight"
+  },
+  "colors": {
+    "dark": {
+      "surface": "#222326",
+      "ink": "#F1F0ED",
+      "accent": "#FFB45F",
+      "onAccent": "#2B1907",
+      "tint": "#362C22",
+      "border": "#363739"
+    },
+    "light": {
+      "surface": "#FFFFFF",
+      "ink": "#222321",
+      "accent": "#A94320",
+      "onAccent": "#FFFFFF",
+      "tint": "#F5E5DA",
+      "border": "#E0DDD6"
+    }
+  },
+  "labels": {
+    "sliders": "快捷键设置",
+    "keyboardV": "打开电脑键盘",
+    "mic": "语音输入",
+    "keyboardShow": "弹出键盘",
+    "keyboardHide": "收起键盘",
+    "collapseLeft": "收起功能栏",
+    "expandRight": "展开功能栏",
+    "sessions": "切换电脑或添加连接",
+    "left": "向左",
+    "right": "向右",
+    "up": "向上",
+    "down": "向下"
+  }
+}
