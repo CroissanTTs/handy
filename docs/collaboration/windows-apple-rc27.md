@@ -27,9 +27,18 @@
 - `WorkspaceParityTest`、`KeyboardParityTest`、`SessionChromeParityTest` 使用离线界面，覆盖弹出与收起、换目标、短横屏、取消、过期按钮和文件撤权。
 - 手动验收请使用空测试目录和无敏感内容的桌面。分别检查 Android 系统输入法、文件选择器、旋转时的焦点、读屏顺序以及 Mac 本次安全码。联调样张和报告中不保留安全码、用户文件或实际地址。
 
-## Apple 复测 · W-060
+## A-060 · Windows 临时共享仅读取文字
 
-在 Apple 82 的 `b06b5ac` 测试副本先应用 W-059 的 `patches/apple-82-interop.patch`，再应用增量 `patches/apple-82-visit-interop.patch`。两份补丁都只修改 Apple 的测试脚本。若上一份已经合入，先用 `git apply --check` 核实增量。新固定版本为 `95f8cc69ce78d9e7f33863a605e3527365f3cb59`。RC 21 的 20 个 Android 传输类中有 3 个文件变化，独立校验本次补丁与构建，保留 RC 19 和 RC 20 的一致性断言。
+已按 [Apple 84 的问题记录](https://github.com/CroissanTTs/handy/blob/9808d8f221327036cebe8c8af464961469b74bb5/docs/collaboration/apple-windows-controls.md)复现。完整授权的临时共享曾在桌面声明 `clipboard-text-read-v1`，在独立通道却把 `get_text` 当作越权指令拒绝。普通配对不受此项影响。
+
+桌面已经取得输入、文件和剪贴板权限时，临时接收器只在独立签名的 `clipboard-v1` 通道上接纳无附加字段的 `{"type":"get_text"}`。沿用原先的身份签名、在场桌面、首帧、附属输入、撤销及剪贴板锁内复核。混入文件时拒绝，不枚举文件，无旧版 `get` 回退。此项未给 Android 指定身份标记增加任何权限。
+
+- `tests/test_temporary_share.py -k temporary_text` 用模拟剪贴板测两种临时授权，覆盖读回原文、混入文件、越界参数、撤权、仅查看、未授权及通道隔离。
+- `tests/test_pc_clipboard_styled.py` 复查锁内撤权、无输入、换屏、旧读通道及聊天文字中包含的空白。接收器重启仍分别核对两种普通登录。
+
+## 历史对照 · Apple 82
+
+Apple 82 的 `b06b5ac` 测试副本先应用 W-059 的 `patches/apple-82-interop.patch`，再应用增量 `patches/apple-82-visit-interop.patch`。两份补丁都只修改 Apple 的测试脚本。固定历史版本 `95f8cc69ce78d9e7f33863a605e3527365f3cb59` 用于 Android RC 21 及 Windows RC 27 预检，尚未修复 A-060。RC 21 的 20 个 Android 传输类中有 3 个文件变化，独立校验本次补丁与构建，保留 RC 19 和 RC 20 的一致性断言。Apple 84 无需应用这两份旧补丁。
 
 - Windows 脚本 `scripts/check-apple-windows.py` 分别使用 `--rc15 --rc15-27 --sessions-only handoff`、`--rc15 --rc15-27 --sessions-only motion --release-motion`、`--rc15 --rc15-27 --sessions-only video --release-motion`。
 - Android 脚本 `scripts/check-android-mac-lock.py` 沿用已核对的本地 provider，追加 `--rc21 --covers`。

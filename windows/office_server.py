@@ -1767,8 +1767,10 @@ class OfficeReceiver:
                 raise _SessionError(-2, 'Invalid display protocol')
             if pc:
                 try:
-                    cert = pc_pairing.verify(auth, self._host_hash, nonce,
-                                             allow_selected=getattr(self.pc_pairs, 'accepts_selected_visit', False))
+                    if getattr(self.pc_pairs, 'accepts_selected_visit', False):
+                        cert = pc_pairing.verify(auth, self._host_hash, nonce, allow_selected=True)
+                    else:
+                        cert = pc_pairing.verify(auth, self._host_hash, nonce)
                 except Exception as exc:
                     raise _SessionError(-2, 'Invalid PC identity') from exc
                 if query:

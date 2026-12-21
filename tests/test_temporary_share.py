@@ -380,6 +380,80 @@ def test_new_guest_uses_only_explicit_temporary_access_then_desktop_close_ends_e
         server.stop()
 
 
+@pytest.mark.parametrize('selected', [False, True])
+@pytest.mark.parametrize('case', ['read', 'files', 'extra_field', 'revoked', 'view_only', 'no_clipboard'])
+def test_temporary_text_reader_matches_desktop_grant(service, monkeypatch, selected, case):
+    """A-060. Temporary approval, real split TLS, synthetic clipboard only."""
+    from windows import pc_clipboard
+
+    granted = case not in ('view_only', 'no_clipboard')
+    scope = Access(control=case != 'view_only', files=granted, clipboard=granted)
+    server = session(service, scope, selected=selected, files='write' if granted else 'off')
+    calls = []
+
+    def guarded(*, text_guard):
+        text_guard()
+        calls.append('read')
+        if case == 'files':
+            raise ValueError('mixed file clipboard')
+        if case == 'revoked':
+            server.finish('revoked')
+            text_guard()
+            pytest.fail('old authorization survived revocation')
+        return '  合成文字\n🙂  '
+
+    monkeypatch.setattr(pc_clipboard, 'clipboard', guarded)
+    server.start()
+    try:
+        guest = client(server) if selected else approved((server, *service[1:]))
+        desk = Desktop(guest, ack_on_paint=True)
+        with ThreadPoolExecutor(1) as pool:
+            job = pool.submit(desk.run, configuration('office'))
+            try:
+                seq, _, _ = desk.frames.get(timeout=5)
+                assert desk.presented(seq)
+                assert desk.receiver.supports('clipboard-text-read-v1') is granted
+                assert desk.receiver.supports('clipboard-v1') is granted
+                child = client(server) if selected else guest.visit.borrow()
+                if not granted:
+                    with pytest.raises(PeerError):
+                        child.connect('clipboard-v1')
+                else:
+                    with child.connect('clipboard-v1') as link:
+                        if case == 'extra_field':
+                            link.send(dict(type='get_text', path='ignored'))
+                        else:
+                            link.send(dict(type='get_text'))
+                        if case == 'read':
+                            assert link.receive('text') == dict(type='text', text='  合成文字\n🙂  ')
+                        else:
+                            with pytest.raises((PeerError, OSError)):
+                                link.receive('text')
+                assert calls == (['read'] if case in ('read', 'files', 'revoked') else [])
+                if case != 'revoked':
+                    assert not job.done() and not server.done
+                assert selected or not server.pc_pairs.path.exists()
+            finally:
+                guest.cancel()
+    finally:
+        server.stop()
+
+
+def test_temporary_text_read_requires_original_clipboard_channel(service):
+    from types import SimpleNamespace
+    server = session(service, Access(control=True, files=True, clipboard=True), files='write')
+    try:
+        note = dict(type='get_text')
+        for name in ('display', 'ordinary', 'names', 'input', 'files', ''):
+            assert not server.allows(note, reader=SimpleNamespace(_handy_channel=name))
+        assert not server.allows(note)
+        reader = SimpleNamespace(_handy_channel='clipboard')
+        assert server.allows(note, reader=reader)
+        assert not server.allows(dict(note, extra=True), reader=reader)
+    finally:
+        server.stop()
+
+
 def test_lost_firewall_verification_closes_listener_and_cleans_up(service):
     server = session(service, Access())
     class Lost:

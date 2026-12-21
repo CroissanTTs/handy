@@ -155,7 +155,8 @@ class ViewReceiver(OfficeReceiver):
             return value
         if not hasattr(reader, '_handy_channel'):
             desktop = value.get('type') == 'pc_auth' and value.get('codec') in ('adaptive-v3', 'adaptive-v4')
-            reader._handy_channel = 'display' if desktop else 'ordinary'
+            clipboard = value.get('type') == 'pc_auth' and value.get('codec') == 'clipboard-v1'
+            reader._handy_channel = 'display' if desktop else 'clipboard' if clipboard else 'ordinary'
         if reader._handy_channel == 'names':
             if value.get('type') not in ('name_hello', 'name_sync', 'name_confirm'):
                 raise ProtocolError('Outside device name exchange')
@@ -458,6 +459,12 @@ class OneSessionReceiver(ViewReceiver):
                 self.scope.files and value.get('codec') in ('files-v1','files-v2'))
         if kind in ('move', 'move_abs', 'key', 'button', 'wheel', 'pointer_button', 'pointer_wheel', 'text'):
             return self.scope.control
+        if kind == 'get_text':
+            # The first proof selects this independent channel. OfficeReceiver
+            # rechecks the original display, live input and lease under the
+            # clipboard lock. Never route an editor read to the legacy get.
+            return (self.scope.clipboard and getattr(reader, '_handy_channel', '') == 'clipboard'
+                    and value == {'type': 'get_text'})
         if kind in ('copy', 'get', 'styled', 'names'):
             return self.scope.clipboard
         if kind in ('roots', 'list', 'upload', 'download', 'finish'):

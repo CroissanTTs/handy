@@ -456,7 +456,8 @@ def test_controller_role_cannot_open_a_clipboard_without_a_display(service, memo
         assert not memory.user.OpenClipboard.called
 
 
-def test_previously_opened_styled_channel_cannot_write_across_resize(service, memory):
+@pytest.mark.parametrize('operation', [MESSAGE, {'type': 'get_text'}], ids=['styled', 'text-read'])
+def test_previously_opened_styled_channel_cannot_write_across_resize(service, memory, operation):
     setup(service[0])
     peer = scoped(service, ACCESS)
     screen, session, _ = display(service, peer)
@@ -466,7 +467,7 @@ def test_previously_opened_styled_channel_cannot_write_across_resize(service, me
             assert receive(link)[1] == {'type':'clipboard'}
             send(screen, configured(role='display', display=True, width=96, adapt=True))
             assert until(screen, 'state')['adapted']
-            send(link, MESSAGE)
+            send(link, operation)
             assert receive(link)[1]['code'] == -8
         assert not memory.user.OpenClipboard.called
 
@@ -476,6 +477,7 @@ def test_require_ready_input_and_recheck_revocation_at_native_commit(service, me
     peer = scoped(service, ACCESS)
     screen, session, features = display(service, peer)
     with closing(screen):
+        assert request(service, peer, {'type': 'get_text'})['code'] == -8
         assert request(service, peer, MESSAGE)['code'] == -8
         assert not memory.user.OpenClipboard.called
         with closing(connect(service, peer, session=session)[0]) as side:
@@ -485,7 +487,8 @@ def test_require_ready_input_and_recheck_revocation_at_native_commit(service, me
             assert not memory.user.EmptyClipboard.called
 
 
-def test_only_confirmed_live_desktop_can_set_styles_on_v3(service, memory):
+@pytest.mark.parametrize('operation', [MESSAGE, {'type': 'get_text'}], ids=['styled', 'text-read'])
+def test_only_confirmed_live_desktop_can_set_styles_on_v3(service, memory, operation):
     setup(service[0])
     peer = scoped(service, ACCESS)
     with closing(connect(service, peer, negotiate=False, request_codec='adaptive-v3')[0]) as screen:
@@ -500,6 +503,6 @@ def test_only_confirmed_live_desktop_can_set_styles_on_v3(service, memory):
             assert receive(stale)[1] == {'type':'clipboard'}
             screen.close()
             wait_for(lambda: service[0].pc_viewer is None)
-            send(stale, MESSAGE)
+            send(stale, operation)
             assert receive(stale)[1]['code'] == -8
         assert memory.user.EmptyClipboard.call_count == 1
