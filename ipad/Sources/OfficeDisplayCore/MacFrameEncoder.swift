@@ -6,7 +6,8 @@ import ImageIO
 import UniformTypeIdentifiers
 
 public struct HostPicture: Sendable {
-    public let image: CGImage
+    let raster: MacDisplayRaster
+    public var image: CGImage { raster.image }
     public let cursor: CGPoint?
     // Local only. Different displays or Retina modes can have the same output size.
     let captureGeometry: MacCaptureGeometry?
@@ -24,7 +25,7 @@ public struct HostPicture: Sendable {
     /// source. No cursor, display coordinates or idle recaptures are needed.
     public init(waitingScreen image: CGImage, blocksInput: Bool = false) {
         self.blocksInput = blocksInput
-        self.image = image
+        raster = MacDisplayRaster(image: image)
         cursor = nil
         captureGeometry = nil
         isWaitingScreen = true
@@ -32,7 +33,11 @@ public struct HostPicture: Sendable {
     }
 
     public init(image: CGImage, cursor: CGPoint?, captureGeometry: MacCaptureGeometry? = nil) {
-        self.image = image
+        self.init(raster: MacDisplayRaster(image: image), cursor: cursor, captureGeometry: captureGeometry)
+    }
+
+    public init(raster: MacDisplayRaster, cursor: CGPoint?, captureGeometry: MacCaptureGeometry? = nil) {
+        self.raster = raster
         self.cursor = cursor
         self.captureGeometry = captureGeometry
         isWaitingScreen = false
@@ -41,7 +46,7 @@ public struct HostPicture: Sendable {
     }
 
     public init(loginWindow image: CGImage, session: UUID) {
-        self.image = image
+        raster = MacDisplayRaster(image: image)
         cursor = nil
         captureGeometry = nil
         isWaitingScreen = false
@@ -115,29 +120,37 @@ actor MacFrameEncoder {
         let changed: Range<Int>  // Includes edits outside the moving document.
     }
 
+    static func copyNativeBGRA(_ image: CGImage, into context: CGContext) throws -> Bool {
+        try copyNativeBGRA(MacDisplayRaster(image: image), into: context)
+    }
+
     /// ScreenCaptureKit supplies sRGB BGRA. In premultiplied storage its
     /// color channels are already the result of compositing over black.
-    /// Only borrow a complete, tightly packed raw raster. Other providers,
-    /// color spaces, crops and alpha formats go through Core Graphics.
-    static func copyNativeBGRA(_ image: CGImage, into context: CGContext) throws -> Bool {
-        let w = image.width, h = image.height, order = CGBitmapInfo.byteOrder32Little.rawValue
+    /// Generic images still require tight rows. Only a complete, unmodified
+    /// surface may vouch for its padding. Never infer stride from a crop.
+    static func copyNativeBGRA(_ raster: MacDisplayRaster, into context: CGContext) throws -> Bool {
+        let image = raster.image
+        let w = image.width, h = image.height, pitch = image.bytesPerRow
+        let order = CGBitmapInfo.byteOrder32Little.rawValue
         guard (1...4096).contains(w), (1...4096).contains(h),
               w == context.width, h == context.height,
-              image.bitsPerComponent == 8, image.bitsPerPixel == 32, image.bytesPerRow == w * 4,
+              image.bitsPerComponent == 8, image.bitsPerPixel == 32,
+              pitch == w * 4 || (pitch == raster.surfaceRowBytes && pitch > w * 4 &&
+                  pitch <= 4096 * 4 && pitch.isMultiple(of: 4)),
               image.alphaInfo == .noneSkipFirst || image.alphaInfo == .premultipliedFirst,
               image.bitmapInfo.rawValue == order | image.alphaInfo.rawValue,
               image.colorSpace?.name == CGColorSpace.sRGB, image.decode == nil, image.utType == nil,
               context.bitsPerPixel == 32, context.bytesPerRow == w * 4,
               context.bitmapInfo.rawValue == order | CGImageAlphaInfo.noneSkipFirst.rawValue,
               context.colorSpace?.name == CGColorSpace.sRGB,
-              let data = image.dataProvider?.data, CFDataGetLength(data) == w * h * 4,
+              let data = image.dataProvider?.data, CFDataGetLength(data) == pitch * h,
               let bytes = CFDataGetBytePtr(data) else { return false }
         // Detach any snapshot taken for an earlier JPEG before writing
         // through the raw pointer. Never mutate the incoming surface.
         context.clear(CGRect(x: 0, y: 0, width: 1, height: 1))
         guard let dest = context.data else { throw PCDecoder.Failure.image }
         var source = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: bytes), height: vImagePixelCount(h),
-                                   width: vImagePixelCount(w), rowBytes: image.bytesPerRow)
+                                   width: vImagePixelCount(w), rowBytes: pitch)
         var output = vImage_Buffer(data: dest, height: source.height, width: source.width, rowBytes: context.bytesPerRow)
         let result = withExtendedLifetime(data) {
             vImageOverwriteChannelsWithScalar_ARGB8888(255, &source, &output, 0x01, vImage_Flags(kvImageDoNotTile))
@@ -230,9 +243,9 @@ actor MacFrameEncoder {
             }
         }
 
-        init(drawing image: CGImage, into surface: CVPixelBuffer) throws {
-            try self.init(width: image.width, height: image.height, mapping: SurfaceMapping(surface, flags: []))
-            try draw(image)
+        init(drawing raster: MacDisplayRaster, into surface: CVPixelBuffer) throws {
+            try self.init(width: raster.image.width, height: raster.image.height, mapping: SurfaceMapping(surface, flags: []))
+            try draw(raster)
         }
 
         /// Reuse a normal canvas. When leaving video, an image snapshot
@@ -261,7 +274,8 @@ actor MacFrameEncoder {
             return picture
         }
 
-        mutating func draw(_ image: CGImage) throws {
+        mutating func draw(_ raster: MacDisplayRaster) throws {
+            let image = raster.image
             // Only draw() owns a context borrowing a CVPixelBuffer. It is
             // gone before unlock, and never created for a read-only mapping.
             let context: CGContext
@@ -273,7 +287,7 @@ actor MacFrameEncoder {
             }
             defer { if mapping != nil { context.flush() } }
             fingerprints = nil
-            if try MacFrameEncoder.copyNativeBGRA(image, into: context) { return }
+            if try MacFrameEncoder.copyNativeBGRA(raster, into: context) { return }
             let rect = CGRect(x: 0, y: 0, width: width, height: height)
             switch image.alphaInfo {
             case .none, .noneSkipLast, .noneSkipFirst:
@@ -1025,7 +1039,7 @@ actor MacFrameEncoder {
                 let smallContext = try small.independentCanvas()
                 let fullContext = try full.independentCanvas()
                 smallContext.interpolationQuality = .high
-                try small.draw(image)
+                try small.draw(MacDisplayRaster(image: image))
                 guard let reduced = smallContext.makeImage() else { throw PCDecoder.Failure.image }
                 if aligned {
                     // Flat, JPEG-aligned cells for the tightest budgets. Clip
@@ -1036,7 +1050,7 @@ actor MacFrameEncoder {
                         width: small.width * divisor, height: height))
                 } else {
                     fullContext.interpolationQuality = scale == nil ? .low : .high
-                    try full.draw(reduced)
+                    try full.draw(MacDisplayRaster(image: reduced))
                 }
                 guard let smooth = fullContext.makeImage() else { throw PCDecoder.Failure.image }
                 return try Self.compress(smooth, as: .jpeg, quality: scale == nil ? 0.12 : 0.04,
@@ -1136,11 +1150,11 @@ actor MacFrameEncoder {
         } else {
             if smoothVideo, regionBasis == nil, w * h >= 1280 * 720,
                let surface = videoEncoder?.makeFullSurface(),
-               let direct = try? Bitmap(drawing: picture.image, into: surface) {
+               let direct = try? Bitmap(drawing: picture.raster, into: surface) {
                 bitmap = direct
             } else {
                 bitmap = try scratch ?? Bitmap(width: w, height: h)
-                try bitmap.draw(picture.image)
+                try bitmap.draw(picture.raster)
             }
         }
         // Pointer comparisons borrow the mapped storage until this sample is complete.
@@ -1401,7 +1415,7 @@ actor MacFrameEncoder {
                 videoEncoder = nil
                 if bitmap.mapping != nil {
                     bitmap = try Bitmap(width: w, height: h)
-                    try bitmap.draw(picture.image)
+                    try bitmap.draw(picture.raster)
                 }
                 // No reference has been sent on a failed first attempt.
                 // Allow a normal transition after the independent JPEG.

@@ -57,6 +57,72 @@ final class MacDisplayFeedTests: XCTestCase {
     }
 
     @MainActor
+    func testOnlyCompletePaddedSRGBSurfacesCanUseTheNativeRowStride() throws {
+        guard #available(macOS 14, *) else { throw XCTSkip("Requires macOS 14") }
+        let width = 127, height = 93, packed = width * 4
+        let sRGB = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let p3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        let order = CGBitmapInfo.byteOrder32Little.rawValue
+        func context(_ w: Int) throws -> CGContext {
+            try XCTUnwrap(CGContext(data: nil, width: w, height: height, bitsPerComponent: 8,
+                                    bytesPerRow: w * 4, space: sRGB,
+                                    bitmapInfo: order | CGImageAlphaInfo.noneSkipFirst.rawValue))
+        }
+        func raster(_ space: CGColorSpace, padding: UInt8) throws -> MacDisplayRaster {
+            var out: CVPixelBuffer?
+            let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
+                              kCVPixelBufferBytesPerRowAlignmentKey: 64 as CFNumber] as CFDictionary
+            XCTAssertEqual(CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA,
+                                               attributes, &out), kCVReturnSuccess)
+            let buffer = try XCTUnwrap(out)
+            CVBufferSetAttachment(buffer, kCVImageBufferCGColorSpaceKey, space, .shouldPropagate)
+            let pitch = CVPixelBufferGetBytesPerRow(buffer)
+            XCTAssertGreaterThan(pitch, packed)
+            XCTAssertEqual(CVPixelBufferLockBaseAddress(buffer, []), kCVReturnSuccess)
+            do {
+                defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+                let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(buffer))
+                for y in 0..<height {
+                    let p = base.advanced(by: y * pitch).assumingMemoryBound(to: UInt8.self)
+                    for x in 0..<width {
+                        p[x * 4] = UInt8(x)
+                        p[x * 4 + 1] = UInt8(y)
+                        p[x * 4 + 2] = 60
+                        p[x * 4 + 3] = (x + y).isMultiple(of: 3) ? 128 : 255
+                    }
+                    memset(p + packed, Int32(padding), pitch - packed)
+                }
+            }
+            return try MacDisplayRaster(buffer: buffer, width: width, height: height)
+        }
+
+        let output = try context(width)
+        for padding in [UInt8(0), 255] {
+            let sample = try raster(sRGB, padding: padding)
+            let expected = try context(width)
+            expected.setFillColor(gray: 0, alpha: 1)
+            let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+            expected.fill(bounds)
+            expected.draw(sample.image, in: bounds)
+            guard try MacFrameEncoder.copyNativeBGRA(sample, into: output) else {
+                return XCTFail("Full padded sRGB capture fell back to a second composite")
+            }
+            let actual = try XCTUnwrap(output.data).assumingMemoryBound(to: UInt8.self)
+            let reference = try XCTUnwrap(expected.data).assumingMemoryBound(to: UInt8.self)
+            for i in stride(from: 0, to: packed * height, by: 4) {
+                guard memcmp(actual + i, reference + i, 3) == 0, actual[i + 3] == 255 else {
+                    return XCTFail("Padding, alpha or origin changed pixel \(i / 4)")
+                }
+            }
+            // Losing the provenance must restore the generic crop guard, even at equal height.
+            XCTAssertFalse(try MacFrameEncoder.copyNativeBGRA(sample.image, into: output))
+            let crop = try XCTUnwrap(sample.image.cropping(to: CGRect(x: 1, y: 0, width: width - 2, height: height)))
+            XCTAssertFalse(try MacFrameEncoder.copyNativeBGRA(crop, into: context(width - 2)))
+        }
+        XCTAssertFalse(try MacFrameEncoder.copyNativeBGRA(raster(p3, padding: 0), into: output))
+    }
+
+    @MainActor
     func testSurfaceConversionPreservesColorOrientationAndRejectsStaleGeometry() throws {
         guard #available(macOS 14, *) else { throw XCTSkip("Requires macOS 14") }
         let width = 32, height = 16

@@ -1505,9 +1505,9 @@ final class MacSharingSession: ObservableObject {
             guard let scope = captureScope(session) else { throw CancellationError() }
             let geometry = scope.geometry
             let width = Int(geometry.output.width), height = Int(geometry.output.height)
-            let image: CGImage
+            let raster: MacDisplayRaster
             if let activeFeed, activeFeed.scope == scope {
-                image = try await activeFeed.source.image()
+                raster = try await activeFeed.source.raster()
             } else {
                 stopFeed()
                 let content = try await screenRequests.perform {
@@ -1543,7 +1543,7 @@ final class MacSharingSession: ObservableObject {
                             else { throw CancellationError() }
                             try await source.start()
                         }
-                        image = try await source.image()
+                        raster = try await source.raster()
                     } catch {
                         if activeFeed?.id == id { stopFeed() }
                         throw error
@@ -1556,10 +1556,11 @@ final class MacSharingSession: ObservableObject {
                     config.showsCursor = false
                     config.capturesAudio = false
                     config.preservesAspectRatio = true
-                    image = try await screenRequests.perform {
+                    let screenshot = try await screenRequests.perform {
                         guard self.captureScope(session) == scope else { throw CancellationError() }
                         return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
                     }
+                    raster = MacDisplayRaster(image: screenshot)
                 }
             }
             try Task.checkCancellation()
@@ -1570,12 +1571,12 @@ final class MacSharingSession: ObservableObject {
                 stopFeed()
                 continue
             }
-            guard image.width == width, image.height == height else { throw PCDecoder.Failure.header }
+            guard raster.image.width == width, raster.image.height == height else { throw PCDecoder.Failure.header }
             shownHandyRevision = scope.exposesHandy ? scope.privacyRevision : nil
             if captured != geometry { captured = geometry }
             dimensions = geometry.output
             let cursor = CGEvent(source: nil).map { geometry.imagePoint($0.location) }
-            return HostPicture(image: image, cursor: cursor, captureGeometry: geometry)
+            return HostPicture(raster: raster, cursor: cursor, captureGeometry: geometry)
         }
         throw CancellationError()
     }

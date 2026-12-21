@@ -96,6 +96,25 @@ private final class DisplayOutput: NSObject, SCStreamOutput, SCStreamDelegate, @
     }
 }
 
+/// A full converted surface knows its original stride. Subimages, screenshots
+/// and app-created images cannot inherit that evidence from another CGImage.
+public struct MacDisplayRaster: Sendable {
+    public let image: CGImage
+    let surfaceRowBytes: Int?
+
+    public init(image: CGImage) {
+        self.image = image
+        surfaceRowBytes = nil
+    }
+
+    @available(macOS 14, *)
+    @MainActor
+    init(buffer: CVPixelBuffer, width: Int, height: Int) throws {
+        image = try MacDisplayFeed.convert(buffer, width: width, height: height)
+        surfaceRowBytes = CVPixelBufferGetBytesPerRow(buffer)
+    }
+}
+
 /// Exactly one approved display and exclusion filter. The owner invalidates
 /// this feed before changing viewer, display geometry or excluded processes.
 @available(macOS 14, *)
@@ -104,7 +123,7 @@ public final class MacDisplayFeed {
     private let stream: SCStream
     private let output: DisplayOutput
     private let width, height: Int
-    private var last: CGImage?
+    private var last: MacDisplayRaster?
     private var stopped = false
 
     static func configuration(width: Int, height: Int, cadence: MacStreamCadence,
@@ -168,12 +187,14 @@ public final class MacDisplayFeed {
 
     /// Wait only for initial delivery. During a still screen, keep the current
     /// image for cursor updates and lossless repairs without starting a capture.
-    public func image() async throws -> CGImage {
+    public func image() async throws -> CGImage { try await raster().image }
+
+    public func raster() async throws -> MacDisplayRaster {
         let deadline = ContinuousClock.now + .seconds(2)
         while !stopped {
             try Task.checkCancellation()
             if let buffer = try output.samples.take() {
-                last = try Self.convert(buffer, width: width, height: height)
+                last = try MacDisplayRaster(buffer: buffer, width: width, height: height)
             }
             if let last { return last }
             guard ContinuousClock.now < deadline else { throw PCDecoder.Failure.image }

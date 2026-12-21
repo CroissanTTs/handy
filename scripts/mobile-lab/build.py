@@ -191,7 +191,7 @@ def mobile(path, core=True):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('part', choices=['new', 'mac', 'trial60', 'mobile', 'ui', 'assets', 'portable',
-                                         'sink', 'region-host', 'region-sink', 'quality'])
+                                         'sink', 'region-host', 'region-sink', 'quality', 'surface'])
     parser.add_argument('path', type=Path, nargs='?')
     args = parser.parse_args()
     if args.part == 'new':
@@ -203,6 +203,10 @@ if __name__ == '__main__':
             mac(folder, trial60=args.part == 'trial60', regions=args.part == 'region-host')
         elif args.part in ('sink', 'region-sink'):
             sink(folder, regions=args.part == 'region-sink')
+        elif args.part == 'surface':
+            subprocess.run([*compiler('macosx', 'macos14.0'), *sorted(CORE.glob('*.swift')),
+                            '-import-objc-header', LAB/'ControllerUsage.h', LAB/'Pictures.swift',
+                            LAB/'SurfaceStudy.swift', '-o', folder/'surface'], check=True)
         elif args.part == 'quality':
             subprocess.run([*compiler('macosx', 'macos14.0'), *sorted(CORE.glob('*.swift')),
                             LAB/'Pictures.swift', LAB/'WindowQuality.swift', '-o', folder/'quality'], check=True)
