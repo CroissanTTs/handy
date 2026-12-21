@@ -1,0 +1,352 @@
+diff --git a/docs/collaboration/handy-design-v2.md b/docs/collaboration/handy-design-v2.md
+index c3231b1dc65a55b417256ec5f0033262ad6c2dfc..f02ed1a22cd12d89a7149ef78ae74a457afa95f2 100644
+--- a/docs/collaboration/handy-design-v2.md
++++ b/docs/collaboration/handy-design-v2.md
+@@ -7,8 +7,8 @@
+ ## 86 临时访问与滚动
+ 
+ - [M06 临时邀请](handy-design-v2-controls.md#m06)默认核对本次安全码。仅在本机保存过这台电脑的已验证身份时提供「机主已指定这台设备」。Apple 86 与 Windows RC 28 配套使用，开关每次进入默认关闭。指定身份只使用机主本次授予的范围。
+-- [M24 文件页](handy-design-v2-controls.md#m24)在临时授权结束时清除旧目录和操作。普通配对仍可在网络恢复后刷新。Android RC 23 的授权和布局对照沿用同一份控件表。
+-- 滚动沿用原手势和工具栏。画面复制及补清不能对远端桌面施加额外动画。按[实机检查页](handy-device-check.html#apple86-padpc-rc28a23)分别观察开始、连续、反向和停止后的显示，另记主机和控制端实际版本。
++- [M24 文件页](handy-design-v2-controls.md#m24)在临时授权结束时清除旧目录和操作。普通配对仍可在网络恢复后刷新。Android RC 24 和 RC 25 的临时文件页、键盘与输入区沿用同一份控件表。RC 25 另核对地址和名称输入框边缘、按键读屏名称。
++- 滚动沿用原手势和工具栏。画面复制及补清不能对远端桌面施加额外动画。按[实机检查页](handy-device-check.html#apple86-padpc-rc28a25)分别观察开始、连续、反向和停止后的显示，另记主机和控制端实际版本。
+ 
+ ## 80 共用修订
+ 
+diff --git a/docs/collaboration/handy-device-check.html b/docs/collaboration/handy-device-check.html
+index 1a7957165a901c57313e1ff50e64563a646f8eac..32ae3af77f532c7c4ae45ca8e151795fabdc60af 100644
+--- a/docs/collaboration/handy-device-check.html
++++ b/docs/collaboration/handy-device-check.html
+@@ -164,6 +164,8 @@ footer{padding:20px 2px}
+  <option value="70">Apple 70</option><option value="70mac65">移动 70 · Mac 65</option><option value="69mac70">移动 69 · Mac 70</option><option value="69">Apple 69</option><option value="69mac65">移动 69 · Mac 65</option><option value="64mac69">移动 64 · Mac 69</option><option value="68">Apple 68</option><option value="64mac68">移动 64 · Mac 68</option><option value="68mac65">移动 68 · Mac 65</option><option value="67">Apple 67</option><option value="64mac67">移动 64 · Mac 67</option><option value="67mac65">移动 67 · Mac 65</option><option value="64mac66">移动 64 · Mac 66</option><option value="64mac65">移动 64 · Mac 65</option><option value="64">Apple 64</option><option value="63mac64">移动 63 · Mac 64</option><option value="64mac63">移动 64 · Mac 63</option><option value="63">Apple 63</option><option value="55mac63">移动 55 · Mac 63</option><option value="58mac63">移动 58 · Mac 63</option><option value="59mac63">移动 59 · Mac 63</option><option value="60mac63">移动 60 · Mac 63</option><option value="62mac63">移动 62 · Mac 63</option><option value="63mac62">移动 63 · Mac 62</option><option value="63mac60">移动 63 · Mac 60</option><option value="63mac59">移动 63 · Mac 59</option><option value="63mac58">移动 63 · Mac 58</option><option value="62">Apple 62</option><option value="55mac62">移动 55 · Mac 62</option><option value="58mac62">移动 58 · Mac 62</option><option value="59mac62">移动 59 · Mac 62</option><option value="60mac62">移动 60 · Mac 62</option><option value="62mac60">移动 62 · Mac 60</option><option value="62mac59">移动 62 · Mac 59</option><option value="62mac58">移动 62 · Mac 58</option><option value="60">Apple 60</option><option value="55mac60">移动 55 · Mac 60</option><option value="58mac60">移动 58 · Mac 60</option><option value="59mac60">移动 59 · Mac 60</option><option value="60mac59">移动 60 · Mac 59</option><option value="60mac58">移动 60 · Mac 58</option><option value="59">Apple 59</option><option value="55mac59">移动 55 · Mac 59</option><option value="58mac59">移动 58 · Mac 59</option><option value="59mac58">移动 59 · Mac 58</option><option value="58">Apple 58</option><option value="55mac58">移动 55 · Mac 58</option><option value="57mac58">移动 57 · Mac 58</option><option value="58mac57">移动 58 · Mac 57</option><option value="58mac56">移动 58 · Mac 56</option><option value="57">Apple 57</option><option value="55mac57">移动 55 · Mac 57</option><option value="57mac56">移动 57 · Mac 56</option><option value="56">Apple 56</option><option value="55mac56">移动 55 · Mac 56</option><option value="55">Apple 55</option><option value="53mac55">移动 53 · Mac 55</option><option value="47mac55">移动 47 · Mac 55</option><option value="54">Apple 54</option><option value="53mac54">移动 53 · Mac 54</option><option value="52mac54">移动 52 · Mac 54</option><option value="47mac54">移动 47 · Mac 54</option><option value="53">Apple 53</option><option value="52mac53">移动 52 · Mac 53</option><option value="47mac53">移动 47 · Mac 53</option><option value="52">Apple 52</option><option value="51mac52">移动 51 · Mac 52</option><option value="47mac52">移动 47 · Mac 52</option><option value="51">Apple 51</option><option value="50mac51">移动 50 · Mac 51</option><option value="49mac51">移动 49 · Mac 51</option><option value="47mac51">移动 47 · Mac 51</option><option value="50">Apple 50</option><option value="49mac50">移动 49 · Mac 50</option><option value="47mac50">移动 47 · Mac 50</option><option value="49">Apple 49</option><option value="47mac49">移动 47 · Mac 49</option><option value="48">Apple 48</option><option value="47mac48">移动 47 · Mac 48</option><option value="47">Apple 47</option><option value="46">Apple 46</option><option value="45">Apple 45</option><option value="44">Apple 44</option><option value="43">Apple 43</option><option value="42">Apple 42</option></select>
+  <select id="route" aria-label="连接方向"></select>
+  <select id="suite" aria-label="Windows 和 Android 对照版本">
++  <option value="rc28a25">Windows 0.15 RC 28 · Android 0.15 RC 25</option>
++  <option value="rc28a24">Windows 0.15 RC 28 · Android 0.15 RC 24</option>
+   <option value="rc28a23">Windows 0.15 RC 28 · Android 0.15 RC 23</option>
+   <option value="rc28a22">Windows 0.15 RC 28 · Android 0.15 RC 22</option>
+   <option value="rc27a22">Windows 0.15 RC 27 · Android 0.15 RC 22</option>
+@@ -439,10 +441,14 @@ const supportsRC8=()=>Number($('build').value.slice(-2))>=52
+ const currentBuilds=()=>release51()||supportsRC8()
+ const defaultPC=()=>{
+  const newest=Math.max(...$('build').value.split('mac').map(Number))
+- return newest>=86?'rc28a23':newest>=85?'rc27a22':newest>=84?'rc26a20':newest>=82?'rc25a17':newest>=80?'rc24a16':newest>=78?'rc23a14':newest>=74?'rc22a13':newest>=72?'rc21':newest>=71?'rc20':newest>=68?'rc19':newest>=66?'rc18':newest>=65?'rc17':newest>=64?'rc16':newest>=62?'rc14':newest>=58?'rc9':'rc8'
++ return newest>=86?'rc28a25':newest>=85?'rc27a22':newest>=84?'rc26a20':newest>=82?'rc25a17':newest>=80?'rc24a16':newest>=78?'rc23a14':newest>=74?'rc22a13':newest>=72?'rc21':newest>=71?'rc20':newest>=68?'rc19':newest>=66?'rc18':newest>=65?'rc17':newest>=64?'rc16':newest>=62?'rc14':newest>=58?'rc9':'rc8'
+ }
+-const android23=()=>supportsRC8()&&$('suite').value==='rc28a23'
+-const suite28=()=>android23()||supportsRC8()&&$('suite').value==='rc28a22'
++function androidFor28(){
++ if(!supportsRC8())return 0
++ const match=/^rc28a(2[2-5])$/.exec($('suite').value)
++ return Number(match?.[1]||0)
++}
++const suite28=()=>androidFor28()!==0
+ const android22=()=>suite28()||supportsRC8()&&$('suite').value==='rc27a22'
+ const suite27=()=>android22()||supportsRC8()&&$('suite').value==='rc27a21'
+ const suite26=()=>suite27()||supportsRC8()&&$('suite').value==='rc26a20'
+@@ -475,7 +481,8 @@ function storeKey(id){
+  if(currentSuite(id)&&!['phone','pad'].includes(id)){
+   // Share measurements only where the actual endpoints stay the same.
+   // Android to Mac has no Windows peer. Android to Windows has no Apple peer.
+-  const suite=android23()&&id.startsWith('android')?'w28a23':
++  const androidBuild=androidFor28()
++  const suite=androidBuild>=23&&id.startsWith('android')?'w28a'+androidBuild:
+    suite28()&&id!=='androidmac'?'w28a22':android22()&&id.startsWith('android')?'w27a22':suite27()?'w27a21':suite26()?'w26a20':suite25()?'w25a17':suite24()?'w24a16':suite23()?'w23a14':android13()&&id.startsWith('android')?'w22a13':suite22()?'w22a12':android11()&&id.startsWith('android')?'w21a11':suite21()?'w21a10':suite20()?'w20a9':suite19()&&id!=='androidmac'?'w19a8':suite18()&&id!=='androidmac'?'w18a8':suite17()&&id!=='androidmac'?'w17a8':suite16()?'w16a8':suite15()?'w15a8':suite14()?'w14a7':suite12()?'w12a6':suite9()?'w9a5':suite8()&&id!=='androidmac'?'w8a4':suite7()&&id!=='androidmac'?'w7a4':suite6()?'w6a4':windows5(id)?'w5a3':'w4a3'
+   return 'handy-check-'+suite+'-'+(build!=='49'&&id!=='androidpc'?build+'-':'')+id
+  }
+@@ -486,7 +493,7 @@ function storeKey(id){
+ function version(id){
+  const build=buildKey(id)
+  const windows=suite28()?'Windows 0.15 RC 28':suite27()?'Windows 0.15 RC 27':suite26()?'Windows 0.15 RC 26':suite25()?'Windows 0.15 RC 25':suite24()?'Windows 0.15 RC 24':suite23()?'Windows 0.15 RC 23':suite22()?'Windows 0.15 RC 22':suite21()?'Windows 0.15 RC 21':suite20()?'Windows 0.15 RC 20':suite19()?'Windows 0.15 RC 19':suite18()?'Windows 0.15 RC 18':suite17()?'Windows 0.15 RC 17':suite16()?'Windows 0.15 RC 16':suite15()?'Windows 0.15 RC 15':suite14()?'Windows 0.15 RC 14':suite12()?'Windows 0.15 RC 12':suite9()?'Windows 0.15 RC 9':suite8()?'Windows 0.15 RC 8':suite7()?'Windows 0.15 RC 7':suite6()?'Windows 0.15 RC 6':windows5(id)?'Windows 0.15 RC 5':currentSuite(id)?'Windows 0.15 RC 4':build==='49'?'Windows 0.15 RC 1':'Windows 0.14 RC 1'
+- const android=android23()?'Android 0.15 RC 23':android22()?'Android 0.15 RC 22':suite27()?'Android 0.15 RC 21':suite26()?'Android 0.15 RC 20':suite25()?'Android 0.15 RC 17':suite24()?'Android 0.15 RC 16':suite23()?'Android 0.15 RC 14':android13()?'Android 0.15 RC 13':suite22()?'Android 0.15 RC 12':android11()?'Android 0.15 RC 11':suite21()?'Android 0.15 RC 10':suite20()?'Android 0.15 RC 9':suite15()?'Android 0.15 RC 8':suite14()?'Android 0.15 RC 7':suite12()?'Android 0.15 RC 6':suite9()?'Android 0.15 RC 5':suite6()?'Android 0.15 RC 4':currentSuite(id)?'Android 0.15 RC 3':'Android 0.14 RC 2'
++ const android=suite28()?'Android 0.15 RC '+androidFor28():android22()?'Android 0.15 RC 22':suite27()?'Android 0.15 RC 21':suite26()?'Android 0.15 RC 20':suite25()?'Android 0.15 RC 17':suite24()?'Android 0.15 RC 16':suite23()?'Android 0.15 RC 14':android13()?'Android 0.15 RC 13':suite22()?'Android 0.15 RC 12':android11()?'Android 0.15 RC 11':suite21()?'Android 0.15 RC 10':suite20()?'Android 0.15 RC 9':suite15()?'Android 0.15 RC 8':suite14()?'Android 0.15 RC 7':suite12()?'Android 0.15 RC 6':suite9()?'Android 0.15 RC 5':suite6()?'Android 0.15 RC 4':currentSuite(id)?'Android 0.15 RC 3':'Android 0.14 RC 2'
+  if(id==='androidpc')return android+' · '+windows
+  if(id==='androidmac')return android+' · Mac '+build
+  if(mixedBuild(build))return (id==='pad'?'iPad':'iPhone')+' '+build.slice(0,2)+' · Mac '+build.slice(-2)
+@@ -494,7 +501,7 @@ function version(id){
+ }
+ const mobileRoute=id=>!['macpc','pcmac'].includes(id)
+ for(const [id,text] of Object.entries(routes))$('route').add(new Option(text,id))
+-function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=suite7(),rc9=suite9(),rc12=suite12(),rc14=suite14(),rc15=suite15(),rc16=suite16(),rc17=suite17(),rc19=suite19(),rc20=suite20(),rc21=suite21(),a11=android11(),rc22=suite22(),a13=android13(),rc23=suite23(),rc24=suite24(),rc25=suite25(),rc26=suite26(),rc27=suite27(),a22=android22(),rc28=suite28(),a23=android23()) {
++function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=suite7(),rc9=suite9(),rc12=suite12(),rc14=suite14(),rc15=suite15(),rc16=suite16(),rc17=suite17(),rc19=suite19(),rc20=suite20(),rc21=suite21(),a11=android11(),rc22=suite22(),a13=android13(),rc23=suite23(),rc24=suite24(),rc25=suite25(),rc26=suite26(),rc27=suite27(),a22=android22(),rc28=suite28(),androidBuild=androidFor28()) {
+  const mobile=mobileRoute(id),android=id.startsWith('android')
+  const macHost=['phone','pad','pcmac','androidmac'].includes(id)
+  const pair=buildKey(id,selection)
+@@ -799,7 +806,17 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
+  ...(!android&&!macHost&&build>=86&&rc28?[
+    ['selected86','本次指定身份','仅在已核对这台电脑且 Windows 机主在临时共享里选中本机时，在「临时邀请」打开默认关闭的「机主已指定这台设备」，按「使用指定身份连接」。核对本次范围，无自动剪贴板。切换设备后应复位。撤销邀请并恢复普通共享，旧文件页应清空，不能自动改用常用配对。',true]
+  ]:[]),
+- ...(android&&a23?[
++ ...(android&&androidBuild>=25?[
++   ['inputs25','输入框边缘与键帽读屏','在横屏和竖屏点击快捷键名称框的上下边缘，收起键盘后再次编辑。纯文字输入行与右侧两个按钮应同高。打开设置里的 Mac 键帽，用读屏核对 Shift 的按地区、符号、英文三种选项。']
++ ]:[]),
++ ...(android&&androidBuild>=24?[
++   ['dock24','短横屏收起键盘','在可控制的测试桌面打开输入。收起键盘后应保留功能栏，再折叠、展开、切回键盘。旋转后继续输入，不能意外触发远端按键。'],
++   ['files24','文件选择与撤权','使用专用测试目录。单个文件选择保存位置时先取消，多选两个文件核对目标。更换上传位置后撤销文件授权，确认无法继续使用旧选择。',true]
++ ]:[]),
++ ...(id==='androidpc'&&androidBuild>=24?[
++   ['invitation24','临时文件页失效','使用机主指定身份和空测试目录。确认临时邀请开关默认关闭。切换地址、收起或退出后应复位。终止邀请或模拟断网，旧文件页清空目录和待处理操作，恢复常规共享后仍不能继续。',true]
++ ]:[]),
++ ...(android&&androidBuild>=23?[
+    ['scope23','重新授权用途','从设备操作中分别选择重新授权桌面控制或文件传输。核对通过后只打开所选用途。文件访问结束后不保留旧列表或选择，不能从该页自动打开桌面。',true]
+  ]:[]),
+  ...(macHost&&hostBuild>=85?[
+@@ -981,7 +998,7 @@ function saved(key) {
+  try{raw=JSON.parse(localStorage.getItem(key)||'{}')}catch{raw={}}
+  const clean={}
+  for(const id of Object.keys(routes)){
+-  const current=key.match(/^handy-check-(?:w[45]a3|w[678]a4|w9a5|w12a6|w14a7|w1[56789]a8|w20a9|w21a1[01]|w22a1[23]|w23a14|w24a16|w25a17|w26a20|w27a2[12]|w28a2[23])-(?:(47|[5-9][0-9])-)?([a-z]+)$/)
++  const current=key.match(/^handy-check-(?:w[45]a3|w[678]a4|w9a5|w12a6|w14a7|w1[56789]a8|w20a9|w21a1[01]|w22a1[23]|w23a14|w24a16|w25a17|w26a20|w27a2[12]|w28a2[2-5])-(?:(47|[5-9][0-9])-)?([a-z]+)$/)
+   if(current){
+    if(current[2]!==id)continue
+   }else{
+@@ -992,7 +1009,8 @@ function saved(key) {
+   // cached Windows direction. Decode every row using its own saved schema.
+   const schema=current?.[1]??(current||key.endsWith('windows015')?'49':key.replace(/^handy-check-(windows015-|android-mac-)?/,''))
+   const rc=current?Number(/^handy-check-w(\d+)a/.exec(key)[1]):0
+-  const {required,extra}=steps(id,schema,rc===5,rc>=6,rc>=7,rc>=9,rc>=12,rc>=14,rc>=15,rc>=16,rc>=17,rc>=19,rc>=20,rc>=21,rc>=22||key.startsWith('handy-check-w21a11-'),rc>=22,rc>=23||key.startsWith('handy-check-w22a13-'),rc>=23,rc>=24,rc>=25,rc>=26,rc>=27,rc>=28||key.startsWith('handy-check-w27a22-'),rc>=28,key.startsWith('handy-check-w28a23-'))
++  const androidBuild=Number(/^handy-check-w28a(2[2-5])-/.exec(key)?.[1]||0)
++  const {required,extra}=steps(id,schema,rc===5,rc>=6,rc>=7,rc>=9,rc>=12,rc>=14,rc>=15,rc>=16,rc>=17,rc>=19,rc>=20,rc>=21,rc>=22||key.startsWith('handy-check-w21a11-'),rc>=22,rc>=23||key.startsWith('handy-check-w22a13-'),rc>=23,rc>=24,rc>=25,rc>=26,rc>=27,rc>=28||key.startsWith('handy-check-w27a22-'),rc>=28,androidBuild)
+   const row={}
+   for(const [step] of [...required,...extra]){
+    const val=raw?.[id]?.[step]
+@@ -1151,7 +1169,7 @@ function render(previousPeer=null){
+  const legacyChoice=['49','47mac49'].includes($('build').value)
+  $('suite').hidden=!legacyChoice&&!currentBuilds()
+  for(const choice of $('suite').options){
+-  choice.disabled=choice.hidden=['rc6','rc7','rc8','rc9','rc12','rc14','rc15','rc16','rc17','rc18','rc19','rc20','rc21','rc21a11','rc22','rc22a13','rc23a14','rc24a16','rc25a17','rc26a20','rc27a21','rc27a22','rc28a22','rc28a23'].includes(choice.value)?!supportsRC8():choice.value==='rc5'?!currentBuilds():choice.value==='previous'&&!legacyChoice
++  choice.disabled=choice.hidden=['rc6','rc7','rc8','rc9','rc12','rc14','rc15','rc16','rc17','rc18','rc19','rc20','rc21','rc21a11','rc22','rc22a13','rc23a14','rc24a16','rc25a17','rc26a20','rc27a21','rc27a22','rc28a22','rc28a23','rc28a24','rc28a25'].includes(choice.value)?!supportsRC8():choice.value==='rc5'?!currentBuilds():choice.value==='previous'&&!legacyChoice
+  }
+  refreshPeers(id,previousPeer)
+  const trial=macTrials[id],mobilePC=id==='phonepc'||id==='padpc'
+@@ -1185,7 +1203,7 @@ function render(previousPeer=null){
+   '在 Windows 0.14 RC 1 完整版点「开始接收」。'
+  const autoReceive=Number(currentBuild.slice(-2))>=55
+  const mac=autoReceive?'在 Mac 的「共享本机」确认自动接收与系统权限。若已手动停止，请重新开始接收。':'在 Mac 的「'+(newMac?'共享本机':'共享此 Mac')+'」中按需开启主屏幕与键鼠。'
+- const androidSteps='在 Android '+(android23()?'0.15 RC 23':android22()?'0.15 RC 22':suite27()?'0.15 RC 21':suite26()?'0.15 RC 20':suite25()?'0.15 RC 17':suite24()?'0.15 RC 16':suite23()?'0.15 RC 14':android13()?'0.15 RC 13':suite22()?'0.15 RC 12':android11()?'0.15 RC 11':suite21()?'0.15 RC 10':suite20()?'0.15 RC 9':suite15()?'0.15 RC 8':suite14()?'0.15 RC 7':suite12()?'0.15 RC 6':suite9()?'0.15 RC 5':suite6()?'0.15 RC 4':currentSuite(id)?'0.15 RC 3':'0.14 RC 2')+' 的「我的电脑」选择测试主机，点「'+(suite21()?'连接桌面':'桌面')+'」。使用常规连接，保持主机分辨率。'
++ const androidSteps='在 Android '+(suite28()?'0.15 RC '+androidFor28():android22()?'0.15 RC 22':suite27()?'0.15 RC 21':suite26()?'0.15 RC 20':suite25()?'0.15 RC 17':suite24()?'0.15 RC 16':suite23()?'0.15 RC 14':android13()?'0.15 RC 13':suite22()?'0.15 RC 12':android11()?'0.15 RC 11':suite21()?'0.15 RC 10':suite20()?'0.15 RC 9':suite15()?'0.15 RC 8':suite14()?'0.15 RC 7':suite12()?'0.15 RC 6':suite9()?'0.15 RC 5':suite6()?'0.15 RC 4':currentSuite(id)?'0.15 RC 3':'0.14 RC 2')+' 的「我的电脑」选择测试主机，点「'+(suite21()?'连接桌面':'桌面')+'」。使用常规连接，保持主机分辨率。'
+  if(android){
+   $('guide').textContent=(id==='androidpc'?windows:autoReceive?mac:mac+'点「开始接收」。')+androidSteps
+  }else if(id.endsWith('pc')){
+@@ -1268,14 +1286,13 @@ for(const [selector,fields] of [...modeFields,['inputMode',scrollMetrics]])$(sel
+  report()
+ }
+ function openBuild(){
+- const match=location.hash.match(/^#apple(\d{2}(?:mac\d{2})?)(?:-(phone|pad|phonepc|padpc|macpc|pcmac|androidpc|androidmac))?(-previous|-rc4|-rc5|-rc6|-rc7|-rc8|-rc9|-rc12|-rc14|-rc15|-rc16|-rc17|-rc18|-rc19|-rc20|-rc21|-rc21a11|-rc22|-rc22a13|-rc23a14|-rc24a16|-rc25a17|-rc26a20|-rc27a21|-rc27a22|-rc28a22|-rc28a23)?$/)
++ const match=location.hash.match(/^#apple(\d{2}(?:mac\d{2})?)(?:-(phone|pad|phonepc|padpc|macpc|pcmac|androidpc|androidmac))?(-previous|-rc4|-rc5|-rc6|-rc7|-rc8|-rc9|-rc12|-rc14|-rc15|-rc16|-rc17|-rc18|-rc19|-rc20|-rc21|-rc21a11|-rc22|-rc22a13|-rc23a14|-rc24a16|-rc25a17|-rc26a20|-rc27a21|-rc27a22|-rc28a2[2-5])?$/)
+  const requested=match&&availableBuilds.has(match[1])?match:null
+  if(requested)$('build').value=requested[1]
+  else if(!location.hash)$('build').selectedIndex=0
+  $('suite').value=supportsRC8()&&requested?.[3]==='-rc6'?'rc6':
+   supportsRC8()&&requested?.[3]==='-rc7'?'rc7':
+-  supportsRC8()&&requested?.[3]==='-rc28a23'?'rc28a23':
+-  supportsRC8()&&requested?.[3]==='-rc28a22'?'rc28a22':
++  supportsRC8()&&/^-rc28a2[2-5]$/.test(requested?.[3])?requested[3].slice(1):
+   supportsRC8()&&requested?.[3]==='-rc27a22'?'rc27a22':
+   supportsRC8()&&requested?.[3]==='-rc27a21'?'rc27a21':
+   supportsRC8()&&requested?.[3]==='-rc26a20'?'rc26a20':
+@@ -1284,7 +1301,7 @@ function openBuild(){
+   supportsRC8()&&requested?.[3]==='-rc23a14'?'rc23a14':
+   supportsRC8()&&requested?.[3]==='-rc22a13'?'rc22a13':
+   supportsRC8()&&requested?.[3]==='-rc22'?'rc22':
+-  requested&&!requested[3]&&Math.max(...requested[1].split('mac').map(Number))>=86?'rc28a23':
++  requested&&!requested[3]&&Math.max(...requested[1].split('mac').map(Number))>=86?'rc28a25':
+   requested&&!requested[3]&&Math.max(...requested[1].split('mac').map(Number))>=85?'rc27a22':
+   requested&&!requested[3]&&Math.max(...requested[1].split('mac').map(Number))>=84?'rc26a20':
+   requested&&!requested[3]&&Math.max(...requested[1].split('mac').map(Number))>=83?'rc25a17':
+@@ -1316,7 +1333,7 @@ window.addEventListener('hashchange',openBuild)
+ function selectGroup(previous=null){
+  // Keep the tested pair in the local link. Measurements never go in the URL.
+  const prior=['49','47mac49'].includes($('build').value)&&$('suite').value==='previous'
+- const suffix=android23()?'-rc28a23':suite28()?'-rc28a22':android22()?'-rc27a22':suite27()?'-rc27a21':suite26()?'-rc26a20':suite25()?'-rc25a17':suite24()?'-rc24a16':suite23()?'-rc23a14':android13()?'-rc22a13':suite22()?'-rc22':android11()?'-rc21a11':suite21()?'-rc21':prior?'-previous':(suite9()||suite8())&&$('suite').value!==defaultPC()?'-'+$('suite').value:supportsRC8()&&$('suite').value==='rc7'?'-rc7':supportsRC8()&&$('suite').value==='rc6'?'-rc6':supportsRC8()&&$('suite').value==='rc5'?'-rc5':currentBuilds()&&$('suite').value==='current'?'-rc4':''
++ const suffix=suite28()?'-rc28a'+androidFor28():android22()?'-rc27a22':suite27()?'-rc27a21':suite26()?'-rc26a20':suite25()?'-rc25a17':suite24()?'-rc24a16':suite23()?'-rc23a14':android13()?'-rc22a13':suite22()?'-rc22':android11()?'-rc21a11':suite21()?'-rc21':prior?'-previous':(suite9()||suite8())&&$('suite').value!==defaultPC()?'-'+$('suite').value:supportsRC8()&&$('suite').value==='rc7'?'-rc7':supportsRC8()&&$('suite').value==='rc6'?'-rc6':supportsRC8()&&$('suite').value==='rc5'?'-rc5':currentBuilds()&&$('suite').value==='current'?'-rc4':''
+  const link='#apple'+$('build').value+'-'+$('route').value+suffix
+  try{history.replaceState(null,'',link)}catch{}
+  render(previous)
+@@ -1325,7 +1342,7 @@ $('suite').onchange=()=>selectGroup($('peer').value)
+ $('build').onchange=()=>{
+  if(supportsRC8())$('suite').value=defaultPC()
+  else if(release51())$('suite').value='rc5'
+- else if(['rc5','rc6','rc7','rc8','rc9','rc12','rc14','rc15','rc16','rc17','rc18','rc19','rc20','rc21','rc21a11','rc22','rc22a13','rc23a14','rc24a16','rc25a17','rc26a20','rc27a21','rc27a22','rc28a22','rc28a23'].includes($('suite').value)||!['49','47mac49'].includes($('build').value))$('suite').value='current'
++ else if(['rc5','rc6','rc7','rc8','rc9','rc12','rc14','rc15','rc16','rc17','rc18','rc19','rc20','rc21','rc21a11','rc22','rc22a13','rc23a14','rc24a16','rc25a17','rc26a20','rc27a21','rc27a22','rc28a22','rc28a23','rc28a24','rc28a25'].includes($('suite').value)||!['49','47mac49'].includes($('build').value))$('suite').value='current'
+  selectGroup($('peer').value)
+ }
+ $('swap').onclick=()=>{
+diff --git a/scripts/check-android-mac-lock.py b/scripts/check-android-mac-lock.py
+index 7d79cf169ea122f44bdfe721b1dc93e3fc37d20a..7a9b93930b725fe9777ae992f93571720ac27c67 100644
+--- a/scripts/check-android-mac-lock.py
++++ b/scripts/check-android-mac-lock.py
+@@ -35,6 +35,8 @@ RC19_RC20 = (("aeda512dfa435b15f7faf6407eec43f4a67beeab", "071942a1bcf256a74419d
+ RC21 = (("7c6b4068b441bd0a94939c9a1edeee53ce788141", "fef75e2de210362db303d3769f5027f699599224b0ac2f47736d14f1a091f35b"),)
+ RC21_RC22 = (*RC21, ("ac743af50371ebc77309192acd7fcf355cb800b8", "6e24222ef03796f5dd902cf50d5a1d3cf95cb78d4ad20c4ec71d3d7c50c10756"))
+ RC22_RC23 = (RC21_RC22[-1], ("bbf410b9b5c01ec82c615ef7622596fd33215c9d", "5c8ae77e767242fca15e02d9f112d9c25a1c2e07e62ab8e11617f0d0590eca8c"))
++RC23_RC24 = (RC22_RC23[-1], ("3888dd812e5c22db40c4272609cf54ec04d50f5a", "883fcc6fc2ccb263eb35d687dee127d52ba7a6673bd0fc6a979525ea76c3838c"))
++RC24_RC25 = (RC23_RC24[-1], ("af35258e30e2f9422601799b5c04bbd3b1113429", "e4b05c91ed8b1b6af24609145b366ec07e655277d7876d390277fa78556b57c9"))
+ PROVIDER = "986b0fb92ec10e0c66b43e036ce0077e6150cfaecd1db9fb92b56672e157afe5"
+ SOURCES = """ChineseUi ConfirmedPaste DesktopRelease FileTransfer HostAddress MobileSyncLink
+ OfficeAuth OfficeChannel OfficeConnection OfficeFrame OfficeFrameOrder OfficeInputQueue
+@@ -86,7 +88,7 @@ def sources(commit, digest, names=SOURCES):
+ 
+ 
+ def run(temporary, provider, idle, policy, patches, covers=False):
+-    if patches in (RC15_RC16, RC16_RC17, RC19_RC20, RC21_RC22, RC22_RC23):
++    if patches in (RC15_RC16, RC16_RC17, RC19_RC20, RC21_RC22, RC22_RC23, RC23_RC24, RC24_RC25):
+         names = [*SOURCES, "RegionalKey", "DesktopPresence"]
+         first, latest = (sources(*spec, names=names) for spec in patches)
+         changed = {name for name in names if first[name] != latest[name]}
+@@ -118,8 +120,9 @@ def run(temporary, provider, idle, policy, patches, covers=False):
+     subprocess.run([jdk / "javac", *("-J" + option for option in limits), "-proc:none", "-encoding", "UTF-8",
+                     "-cp", jar, "-d", temporary, *sorted(temporary.glob("*.java")),
+                     ROOT / "scripts/android-lock/LockViewer.java"], env=java_env, cwd=temporary, check=True, timeout=45)
+-    if patches in (RC15_RC16, RC16_RC17, RC19_RC20, RC21_RC22):
+-        pair = {RC15_RC16: "15/16", RC16_RC17: "16/17", RC19_RC20: "19/20", RC21_RC22: "21/22"}[patches]
++    if patches in (RC15_RC16, RC16_RC17, RC19_RC20, RC21_RC22, RC23_RC24, RC24_RC25):
++        pair = {RC15_RC16: "15/16", RC16_RC17: "16/17", RC19_RC20: "19/20", RC21_RC22: "21/22",
++                RC23_RC24: "23/24", RC24_RC25: "24/25"}[patches]
+         print(f"Verified identical RC {pair} sources for {len(latest)} transport classes", flush=True)
+     elif patches == RC22_RC23:
+         print(f"Verified RC 23 sources for {len(latest)} transport classes. Only PcPairing differs from RC 22.", flush=True)
+@@ -133,7 +136,7 @@ def run(temporary, provider, idle, policy, patches, covers=False):
+     session = temporary / "session"
+     session.mkdir(mode=0o700)
+     env = dict(os.environ, HANDY_ANDROID_LOCK_HOST=str(session))
+-    references = covers and patches in (RC14, RC15_RC16, RC16_RC17, RC19_RC20, RC21, RC21_RC22, RC22_RC23)
++    references = covers and patches in (RC14, RC15_RC16, RC16_RC17, RC19_RC20, RC21, RC21_RC22, RC22_RC23, RC23_RC24, RC24_RC25)
+     if references:
+         env["HANDY_ANDROID_REFERENCE_COVERS"] = "1"
+     else:
+@@ -173,6 +176,8 @@ def main():
+     parser = argparse.ArgumentParser(description=__doc__)
+     parser.add_argument("--provider", type=Path, required=True, help="local bcprov-jdk18on-1.85.2.jar")
+     build = parser.add_mutually_exclusive_group()
++    build.add_argument("--rc25", action="store_true", help="compare RC 24 and 25 transports and run RC 25")
++    build.add_argument("--rc24", action="store_true", help="compare RC 23 and 24 transports and run RC 24")
+     build.add_argument("--rc23", action="store_true", help="compare RC 22/23 and run RC 23 with the reviewed renewal change")
+     build.add_argument("--rc22", action="store_true", help="compare the pinned RC 21/22 transports and run RC 22")
+     build.add_argument("--rc21", action="store_true", help="use pinned RC 21 with explicit invitation scopes")
+@@ -183,15 +188,16 @@ def main():
+     build.add_argument("--rc13", action="store_true", help="test the reviewed RC 12 and RC 13 transport")
+     parser.add_argument("--idle", action="store_true", help="hold the synthetic lock beyond the Android media timeout")
+     parser.add_argument("--policy", choices=("office", "auto", "video"), default="office")
+-    parser.add_argument("--covers", action="store_true", help="Mac app lock covers and two local returns, with --rc13, --rc14, --rc16, --rc17, --rc20, --rc21, --rc22 or --rc23")
++    parser.add_argument("--covers", action="store_true", help="Mac app lock covers and two local returns, with --rc13, --rc14, --rc16, --rc17, --rc20, --rc21, --rc22, --rc23, --rc24 or --rc25")
+     args = parser.parse_args()
+-    if args.covers and (not (args.rc13 or args.rc14 or args.rc16 or args.rc17 or args.rc20 or args.rc21 or args.rc22 or args.rc23) or args.policy != "office" or args.idle):
+-        parser.error("--covers needs --rc13, --rc14, --rc16, --rc17, --rc20, --rc21, --rc22 or --rc23 and the standard office test without --idle")
++    if args.covers and (not (args.rc13 or args.rc14 or args.rc16 or args.rc17 or args.rc20 or args.rc21 or args.rc22 or args.rc23 or args.rc24 or args.rc25) or args.policy != "office" or args.idle):
++        parser.error("--covers needs --rc13, --rc14, --rc16, --rc17, --rc20, --rc21, --rc22, --rc23, --rc24 or --rc25 and the standard office test without --idle")
+     if sys.platform != "darwin":
+         parser.error("Requires a Mac, Xcode and JDK 21")
+     os.nice(15)
+     with tempfile.TemporaryDirectory(prefix="handy-android-lock-") as temporary:
+-        patches = (RC22_RC23 if args.rc23 else RC21_RC22 if args.rc22 else RC21 if args.rc21 else RC19_RC20 if args.rc20 else
++        patches = (RC24_RC25 if args.rc25 else RC23_RC24 if args.rc24 else RC22_RC23 if args.rc23 else
++                   RC21_RC22 if args.rc22 else RC21 if args.rc21 else RC19_RC20 if args.rc20 else
+                    RC16_RC17 if args.rc17 else RC15_RC16 if args.rc16 else
+                    RC14 if args.rc14 else
+                    RC12_RC13 if args.rc13 else PATCHES)
+diff --git a/scripts/check-handy-mobile-controls.py b/scripts/check-handy-mobile-controls.py
+index 84023d3ec1e81476540207853cc2a415a474bb9c..0db83c720fd287183584798299af0b192fa40e89 100644
+--- a/scripts/check-handy-mobile-controls.py
++++ b/scripts/check-handy-mobile-controls.py
+@@ -152,6 +152,10 @@ ANDROID_REFERENCES = {
+          'a6d48bac09f0b65d0776f44d8242bf6a6304a65d481bca44032fb74bfdac6326'),
+     23: ('bbf410b9b5c01ec82c615ef7622596fd33215c9d', '40ff2d4eeb98147866804ef66fa08c2f632c5031', 85,
+          '533b17df4261d0054f3be3ac70ee5539502cce313253edf53f9a2600fca8bb09'),
++    24: ('3888dd812e5c22db40c4272609cf54ec04d50f5a', '10f87353c65720d10baac71a37a748963b653f8f', 86,
++         '287ff96642a760dabea0a217924d50365f91e60d63cc65020dc48faa914bb93b'),
++    25: ('af35258e30e2f9422601799b5c04bbd3b1113429', '94a0c6c8c56d08d26e48f4fb9046a147b133342b', 86,
++         '287ff96642a760dabea0a217924d50365f91e60d63cc65020dc48faa914bb93b'),
+ }
+ 
+ 
+diff --git a/scripts/check-handy-ui-preview.cjs b/scripts/check-handy-ui-preview.cjs
+index 5733654dfe98c74158cfac07f22a0663224f0638..95efa50b409ebefa1dc5ca59c8715b5e88cd457c 100644
+--- a/scripts/check-handy-ui-preview.cjs
++++ b/scripts/check-handy-ui-preview.cjs
+@@ -16,14 +16,14 @@ async function run(){
+   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
+   await page.goto(sheet)
+   assert.equal(await page.inputValue("#build"),"86")
+-  assert.equal(await page.inputValue("#suite"),"rc28a23")
++  assert.equal(await page.inputValue("#suite"),"rc28a25")
+   const routes75=['androidmac','pcmac','phone','pad','androidpc','macpc','phonepc','padpc']
+   // RC 23 and Android 14 have their own history. Old hashes must still
+   // decode using the original schema, even after another build is selected.
+   const openRelease = async(build,route,suite='rc23a14')=>{
+     await page.goto(sheet+'#apple'+build+'-'+route+(suite?'-'+suite:''))
+     const newest=Math.max(...build.split('mac').map(Number))
+-    const expected=suite||(newest>=86?'rc28a23':newest>=85?'rc27a22':newest>=84?'rc26a20':newest>=83?'rc25a17':newest>=81?'rc24a16':newest>=79?'rc23a14':'rc22a13')
++    const expected=suite||(newest>=86?'rc28a25':newest>=85?'rc27a22':newest>=84?'rc26a20':newest>=83?'rc25a17':newest>=81?'rc24a16':newest>=79?'rc23a14':'rc22a13')
+     await page.waitForFunction(([b,r,s])=>$('build').value===b&&$('route').value===r&&$('suite').value===s,[build,route,expected])
+     return page.evaluate(id=>({ids:[...document.querySelectorAll('#list [data-id]')].map(el=>el.dataset.id),
+       key:storeKey(id),version:version(id),input:!$('inputModeField').hidden}),route)
+@@ -43,7 +43,7 @@ async function run(){
+       const host=Number(build.slice(-2))
+       const appleView=!android&&route!=='pcmac'&&controller>=86
+       const peerKeys=[]
+-      for(const androidBuild of [22,23]){
++      for(const androidBuild of [22,23,24,25]){
+         const {ids,key,version}=await openRelease(build,route,'rc28a'+androidBuild)
+         assert.equal(new Set(ids).size,ids.length,key)
+         assert.equal(ids.includes('selected86'),toWindows&&appleView,key)
+@@ -52,16 +52,20 @@ async function run(){
+         assert.equal(ids.includes('visit85'),toWindows&&!android&&controller>=85,key)
+         assert.equal(ids.includes('selected21'),route==='androidpc',key)
+         assert.equal(ids.includes('keyboard22'),android,key)
+-        assert.equal(ids.includes('scope23'),android&&androidBuild===23,key)
++        assert.equal(ids.includes('scope23'),android&&androidBuild>=23,key)
++        assert.equal(ids.includes('files24'),android&&androidBuild>=24,key)
++        assert.equal(ids.includes('dock24'),android&&androidBuild>=24,key)
++        assert.equal(ids.includes('invitation24'),route==='androidpc'&&androidBuild>=24,key)
++        assert.equal(ids.includes('inputs25'),android&&androidBuild>=25,key)
+         if(route.includes('pc'))assert(version.includes('Windows 0.15 RC 28'),version)
+         if(android)assert(version.includes('Android 0.15 RC '+androidBuild),version)
+         peerKeys.push(key)
+       }
+-      assert.equal(peerKeys[0]===peerKeys[1],!android,route)
++      assert.equal(new Set(peerKeys).size,android?4:1,route)
+     }
+   }
+   const invite=await openRelease('86mac79','padpc','')
+-  assert.equal(await page.inputValue('#suite'),'rc28a23')
++  assert.equal(await page.inputValue('#suite'),'rc28a25')
+   assert.match(await page.locator('[data-id=selected86]').innerText(),/机主已指定这台设备/)
+   await page.click('[data-id=selected86] [data-status=issue]')
+   await page.reload()
+@@ -87,7 +91,25 @@ async function run(){
+   assert.match(await page.inputValue('#note'),/重新授权用途　有问题/)
+   await page.click('[data-id=scope23] [data-status=pending]')
+   assert.deepEqual(bad,[])
+-  console.log(2*appleBuilds.length*routes75.length+' RC 28 / Android 22 and 23 routes, selected visits, reauthorization, scroll and history checks passed')
++  const latest=await openRelease('86','androidpc','')
++  assert.match(latest.version,/Android 0\.15 RC 25/)
++  await page.click('[data-id=inputs25] [data-status=issue]')
++  await openRelease('86','androidpc','rc28a24')
++  assert.doesNotMatch(await page.inputValue('#note'),/输入框边缘与键帽读屏/)
++  await page.click('[data-id=dock24] [data-status=issue]')
++  await openRelease('86','androidpc','rc28a23')
++  assert.doesNotMatch(await page.inputValue('#note'),/短横屏收起键盘/)
++  await openRelease('86','androidpc','rc28a25')
++  await page.reload()
++  assert.match(await page.inputValue('#note'),/输入框边缘与键帽读屏　有问题/)
++  assert.doesNotMatch(await page.inputValue('#note'),/短横屏收起键盘　有问题/)
++  await page.click('[data-id=inputs25] [data-status=pending]')
++  await openRelease('86','androidpc','rc28a24')
++  await page.reload()
++  assert.match(await page.inputValue('#note'),/短横屏收起键盘　有问题/)
++  await page.click('[data-id=dock24] [data-status=pending]')
++  assert.deepEqual(bad,[])
++  console.log(4*appleBuilds.length*routes75.length+' RC 28 / Android 22 to 25 routes, keyboard targets, file permissions and history checks passed')
+   if(process.argv.includes('--rc28'))return
+   // Android 21 and 22 have the same RC 27 Windows peer. Keep the two
+   // Android records distinct, but don't split Apple-to-Windows evidence.
+@@ -1267,7 +1289,7 @@ async function run(){
+   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
+   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
+   assert.equal(await page.inputValue("#build"),"86")
+-  assert.equal(await page.inputValue("#suite"),"rc28a23")
++  assert.equal(await page.inputValue("#suite"),"rc28a25")
+   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
+   const pair=async(build,route)=>{
+     await page.goto(sheet+'#apple'+build+'-'+route)
