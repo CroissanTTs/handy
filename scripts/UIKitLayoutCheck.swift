@@ -264,6 +264,10 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             try pairedNames(args[2], id: id)
             return
         }
+        if args.contains("--keyboard-headers-only") {
+            try checkKeyboardHeaders()
+            return
+        }
         if args.contains("--sessions-only") {
             try checkSessionNavigation()
             return
@@ -2160,7 +2164,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
     }
 
     private static func saveSample(_ name: String, size: CGSize, root: UIView, container: UIWindow,
-                                   dragging: UILabel? = nil) throws {
+                                   dragging: UILabel? = nil, systemPasteSlot: CGRect? = nil) throws {
         guard let flag = CommandLine.arguments.firstIndex(of: "--home-samples") else { return }
         guard container.isHidden, !container.isKeyWindow, root.window === container,
               dragging == nil || (dragging?.window === container && dragging?.text == "拖拽中") else {
@@ -2172,6 +2176,21 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         format.scale = 1
         let bytes = UIGraphicsImageRenderer(size: size, format: format).pngData { context in
             root.layer.render(in: context.cgContext)
+            if let slot = systemPasteSlot {
+                // Offscreen Catalyst windows don't render the secure PasteButton.
+                // Annotate its measured slot in the *export* only. This isn't a
+                // replacement view or a claim about the system button artwork.
+                let amber = UIColor(red: 1, green: 0.69, blue: 0.34, alpha: 1)
+                let outline = UIBezierPath(roundedRect: slot.insetBy(dx: 3, dy: 5), cornerRadius: 9)
+                outline.setLineDash([3, 3], count: 2, phase: 0)
+                amber.setStroke()
+                outline.stroke()
+                let symbol = UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)
+                if let glyph = UIImage(systemName: "doc.on.clipboard", withConfiguration: symbol) {
+                    glyph.withTintColor(amber, renderingMode: .alwaysOriginal)
+                        .draw(at: CGPoint(x: slot.midX - glyph.size.width / 2, y: slot.midY - glyph.size.height / 2))
+                }
+            }
             if let dragging {
                 let rect = dragging.convert(dragging.bounds, to: root)
                 context.cgContext.translateBy(x: rect.minX, y: rect.minY)
@@ -2810,6 +2829,83 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             try saveSample("keyboard-settings-\(mac ? "mac" : "pc")", size: size, root: root, container: window)
         }
         print("Virtual keyboard settings preview, layout and press switch passed at four sizes")
+    }
+
+    private static func checkKeyboardHeaders() throws {
+        let suite = "HandyKeyboardHeaders." + UUID().uuidString
+        guard let prefs = UserDefaults(suiteName: suite) else { throw Failure(detail: "Missing header preferences") }
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 1920, height: 1080), format: format)
+            .image { sampleSlate($0) }
+        guard let source = image.cgImage else { throw Failure(detail: "Missing keyboard desktop") }
+        let version = HandyLayout.exerciseIOS15 ? "15" : "16"
+        func show(_ w: Int, _ h: Int, allowed: Bool = true, touch: Bool = true,
+                  mac: Bool = false, dark: Bool = true) throws {
+            let bounds = CGRect(x: 0, y: 0, width: w, height: h)
+            prefs.set(touch, forKey: MobileInputPreferences.keyboardTouch)
+            let remote = Remote(preferences: prefs), sink = LayoutInput()
+            sink.edits = []
+            remote.attachFixture(sink)
+            var features = ["input", "input-v1", PCKeys.fullCapability, PCKeys.regionalCapability]
+            if allowed { features.append("clipboard-v1") }
+            remote.fixtureEvent(.features(try PCFeatures(platform: mac ? "macos" : "windows",
+                                                          capabilities: features, splitMode: .desktop)))
+            remote.fixtureEvent(.frame(PCFrame(sequence: 1, image: source, x: 34, y: 88, visible: true)))
+            guard remote.canExchangeClipboard == allowed,
+                  remote.beginDirectTyping(generation: remote.inputGeneration),
+                  remote.setKeyboardDock(.computer, generation: remote.inputGeneration) else {
+                throw Failure(detail: "Missing keyboard dock or incorrect clipboard grant")
+            }
+            let workspace = ControllerWorkspace(initial: remote)
+            remote.busy = true
+            workspace.synchronize(workspace.current.id)
+            let host = UIHostingController(rootView: Desktop(remote: remote)
+                .environment(\.handySessions, workspace)
+                .defaultAppStorage(prefs)
+                .environment(\.locale, Locale(identifier: "zh-Hans"))
+                .environment(\.colorScheme, dark ? .dark : .light)
+                .ignoresSafeArea())
+            let window = UIWindow(frame: bounds)
+            window.overrideUserInterfaceStyle = dark ? .dark : .light
+            window.rootViewController = host
+            guard let root = host.view else { throw Failure(detail: "Missing keyboard header view") }
+            if root.superview == nil { window.addSubview(root) }
+            root.frame = bounds
+            host.beginAppearanceTransition(true, animated: false)
+            host.endAppearanceTransition()
+            defer { root.removeFromSuperview(); window.rootViewController = nil }
+            let seen = controlFrames("", in: root)
+            var ids = ["computer.page", "computer.appearance"]
+            if allowed { ids += ["computer.paste", "computer.clipboard"] }
+            let frames = ids.compactMap { seen[$0] }
+            let label = "dock" + version + (mac ? "-mac" : "") + (allowed ? "" : "-restricted") + (touch ? "" : "-locked")
+            guard remote.desktopPointerEnabled == touch, sink.edits == [],
+                  let keys = seen["computerKeys"], let bar = seen["restingBar"],
+                  abs(bar.maxY - keys.minY) < 1, abs(keys.maxY - bounds.maxY) < 1,
+                  (seen["computer.paste"] != nil) == allowed,
+                  (seen["computer.clipboard"] != nil) == allowed,
+                  frames.count == ids.count,
+                  frames.allSatisfy({ $0.width >= 43.5 && $0.height >= 43.5 && abs($0.minY - keys.minY) < 1 &&
+                      $0.minX >= 0 && $0.maxX <= bounds.width + 0.5 }),
+                  zip(frames, frames.dropFirst()).allSatisfy({ $0.maxX <= $1.minX + 0.5 }) else {
+                throw Failure(detail: "Keyboard header \(label) \(w)x\(h) controls \(frames) bar \(String(describing: seen["restingBar"])) board \(String(describing: seen["computerKeys"]))")
+            }
+            // Never activate a paste control or query the local pasteboard.
+            print("Header \(label) \(w)x\(h) \(frames)")
+            try saveSample(label, size: bounds.size, root: root, container: window,
+                           systemPasteSlot: HandyLayout.exerciseIOS15 ? nil : seen["computer.paste"])
+        }
+        try show(1180, 820)
+        try show(1180, 820, touch: false)
+        try show(820, 1180)
+        try show(320, 568)
+        try show(390, 844, dark: false)
+        try show(667, 320)
+        try show(320, 568, allowed: false)
+        try show(320, 568, mac: true)
+        try show(1180, 820, mac: true)
     }
 
     private static func checkComputerSurfaces() throws {

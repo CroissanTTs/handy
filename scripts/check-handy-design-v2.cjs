@@ -30,7 +30,7 @@ async function run() {
       assert.ok(ids.includes(link), 'Unknown link ' + id + ' > ' + link);
       visited.add(link);
     }
-    assert.equal(ids.length, 84);
+    assert.equal(ids.length, 91);
     async function landing(file) {
       await page.goto(pathToFileURL(file).href);
       await page.waitForSelector('#v80 [data-state="idle"]');
@@ -217,6 +217,31 @@ async function run() {
     await page.click('#spots');
     await click('regions','padbar');
     await shot('bar');
+    // M16 opens the M17 board for the same device and orientation. The
+    // simulated paste controls must not read from or write to any clipboard.
+    for(const [bar,dock] of [['padbar','keyboard'],['tallbar','tallkeys'],['phonebar','phonekeys'],['sidebar','sidekeys']]){
+      await visit(bar);
+      await click('regions',dock);
+      await click('regions',bar);
+    }
+    for(const [id,w,h,tool,extension] of [
+      ['keyboard',1180,820],['locked',1180,820],['tallkeys',820,1180],['padpaste',1180,820],
+      ['mini15',320,568],['mini16',320,568],['nopaste',320,568],['phonekeys',390,844],
+      ['sidekeys',667,320],['macdock',1180,820,'bookprefs','extraglobal']
+    ]){
+      await visit(id);
+      assert.deepEqual(await page.locator('#picture').evaluate(i=>[i.naturalWidth,i.naturalHeight]),[w,h],id);
+      assert.equal(await page.locator('#regions button').count(),4);
+      await click('regions',tool||'pcprefs');
+      await visit(id);
+      await click('regions',extension||'extra86');
+    }
+    await visit('keyboard');
+    await click('variants','padpaste');
+    await click('flow','mini16');
+    await click('variants','mini15');
+    await click('variants','nopaste');
+    await visit('padbar');
     await click('regions','edits');
     await click('regions','chord');
     await click('regions','edits');
@@ -283,7 +308,7 @@ async function run() {
     await shot('night');
     await page.click('#browse');await shot('search');await page.click('#exitAll');
     await visit('home');
-    assert.equal(total,201);
+    assert.equal(total,232);
     await visit('screen');
     await click('regions','picker');
     await click('variants','pickersmall');

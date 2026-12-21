@@ -19,6 +19,7 @@ def main():
     suite.add_argument("--tablet-only", action="store_true", help="run the tablet session layouts only")
     suite.add_argument("--sessions-only", action="store_true", help="check device tabs and the desktop picker")
     suite.add_argument("--zoom-only", action="store_true", help="verify the local zoom panel in compatibility mode")
+    suite.add_argument("--keyboard-headers-only", action="store_true", help="check iOS 15 and modern keyboard paste headers")
     suite.add_argument("--keys-only", action="store_true", help="measure the live shortcut keyboard only")
     suite.add_argument("--appearance-only", action="store_true", help="check theme updates and relaunch with a synthetic session")
     suite.add_argument("--names-only", action="store_true", help="relaunch with a synthetic paired device list")
@@ -28,7 +29,7 @@ def main():
     args = parser.parse_args()
     if args.paste_only and not args.link:
         parser.error("--paste-only requires --link")
-    if args.link and (args.motion_only or args.sessions_only or args.zoom_only or args.home_only or args.tablet_only or args.keys_only
+    if args.link and (args.keyboard_headers_only or args.motion_only or args.sessions_only or args.zoom_only or args.home_only or args.tablet_only or args.keys_only
                       or args.names_only or args.appearance_only or args.home_samples):
         parser.error("run network and layout fixtures separately")
     if (args.motion_only or args.names_only or args.appearance_only) and args.home_samples:
@@ -51,6 +52,10 @@ def main():
         if args.link:
             from hidden import run_suite
             run_suite(binary, paste_only=args.paste_only)
+            return
+        if args.keyboard_headers_only:
+            for buttons in (["--ios15-layout"], []):
+                subprocess.run([binary, "--keyboard-headers-only", *buttons, *command], check=True, timeout=30)
             return
         if args.sessions_only:
             subprocess.run([binary, "--sessions-only", *command], check=True, timeout=40)
