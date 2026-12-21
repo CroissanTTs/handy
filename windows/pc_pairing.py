@@ -36,6 +36,8 @@ WINDOWS_GUEST = 'Handy Windows Guest'
 # The slash is outside the ordinary LRPC1 name alphabet, including on older
 # receivers. This signed marker can never resume a regular grant on reconnect.
 ANDROID_SELECTED_VISIT = 'Handy Android/Selected-v1'
+APPLE_SELECTED_VISIT = 'Handy Apple/Selected-v1'
+SELECTED_VISIT_NAMES = (ANDROID_SELECTED_VISIT, APPLE_SELECTED_VISIT)
 _SELECTED_CHANNELS = frozenset(('adaptive-v3', 'adaptive-v4', 'input-v1', 'files-v2'))
 _GUEST_NAMES = frozenset((WINDOWS_GUEST, 'Handy Apple Guest', 'Handy Android Guest'))
 _SCOPED = 'restricted-v1:'
@@ -181,7 +183,7 @@ def identity(data, *, create=True):
 
 
 def challenge(host, nonce, codec, name, *, session=None, allow_selected=False):
-    selected = allow_selected and name == ANDROID_SELECTED_VISIT and codec in _SELECTED_CHANNELS
+    selected = allow_selected and name in SELECTED_VISIT_NAMES and codec in _SELECTED_CHANNELS
     if (not re.fullmatch('[0-9a-f]{64}', host) or not re.fullmatch('[A-Za-z0-9_-]{43}', nonce)
             or codec not in CHANNELS or (not selected and not re.fullmatch(r'[\w. -]{1,63}', name)) or not name.strip()):
         raise ValueError('无效的电脑身份')

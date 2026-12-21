@@ -415,6 +415,7 @@ class _ViewSession:
         self.pause = None
         self.split_control = self.split = self.round_trip = None
         self.pc_lease = None
+        self.selected_visit_name = None
         self.pc_input_status = None
         self.interaction = None
         self.spatial = False
@@ -1545,9 +1546,10 @@ class OfficeReceiver:
         except PermissionError as exc:
             raise _SessionError(-4, 'No active authorized name exchange') from exc
 
-    async def _side_input(self, reader, writer, lock, cert, session):
+    async def _side_input(self, reader, writer, lock, cert, session, *, selected_visit_name=None):
         split = self._split_sessions.get(session)
         if (split is None or split.cert != cert or not split.announced.is_set() or split.bound.is_set()
+                or split.view.selected_visit_name != selected_visit_name
                 or split.finished.is_set() or split.worker.closed.is_set()):
             raise _SessionError(-4, 'Inactive input session')
         # No await between checking the ticket and claiming it. A rejected
@@ -1846,10 +1848,15 @@ class OfficeReceiver:
                         challenge += '\nfiles-v2'
                     key.verify(signature, challenge.encode('ascii'), padding.PKCS1v15(), hashes.SHA256())
                 lease = self.pc_pairs.channel_lease(cert, auth['name'], auth['codec']) if pc else None
+                selected_visit_name = auth['name'] if pc and auth['name'] in pc_pairing.SELECTED_VISIT_NAMES else None
                 if not pc:
                     self._authorize(cert)
                 if pc:
                     access = self._session_access(lease)
+                    if selected_visit_name and access.clipboard:
+                        # A marked display cannot back clipboard requests, even
+                        # those signed by the same key under its ordinary name.
+                        access = pc_pairing.Access(view=access.view, control=access.control, files=access.files)
                     if isinstance(lease, pc_pairing.TemporaryDesktop):
                         visit = lease
                 if pc and ((files and not access.files) or (side and not (access.view and access.control))):
@@ -1870,7 +1877,8 @@ class OfficeReceiver:
                     primary = self._split_sessions.get(auth['session'])
                     if not primary or primary.view.pc_lease is not visit:
                         raise _SessionError(-4, 'Temporary desktop changed')
-                notified = await self._side_input(reader, writer, lock, cert, auth['session'])
+                notified = await self._side_input(reader, writer, lock, cert, auth['session'],
+                                                  selected_visit_name=selected_visit_name)
                 return
             if paste or edit:
                 if edit and auth['codec'] == 'mobile-sync-v1':
@@ -2013,7 +2021,7 @@ class OfficeReceiver:
             # The old Android PC parser accepts exactly type/code/reason and
             # knows no disconnect. A signed label may only suppress this
             # extension. It never establishes identity or confers authority.
-            release_capable = pc and not visit and auth['name'] != 'Handy Android'
+            release_capable = pc and not visit and not selected_visit_name and auth['name'] != 'Handy Android'
             conflict = None
             with self._claim_lock:
                 current_visit = self.pc_pairs.visit()
@@ -2061,6 +2069,7 @@ class OfficeReceiver:
                     # UI hints apply only to PC clients. Each sensitive operation
                     # still runs its own authorization and revocation checks.
                     view.pc_lease = lease
+                    view.selected_visit_name = selected_visit_name
                     if not controller and self.pc_input_totals is None:
                         view.pc_input_status = self.pc_input_status = DesktopInputStatus(access.control, split_control)
                     features = []
@@ -2069,7 +2078,7 @@ class OfficeReceiver:
                         if version4:
                             features.append('input-v1')
                     if access.files:
-                        features.extend(('files-v1', 'files-v2'))
+                        features.extend(('files-v2',) if selected_visit_name else ('files-v1', 'files-v2'))
                     if not controller:
                         if (release_capable and self.display_release_timeout and configuration['display']
                                 and access.control and split_control is not False):
