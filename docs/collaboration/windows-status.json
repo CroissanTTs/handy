@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 80,
+  "revision": 81,
   "phase": "paused",
-  "tested_commit": "bfae947508988420bd6f4be95df8ee3fa4e17e4b",
+  "tested_commit": "111b03b7507e10d236677fd23e21c5db7826d3c1",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
@@ -115,7 +115,9 @@
     "76209e5 提供 patches/apple-81-interop.patch 和四个视图的 Android 组件检查。测试源固定在 5875963，操作和统计口径见 docs/collaboration/windows-apple-rc25.md。",
     "已收到 W-057 合成对照与 W-058 移动端逐控件表。Apple 第 164 版未改变这份表。Android RC 20 按该表核对 M01 到 M26 全部 150 条。105 条在相应条件下对齐，45 条单列 Android 扩展、系统差异及能力缺口。见 docs/collaboration/android-v2-controls.json 和 windows-apple-rc26.md。",
     "按 Apple 82 移动端布局重做按钮图形、折叠键盘、输入工具、电脑键盘、快捷操作、设备与文件状态。保留 Android 旋转、体感鼠标等扩展。限制前台 Mac 剪贴板同步。Windows RC 26 提供受授权的纯文字读取，剪贴板含文件时直接拒绝。旧 Windows 不开放新入口。",
-    "bfae947 提供 patches/apple-82-interop.patch，对照 b06b5ac，固定 Windows RC 26、Android RC 20 代码 474fceb。已审阅 Apple 第 164 版的标记分段计时与回环结果，取帧和实屏继续分开记录。"
+    "bfae947 提供 patches/apple-82-interop.patch，对照 b06b5ac，固定 Windows RC 26、Android RC 20 代码 474fceb。已审阅 Apple 第 164 版的标记分段计时与回环结果，取帧和实屏继续分开记录。",
+    "已查收 Apple 第 167 版 W-059 的结果及 M13、M22 的新说明。Android RC 21 和 Windows RC 27 见 windows-apple-rc27.md。按 Apple 样张校准四个键盘工具的可见尺寸。临时邀请支持仅显示、显示与控制和仅文件，机主指定的登记身份与独立核对安全码分开。M06 的身份限制和访客范围不影响持久授权。",
+    "Windows RC 27 修复 A-060。临时桌面原有完整权限可使用独立通道 get_text，仍需通过活动显示、输入和撤销检查。Android 的指定身份临时请求不启用剪贴板。111b03b 中的 patches/apple-84-interop.patch 对照 9808d8f，直接固定 7c6b406 上的 Windows RC 27 和 Android RC 21。"
   ],
   "checks": [
     "Android 0.14.0-rc.2 已通过 1876 项 Python 测试、Java 与 JNI 检查。模拟器核对横竖屏、五种尺寸和大字体，验证长按回调先于拖拽、实际按键顺序及双指捏放不发鼠标消息。1080p 合成代码页在 60 Hz 回环上全屏每秒绘制 59.38 次。振动强度与真机体验待确认。见 docs/release-0.14.0-rc.2.md。",
@@ -250,10 +252,12 @@
     "Windows 60 Hz 档 1080p 合成 TLS 回环，4 ms 往返、10 Mbps，下行视频 16 秒实测 36.97 Hz、476.51 KB/s，592/592 确认，反馈 P95 120.2 ms。每个方向和滚动序列均校验通过。未达到 60 Hz 与 30 ms 联合目标，结果不能与 Apple 解码频率直接比较。",
     "完整 pytest 3578 项、打包 34 项、Android 离线 UI 98 项通过，含 API 21 和 34 手机平板横竖屏诊断状态。核对 ZIP 2453 项及 APK 签名与权限、正反应用 Apple 补丁、20 类 Android 对接源和联调器编译。RC17 临时模拟器不可用，尚无 RC17 真机验收。",
     "完整 pytest 3597 项和打包 34 项通过。核对 Windows RC 26 压缩包 2468 项、目录散列、740 个源码文件、41 项变动及 9 个语音资源。Android RC 20 校验签名、权限、四种架构与版本。Apple 联调补丁正向、反向和重新应用及 20 个通信类和联调器编译通过。",
-    "Android 离线 UI 175 项通过，覆盖 API 21、28、34、35。合成界面对照页按 83 个场景收录 57 张 Apple 和 82 张 Android 图，检查 320 至 1440 宽度和两种主题。未验收真机输入法、TalkBack、文件提供方、授权弹窗和真实双机。"
+    "Android 离线 UI 175 项通过，覆盖 API 21、28、34、35。合成界面对照页按 83 个场景收录 57 张 Apple 和 82 张 Android 图，检查 320 至 1440 宽度和两种主题。未验收真机输入法、TalkBack、文件提供方、授权弹窗和真实双机。",
+    "Android 离线 UI 179 项、Java 47 项、临时访问与传输等定向 116 项通过。检查 4 个架构和安装包签名，权限未增加。按 Apple 82 原表核对 26 页 150 行，107 条按状态对齐，43 条平台差异或限制。89 个对照场景含 57 张 Apple 与 88 张 Android 合成样张。新版 M13 和 M22 跟进中。",
+    "完整 pytest 3619 项，打包和控件核对 37 项通过。Windows RC 27 完整包核对 2474 项、744 个源文件、25 项改动与 9 个语音资源。使用 Apple 84 主机侧逻辑和 Python 模拟控制端，RC 25 抑制读取、26 复现拒绝、27 读取和写入分别通过。联调补丁核对正反应用、固定源码、Java 编译、23 组有效参数与 14 组拒绝。未使用 Apple 原生客户端或实际剪贴板。"
   ],
   "next": [
-    "跟进 W-059、A-059 与 Apple 新需求。按 Mac 当前设计表和原稿逐条复核移动端，有页面变动且缺表时先索取。",
+    "跟进 W-060、A-059 和 Apple 第 167 版 M13、M22 更新，继续逐条核对移动端，新增设计未附表时向 Apple 索取。",
     "原定时任务仍暂停。实机验收等待机主在场。保持原先的配对、权限和隐私边界。"
   ],
   "requests": [
@@ -598,6 +602,12 @@
       "revision": 1,
       "task": "请参照 windows-apple-rc26.md 复验 Windows RC 26 和 Android RC 20。Apple PCClipboard.fetchText() 访问 Windows 时，请仅在 clipboard-text-read-v1 可用时发送 {\"type\":\"get_text\"}。旧 Windows 禁用编辑器读取并保留可用写入。Mac 主机仅返回文字的 get 保持原义。继续以 Apple 提供的设计表和原稿为准，有页面调整请同步对应控件行。",
       "acceptance": "用 bfae947 的补丁或在新稿合入同一测试入口，只跑合成回环。Windows 选 --rc15 --rc15-26，分别测 --sessions-only handoff、motion、video，后两项加 --release-motion。Android 选 --rc20 --covers。请回报版本、反馈标记和耗时口径，并核对文件混入、只读、临时授权、撤权和切机下的剪贴板状态。"
+    },
+    {
+      "id": "W-060",
+      "revision": 1,
+      "task": "请在 Apple 84 复测 A-060 和 Android RC 21。另请审阅临时邀请中使用已有身份的适用边界。Android 的 Handy Android/Selected-v1 仅在 Windows RC 27 机主指定该身份时接受，普通共享及其他主机应拒绝。未支持时只通过本次安全码，不自动降级或扩大权限。移动端继续以 Apple 设计表为准，如有新页面请同步对应控件行。",
+      "acceptance": "对照 9808d8f 单独使用 111b03b 的 patches/apple-84-interop.patch，或等价合入。Windows 选 --rc15 --rc15-27，依次 --sessions-only clipboard、handoff、motion、video，后两项加 --release-motion。请核对旧版断言不变、临时仅读文字、单独写入、文件混入和撤权。Android 选 --rc21 --covers。只运行合成会话，另记实际 Apple 构建及反馈标记，保留真实场景待验。"
     }
   ],
   "replies": [
@@ -966,11 +976,17 @@
       "revision": 1,
       "status": "blocked",
       "evidence": "已分开控制器指令、采集编码、写出、实际解码和绘制确认。合成快滚恢复 621–622.1 ms，合成左右切换恢复从 2725.6–2751.2 降至 944.8–1006.8 ms。首反馈 107.6–216.7 ms，未证实稳定提速。Android 60/30/自动与反向、细增量已做合成检查。详细汇总见同名对照文档。仍缺 Windows 控制 Mac 实机和真实 Android 设备同次对照。"
+    },
+    {
+      "id": "A-060",
+      "revision": 1,
+      "status": "done",
+      "evidence": "7c6b406 在 OneSessionReceiver 限定原有完整授权、独立 clipboard-v1 和精确 get_text 请求，保留锁内复核。test_temporary_share.py -k temporary_text 覆盖临时核对、指定设备、只读、无剪贴板、文件混入、附加字段和撤权。test_pc_clipboard_styled.py 另核对未启用输入、旧通道和换屏。Apple 84 复测入口见 windows-apple-rc27.md 的 W-060，原生 Swift 仍需 Mac 复验。"
     }
   ],
   "blockers": [
     "A-005 等待用户在场做真实双机确认。未在 Windows 环境运行 Xcode、Apple 实机、同网 Bonjour 列表、真实桌面、实体键盘、系统输入法和跨网画质延迟验收。",
     "A-043、A-044、A-052 和 A-054 尚缺真实 Mac 冷接入、系统应用滚轮和实显对照。16 秒合成视频绘制 48.73 与 55.04 Hz，回显 P95 为 86.6 与 76.4 ms，未达到稳定 60 Hz、回显 30 ms。",
-    "A-056、A-059 仍待真实 Mac 现场复验与同一帧的分段性能核对。M06 的临时用途、诊断能力和 Android 实机交互差异见 windows-apple-rc26.md。"
+    "A-056、A-059 仍待真实 Mac 现场复验与同一帧分段计时。M13 的 Apple 转色指标不可直接套在 Android MediaCodec 上。Android 系统输入法、权限、读屏及真实设备联调待复核。"
   ]
 }
