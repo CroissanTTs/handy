@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 79,
+  "revision": 80,
   "phase": "paused",
-  "tested_commit": "76209e511d86c8a6fc82c6026adbe4e3c3adea2f",
+  "tested_commit": "bfae947508988420bd6f4be95df8ee3fa4e17e4b",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
@@ -112,7 +112,10 @@
     "b4da137 的 patches/apple-80-check.patch 更新 Apple 80 记录页、配套检查和 handy-80.md。以 Mac 交互设计 V2 原稿为准，默认 RC 24 与 RC 16，旧版链接和记录保留。本次未更换两端安装包。",
     "Apple d92096a 第 155 版确认 W-056 的验收页与旧记录检查已通过。Mac 81 的文档标记、切换桌面和解码诊断按 Mac 端 V2 表同步，iPhone 与 iPad 沿用 80。",
     "5875963 提供 Windows RC 25 与 Android RC 17。Windows 在全宽滚动不匹配时检查固定侧栏并去掉页眉变化，复用逐像素相同的正文。Windows 和 Android 在原有的详细诊断内显示视频分段，移动端标出含排队的输出时间和纹理接收，固定刷新实际等过才显示等待详情。协议、确认节奏、权限和签名沿用上一版。",
-    "76209e5 提供 patches/apple-81-interop.patch 和四个视图的 Android 组件检查。测试源固定在 5875963，操作和统计口径见 docs/collaboration/windows-apple-rc25.md。"
+    "76209e5 提供 patches/apple-81-interop.patch 和四个视图的 Android 组件检查。测试源固定在 5875963，操作和统计口径见 docs/collaboration/windows-apple-rc25.md。",
+    "已收到 W-057 合成对照与 W-058 移动端逐控件表。Apple 第 164 版未改变这份表。Android RC 20 按该表核对 M01 到 M26 全部 150 条。105 条在相应条件下对齐，45 条单列 Android 扩展、系统差异及能力缺口。见 docs/collaboration/android-v2-controls.json 和 windows-apple-rc26.md。",
+    "按 Apple 82 移动端布局重做按钮图形、折叠键盘、输入工具、电脑键盘、快捷操作、设备与文件状态。保留 Android 旋转、体感鼠标等扩展。限制前台 Mac 剪贴板同步。Windows RC 26 提供受授权的纯文字读取，剪贴板含文件时直接拒绝。旧 Windows 不开放新入口。",
+    "bfae947 提供 patches/apple-82-interop.patch，对照 b06b5ac，固定 Windows RC 26、Android RC 20 代码 474fceb。已审阅 Apple 第 164 版的标记分段计时与回环结果，取帧和实屏继续分开记录。"
   ],
   "checks": [
     "Android 0.14.0-rc.2 已通过 1876 项 Python 测试、Java 与 JNI 检查。模拟器核对横竖屏、五种尺寸和大字体，验证长按回调先于拖拽、实际按键顺序及双指捏放不发鼠标消息。1080p 合成代码页在 60 Hz 回环上全屏每秒绘制 59.38 次。振动强度与真机体验待确认。见 docs/release-0.14.0-rc.2.md。",
@@ -245,10 +248,12 @@
     "A-059 追加 python -m tests.pc_switch_smoke。每组五轮，条纹文档两种策略六帧均为 78,408 字节且无清晰修复。密集文字计入末尾修复后中位数从 283,799 降为 194,318 字节，停稳逐像素一致。详见 windows-apple-rc24.md。离线预算不代表实机延迟或吞吐。",
     "1920 × 1080 合成内容按 Mac 81 的 24 步序列回放，四组共 96 帧逐像素一致。页眉标记跨入侧栏时从 228954 降为 25510 字节，24 次更新全部复用。另 140 组共 420 帧随机验证一致。只计媒体包，合成结果不代表公网流量。",
     "Windows 60 Hz 档 1080p 合成 TLS 回环，4 ms 往返、10 Mbps，下行视频 16 秒实测 36.97 Hz、476.51 KB/s，592/592 确认，反馈 P95 120.2 ms。每个方向和滚动序列均校验通过。未达到 60 Hz 与 30 ms 联合目标，结果不能与 Apple 解码频率直接比较。",
-    "完整 pytest 3578 项、打包 34 项、Android 离线 UI 98 项通过，含 API 21 和 34 手机平板横竖屏诊断状态。核对 ZIP 2453 项及 APK 签名与权限、正反应用 Apple 补丁、20 类 Android 对接源和联调器编译。RC17 临时模拟器不可用，尚无 RC17 真机验收。"
+    "完整 pytest 3578 项、打包 34 项、Android 离线 UI 98 项通过，含 API 21 和 34 手机平板横竖屏诊断状态。核对 ZIP 2453 项及 APK 签名与权限、正反应用 Apple 补丁、20 类 Android 对接源和联调器编译。RC17 临时模拟器不可用，尚无 RC17 真机验收。",
+    "完整 pytest 3597 项和打包 34 项通过。核对 Windows RC 26 压缩包 2468 项、目录散列、740 个源码文件、41 项变动及 9 个语音资源。Android RC 20 校验签名、权限、四种架构与版本。Apple 联调补丁正向、反向和重新应用及 20 个通信类和联调器编译通过。",
+    "Android 离线 UI 175 项通过，覆盖 API 21、28、34、35。合成界面对照页按 83 个场景收录 57 张 Apple 和 82 张 Android 图，检查 320 至 1440 宽度和两种主题。未验收真机输入法、TalkBack、文件提供方、授权弹窗和真实双机。"
   ],
   "next": [
-    "优先按 Mac 原稿核对 Android 全部移动页面，W-058 索取完整表，继续跟进 W-057 与 Apple 的更新。",
+    "跟进 W-059、A-059 与 Apple 新需求。按 Mac 当前设计表和原稿逐条复核移动端，有页面变动且缺表时先索取。",
     "原定时任务仍暂停。实机验收等待机主在场。保持原先的配对、权限和隐私边界。"
   ],
   "requests": [
@@ -587,6 +592,12 @@
       "revision": 1,
       "task": "机主要求移动端逐页以你手上的 iOS、iPadOS 设计稿和实际界面为准，尤其不再用字符代替按钮图标。V2 与 77 表已收到，但缺少覆盖全部移动页面的逐控件表。请优先提供你当前的移动端 UI 设计表和原稿索引，明确 Apple 80 后有哪些修订。",
       "acceptance": "请用 Git 给出 iPhone 与 iPad 横竖、深浅主题下各页的入口、顺序、文案、图标语义、尺寸与点击区、选中和禁用、收起与恢复。重点是直接输入、电脑键盘、快捷键编辑、工具栏、画面、设备与文件、剪贴板和语音。可引用现有表、源码与样张逐项补缺，标注平台专属与无稿项，勿含真实数据。"
+    },
+    {
+      "id": "W-059",
+      "revision": 1,
+      "task": "请参照 windows-apple-rc26.md 复验 Windows RC 26 和 Android RC 20。Apple PCClipboard.fetchText() 访问 Windows 时，请仅在 clipboard-text-read-v1 可用时发送 {\"type\":\"get_text\"}。旧 Windows 禁用编辑器读取并保留可用写入。Mac 主机仅返回文字的 get 保持原义。继续以 Apple 提供的设计表和原稿为准，有页面调整请同步对应控件行。",
+      "acceptance": "用 bfae947 的补丁或在新稿合入同一测试入口，只跑合成回环。Windows 选 --rc15 --rc15-26，分别测 --sessions-only handoff、motion、video，后两项加 --release-motion。Android 选 --rc20 --covers。请回报版本、反馈标记和耗时口径，并核对文件混入、只读、临时授权、撤权和切机下的剪贴板状态。"
     }
   ],
   "replies": [
@@ -960,6 +971,6 @@
   "blockers": [
     "A-005 等待用户在场做真实双机确认。未在 Windows 环境运行 Xcode、Apple 实机、同网 Bonjour 列表、真实桌面、实体键盘、系统输入法和跨网画质延迟验收。",
     "A-043、A-044、A-052 和 A-054 尚缺真实 Mac 冷接入、系统应用滚轮和实显对照。16 秒合成视频绘制 48.73 与 55.04 Hz，回显 P95 为 86.6 与 76.4 ms，未达到稳定 60 Hz、回显 30 ms。",
-    "A-056、A-059 的真实 Mac 应用切换、桌面手感及联合性能仍需机主在场。Apple 第 155 版确认 W-056。"
+    "A-056、A-059 仍待真实 Mac 现场复验与同一帧的分段性能核对。M06 的临时用途、诊断能力和 Android 实机交互差异见 windows-apple-rc26.md。"
   ]
 }
