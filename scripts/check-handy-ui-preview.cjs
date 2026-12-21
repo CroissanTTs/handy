@@ -22,17 +22,24 @@ async function run(){
   // decode using the original schema, even after another build is selected.
   const openRelease = async(build,route,suite='rc23a14')=>{
     await page.goto(sheet+'#apple'+build+'-'+route+(suite?'-'+suite:''))
-    const expected=suite||(build.endsWith('79')?'rc23a14':'rc22a13')
+    const expected=suite||(Math.max(...build.split('mac').map(Number))>=79?'rc23a14':'rc22a13')
     await page.waitForFunction(([b,r,s])=>$('build').value===b&&$('route').value===r&&$('suite').value===s,[build,route,expected])
     return page.evaluate(id=>({ids:[...document.querySelectorAll('#list [data-id]')].map(el=>el.dataset.id),
       key:storeKey(id),version:version(id),input:!$('inputModeField').hidden}),route)
   }
-  for(const build of ['77','78','78mac79','75mac79']){
+  for(const build of ['77','78','78mac79','75mac79','80','80mac79','78mac80','75mac80']){
     for(const route of routes75){
       const {ids,key,version,input}=await openRelease(build,route)
       const android=route.startsWith('android'),host=['phone','pad','pcmac','androidmac'].includes(route)
       const mac=Number(build.slice(-2)), mobile=Number(build.slice(0,2))
       assert.equal(ids.length,new Set(ids).size,'duplicate '+build+route)
+      const appleController=route==='macpc'?mac>=80:!android&&route!=='pcmac'&&mobile>=80
+      const appleReceiver=host&&mac>=80
+      for(const id of ['presence80','end80','takeover80','motion80'])assert.equal(ids.includes(id),appleController,key+id)
+      assert.equal(ids.includes('keyboard80'),appleController&&route!=='macpc',key)
+      assert.equal(ids.includes('graphics80'),appleReceiver,key)
+      assert.equal(ids.includes('owner80'),appleReceiver,key)
+      if(appleController)assert(!ids.includes('busy70')&&!ids.includes('occupancy69'))
       assert.equal(ids.includes('click78'),host&&mac>=78,key)
       assert.equal(ids.includes('home79'),host&&mac>=79,key)
       assert.equal(ids.includes('space79'),route==='pcmac'&&mac>=79,key)
@@ -47,6 +54,15 @@ async function run(){
       if(route==='pcmac'&&mac===79)assert.equal(key,'handy-check-w23a14-79-pcmac')
     }
   }
+  const tablet80=await openRelease('80','pad','')
+  assert.equal(tablet80.version,'Apple 80')
+  await page.click('[data-id=takeover80] [data-status=pass]')
+  const olderHost=await openRelease('80mac79','pad')
+  assert.equal(olderHost.version,'iPad 80 · Mac 79')
+  assert.notEqual(olderHost.key,tablet80.key)
+  assert.equal(await page.getAttribute('[data-id=takeover80] [data-status=pass]','aria-pressed'),'false')
+  await openRelease('80','pad')
+  assert.equal(await page.getAttribute('[data-id=takeover80] [data-status=pass]','aria-pressed'),'true')
   const pc78=await openRelease('78','pcmac')
   assert.equal(pc78.key,'handy-check-w23a14-78-pcmac')
   await page.click('[data-id=click78] [data-status=pass]')
@@ -92,7 +108,7 @@ async function run(){
   await page.goto(sheet)
   await page.reload()
   assert.deepEqual(bad,[])
-  console.log('32 RC 23 / Android 14 routes, Mac 79 access, scroll choices and history isolation passed')
+  console.log('64 RC 23 / Android 14 routes, Apple 80 controls, Mac 79 access, scroll choices and history isolation passed')
   if(process.argv.includes('--rc23'))return
   const candidates=['76','76mac74','76mac75','74mac76','75mac76','77','75mac77','78','75mac78','78mac77','77mac78']
   for(const build of candidates){

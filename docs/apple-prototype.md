@@ -2,6 +2,18 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
+## Apple 80 的状态、接管和交互
+
+[试用统一交互稿](collaboration/handy-design-v2.html#v80-live) · [结果与待测项](collaboration/handy-80.md) · [iPad 连接 Mac](collaboration/handy-device-check.html#apple80-pad-rc23a14) · [iPhone 连接 Windows](collaboration/handy-device-check.html#apple80-phonepc-rc23a14) · [Windows 控制 Mac](collaboration/handy-device-check.html#apple80-pcmac-rc23a14)
+
+- 打开「我的电脑」，查看设备名旁的颜色和文字。已配对的设备在列表可见时依次检查。绿色「空闲」、橙色「控制中」、灰色「离线」。旧主机未提供状态时显示「状态未知」，仍可尝试连接。检测不占用桌面，也不会发出配对请求。
+- 点击正在使用的设备进行连接。主机核实了控制端名称时，弹窗会说明是谁在用。点「返回」不影响现有桌面。只有取得有效接管许可才会出现「断开并连接」。暂时掉线会先尝试恢复。失败或被接管时有原因提示，已被接管的设备不会自动抢回。旧版不提供具体结束原因时，界面只显示能确定的情况。
+- iPhone、iPad 点「设置 → 输入与操作 → 虚拟键盘」。连接后也可以点「输入」，打开带 V 的 Handy 键盘，点「配列与配色」，窄屏显示「配色」。按键特效默认关闭。Mac 和 Windows 的选择独立保存在本台控制设备。设备切换、弹窗和悬浮工具条的过渡跟随系统「减弱动态效果」。视频和光标不做补间。
+- Mac 收到连续滚动、窗口拖动或切换空间的操作时更早检查画面变化，继续遵守带宽和显示确认限制。[跨端实现与测量条件](collaboration/apple-windows-controls.md#apple-80-的联调结果)记录了本机合成对照。真实网络上的帧率、回显与总下行需要一起实测。
+- 通过 Tailscale 地址连接时保持 Tailscale 在线。如果系统代理影响该地址，可为当前目标开启「优先直连」。选项随换地址或退出清除。它不更改 Tailscale 的底层传输路径，也不取消身份核对。
+
+需要对比升级前后时，可分别记录[移动 80 与 Mac 79](collaboration/handy-device-check.html#apple80mac79-pad-rc23a14)和[移动 75 与 Mac 80](collaboration/handy-device-check.html#apple75mac80-pad-rc23a14)。RC 23 和 Android RC 14 是互通基线。新版状态、动效和中断原因在 Windows 与 Android 上的实现要按对应构建单独确认。
+
 ## Mac 79 的远程主窗口
 
 已配对并取得屏幕和键鼠权限的主控制端，在普通桌面上可以看到并操作 Handy。点击程序坞图标或菜单栏里的「显示 Handy」能找回收起的窗口。窗口在前台时，原有键盘映射继续生效。Windows 上的 Ctrl + ← / → 可用于 macOS 的左右空间，左 Ctrl 映射为 ⌘ 时请使用未改映射的右 Ctrl。详见 [79 跨端验收](collaboration/handy-79.md)。

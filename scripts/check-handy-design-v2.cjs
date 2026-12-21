@@ -31,8 +31,15 @@ async function run() {
       visited.add(link);
     }
     assert.equal(ids.length, 64);
-    await page.goto(pathToFileURL(source).href);
-    await ready('home');
+    async function landing(file) {
+      await page.goto(pathToFileURL(file).href);
+      await page.waitForSelector('#v80 [data-state="idle"]');
+      assert.equal(await page.isVisible('#app'),false);
+      assert.equal(await page.locator('#routes80 a[aria-current]').getAttribute('href'),'#v80');
+      await page.click('#v80 a[href="#home"]');
+      await ready('home');
+    }
+    await landing(source);
     async function nextEdition(width, height) {
       await page.setViewportSize({width,height});
       await page.click('#review80');
@@ -281,8 +288,7 @@ async function run() {
     await ready('home');
     process.stdout.write(ids.length + ' offline references checked, ' + total + ' labelled regions, four toolbar pairs at five viewports\n');
     if(process.argv[2]){
-      await page.goto(pathToFileURL(path.resolve(process.argv[2])).href);
-      await ready('home');
+      await landing(path.resolve(process.argv[2]));
       await nextEdition(810,1080);
       for(const id of ids){
         await visit(id);

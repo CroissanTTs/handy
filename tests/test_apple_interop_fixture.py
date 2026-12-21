@@ -14,7 +14,8 @@ FIXTURE = Path(__file__).resolve().parents[1] / "docs/protocol/apple-pc-v3-sessi
 
 # This synthetic desktop grants files and input, with clipboard and video off.
 CURRENT_DESKTOP_CAPABILITIES = [
-    "input", "keyboard-104-v1", "files-v1", "files-v2", "reconfigure", "display-pause-v1"
+    "input", "keyboard-104-v1", "mac-regional-keys-v1", "files-v1", "files-v2",
+    "reconfigure", "display-pause-v1", "desktop-end-v1",
 ]
 
 
