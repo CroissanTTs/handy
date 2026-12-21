@@ -6,10 +6,10 @@
 
 [使用步骤、版本组合和验证记录](collaboration/handy-82.md)
 
-本轮沿用[同一份 V2](collaboration/handy-design-v2.html#v80-live)。iPhone 和 iPad 支持 15.0 及以上版本。Apple 82 作控制端时，在移动端点左上信号，再点「详细诊断」。Mac 在会话统计中查看。Windows RC 24 和 Android RC 16 沿用各自可观测的阶段。
+本轮沿用[同一份 V2](collaboration/handy-design-v2.html#v80-live)。iPhone 和 iPad 支持 15.0 及以上版本。Apple 82 作控制端时，在移动端点左上信号，再点「详细诊断」。Mac 在会话统计中查看。[Windows RC 25 控制 Mac](collaboration/handy-device-check.html#apple82-pcmac-rc25a17)记录两秒窗口内的 PyAV 解码和转色。[Android RC 17 控制 Mac](collaboration/handy-device-check.html#apple82-androidmac-rc25a17)和[控制 Windows](collaboration/handy-device-check.html#apple82-androidpc-rc25a17)均分开记录最近一秒的输出与纹理接收。RC 24 与 RC 16 的记录保留在原对照组。
 
-- 在 [iPad 控制 Mac](collaboration/handy-device-check.html#apple82-pad-rc24a16)、[iPhone 控制 Windows](collaboration/handy-device-check.html#apple82-phonepc-rc24a16)或 [Mac 控制 Windows](collaboration/handy-device-check.html#apple82-macpc-rc24a16)中，展开「全屏视频实测」下的「详细诊断采样」。只记录读数，避免填写真实地址、设备名或画面内容。
-- 仅升级控制端可对照[移动 82 与 Mac 79](collaboration/handy-device-check.html#apple82mac79-pad-rc24a16)、[移动 82 与 Mac 81](collaboration/handy-device-check.html#apple82mac81-pad-rc24a16)。只升级主机可用[移动 75 与 Mac 82](collaboration/handy-device-check.html#apple75mac82-pad-rc24a16)。旧控制端不能补测新读数。
+- 在 [iPad 控制 Mac](collaboration/handy-device-check.html#apple82-pad-rc25a17)、[iPhone 控制 Windows](collaboration/handy-device-check.html#apple82-phonepc-rc25a17)或 [Mac 控制 Windows](collaboration/handy-device-check.html#apple82-macpc-rc25a17)中，展开「全屏视频实测」下的「详细诊断采样」。只记录读数，避免填写真实地址、设备名或画面内容。
+- 仅升级控制端可对照[移动 82 与 Mac 79](collaboration/handy-device-check.html#apple82mac79-pad-rc25a17)、[移动 82 与 Mac 81](collaboration/handy-device-check.html#apple82mac81-pad-rc25a17)。只升级主机可用[移动 75 与 Mac 82](collaboration/handy-device-check.html#apple75mac82-pad-rc25a17)。旧控制端不能补测新读数。
 - 移动预览包用 `nice -n 19 python3 -IB scripts/build-mobile-local.py --check-devices preview --build 82` 预检。不会登记、配对、安装或启动实机。
 
 ## Mac 81 的滚动和桌面切换

@@ -16,7 +16,7 @@ async function run(){
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
   await page.goto(sheet)
   assert.equal(await page.inputValue("#build"),"82")
-  assert.equal(await page.inputValue("#suite"),"rc24a16")
+  assert.equal(await page.inputValue("#suite"),"rc25a17")
   const routes75=['androidmac','pcmac','phone','pad','androidpc','macpc','phonepc','padpc']
   // RC 23 and Android 14 have their own history. Old hashes must still
   // decode using the original schema, even after another build is selected.
@@ -30,6 +30,96 @@ async function run(){
   }
   const appleBuilds=['77','78','78mac79','75mac79','80','80mac79','78mac80','75mac80','80mac81','78mac81','75mac81',
     '82','82mac79','82mac80','82mac81','80mac82','78mac82','75mac82']
+  // The RC 25 viewer and RC 17 Android surface have different clocks.
+  // Choose by the actual controller, including in saved mixed-build rows.
+  for(const build of appleBuilds){
+    for(const route of routes75){
+      const {ids,key,version}=await openRelease(build,route,'rc25a17')
+      const android=route.startsWith('android'),win=route==='pcmac'
+      const host=['phone','pad','pcmac','androidmac'].includes(route)
+      const mac=Number(build.slice(-2)),mobile=Number(build.slice(0,2))
+      const apple=!win&&!android&&(route==='macpc'?mac:mobile)>=82
+      assert.equal(new Set(ids).size,ids.length,key)
+      assert.equal(ids.includes('stages82'),apple,key)
+      assert.equal(ids.includes('stages25'),win,key)
+      assert.equal(ids.includes('stages17'),android,key)
+      assert.equal(ids.includes('scroll81'),host&&mac>=81,key)
+      assert.equal(ids.includes('motion80'),android||win||(route==='macpc'?mac:mobile)>=80,key)
+      assert.equal(ids.includes('graphics80'),!host||mac>=80,key)
+      if(route.includes('pc'))assert(version.includes('Windows 0.15 RC 25'),version)
+      if(android)assert(version.includes('Android 0.15 RC 17'),version)
+      assert.equal(key.startsWith('handy-check-w25a17-'),!['phone','pad'].includes(route),key)
+      assert.deepEqual(await page.evaluate(()=>[!$('receive82').hidden,!$('ticks82').hidden,
+        !$('receive25').hidden,!$('pc25').hidden,!$('android17').hidden]),
+        [apple,apple&&route!=='macpc',win||android,win,android],key)
+    }
+  }
+  const enterMetrics=async(values)=>{
+    for(const [name,value] of Object.entries(values)){
+      await page.fill('#'+name,String(value))
+      await page.locator('#'+name).blur()
+    }
+  }
+  await openRelease('82','pcmac','rc25a17')
+  if(!await page.isVisible('#videoMode'))await page.click('#motionDetails > summary')
+  await page.selectOption('#videoMode','video')
+  await page.click('#receive25 > summary')
+  await page.setViewportSize({width:320,height:568})
+  await enterMetrics({pcSamples:104,pcDecodeMS:2.73,pcRGBMS:0.91,pcHeld:5,pcWaitMS:9.1,pcReplaced:2})
+  await page.click('[data-id=stages25] [data-status=pass]')
+  assert.match(await page.inputValue('#note'),/PyAV.*2\.73/)
+  assert.match(await page.inputValue('#note'),/转色.*0\.91/)
+  assert(!/纹理接收/.test(await page.inputValue('#note')))
+  assert.match(await page.innerText('#motionHint'),/实显未测/)
+  assert.match(await page.innerText('#motionHint'),/回显未测/)
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
+  await openRelease('82','pcmac','')
+  assert.equal(await page.inputValue('#suite'),'rc24a16') // bookmarked without a suffix
+  assert.equal(await page.inputValue('#pcDecodeMS'),'')
+  assert(!/PyAV/.test(await page.inputValue('#note')))
+  await page.selectOption('#suite','rc25a17')
+  assert.equal(new URL(page.url()).hash,'#apple82-pcmac-rc25a17')
+  assert.equal(await page.inputValue('#pcDecodeMS'),'2.73')
+  await page.selectOption('#route','androidmac')
+  assert.match(await page.innerText('#guide'),/Android 0\.15 RC 17/)
+  assert.equal(await page.inputValue('#pcDecodeMS'),'')
+  await enterMetrics({androidSamples:129})
+  assert.equal(await page.locator('#androidSamples').evaluate(el=>el.validity.rangeOverflow),true)
+  assert(!/129/.test(await page.inputValue('#note')))
+  await enterMetrics({androidSamples:60,androidOutputMS:2.25,androidTextures:59,androidTextureMS:1.03,
+    androidHeld:2,androidWaitMS:3.2,androidReplaced:1})
+  assert.match(await page.inputValue('#note'),/输入到取出.*2\.25/)
+  assert.match(await page.inputValue('#note'),/纹理接收.*59/)
+  assert(!/转色|PyAV/.test(await page.inputValue('#note')))
+  assert.match(await page.innerText('#motionHint'),/实显未测/)
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
+  await enterMetrics({androidReplaced:3})
+  assert.match(await page.innerText('#motionHint'),/同一次采样/)
+  await enterMetrics({androidReplaced:1})
+  assert(!/同一次采样/.test(await page.innerText('#motionHint')))
+  await page.selectOption('#videoMode','office')
+  assert.equal(await page.inputValue('#androidTextures'),'')
+  await page.reload()
+  if(!await page.isVisible('#videoMode'))await page.click('#motionDetails > summary')
+  await page.selectOption('#videoMode','video')
+  assert.equal(await page.inputValue('#androidTextureMS'),'1.03')
+  await page.selectOption('#route','pcmac')
+  assert.equal(await page.inputValue('#pcRGBMS'),'0.91')
+  assert.equal(await page.getAttribute('[data-id=stages25] [data-status=pass]','aria-pressed'),'true')
+  await page.selectOption('#route','androidpc')
+  assert.equal(await page.inputValue('#androidTextureMS'),'')
+  if(!await page.isVisible('#peer'))await page.click('#compare > summary')
+  await page.selectOption('#peer','androidmac')
+  assert.match(await page.locator('[data-metric=androidTextureMS]').textContent(),/1\.03/)
+  await page.selectOption('#suite','rc24a16')
+  assert.equal(await page.locator('[data-metric=androidTextureMS]').count(),0)
+  await page.setViewportSize({width:1310,height:954})
+  await page.evaluate(()=>localStorage.clear())
+  await page.goto(sheet)
+  await page.reload()
+  assert.deepEqual(bad,[])
+  console.log(appleBuilds.length*routes75.length+' RC 25 / Android 17 routes, timing windows, storage and old links passed')
+  if(process.argv.includes('--rc25'))return
   // W-056. Match features to each endpoint, not to the selected Apple label.
   for(const build of appleBuilds){
     for(const route of routes75){
@@ -997,7 +1087,7 @@ async function run(){
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
   assert.equal(await page.inputValue("#build"),"82")
-  assert.equal(await page.inputValue("#suite"),"rc24a16")
+  assert.equal(await page.inputValue("#suite"),"rc25a17")
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{
     await page.goto(sheet+'#apple'+build+'-'+route)

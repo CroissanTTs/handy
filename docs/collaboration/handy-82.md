@@ -17,12 +17,20 @@
 
 | 方向 | 当前验收入口 | 对照 |
 | --- | --- | --- |
-| iPad 控制 Mac | [82 与 82](handy-device-check.html#apple82-pad-rc24a16) | [只升控制端，保持 Mac 79](handy-device-check.html#apple82mac79-pad-rc24a16) · [保持 Mac 81](handy-device-check.html#apple82mac81-pad-rc24a16) |
-| iPhone 控制 Mac | [82 与 82](handy-device-check.html#apple82-phone-rc24a16) | [移动 80 控制 Mac 82](handy-device-check.html#apple80mac82-phone-rc24a16) |
-| Apple 控制 Windows RC 24 | [iPhone](handy-device-check.html#apple82-phonepc-rc24a16) · [iPad](handy-device-check.html#apple82-padpc-rc24a16) · [Mac](handy-device-check.html#apple82-macpc-rc24a16) | [iPad 80](handy-device-check.html#apple80-padpc-rc24a16) |
-| Windows、Android 控制 Mac | [Windows RC 24](handy-device-check.html#apple82-pcmac-rc24a16) · [Android RC 16](handy-device-check.html#apple82-androidmac-rc24a16) | [Android 控制 Windows](handy-device-check.html#apple82-androidpc-rc24a16) |
+| iPad 控制 Mac | [82 与 82](handy-device-check.html#apple82-pad-rc25a17) | [只升控制端，保持 Mac 79](handy-device-check.html#apple82mac79-pad-rc25a17) · [保持 Mac 81](handy-device-check.html#apple82mac81-pad-rc25a17) |
+| iPhone 控制 Mac | [82 与 82](handy-device-check.html#apple82-phone-rc25a17) | [移动 80 控制 Mac 82](handy-device-check.html#apple80mac82-phone-rc25a17) |
+| Apple 控制 Windows | RC 25 · [iPhone](handy-device-check.html#apple82-phonepc-rc25a17) · [iPad](handy-device-check.html#apple82-padpc-rc25a17) · [Mac](handy-device-check.html#apple82-macpc-rc25a17) | RC 24 · [iPhone](handy-device-check.html#apple82-phonepc-rc24a16) · [iPad](handy-device-check.html#apple82-padpc-rc24a16) · [Mac](handy-device-check.html#apple82-macpc-rc24a16) |
+| Windows 控制 Mac | [RC 25](handy-device-check.html#apple82-pcmac-rc25a17) | [RC 24](handy-device-check.html#apple82-pcmac-rc24a16) |
+| Android 控制 Mac | [RC 17](handy-device-check.html#apple82-androidmac-rc25a17) | [RC 16](handy-device-check.html#apple82-androidmac-rc24a16) |
+| Android 控制 Windows | [RC 17 与 RC 25](handy-device-check.html#apple82-androidpc-rc25a17) | [RC 16 与 RC 24](handy-device-check.html#apple82-androidpc-rc24a16) |
 
-进入「全屏视频实测」，先选择画面策略，再按需展开「详细诊断采样」。各版本、连接方向和策略独立保存。控制端无此能力时隐藏。只记同一时段的数字，不提交地址、名称、画面、按键或日志。
+进入「全屏视频实测」，先选择画面策略，再按需展开「详细诊断采样」。记录按实际参与的端、版本和策略保存。纯 Apple 连接不因切换 Windows 对照组丢失记录。旧的 Apple 82 无版本后缀链接保留 Windows RC 24 与 Android RC 16。只记同一时段的数值，不提交地址、名称、画面、按键或日志。
+
+- **Windows RC 25 控制端**在同一个两秒统计窗口读取 H.264 帧数、PyAV 平均解码、原尺寸 RGB 转色与界面队列等待。轮询造成的额外延迟不含在等刷新计时里。
+- **Android RC 17 控制端**在最近一秒读取最多 128 个成功输出。输入到取出包含排队。成功输出与纹理接收分开填，不能用两者之差推算转色。若显示替换计数，成功输出应等于纹理接收和被替换之和。完成等待的帧数不能超过纹理接收数。
+- **Apple 82 控制端**按上文记录。Mac 不显示移动端的图层等待。连接 Windows 不会让 Apple 控制端获得 PyAV 或 MediaCodec 的计时。
+
+对照窗口与实现可查阅[Windows 和 Android 的 RC 25 交接说明](https://github.com/CroissanTTs/handy/blob/76209e5/docs/collaboration/windows-apple-rc25.md)。这些读数只用于查找耗时，留空的项目不按零计算。
 
 ## 如何判断
 
@@ -93,6 +101,8 @@ Apple 82 继续使用 Baseline。本次临时比较普通 High 与 [VideoToolbox
 - 离线验收页对照 RC 24 与 Android RC 16 共 144 组组合，RC 23 与 RC 14 另 144 组。已核对历史链接、策略、跨版本记录、窄屏和缺少实显数据时的提示。此处的组合数仅指记录页覆盖范围。
 
 ## Windows RC 25 与 Android RC 17 合成复验
+
+离线验收页的 `--rc23` 检查已按顺序覆盖 RC 25 / 17、RC 24 / 16、RC 23 / 14 各 144 个版本与方向组合。包含 320 点窄屏、两位小数、采样上限、模式切换、历史链接与重开记录。页面测试不计为真机连接。
 
 对应 W-057。固定 [Windows 与 Android 源码](https://github.com/CroissanTTs/handy/tree/58759630387dbbf4e7481a8314850c8ac1781264)、[对照说明](https://github.com/CroissanTTs/handy/blob/76209e511d86c8a6fc82c6026adbe4e3c3adea2f/docs/collaboration/windows-apple-rc25.md)和 [Apple 82](https://github.com/CroissanTTs/handy/tree/625bde40936541869c220cc50b3d611dd1af090d)。在 Apple d92096a 的两个脚本临时副本验证 76209e5 补丁可正反应用，按测试端点合入当前分支后逐字节比对。保留 81 的发送端改动、82 的诊断和 [V2 原稿与移动控件表](handy-design-v2-controls.md)。测试不接触真实桌面、键鼠、账号或配对。
 
