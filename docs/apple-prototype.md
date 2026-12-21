@@ -2,6 +2,13 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
+## Apple 87 的滚动与切换电脑
+
+- 本轮核对 Windows 0.15 RC 29、Android 0.15 RC 28，移动端继续支持 iOS 和 iPadOS 15.0。原先使用预览版的设备请使用相同身份的升级包，避免创建第二个应用。
+- 在桌面内点信号旁的切换按钮，列表只切换连接。点「连接另一台电脑」回到设备页，点顶部标签名称切回原连接，叉号只关闭该标签。紧凑高度下列表自己滚动，当前项保持可见。「仅显示」会话从设备详情切回时仍保留原权限。[共用原稿与控件表](collaboration/handy-design-v2-controls.md#m27)
+- Mac 发送连续滚动时优先检查上一段运动区域，仍逐像素核对。Apple 接收端在大幅竖直移动时复用备用画布，固定栏保持原位置。暂停和空闲时释放备用画布。请核对图文混排、转向、视口切换和恢复后的第一帧。[合成能耗对照](collaboration/handy-frame-efficiency.md#apple-87-的接收端滚动)
+- [双向合成回环](collaboration/apple-windows-controls.md#apple-87-与-windows-rc-29android-rc-26)未包含显示扫描。Mac 发送的两轮 1080p 视频中，输入到取帧 P95 为 37.39 和 37.96 ms。仍需在真机验证每秒下载峰值、实际显示频率和输入到可见反馈。
+
 ## Apple 86 的滚动与临时邀请
 
 [iPad 控制 Windows](collaboration/handy-device-check.html#apple86-padpc-rc28a25) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple86-phone-rc28a25) · [Windows 控制 Mac](collaboration/handy-device-check.html#apple86-pcmac-rc28a25) · [Android 控制 Mac](collaboration/handy-device-check.html#apple86-androidmac-rc28a25) · [Mac 控制 Windows](collaboration/handy-device-check.html#apple86-macpc-rc28a25)
