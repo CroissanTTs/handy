@@ -130,6 +130,48 @@ Apple 82 的控制端在选择每秒 30 帧时，仍对收到的每个 H.264 画
 
 CPU 时间下降，但全屏 60 帧的进程能量均值没有下降。全屏 60 帧下，关闭分块时的性能核周期占比升到 61% 至 74%，转色均值由 0.61 至 0.63 ms 增至 0.82 至 0.89 ms。拖动时上游也出现个别超过 40 ms 的采集和发送间隔。尚未对旧 iPad 验证，因此 83 沿用系统默认分块。
 
+## Apple 85 的 Mac 全帧发送
+
+### 减少从画布到编码器的一次复制
+
+在已有的 60 帧全帧 H.264 硬件会话中，发送端把桌面归一化到 [VideoToolbox 提供的像素缓冲池](https://developer.apple.com/documentation/videotoolbox/vtcompressionsessiongetpixelbufferpool(_:))。1920 × 1080 的 BGRA 每帧少复制 8,294,400 字节，若每秒 60 帧都命中，少复制约 498 MB 的像素。这个数字只表示一次内存复制的数据量，不代表网络流量、内存总线实测或整机功耗。
+
+仅在协商字典、码率至少 4096 kbps、面积至少 1280 × 720、宽高均为偶数、行紧密排列、未启用区域编码时尝试复用。首次编码、复用同一捕获图和不支持此格式的驱动继续走普通路径。按 [Core Video 的锁定要求](https://developer.apple.com/documentation/corevideo/cvpixelbufferlockbaseaddress(_:_:))配对解锁，先释放绘制上下文，再[提交编码](https://developer.apple.com/documentation/videotoolbox/vtcompressionsessionencodeframe(_:imagebuffer:presentationtimestamp:duration:frameproperties:sourceframerefcon:infoflagsout:))。已提交的表面只读，不能再次当作绘图草稿。帧超出预算时不替换上一张参照图，后续通过独立帧恢复解码。提交失败需要 JPEG 时，从原图重新绘制。
+
+### 结果与代价
+
+第一轮把硬件压缩和解码单独拿出来测，每种场景每种方式两轮，每轮 240 张 1080p 合成图。全屏和拖动的解码核对结果分别一致，PSNR 为 31.614 和 40.994 dB。每轮没有丢帧，编码总字节分别为 1,761,078 和 895,974。发送进程每帧能量计数分别降低 8.7% 和 15.0%，CPU 时间分别降低 12.2% 和 9.1%。这是早期短试验，不包含网络、系统采集或显示。
+
+随后对最终代码做本机 TLS 回环。A 用原来的复制方式，B 用缓冲池。全屏按 B、A、A、B，拖动按 A、B、B、A。下行 10 Mbps，RTT 4 ms，控制端选 60 帧。每轮取第 2 至 18 秒的界面回调，以及跨过两端时刻的两次发送进程计数之差。发送成本按中间成功写入的帧数归一化。表中为每组两次的均值，P95 列取两轮各自 P95 的平均。
+
+|场景|回调/秒|下行 KB/s|采集到回调 P95 ms|百万指令/帧|CPU ms/帧|进程 mJ/帧|性能核周期占比|
+|---|---:|---:|---:|---:|---:|---:|---:|
+|全屏 A|59.97|437.94|26.23|19.15|4.43|3.75|86.84%|
+|全屏 B|59.97|437.70|27.58|16.83|4.81|1.91|28.67%|
+|拖动 A|59.72|406.06|26.99|21.70|4.74|5.02|97.96%|
+|拖动 B|59.69|407.02|26.55|20.84|4.46|4.14|95.67%|
+
+全屏 B 两轮各有 959 张画面直接使用缓冲池。全屏指令减少 12.1%，CPU 时间增加 8.6%，采集到回调 P95 增加约 1.35 ms。核心分配差别很大，不能把能量计数的差值归因于省掉复制。拖动两轮各有 955 张命中，指令减少 4.0%，CPU 时间减少 6.0%，进程能量计数降低 17.4%。都没有测量屏幕或整机用电。
+
+- 全屏四轮稳定期内都没有超过 40 ms 的回调间隔。B 的两轮整段最大一秒下行分别为 457.36、460.61 KB/s。单独模拟一次硬件跳帧后可以继续解码，稳定期为 59.94 帧/秒。
+- 拖动四轮各有一个长间隔，都在约第 3.3 秒窗口折返时。额外记录每次未生成数据包的采样，一次 58.49 ms 的间隔内采到两次未变的内容，最长采样间隔为 23.47 ms。统计保留原始间隔。滚动回归为 60.00 次回调/秒，使用无损增量，视频帧为零。
+- 换成 Windows RC 27 的查看端代码，在 Mac 上合成输入、解码读回。每轮 16 秒，均为 959 张解码、71/71 个标记收到反馈。Apple 84 两轮输入到解码 P95 为 40.86、37.17 ms，Apple 85 为 42.94、39.21 ms。后者下行分别为 439.13、438.89 KB/s。不能认定输入延迟改善，实际输入到屏幕显示低于 30 ms 仍待验证。
+- 同一版 Windows 查看端的切换桌面、整页滚动、正文滚动三组各收到 24 次变化。第一张有变化的解码图分别用时 30.76、19.62、22.62 ms。Android RC 21 的 JVM 用例覆盖只看、控制和待解锁画面的替换，不评价手机解码器功耗或真实锁屏权限。
+
+### 复测
+
+在项目根目录及已配置的 Apple Python 环境中按顺序运行。只启动一个场景。将 `full60` 换为 `drag60` 或 `scroll60` 可复查其他场景。`--copy-video` 只影响临时测试程序。比较前先检查 `sender_usage.pooled_frames` 是否符合预期。
+
+```sh
+lab=$(nice -n 19 .venv/apple/bin/python -B scripts/mobile-lab/build.py new)
+nice -n 19 .venv/apple/bin/python -B scripts/mobile-lab/build.py portable "$lab"
+nice -n 19 .venv/apple/bin/python -B scripts/mobile-lab/build.py trial60 "$lab"
+nice -n 19 .venv/apple/bin/python -B scripts/mobile-lab/build.py sink "$lab"
+nice -n 19 .venv/apple/bin/python -B scripts/mobile-lab/clock_loop.py "$lab" full60 --controller-refresh 60 --copy-video
+nice -n 19 .venv/apple/bin/python -B scripts/mobile-lab/clock_loop.py "$lab" full60 --controller-refresh 60
+nice -n 19 .venv/apple/bin/python -B scripts/mobile-lab/clock_loop.py "$lab" full60 --drop-one
+```
+
 ## 继续投入的顺序
 
 - 在同一输入标记上依次记录采集前等待、画面生成、编码到写出、接收解码与等待取帧。先查等待和多余唤醒。比较稳定滚动、切换桌面、全屏视频和后台恢复，并保留静态空闲成本。
