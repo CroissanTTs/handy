@@ -13,7 +13,10 @@ PAGES = (5, 5, 8, 6, 4, 5, 5, 8, 4, 4, 4, 9, 4, 5, 5, 8, 7, 8, 9, 6, 4, 5, 4, 8,
 
 def test_each_apple_control_has_a_review_and_a_stable_address():
     audit = json.loads((ROOT / "docs/collaboration/android-v2-controls.json").read_text("utf-8"))
-    assert audit["reference"]["sha256"] == "09f3bdc7834b77b86265697c00d4d3406ce68d47fccd524fb55edb5a0658d0ba"
+    assert audit["reference"]["sha256"] == "067f247cce9400a763b52e53e93079aedbfad7d8a43ee574af0beae4c7864dca"
+    assert audit["reference"]["build"] == 84
+    assert len(audit["reference"]["revision"]) == 40
+    assert f'versionName "{audit["android"]}"' in PATCH
     pages = [(f"M{i:02}", count) for i, count in enumerate(PAGES, start=1)]
     assert [(p["page"], p["items"]) for p in audit["pages"]] == pages
     rows = audit["controls"]
@@ -43,9 +46,23 @@ def test_every_action_points_to_real_vector_artwork():
         assert vector.tag == "vector", symbol
         assert any(p.get("{http://schemas.android.com/apk/res/android}pathData") for p in vector.iter("path")), symbol
 
+    # The collapse icon is a complete keyboard and a separate down-chevron.
+    # Both states used to pass an existence check even with only a single line.
+    attribute = "{http://schemas.android.com/apk/res/android}"
+    for name in ("handy77_keyboard", "handy77_keyboard_hide"):
+        art = ET.fromstring(resources[name])
+        assert art.attrib[attribute + "viewportWidth"] == art.attrib[attribute + "viewportHeight"] == "24"
+        paths = [p.attrib[attribute + "pathData"] for p in art.iter("path")]
+        assert any(path.count("M") >= 15 for path in paths), name
+        if name.endswith("_hide"):
+            points = list(map(float, re.findall(r"\d+(?:\.\d+)?", paths[-1])))
+            assert len(points) == 6
+            x1, y1, x2, y2, x3, y3 = points
+            assert 0 < x1 < x2 < x3 < 24 and 16 < y1 == y3 < y2 < 24
+
 
 def test_v2_keyboard_srgb_including_dark_monochrome():
-    # Table order follows Apple 82. Zero represents a normal key in the last two columns.
+    # Table order follows Apple 84. Zero represents a normal key in the last two columns.
     reference = """
 c5c6c8 e5e5e6 343539 000000 000000
 e8c9cc f4dfe1 593c45 000000 000000

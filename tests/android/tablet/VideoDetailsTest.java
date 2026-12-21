@@ -101,4 +101,19 @@ public class VideoDetailsTest {
     public void tabletPortrait() throws Exception {check(true,768,1024);}
     @Test @Config(qualifiers="sw768dp-w1024dp-h768dp-land-mdpi")
     public void tabletLandscape() throws Exception {check(true,1024,768);}
+
+    @Test public void replacementWithoutAWaitHasAnIndependentExpiryAndNoFictitiousConversionTime() {
+        OfficeVideoSurface.VideoWindow window=new OfficeVideoSurface.VideoWindow();
+        window.add(1_000L,3_000_000L,0,-1);
+        String replaced=window.read(2_000L).details();
+        assertTrue(replaced,replaced.contains("解码后被替换 1 帧"));
+        assertFalse(replaced,replaced.contains("纹理接收")||replaced.contains("转色")||replaced.contains("等刷新"));
+        window.add(400_000_000L,2_000_000L,5_000_000L,1_000_000L);
+        String actual=window.read(1_000_001_000L).details();
+        assertTrue(actual,actual.contains("纹理接收 1 帧")&&actual.contains("最长 5.0 ms"));
+        assertFalse(actual,actual.contains("被替换")||actual.contains("转色"));
+        assertEquals("",window.read(1_400_000_000L).details());
+        window.clear();
+        assertEquals("",window.read(1_000L).details());
+    }
 }

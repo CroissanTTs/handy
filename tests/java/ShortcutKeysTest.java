@@ -108,6 +108,13 @@ public final class ShortcutKeysTest {
         eq(ShortcutKeys.label("CTRL+SPACE",true),"Control + 空格");
         eq(ShortcutKeys.label("RCMD+RSHIFT+S",true),"右 Cmd + 右 Shift + S");
         eq(ShortcutKeys.label("CTRL+Z",false),"Ctrl + Z");
+        eq(ShortcutKeys.summary("CTRL+ALT+S",false),"左 Ctrl + 左 Alt + S");
+        eq(ShortcutKeys.summary("RCTRL+RWIN+NUMENTER",false),"右 Ctrl + 右 Win + 数字键盘 Enter");
+        eq(ShortcutKeys.summary("CMD+SPACE",true),"左 Command + 空格");
+        eq(ShortcutKeys.summary("ROPTION+RSHIFT+ESC",true),"右 Option + 右 Shift + Esc");
+        eq(ShortcutKeys.summary("CTRL+LEFT",true),"左 Ctrl + ←");
+        eq(ShortcutKeys.summary("NUMLOCK",false),"Num Lock");
+        eq(ShortcutKeys.summary("CLEAR",true),"数字键盘 Clear");
         eq(ShortcutKeys.label("WIN+D",false),"Win + D");
         eq(ShortcutKeys.label("CTRL+SLASH",false),"Ctrl + /");
         invalid(()->ShortcutKeys.pick("CTRL+SHIFT+ALT+WIN+D","RCTRL"));

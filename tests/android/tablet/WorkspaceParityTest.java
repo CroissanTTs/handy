@@ -352,6 +352,80 @@ public class WorkspaceParityTest {
         assertEquals(List.of("pair"),sent);
     }
 
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void settingsUseTheSameGroupsAndKeepTheAndroidOptionsBelowThem() throws Exception {
+        for(int[] size:new int[][]{{620,1000},{390,844},{667,320},{320,488,1},{1024,768,1}}){
+            int w=size[0],h=size[1];
+            Context app=context(w,h,size.length>2?1.45f:1f);
+            String theme=w==620||w==667?"dark":"light";
+            HandyUi.preferences(app).edit().putString("theme",theme).remove("auto_reconnect").apply();
+            HandyWorkspace home=new HandyWorkspace(app,(action,pc,anchor)->fail(action));
+            click(home,"设置");layout(home,w,h);
+            ViewGroup form=(ViewGroup)required(home,"本机与连接").getParent();
+            int last=-1;
+            for(String title:new String[]{"本机与连接","远程桌面","共享剪贴板","输入与操作","关于","Android 选项","设备与连接","应用串流"}) {
+                int at=form.indexOfChild(required(home,title));
+                assertTrue(title,at>last);
+                View card=form.getChildAt(at+1);
+                assertTrue(card.getClipToOutline()&&card.getBackground()!=null);
+                assertTrue(title+" @ "+w+" = "+card.getWidth(),card.getWidth()<=580&&card.getWidth()>=280);
+                last=at;
+            }
+            for(String name:new String[]{"本机名称","界面外观","画质与流量","普通桌面画质","双指滚动",
+                    "快捷键设置","快捷操作","虚拟键盘","外接键盘","应用图标","语音识别","文件传输"}) {
+                View action=button(home,name);
+                assertTrue(name,action.getHeight()>=44&&action.getWidth()>=44);
+                assertFalse(name,action.getContentDescription()==null);
+            }
+            ViewGroup name=(ViewGroup)button(home,"本机名称");
+            assertTrue(name.getChildAt(name.getChildCount()-1) instanceof android.widget.ImageView);
+            assertFalse(name.getChildAt(0) instanceof android.widget.ImageView);
+            assertEquals(0,((ViewGroup)name.getParent()).indexOfChild(name));
+            assertTrue(button(home,"普通桌面画质").getParent()==button(home,"本机外观").getParent());
+            assertTrue(button(home,"普通桌面画质").getParent()!=button(home,"画质与流量").getParent());
+            android.widget.Switch reconnect=(android.widget.Switch)button(home,"短暂断线后自动重连");
+            assertTrue(reconnect.isChecked());
+            assertTrue(reconnect.getHeight()>=48);
+            assertTrue(reconnect.getTrackDrawable().getIntrinsicWidth()>=48);
+            render(home,"grouped-settings-"+w+"-"+theme);
+            reconnect.performClick();
+            assertFalse(HandyUi.preferences(app).getBoolean("auto_reconnect",true));
+            click(home,"完成");
+        }
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void picturePageKeepsTheRateAndStrategySeparateAndScrollable()throws Exception {
+        var factory=StreamProfiles.class.getDeclaredMethod("desktopMenu",HandyUi.class,boolean.class,Runnable.class,Runnable.class);
+        factory.setAccessible(true);
+        for (int[] size:new int[][]{{348,540},{260,110,1},{354,224}}) {
+            Context context=context(size[0]+40,size[1]+90,size.length>2?1.8f:1);
+            HandyUi.preferences(context).edit().putString("theme",size[0]==348?"dark":"light").apply();
+            for(boolean pc:new boolean[]{true,false}) {
+                StreamProfiles.desktopStrategy(context,pc,"auto");
+                StreamProfiles.desktopRate(context,pc,pc?4096:0);
+                int[] pressed=new int[2];
+                android.widget.ScrollView body=(android.widget.ScrollView)factory.invoke(null,new HandyUi(context),pc,
+                        (Runnable)()->pressed[0]++,(Runnable)()->pressed[1]++);
+                body.setBackgroundColor(new HandyUi(context).menu);
+                layout(body,size[0],size[1]);
+                required(body,pc?"画质与流量":"普通桌面画质");
+                required(body,"默认画质");
+                required(body,"流量控制");
+                if(size[1]<=224) assertTrue(body.getChildAt(0).getHeight()>body.getHeight());
+                for (String label:new String[]{"画面策略 · 自动均衡",pc?"码率上限 · 4096 kbps":"码率上限 · 自动"}) {
+                    View item=required(body,label);
+                    assertTrue(item.getHeight()>=44 && item.getWidth()<=size[0]);
+                    assertTrue(item.performClick());
+                }
+                TextView rate=(TextView)required(body,pc?"4096 kbps":"自动");
+                assertNotNull(rate.getCompoundDrawablesRelative()[2]);
+                assertArrayEquals(new int[]{1,1},pressed);
+                if(size[0]==348 && pc)render(body,"picture-page-dark");
+            }
+        }
+    }
+
     @Test public void clipboardDefaultAndVirtualKeyboardLabelFollowTheDevice() {
         for (int[] size:new int[][]{{390,844},{844,390},{810,1080},{1080,810}}) {
             int w=size[0],h=size[1];
@@ -607,6 +681,31 @@ public class WorkspaceParityTest {
             layout(home,390,844);
             click(home,"选择 "+label+"，检测中");
             click(home,"设备选项");
+            // Use an actual tablet configuration. A detached phone view cannot deliver
+            // the posted resize that normally follows a system configuration change.
+            Context tablet=context(820,1180,1);
+            HandyWorkspace pad=new HandyWorkspace(tablet,(action,pc,anchor)->fail(action));
+            peers.set(pad,List.of(new PcIdentity.Entry(peer)));
+            pad.submit(List.of());
+            layout(pad,820,1180);
+            click(pad,"选择 "+label+"，检测中");
+            click(pad,"设备选项");
+            layout(pad,820,1180);
+            for (String[] group:new String[][]{{"画面","修改名称","本机备注","共享发现"},
+                    {"连接方式","邀请与诊断","重新授权","移除配对"}}) {
+                View previous=null;
+                for(String title:group) {
+                    View tile=button(pad,title);
+                    assertEquals(title,146,tile.getWidth(),1);
+                    assertTrue(title,tile.getHeight()>=112);
+                    if (previous!=null) {
+                        assertSame(previous.getParent(),tile.getParent());
+                        assertEquals(12,tile.getLeft()-previous.getRight());
+                    }
+                    previous=tile;
+                }
+            }
+            render(pad,"peer-options-820");
             for(String action:List.of("重新授权","画面")) {
                 boolean authorization=action.equals("重新授权");
                 click(home,action);
@@ -772,6 +871,47 @@ public class WorkspaceParityTest {
         fileSurface(root,width,height);
         View select=required(root,"多选");
         assertTrue("missing header in "+width+"x"+height,select.getWidth()>0&&select.getHeight()>=44);
+        View title=required(root,"文件传输");
+        assertEquals("center the page title over both panes",width,title.getLeft()+title.getRight()+2*((View)title.getParent()).getLeft(),1);
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void transferOnlyPageKeepsTitleAndControlsWhenResized()throws Exception {
+        FileTransferActivity files=Robolectric.buildActivity(FileTransferActivity.class).get();
+        HandyUi.preferences(files).edit().putString("theme","dark").apply();
+        fileField("computer").set(files,"文件传输");
+        fileField("host").set(files,"192.0.2.89");
+        fileCall(files,"buildUi",new Class<?>[]{});
+        FileTransfer.Location folder=new FileTransfer.Location("transfer","传输目录",true,List.of());
+        FileTransfer.Page roots=new FileTransfer.Page();
+        roots.files.add(new FileTransfer.Entry("传输目录",0,true,folder));
+        FileTransfer.Page page=new FileTransfer.Page();
+        page.files.add(new FileTransfer.Entry("合成目录",0,true,null));
+        page.files.add(new FileTransfer.Entry("很长的文件名称-中英文混合-001.bin",0));
+        page.files.add(new FileTransfer.Entry("样本.bin",0));
+        fileField("folder").set(files,folder);
+        fileField("roots").set(files,roots);
+        fileField("page").set(files,page);
+        fileField("grantWritable").setBoolean(files,true);
+        fileField("writable").setBoolean(files,true);
+        fileCall(files,"busy",new Class<?>[]{boolean.class},false);
+        fileCall(files,"showHint",new Class<?>[]{});
+        ViewGroup root=files.findViewById(android.R.id.content);
+        for(int[] size:new int[][]{{1180,820},{820,1180},{390,844},{320,488},{667,320}}) {
+            fileLayout(root,size[0],size[1]);
+            assertNull(find(root,"所有位置"));
+            assertNull(find(root,"只读"));
+            assertTrue(((TextView)fileField("status").get(files)).getText().toString().contains("仅传输目录"));
+            for(String action:new String[]{"上传文件","刷新目录","刷新位置"}) {
+                TextView v=(TextView)required(root,action);
+                assertTrue(action+" @ "+size[0],v.isEnabled() && v.getHeight()>=44 && v.getWidth()>=44);
+                assertTrue(action,v.getRight()<=((View)v.getParent()).getWidth());
+                assertEquals(action,0,v.getLayout().getEllipsisCount(v.getLineCount()-1));
+            }
+            assertSame(page,fileField("page").get(files));
+            assertNull(fileField("active").get(files));
+            if(size[0]>=800 || size[0]==390) render(root,"files-reference-"+size[0]+"-dark");
+        }
     }
 
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -864,6 +1004,7 @@ public class WorkspaceParityTest {
         fileField("roots").set(files,roots);
         fileField("page").set(files,page);
         fileCall(files,"busy",new Class<?>[]{boolean.class},false);
+        fileCall(files,"showHint",new Class<?>[]{});
         ViewGroup root=files.findViewById(android.R.id.content);
         fileLayout(root,390,844);
         assertFalse(((Button)fileField("upload").get(files)).isEnabled());

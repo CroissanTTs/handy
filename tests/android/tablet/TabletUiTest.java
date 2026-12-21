@@ -605,6 +605,7 @@ public class TabletUiTest {
     @Test public void keyboardAndSurfaceShareOneViewportEvenInShortLandscape() throws Exception {
         // Attach a Context only. Never invoke OfficeActivity.onCreate or start a session.
         OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
+        HandyUi.preferences(activity).edit().putBoolean(KeyboardOptions.EXTENDED_ACTIONS,true).apply();
         FrameLayout host=new FrameLayout(activity);
         View media=new View(activity);
         media.setBackgroundColor(0xff415064);
@@ -684,6 +685,7 @@ public class TabletUiTest {
 
     @Test public void keyboardCanParkAndSendDistinctPositionsWithLocalModifiers() throws Exception {
         OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
+        HandyUi.preferences(activity).edit().putBoolean(KeyboardOptions.EXTENDED_ACTIONS,true).apply();
         FrameLayout host=new FrameLayout(activity);
         host.setBackgroundColor(0xff415064);
         List<String> sent=new ArrayList<>();
@@ -753,6 +755,7 @@ public class TabletUiTest {
     public void localAndRemotePasteRemainDistinctAtPhoneAndTabletWidths() {
         // Detached views only. No remote connection or Android clipboard is opened.
         OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
+        HandyUi.preferences(activity).edit().putBoolean(KeyboardOptions.EXTENDED_ACTIONS,true).apply();
         java.util.Map<String,?> preferences=HandyUi.preferences(activity).getAll();
         for(int width:new int[]{320,360,390,640,844,1024})for(boolean rail:new boolean[]{false,true}) {
             int height=width<600?640:320;
@@ -819,6 +822,27 @@ public class TabletUiTest {
         assertEquals(0x11c,ExternalKeys.position(28));
     }
 
+    @Test public void shortcutsMirrorTheBatchAndComposerAtSheetWidth() throws Exception {
+        Activity activity=Robolectric.buildActivity(Activity.class).get();
+        HandyUi.preferences(activity).edit().putString("theme","light").apply();
+        ComboLibrary.write(activity,false,new org.json.JSONArray()
+                .put(new org.json.JSONObject().put("label","复制").put("macro","key CTRL+C"))
+                .put(new org.json.JSONObject().put("label","粘贴").put("macro","key CTRL+V"))
+                .put(new org.json.JSONObject().put("label","新建窗口").put("macro","key CTRL+N")));
+        ShortcutList page=new ShortcutList(activity,false,()->fail("save"));
+        layout(page,520,610);
+        assertFalse(page.pending());
+        View add=required(page,"新建快捷键");
+        assertEquals(480,add.getWidth());
+        assertTrue(add.getHeight()>=50);
+        render(page,"shortcuts-list-520");
+        HandyUi.preferences(activity).edit().putString("theme","dark").apply();
+        page=new ShortcutList(activity,false,()->fail("save"));
+        click(page,"新建快捷键");layout(page,580,650);
+        assertFalse(required(page,"完成").isEnabled());
+        render(page,"shortcuts-composer-580");
+    }
+
     @Test public void stagedShortcutsKeepEditsLocalUntilSave() throws Exception {
         Activity activity=Robolectric.buildActivity(Activity.class).create().get();
         Context context=activity;
@@ -838,7 +862,7 @@ public class TabletUiTest {
         click(page,"完成");layout(page,420,780);render(page,"shortcuts-draft");
         assertTrue(page.pending());
         assertEquals(0,ComboLibrary.read(context,true).length());
-        View row=required(page,"Cmd + 空格，Cmd + 空格");
+        View row=required(page,"Cmd + 空格，左 Command + 空格");
         drag(page,x(row)+row.getWidth()-32,y(row)+20,-170,0);layout(page,420,780);
         assertNull(find(page,"Cmd + 空格"));
         click(page,"撤销删除");layout(page,420,780);

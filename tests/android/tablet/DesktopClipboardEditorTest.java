@@ -70,6 +70,9 @@ public class DesktopClipboardEditorTest {
             panel.layout(0,0,width,panel.getMeasuredHeight());
         }
         for(String title:new String[]{"关闭剪贴板","粘贴本机文字","读远端文字","粗体","斜体","下划线","写入远端剪贴板","复制纯文字到本机"}){
+            if(name.equals("write-only")&&("粗体".equals(title)||"斜体".equals(title)||"下划线".equals(title))) {
+                assertNull(find(panel,title));continue;
+            }
             View b=get(title);
             assertTrue(title,b.getWidth()>=44&&b.getHeight()>=44);
             if(b instanceof TextView t&&t.getText().length()>0)assertEquals(title,0,t.getLayout().getEllipsisCount(0));
@@ -87,7 +90,8 @@ public class DesktopClipboardEditorTest {
     @Test public void readsRequireAConfirmedReplacementAndDoNotChangeTheLocalClipboard() throws Exception {
         open(true,true);
         click("粘贴本机文字");assertEquals(1,memory.reads);
-        click("读远端文字");click("保留草稿");assertEquals(0,memory.count);
+        click("读远端文字");get("用远端剪贴板文字替换草稿？");
+        click("保留草稿");assertEquals(0,memory.count);
         click("读远端文字");click("读取并替换");
         assertEquals(1,memory.count);assertNull(memory.write);
         assertFalse(get("写入远端剪贴板").isEnabled());
@@ -115,9 +119,15 @@ public class DesktopClipboardEditorTest {
         render(540,690,"tablet");
         render(278,215,"small");
     }
-    @Test public void anOlderPeerCannotTriggerAFileReadOrAStyledWrite() {
+    @Test public void anOlderPeerCannotTriggerAFileReadOrAStyledWrite() throws Exception {
         open(false,false);
         assertFalse(get("读远端文字").isEnabled());
+        get("对方未提供纯文字读取。仍可编辑草稿并写入远端剪贴板。");
+        assertNull(find(panel,"每次只交换一次。读取远端会替换下方草稿，不会自动改写本机剪贴板。"));
+        editor.setText("可正常写入的草稿");
+        assertTrue(get("写入远端剪贴板").isEnabled());
+        assertTrue(get("粘贴本机文字").isEnabled());
+        render(390,640,"write-only");
         assertNull(find(panel,"粗体"));
         editor.setText("中".repeat(5462));
         assertFalse(get("写入远端剪贴板").isEnabled());

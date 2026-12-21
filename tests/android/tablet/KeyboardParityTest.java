@@ -168,6 +168,9 @@ public class KeyboardParityTest {
         click(host,"展开功能栏");layout(host,w,h);
         click(host,"打开电脑键盘");layout(host,w,h);
         iconTool(host,"收起电脑键盘",true);
+        assertNull("Standard V header must match iOS",find(host,"操作"));
+        assertNull(find(host,"返回已保存的快捷键"));
+        required(host,"配列与配色");
         render(host,"v"+suffix);
         dock.close();
         assertTrue(commands.sent.isEmpty());
@@ -273,6 +276,44 @@ public class KeyboardParityTest {
         dock.close();
     }
 
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void optionalAndroidToolsCanBeEnabledAndRemovedInTheOpenKeyboard() throws Exception {
+        OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
+        Commands commands=new Commands();
+        FrameLayout host=new FrameLayout(activity);
+        InputDock dock=new InputDock(activity,host,commands);
+        dock.tabletRail(true);dock.setAvailable(true);dock.keyboard();layout(host,844,390);
+        click(host,"打开电脑键盘");layout(host,844,390);
+        int rail=required(host,"电脑键盘按键区").getHeight();
+        assertNull(find(host,"操作"));
+        for(boolean enabled:new boolean[]{true,false}) {
+            click(host,"配列与配色");dock.onBlur();ShadowLooper.idleMainLooper();
+            View sheet=ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView();
+            click(sheet,"查看完整配列");ShadowLooper.idleMainLooper();
+            View toggle=required(sheet,"在电脑键盘显示「操作」");
+            assertTrue(toggle instanceof android.widget.Switch);
+            assertEquals(!enabled,((android.widget.Switch)toggle).isChecked());
+            assertTrue(toggle.isClickable()&&toggle.isEnabled());
+            toggle.performClick();
+            assertEquals(enabled,((android.widget.Switch)toggle).isChecked());
+            click(sheet,"完成");ShadowLooper.idleMainLooper();layout(host,844,390);
+            assertEquals(enabled,HandyUi.preferences(activity).getBoolean(KeyboardOptions.EXTENDED_ACTIONS,false));
+            assertEquals(rail,required(host,"电脑键盘按键区").getHeight());
+            if(enabled) {
+                click(host,"操作");layout(host,844,390);
+                required(host,"放大编辑，打开批量输出");
+                render(host,"extras-enabled");
+            } else {
+                assertNull(find(host,"返回已保存的快捷键"));
+                assertNull(find(host,"操作"));
+                assertNull(find(host,"放大编辑，打开批量输出"));
+                required(host,"剪贴板");
+            }
+            assertTrue(commands.sent.isEmpty());
+        }
+        dock.close();
+    }
+
     @Test public void clipboardActionsAreIndependentAndDisappearForModifiersOrRevocation() {
         OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
         FrameLayout host=new FrameLayout(activity);
@@ -297,6 +338,9 @@ public class KeyboardParityTest {
         assertFalse(paste.isEnabled());assertNull(find(host,"粘贴本机文字"));assertNull(find(host,"剪贴板"));
         paste.performClick();manage.performClick();
         assertEquals(List.of("local","manage"),commands.sent);
+        assertNull(find(host,"操作"));
+        HandyUi.preferences(activity).edit().putBoolean(KeyboardOptions.EXTENDED_ACTIONS,true).apply();
+        ShadowLooper.runUiThreadTasks();layout(host,320,640);
         click(host,"操作");layout(host,320,640);
         click(host,"远端粘贴");
         assertEquals(List.of("local","manage","CTRL+V"),commands.sent);
@@ -463,12 +507,17 @@ public class KeyboardParityTest {
             assertNull(find(page,"收起键盘"));
             assertTrue(name.requestFocus());name.onEditorAction(EditorInfo.IME_ACTION_DONE);
             assertFalse(name.isFocused());
+            assertNull(find(page,"手输"));
+            click(page,"更多输入方式");
             click(page,"手输");
             TextView hideEntry=(TextView)required(page,"收起键盘");
             assertEquals("",hideEntry.getText().toString());assertNotNull(hideEntry.getCompoundDrawables()[0]);
             click(page,"收起键盘");
             click(page,"切换到右侧");click(page,"右 Ctrl");click(page,"字母");click(page,"S");
             assertTrue(required(page,"右 Ctrl").isSelected());
+            required(page,"右 Ctrl + S");
+            click(page,"收起更多输入方式");
+            assertNull(find(page,"手输"));
             assertEquals("示例",name.getText().toString());
             assertEquals(0,ComboLibrary.read(activity,false).length());
             click(page,"完成");layout(page,320,640);
@@ -541,6 +590,44 @@ public class KeyboardParityTest {
         assertTrue(page.pending());assertEquals("wait invalid",steps.getText().toString());
         assertEquals("按键 CTRL+S\n等待 200",ComboLibrary.read(activity,false).getJSONObject(2).getString("macro"));
         page.dispose();
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void settingsActionEditorUsesTheTabletPaneAndPreservesTypingAcrossSizes() throws Exception {
+        Activity activity=Robolectric.buildActivity(Activity.class).get();
+        com.limelight.ui.HandyUi.preferences(activity).edit().putString("theme","dark").apply();
+        JSONArray values=new JSONArray()
+                .put(new JSONObject().put("label","复制").put("macro","key CTRL+C"))
+                .put(new JSONObject().put("label","示例组合").put("macro","key CTRL+S\nwait 200"));
+        ComboLibrary.write(activity,false,values);
+        ShortcutList page=new ShortcutList(activity,false,()->fail("save"),()->fail("cancel"),true);
+        layout(page,1180,820);
+        assertNull(find(page,"执行"));
+        assertNotNull(required(page,"连接后可在桌面执行组合"));
+        click(page,"示例组合");
+        EditText steps=(EditText)required(page,"组合步骤");
+        for (int[] size:new int[][]{{1180,820},{820,1180},{390,844},{320,488},{280,450},{667,320},{1024,768}}) {
+            layout(page,size[0],size[1]);
+            assertSame(steps,required(page,"组合步骤"));
+            assertEquals("key CTRL+S\nwait 200",steps.getText().toString());
+            if(size[0]==1180)assertEquals(1180-192-64,steps.getWidth());
+            assertTrue(required(page,"示例组合").isSelected());
+            for(String name:new String[]{"快捷键设置","添加按键","添加文字","添加等待","保存","删除","分步编辑"}) {
+                View button=required(page,name);
+                assertTrue(name+" @ "+size[0],button.getHeight()>=44 && button.getWidth()>=44);
+                assertTrue(name,button.getRight()<=((View)button.getParent()).getWidth());
+            }
+            for(String[] pair:new String[][]{{"添加按键","添加等待"},{"添加等待","添加文字"},{"保存","删除"},{"删除","分步编辑"}}) {
+                View first=required(page,pair[0]),second=required(page,pair[1]);
+                assertTrue(pair[1]+" @ "+size[0],second.getLeft()-first.getRight()>=8 || second.getTop()-first.getBottom()>=6);
+            }
+            if(size[0]==1180 || size[0]==390 || size[0]==280)render(page,"actions-"+size[0]+"-dark");
+        }
+        click(page,"快捷键设置");layout(page,1024,768);
+        required(page,"添加快捷键");
+        page.requestClose();layout(page,390,844);
+        required(page,"连接后可在桌面执行组合");
+        assertEquals(values.toString(),ComboLibrary.read(activity,false).toString());
     }
 
     @Test public void recipePlaybackBlocksEditsAndTextOnlyRejectsHandTypedKeys() throws Exception {

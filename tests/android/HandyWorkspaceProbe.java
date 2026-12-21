@@ -427,7 +427,7 @@ final class HandyWorkspaceProbe {
         String text=(String)call(Class.forName("com.limelight.control.OfficeActivity"),
                 "strategyText",new Class<?>[]{String.class},mode);
         int cap=(int)call(profiles,"desktopRate",new Class<?>[]{Context.class,boolean.class},context,true);
-        String[] options={"画面策略 · "+text,"媒体限速 · "+cap+" kbps"};
+        String[] options={"画面策略 · "+text,"码率上限 · "+cap+" kbps"};
         for (int i=0;i<options.length;i++) {
             View row=find(menu,options[i]);
             check(row!=null&&row.getHeight()>=Math.round(44*scale)&&row.getWidth()<=w,"profile-target");

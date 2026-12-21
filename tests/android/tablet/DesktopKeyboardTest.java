@@ -235,6 +235,7 @@ public class DesktopKeyboardTest {
     }
     @Test public void vEntryFollowsTheHostAndClearsBothSameAndDifferentHostModifiers() throws Exception {
         OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
+        HandyUi.preferences(activity).edit().putBoolean(KeyboardOptions.EXTENDED_ACTIONS,true).apply();
         com.limelight.ui.HandyUi.preferences(activity).edit().putString("theme","light").apply();
         List<String> sent=new ArrayList<>();
         FrameLayout host=new FrameLayout(activity);
