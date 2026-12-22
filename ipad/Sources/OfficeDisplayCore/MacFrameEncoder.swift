@@ -91,7 +91,7 @@ actor MacFrameEncoder {
         let softened: Bool
         let early: MacFrameWindow.EarlyUpdate?
         let usedVideoSurface: Bool
-        var reusedScrollOffset = false
+        var repeatedScrollScan: Range<Int>?
         var earlyCursor: Bool { early == .cursor }
         var isVideo: Bool { wire[4] == OfficeWire.Kind.h264.rawValue }
         var cursorOnly: Bool { wire.count == 24 }
@@ -119,7 +119,9 @@ actor MacFrameEncoder {
         let destination: Region
         let offset: Int  // Source row minus destination row.
         let changed: Range<Int>  // Includes edits outside the moving document.
-        var verifiedRows = false
+        // Set only when this sample proved all overlapping rows, including
+        // the unchanged margins, across the entire changed column range.
+        let exposedRows: Range<Int>?
     }
 
     static func copyNativeBGRA(_ image: CGImage, into context: CGContext) throws -> Bool {
@@ -405,13 +407,15 @@ actor MacFrameEncoder {
         // unchanged margins again, then prove every byte in the new COPY.
         private func repeatedScroll(from base: Bitmap, hint: Scroll, columns: Range<Int>) -> Scroll? {
             let p = hint.destination, offset = hint.offset
-            guard p.x == columns.lowerBound, p.width == columns.count else { return nil }
+            guard p.x == columns.lowerBound, p.width == columns.count,
+                  offset != 0, abs(offset) < height else { return nil }
             let row = width * 4, size = p.width * 4
             let current = pixels + p.x * 4, previous = base.pixels + p.x * 4
             func same(_ y: Int) -> Bool {
                 memcmp(current + y * row, previous + y * row, size) == 0
             }
-            var top = max(0, -offset), end = min(height, height - offset)
+            let overlap = max(0, -offset)..<min(height, height - offset)
+            var top = overlap.lowerBound, end = overlap.upperBound
             while top < end && same(top) { top += 1 }
             while top < end && same(end - 1) { end -= 1 }
             guard end - top >= 64 else { return nil }
@@ -419,7 +423,11 @@ actor MacFrameEncoder {
                 guard memcmp(current + y * row, previous + (y + offset) * row, size) == 0 else { return nil }
             }
             let target = Region(x: p.x, y: top, width: p.width, height: end - top)
-            return Scroll(destination: target, offset: offset, changed: columns, verifiedRows: true)
+            // The two same() scans proved the margins at their original
+            // positions. The loop proved every row between them after COPY.
+            // Only the strip without a source row still needs comparison.
+            let exposed = offset > 0 ? overlap.upperBound..<height : 0..<overlap.lowerBound
+            return Scroll(destination: target, offset: offset, changed: columns, exposedRows: exposed)
         }
 
         // Fingerprints only nominate a vertical shift. Never use them as proof of equality.
@@ -555,7 +563,7 @@ actor MacFrameEncoder {
             }
             let top = edge(from: vote.first, by: -1), bottom = edge(from: vote.last, by: 1)
             let target = Region(x: body.lowerBound, y: top, width: body.count, height: bottom - top + 1)
-            return Scroll(destination: target, offset: offset, changed: columns)
+            return Scroll(destination: target, offset: offset, changed: columns, exposedRows: nil)
         }
 
         // Compare against the exact result of applying COPY to the previous capture.
@@ -565,6 +573,7 @@ actor MacFrameEncoder {
             let old = base.pixels, bytes = pixels, p = scroll.destination
             let moved = p.y..<(p.y + p.height)
             let width = self.width, height = self.height
+            let rows = scroll.exposedRows ?? (0..<height)
             var regions = [Region](), area = 0
             // Split at COPY boundaries so a tile never mixes source row offsets.
             let right = p.x + p.width
@@ -574,18 +583,15 @@ actor MacFrameEncoder {
                 let end = x < p.x ? p.x : (inside ? right : scroll.changed.upperBound)
                 let w = min(64, end - x)
                 var first: Int?, last = 0
-                for y in 0...height {
-                    if let start = first, y == height || y - start == 64 {
+                for y in rows.lowerBound...rows.upperBound {
+                    if let start = first, y == rows.upperBound || y - start == 64 {
                         let h = last - start + 1
                         area += w * h
                         guard regions.count < 64, area <= width * height / 4 else { return nil }
                         regions.append(Region(x: x, y: start, width: w, height: h))
                         first = nil
                     }
-                    if y == height { break }
-                    // Only the current, byte-verified rectangle is exempt.
-                    // Exposed strips and all other pixels still need patches.
-                    if scroll.verifiedRows && inside && moved.contains(y) { continue }
+                    if y == rows.upperBound { break }
                     let source = inside && moved.contains(y) ? y + scroll.offset : y
                     if memcmp(bytes + (y * width + x) * 4, old + (source * width + x) * 4, w * 4) != 0 {
                         if first == nil { first = y }
@@ -1314,7 +1320,7 @@ actor MacFrameEncoder {
                            jpegCharge: kind == .visual ? charge : nil, softened: softened, early: earlyEdit ? .edit : nil,
                            usedVideoSurface: kind == .h264 && area == nil && !reused
                                && bitmap.mapping?.flags.contains(.readOnly) == true,
-                           reusedScrollOffset: scroll?.verifiedRows == true)
+                           repeatedScrollScan: scroll?.exposedRows)
         }
 
         if let videoLimit {

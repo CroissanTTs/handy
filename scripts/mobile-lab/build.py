@@ -46,6 +46,25 @@ def with_offset_switch(body):
     return body.replace(hint, 'let hint = (LabVideo.freshOffset ? nil : committedScroll).flatMap')
 
 
+def with_scan_switch(body):
+    # Build the old scan alongside the new one. Reading a task-local switch
+    # for every row distorts the cost of the old path in particular.
+    start = '        func residuals(from base: Bitmap, after scroll: Scroll) -> [Region]? {'
+    end = '        func tile(_ p: Region)'
+    rows = 'let rows = scroll.exposedRows ?? (0..<height)'
+    patch = 'let source = inside && moved.contains(y) ? y + scroll.offset : y'
+    if 'fullHeightResiduals' in body or any(body.count(t) != 1 for t in [start, end, rows, patch]):
+        raise ValueError('MacFrameEncoder residual scan changed')
+    original = body[body.index(start):body.index(end)]
+    if rows not in original or patch not in original:
+        raise ValueError('MacFrameEncoder residual scan moved')
+    old = original.replace('func residuals(', 'func fullHeightResiduals(')
+    old = old.replace(rows, 'let rows = 0..<height').replace(
+        patch, 'if scroll.exposedRows != nil && inside && moved.contains(y) { continue }\n                    ' + patch)
+    gate = 'if LabVideo.fullHeight { return fullHeightResiduals(from: base, after: scroll) }'
+    return body.replace(original, original.replace(start, start + '\n            ' + gate) + old)
+
+
 def with_repeat_switch(body):
     # Leave committed pictures, cursor state, prediction and scratch reuse alone.
     assignment = 'previousImage = picture.image'
@@ -310,7 +329,8 @@ if __name__ == '__main__':
         elif args.part == 'surface':
             encoder = CORE/'MacFrameEncoder.swift'
             alternate = folder/'SurfaceEncoder.swift'
-            alternate.write_text(with_repeat_switch(with_offset_switch(with_tile_switch(encoder.read_text()))))
+            body = with_offset_switch(with_tile_switch(encoder.read_text()))
+            alternate.write_text(with_scan_switch(with_repeat_switch(body)))
             sources = sorted(CORE.glob('*.swift'))
             sources[sources.index(encoder)] = alternate
             instrument_canvas(sources, folder, 'LabVideo')

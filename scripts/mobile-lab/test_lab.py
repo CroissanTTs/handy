@@ -125,6 +125,26 @@ class Measurements(unittest.TestCase):
             with self.assertRaises(ValueError):
                 with_offset_switch(invalid)
 
+    def test_scroll_scan_control_keeps_the_verified_offset_and_checks_the_switch_once(self):
+        from build import CORE, with_scan_switch
+        source = (CORE / 'MacFrameEncoder.swift').read_text()
+        current = 'let rows = scroll.exposedRows ?? (0..<height)'
+        patch = 'let source = inside && moved.contains(y) ? y + scroll.offset : y'
+        result = with_scan_switch(source)
+        self.assertNotIn('LabVideo.fullHeight', source)
+        self.assertEqual(result.count('LabVideo.fullHeight'), 1)
+        self.assertEqual(result.count(current), 1)
+        self.assertEqual(result.count(patch), 2)
+        old = result.split('func fullHeightResiduals(', 1)[1].split('func tile(', 1)[0]
+        self.assertIn('let rows = 0..<height', old)
+        self.assertIn('if scroll.exposedRows != nil && inside && moved.contains(y) { continue }', old)
+        method = result.split('func residuals(', 1)[1].split('func fullHeightResiduals(', 1)[0]
+        self.assertLess(method.index('LabVideo.fullHeight'), method.index('for y in rows'))
+        self.assertNotIn('continue }', method)
+        for invalid in ['', result, source + source, source.replace(current, ''), source.replace(patch, '')]:
+            with self.assertRaises(ValueError):
+                with_scan_switch(invalid)
+
     def test_repeat_control_only_omits_verified_equivalence(self):
         from build import CORE, with_repeat_switch
         source = (CORE / "MacFrameEncoder.swift").read_text()

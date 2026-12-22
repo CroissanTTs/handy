@@ -287,10 +287,55 @@ final class MacFrameEncoderTests: XCTestCase {
                 let encoded = try await encoder.encode(source, sequence: n, at: now)
                 let packet = try XCTUnwrap(encoded)
                 XCTAssertTrue(packet.isScroll, "step \(i)")
-                XCTAssertEqual(packet.reusedScrollOffset, fastSteps.contains(i), "step \(i)")
+                let displacement = offset - (i == 0 ? 0 : offsets[i - 1])
+                let exposed = displacement > 0 ? (height - displacement)..<height : 0..<(-displacement)
+                XCTAssertEqual(packet.repeatedScrollScan, fastSteps.contains(i) ? exposed : nil, "step \(i)")
                 last = try decode(packet, decoder, .tiles, n)
                 XCTAssertEqual(try rgb(last.image), try rgb(source.image), "step \(i)")
             }
+        }
+    }
+
+    func testRepeatedScrollKeepsBothEndsOfAnExposedStripWiderThanOneTile() async throws {
+        let w = 577, h = 419, distance = 65
+        func page(_ offset: Int, mark rows: Range<Int>? = nil) throws -> HostPicture {
+            try MacTestPicture.draw(w, h) { c in
+                c.setFillColor(gray: 1, alpha: 1)
+                for y in stride(from: 0, to: h + 2 * distance, by: 11) {
+                    c.fill(CGRect(x: 0, y: y - offset, width: 302 + (y * 7) % 251, height: 4))
+                    c.fill(CGRect(x: w - 3, y: y - offset, width: 3, height: 4))
+                }
+                if let rows {
+                    c.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+                    for y in [rows.lowerBound, rows.upperBound - 1] {
+                        c.fill(CGRect(x: w - 1, y: y, width: 1, height: 1))
+                    }
+                }
+            }
+        }
+        let encoder = MacFrameEncoder(dictionary: true, cadence: .smooth)
+        let decoder = PCDecoder(dictionary: true)
+        let initial = try page(0)
+        let preview = try await encoder.encode(initial, sequence: 1, at: 0)
+        var last = try decode(XCTUnwrap(preview), decoder, .visual, 1)
+        for tick in 1...10 {
+            let n = last.sequence + 1
+            if let update = try await encoder.encode(initial, sequence: n, at: Double(tick)) {
+                last = try decode(update, decoder, .tiles, n)
+            }
+        }
+        XCTAssertEqual(try rgb(last.image), try rgb(initial.image))
+        let bottom = (h - distance)..<h, top = 0..<distance
+        for (i, offset) in [distance, 2 * distance, distance, 0].enumerated() {
+            let rows = i == 1 ? bottom : (i == 3 ? top : nil)
+            let source = try page(offset, mark: rows)
+            let n = last.sequence + 1
+            let encoded = try await encoder.encode(source, sequence: n, at: 11 + Double(i) / 60)
+            let packet = try XCTUnwrap(encoded)
+            XCTAssertTrue(packet.isScroll, "step \(i)")
+            XCTAssertEqual(packet.repeatedScrollScan, rows, "step \(i)")
+            last = try decode(packet, decoder, .tiles, n)
+            XCTAssertEqual(try rgb(last.image), try rgb(source.image), "step \(i)")
         }
     }
 

@@ -13,10 +13,20 @@ enum LabError: Error {
 
 // These flags affect only the generated study copies of the encoder and decoder.
 enum LabVideo {
-    @TaskLocal static var ordinaryTiles = false
-    @TaskLocal static var freshOffset = false
-    @TaskLocal static var inPlace = false
-    @TaskLocal static var rescan = false
+    enum Comparison: String, Sendable {
+        case scroll = "--compare-scroll"
+        case offset = "--compare-offset"
+        case canvas = "--compare-canvas"
+        case identical = "--compare-repeat"
+        case scan = "--compare-scan"
+    }
+
+    @TaskLocal static var baseline: Comparison?
+    static var ordinaryTiles: Bool { baseline == .scroll }
+    static var freshOffset: Bool { baseline == .offset }
+    static var inPlace: Bool { baseline == .canvas }
+    static var rescan: Bool { baseline == .identical }
+    static var fullHeight: Bool { baseline == .scan }
 }
 
 @main @MainActor
@@ -62,16 +72,18 @@ private enum SurfaceStudy {
 
     private struct Evidence: Equatable {
         let stream, pixels: SHA256.Digest
-        let decoded, scrolls: Int
+        let decoded, scrolls, scanHits: Int
     }
 
     private static func trial(_ frames: [MacDisplayRaster], useStride: Bool, scene: String,
-                              compareOffset: Bool, compareCanvas: Bool, compareRepeat: Bool) async throws -> Evidence {
+                              comparison: LabVideo.Comparison?) async throws -> Evidence {
+        let compareRepeat = comparison == .identical
+        let compareScan = comparison == .scan
         let encoder = MacFrameEncoder(strategy: scene == "full60" ? .video : .auto,
                                       dictionary: true, cadence: .smooth)
         let warmup = 12, count = 120
         var timings = [Double](), packets = [Data]()
-        var fallbackTiles = 0, fallbackBytes = 0
+        var fallbackTiles = 0, fallbackBytes = 0, exposedRows = 0
         var start = ControllerUsage(), videos = 0, scrolls = 0, reusedOffsets = 0, unchanged = 0
         timings.reserveCapacity(count)
         packets.reserveCapacity(warmup + count)
@@ -112,7 +124,10 @@ private enum SurfaceStudy {
             if i >= warmup {
                 if result.isVideo { videos += 1 }
                 if result.isScroll { scrolls += 1 }
-                if result.reusedScrollOffset { reusedOffsets += 1 }
+                if let rows = result.repeatedScrollScan {
+                    reusedOffsets += 1
+                    exposedRows += rows.count
+                }
             }
         }
         let end = controllerUsage()
@@ -144,8 +159,12 @@ private enum SurfaceStudy {
         let denominator = Double(count)
         timings.sort()
         let evidence = Evidence(stream: wireHash.finalize(), pixels: pixels.finalize(),
-                                decoded: packets.count, scrolls: scrolls)
-        if compareOffset {
+                                decoded: packets.count, scrolls: scrolls, scanHits: compareScan ? reusedOffsets : 0)
+        if compareScan {
+            guard evidence.decoded == warmup + count, scrolls == count, reusedOffsets > 0,
+                  exposedRows == 9 * reusedOffsets else { throw LabError.mismatch }
+        }
+        if comparison == .offset {
             guard evidence.decoded == warmup + count, scrolls == count,
                   LabVideo.freshOffset ? reusedOffsets == 0 : reusedOffsets > 0
             else { throw LabError.mismatch }
@@ -165,6 +184,10 @@ private enum SurfaceStudy {
             "million_instructions": Double(end.instructions - start.instructions) / (denominator * 1e6),
             "performance_core_share": Double(end.pcycles - start.pcycles) / Double(end.cycles - start.cycles)
         ]
+        if compareScan {
+            row["full_height"] = LabVideo.fullHeight
+            row["exposed_rows"] = exposedRows
+        }
         if compareRepeat {
             guard frames[0].image !== frames[1].image else { throw LabError.mismatch }
             guard evidence.decoded == (count + warmup) / 4, unchanged == 3 * count / 4,
@@ -176,7 +199,7 @@ private enum SurfaceStudy {
             row["lossless_bytes"] = fallbackBytes
         } else if scene == "scroll60" {
             let trial = try receiver(packets, warmup: warmup)
-            if compareCanvas {
+            if comparison == .canvas {
                 guard evidence.decoded == warmup + count, scrolls == count,
                       let retained = trial["with_spare"] as? Int,
                       LabVideo.inPlace ? retained == 0 : retained > 0 else { throw LabError.mismatch }
@@ -191,30 +214,21 @@ private enum SurfaceStudy {
     static func main() async {
         do {
             let args = CommandLine.arguments
-            let compareTiles = args.count == 6 && args[2] == "scroll60" && args[5] == "--compare-scroll"
-            let compareOffset = args.count == 6 && args[2] == "scroll60" && args[5] == "--compare-offset"
-            let compareCanvas = args.count == 6 && args[2] == "scroll60" && args[5] == "--compare-canvas"
-            let compareRepeat = args.count == 6 && args[2] == "scroll60" && args[5] == "--compare-repeat"
-            let useNative = compareTiles || compareOffset || compareCanvas || compareRepeat
-            guard args.count == 5 || useNative,
+            guard args.count == 5 || args.count == 6,
                   ["full60", "scroll60", "drag60"].contains(args[2]),
                   let w = Int(args[3]), let h = Int(args[4]) else { throw LabError.invalid }
+            let comparison = args.count == 6 ? LabVideo.Comparison(rawValue: args[5]) : nil
+            guard args.count == 5 || (args[2] == "scroll60" && comparison != nil) else { throw LabError.invalid }
             let pictures = try Pictures(URL(fileURLWithPath: args[1]), args[2])
-            let frames = try CaptureSeries(pictures, width: w, height: h, paired: compareRepeat).frames
+            let frames = try CaptureSeries(pictures, width: w, height: h, paired: comparison == .identical).frames
             var reference: Evidence?
             for updated in [false, true, true, false] {
-                let result = try await LabVideo.$ordinaryTiles.withValue(compareTiles && !updated) {
-                    try await LabVideo.$freshOffset.withValue(compareOffset && !updated) {
-                        try await LabVideo.$inPlace.withValue(compareCanvas && !updated) {
-                            try await LabVideo.$rescan.withValue(compareRepeat && !updated) {
-                                try await trial(frames, useStride: useNative || updated, scene: args[2],
-                                                compareOffset: compareOffset, compareCanvas: compareCanvas,
-                                                compareRepeat: compareRepeat)
-                            }
-                        }
-                    }
+                let result = try await LabVideo.$baseline.withValue(updated ? nil : comparison) {
+                    try await trial(frames, useStride: comparison != nil || updated, scene: args[2],
+                                    comparison: comparison)
                 }
-                if compareOffset || compareCanvas || compareRepeat, let reference, reference != result { throw LabError.mismatch }
+                if let comparison, comparison != .scroll,
+                   let reference, reference != result { throw LabError.mismatch }
                 reference = result
             }
         } catch {
