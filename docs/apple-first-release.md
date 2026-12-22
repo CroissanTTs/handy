@@ -1,6 +1,16 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。当前 Apple 构建 90 对照 Windows 0.15 RC 31、Android 0.15 RC 34。按实际连接的两个版本记录。旧版链接保留各自的验收结果。代码和核对方向见 [Apple 使用说明](apple-prototype.md#apple-90-的静止画面与光标)，跨端进度见[双方交接](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。当前组合为 Mac 91、移动 90、Windows 0.15 RC 31 和 Android 0.15 RC 34。按实机显示的构建号选记录页，旧版结果分别保存。见 [Apple 使用说明](apple-prototype.md#mac-91-的硬件视频)和[跨端进度](collaboration/apple-status.json)。
+
+## Mac 91 与移动 90 实机检查
+
+[Windows 控制 Mac](collaboration/handy-device-check.html#apple90mac91-pcmac-rc31a34) · [Android 控制 Mac](collaboration/handy-device-check.html#apple90mac91-androidmac-rc31a34) · [iPad 控制 Mac](collaboration/handy-device-check.html#apple90mac91-pad-rc31a34) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple90mac91-phone-rc31a34) · [Mac 控制 Windows](collaboration/handy-device-check.html#apple90mac91-macpc-rc31a34) · [iPad 控制 Windows](collaboration/handy-device-check.html#apple90-padpc-rc31a34) · [iPhone 控制 Windows](collaboration/handy-device-check.html#apple90-phonepc-rc31a34) · [Android 控制 Windows](collaboration/handy-device-check.html#apple90-androidpc-rc31a34)
+
+本次只升级 Mac。仍使用旧移动端时按实际版本选择，例如[移动 75 与 Mac 91](collaboration/handy-device-check.html#apple75mac91-pad-rc31a34)。沿用原配对。真实会话、屏幕采集和输入由机主在场确认。只使用无隐私内容的测试图。
+
+1. **看使用了哪种缓冲。** 在 Mac「共享本机」展开「本次画面发送统计」。以 60 帧档播放全屏视频，在同一次连接中记录开始与结束时的 H.264 总帧数、「直接使用采集帧」和「直接写入编码缓冲」，各自取差。分子互斥，两项之和不得超过 H.264 帧数。零次也请如实记录。若没有 H.264，写明实际画面类型，这两项留待复测。
+2. **检查边缘和恢复。** 记录接收的实际宽高，尽量覆盖奇数宽或有行尾填充的画面。拖窗、反向滚动、静止后单改右下角，再恢复视频。留意最右一列、最下一行、偏色、残影和停止后的细字。无需更改系统显示分辨率。切换桌面和锁屏保护仍按下节检查。
+3. **比较同一段画面。** Mac 90 和 91 交替测量，供电、温度、显示亮度、网络、画质和分辨率保持一致。分别测两端整机能量和实际显示的新帧数。同一时段总下载滑动一秒峰值须低于 700 KB/s，每秒实显 60 帧，输入到可见变化 P95 低于 30 ms。[同机视频回环](collaboration/handy-frame-efficiency.md#奇数宽度的独立时钟回环)只测到接收端取帧，P95 均值为 42.58 ms，未达到反馈目标。没有仪器数据时保留待测。
 
 ## Apple 90 实机检查
 

@@ -1,5 +1,28 @@
 # Windows 与 Mac 双向控制
 
+## Mac 91、移动 90 与 Windows RC 31、Android RC 34
+
+[Mac 91 源码](https://github.com/CroissanTTs/handy/tree/29f98029bc8ad62a4cdf72a1ac608b48fe4c9d7e) · [移动 90 源码](https://github.com/CroissanTTs/handy/tree/a5a48a03083eaddc4ca563b89340d7c15ad1e17d) · [Windows RC 31](https://github.com/CroissanTTs/handy/tree/1e5ff8edce846ca03b5e285751290f6798bc7ebb) · [实机记录](../apple-first-release.md#mac-91-与移动-90-实机检查) · [V2 统计项](handy-design-v2.md#91-的-mac-画面统计)
+
+本轮仅改变 Mac 的画面发送。Windows、Android 和 Apple 移动端无需增加协议字段或修改显示比例。合适的采集帧可[直接交给硬件](handy-frame-efficiency.md#mac-91-直接提交不透明视频帧)。其余全帧视频在条件允许时[一次写入独立编码缓冲](handy-frame-efficiency.md#保留原尺寸的编码缓冲)。在 1661 × 1080 的桌面上，编码宽度为 1662，控制端仍以 1661 列显示、定位指针和处理无损修复。
+
+- 用 Windows RC 31 收发代码在 Mac 本机串行检查，双向 93 项、运动 6 项通过。切换桌面、滚动整页和滚动正文各收到 24 次变化，首张变化分别在 15.03、17.03 和 20.13 ms 取到。这是合成输入后的首张变化，不能替代持续视频的 P95。
+- [16 轮 1661 × 1080 回环](handy-frame-efficiency.md#奇数宽度的独立时钟回环)共确认 15,346 张画面和 1,136 个输入标记。直接写入编码缓冲使发送进程每帧 CPU 时间减少 15.83%，进程能量减少 19.41%。输入到取帧 P95 的逐轮均值由 42.34 增至 42.58 ms。新版每秒取到 59.94 张，TLS 下行滑动一秒最高 456.41 KB/s。数据包含合成绘图，不含物理显示和隧道开销。尚未在真实设备上验证能耗与输入回显。
+- 已核对 [Windows x64 的 A-064 回报](https://github.com/CroissanTTs/handy/blob/8297d1f47dcae384f19827376c9da3c6d145b3bd/docs/collaboration/windows-rc30-scan-study.md)。直接读取的来回复制更少，常见的每 24 次换图条件下，比 RC 30 每次少用约 0.0134 ms CPU。该组未测试 Windows 上的 Rust 和整机功耗。[Apple 的 Swift 与 Rust 对照](handy-frame-efficiency.md#mac-91-再测三种输出尺寸)仅替换列扫描。暂不增加跨语言产品依赖。后续两端请分别记录画面产生、发送、解码、取帧与实际显示的时间，避免把取帧当作实显。
+
+### Android RC 34 连续视频复核
+
+[新增的测试用例](https://github.com/CroissanTTs/handy/commit/7f139768d79f29bee0bfca00d5f6ec63ac45f307)在 Mac 上运行 [RC 34 的传输代码](https://github.com/CroissanTTs/handy/tree/f52dcc6736032d6ce46645b8059945211459983d)，仅连接内存中生成的本机测试身份。按[检查脚本](../../scripts/check-android-mac-lock.py)使用 JDK 21、本地 FFmpeg 和 Android 锁文件指定的 bcprov 1.85.2。下列命令从项目根目录逐项运行，`$JAR` 为本地依赖文件。测试需要 Mac 硬件 H.264 编码器。
+
+```sh
+nice -n 19 python3 -IB scripts/check-android-mac-lock.py --provider "$JAR" --rc34 --policy video --video-rows
+nice -n 19 python3 -IB scripts/check-android-mac-lock.py --provider "$JAR" --rc34 --policy auto --video-rows
+```
+
+- 视频优先直接进入 H.264，自动档先显示两张 JPEG。两档各收到 8 张 AVC 画面，含 7 张依赖前帧的画面。发送端每次统计到 7 张直接写入编码缓冲，未触发软件回退。Android 解析的可见尺寸为 1661 × 1080，光标位于 (1660, 1079)。
+- [接收检查](../../scripts/android-lock/LockViewer.java)先按协议核对顺序并确认收包，再将整段数据交给单线程 FFmpeg。要求编码区域为 1662 × 1080，对每帧右下角 16 × 8 区域的亮度进行核对。考虑到有损编码，每点误差上限为 22 个灰阶。独立反例在第五帧解码后修改最后一个补边点，检查能准确定位。此处的确认时间不能用于估算回显。
+- 原有自动、视频、暂停恢复和保护画面检查通过，RC 11 办公档兼容检查通过。本次没有运行 Android 的 MediaCodec、实际显示或真实锁屏。在[实机记录](handy-device-check.html#apple90mac91-androidmac-rc31a34)补记实际刷新、输入及时性、细字与耗电。
+
 ## Apple 90 与 Windows RC 31、Android RC 34
 
 [Apple 90 源码](https://github.com/CroissanTTs/handy/tree/a5a48a03083eaddc4ca563b89340d7c15ad1e17d) · [Windows RC 31 说明](https://github.com/CroissanTTs/handy/blob/1e5ff8edce846ca03b5e285751290f6798bc7ebb/docs/release-0.15.0-rc.31.md) · [回放步骤](../../scripts/mobile-lab/README.md#windows-rc-31-的字典图块与反向滚动) · [实机检查](../apple-first-release.md#apple-90-实机检查)

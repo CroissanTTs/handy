@@ -2,6 +2,16 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
+## Mac 91 的硬件视频
+
+[两端版本与实机记录](apple-first-release.md#mac-91-与移动-90-实机检查) · [发送统计](collaboration/handy-design-v2.md#91-的-mac-画面统计) · [Windows RC 31 复核](collaboration/apple-windows-controls.md#mac-91移动-90-与-windows-rc-31android-rc-34)
+
+本轮单独打包 Mac 91。标准版需要 macOS 13.0，离线语音版需要 13.4。iPhone 和 iPad 继续使用移动 90，最低系统为 15.0。控制端无需为本次画面优化重装或重新配对。检查移动包时在原有 `--check-devices` 命令后加 `--build 90`，从对应产品目录读取签名与版本。
+
+- Mac 作为被控端，在连续的全帧 H.264 硬件编码中，符合要求的不透明采集帧可直接提交。其他合适的帧可以直接写入编码缓冲，包括 1661 × 1080 这类奇数宽度。接收端仍看到原尺寸，颜色与内存布局不匹配时自动走原有路径。
+- 在「共享本机」展开「本次画面发送统计」查看两项累计帧数。两项都为零也可能是正常结果。切换到小范围更新、低刷新档或软件编码时，不能套用[全帧视频的能量结果](collaboration/handy-frame-efficiency.md#保留原尺寸的编码缓冲)。
+- 应用继续使用 Swift 和系统视频框架。[Rust 列扫描](collaboration/handy-frame-efficiency.md#mac-91-再测三种输出尺寸)仅用于离线对照。协议、系统授权与锁屏保护不变。
+
 ## Apple 90 的静止画面与光标
 
 [iPad 控制 Mac](collaboration/handy-device-check.html#apple90-pad-rc31a34) · [iPhone 控制 Windows](collaboration/handy-device-check.html#apple90-phonepc-rc31a34) · [Windows 控制 Mac](collaboration/handy-device-check.html#apple90-pcmac-rc31a34) · [Android 控制 Mac](collaboration/handy-device-check.html#apple90-androidmac-rc31a34)

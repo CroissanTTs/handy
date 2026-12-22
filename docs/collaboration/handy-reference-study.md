@@ -6,7 +6,7 @@
 
 另见 [OpenDisplay 的安装、分发与传输](opendisplay-distribution.md)。这份补充报告核对了两个 Mac 磁盘映像的签名和公证、Sparkle 更新清单、移动商店版本差异，以及画面流畅度的公开测量条件。
 
-新补充的 [Swift 与 Rust 画面扫描对照](handy-frame-efficiency.md)列出两次能耗测量、代码和跨端回环结果，说明哪些收益来自算法，哪些仍需真机验证。
+12 月 22 日补充了 [Swift 与 Rust 画面扫描对照](handy-frame-efficiency.md#mac-91-再测三种输出尺寸)、[Mac 91 视频回环](handy-frame-efficiency.md#省电能否同时缩短反馈)和 [Windows x64 复制实验](handy-frame-efficiency.md#windows-x64-上的复制对照)。Ferry 的[公开资料](handy-frame-efficiency.md#ferry-能提供什么证据)没有提供整套应用的语言构成或更换语言前后的功耗数据。
 
 ## 证据范围
 
