@@ -1,0 +1,186 @@
+diff --git a/windows/pc_viewer.py b/windows/pc_viewer.py
+--- a/windows/pc_viewer.py
++++ b/windows/pc_viewer.py
+@@ -194,7 +194,7 @@
+     _epoch = 0
+     _surface_revision = 0
+     _return_generation = None
+-    _mac_copy_sequence = None
++    _exchanged_sequence = None
+     ime_anchor = None
+     _binding = _last_presented = _still = _recovery = None
+     _next_preview_check = 0
+@@ -1078,7 +1078,7 @@
+ 
+     def toggle_clipboard(self):
+         self.cross_keys = self.clip_option.get()
+-        self._mac_copy_sequence = None
++        self._exchanged_sequence = None
+         if not self.cross_keys:
+             self.cancel_clip()
+         self.canvas.focus_set()
+@@ -1150,14 +1150,15 @@
+                 or not self.desktop.receiver.supports('clipboard-v1')):
+             return
+         revision = pc_clipboard.sequence()
+-        if self.controls.platform == 'macos' and not self.desktop.receiver.supports('clipboard-copy-v1'):
+-            # Mac 63 accepts text and get, but cannot confirm a new selection.
+-            # Keep native Cmd+C/V intact until Windows has a newer clipboard.
+-            if action == 67 or revision == self._mac_copy_sequence:
+-                self._mac_copy_sequence = revision
+-                self.chord((91, action))
+-                return
+-        self._mac_copy_sequence = None
++        if action == 86 and revision and revision == self._exchanged_sequence:
++            # The host may already have a newer menu copy. A paste is not a new copy.
++            self.chord((self.controls.shortcut_modifier, action))
++            return
++        if action == 67 and self.controls.platform == 'macos' and not self.desktop.receiver.supports('clipboard-copy-v1'):
++            # Mac 63 cannot confirm new selections. Keep its native clipboard.
++            self._exchanged_sequence = revision
++            self.chord((91, action))
++            return
+         self.exchange(action == 86, paste=action == 86, copy=action == 67, text_sequence=revision)
+ 
+     def chord(self, codes):
+@@ -1489,6 +1490,11 @@
+                 self.clip_job = None
+                 cancelled = job.peer.cancelled.is_set()
+                 note = job.error or ('已取消剪贴板传输' if cancelled else '剪贴板已同步')
++                revision = getattr(job, 'result', None)
++                if (not job.error and not cancelled and (self.paste or self.copy)
++                        and type(revision) is int and revision and self.current()
++                        and self.clip_generation == self.desktop.input_generation):
++                    self._exchanged_sequence = revision
+                 if self.paste and not job.error and not cancelled:
+                     # Only the same live input generation may paste a confirmed
+                     # write. Queue all four edges together, never recurse through
+@@ -1496,6 +1502,7 @@
+                     events = []
+                     Controls(events.append).chord(self.controls.shortcut_modifier, 86)
+                     if (not self.current() or self.window.focus_get() != self.canvas or self.resume_wait
++                            or (type(revision) is int and revision != pc_clipboard.sequence())
+                             or not self.interactive or not self.desktop.receiver.supports('clipboard-v1')
+                             or not self.desktop.send_actions(events, generation=self.clip_generation)):
+                         note = '剪贴板已发送，目标已变化或忙，未粘贴'
+diff --git a/windows/pc_clipboard.py b/windows/pc_clipboard.py
+--- a/windows/pc_clipboard.py
++++ b/windows/pc_clipboard.py
+@@ -211,6 +211,9 @@
+             rich = _publish(u, k, formats, strict_check=incoming)
+             if isinstance(value, Paste):
+                 return rich, u.GetClipboardSequenceNumber()
++            if text_guard is not None and isinstance(value, str):
++                # Still under OpenClipboard. A copy made after closing is a different revision.
++                return u.GetClipboardSequenceNumber()
+         finally:
+             u.CloseClipboard()
+     finally:
+@@ -378,6 +381,7 @@
+                 receipt(channel)
+                 if automatic:
+                     check()
++                    return text_sequence
+                 return
+             else:
+                 # File transfers have their own connections and may outlive the command timeout.
+@@ -400,7 +404,7 @@
+                 value = [peer.read_file(channel, name, folder, progress) for name in names_value(result['names'])]
+             if not peer.cancelled.is_set():
+                 if automatic:
+-                    clipboard(value, text_guard=check)
++                    return clipboard(value, text_guard=check)
+                 else:
+                     clipboard(value)
+             return
+diff --git a/tests/test_pc_clipboard_shortcuts.py b/tests/test_pc_clipboard_shortcuts.py
+--- a/tests/test_pc_clipboard_shortcuts.py
++++ b/tests/test_pc_clipboard_shortcuts.py
+@@ -366,3 +366,87 @@
+     view.mac_shortcut((91, 86))
+     assert [e['code'] for e in view.desktop._take_commands()] == [91, 86, 86, 91]
+     assert view.clip_job is None
++
++
++@pytest.mark.parametrize("platform,modifier", [("macos", 91), ("windows", 17)])
++def test_unchanged_clipboard_paste_leaves_menu_copy_on_the_host(tmp_path, monkeypatch, platform, modifier):
++    _, _, view = active(tmp_path, features(platform, "clipboard-copy-v1"))
++    source = [23, "A"]
++    target = ["initial"]
++    writes = []
++
++    def board(value=None, *, text_guard):
++        text_guard()
++        if value is None:
++            return source[1]
++        source[:] = [source[0] + 1, value]
++        return source[0]
++
++    class Session:
++        def __enter__(self):
++            return self
++
++        def __exit__(self, *args):
++            pass
++
++        def send(self, packet):
++            if packet["type"] == "text":
++                target[0] = packet["text"]
++                writes.append(target[0])
++            else:
++                assert packet == {"type": "copy"}
++
++        def receive(self, *types):
++            if types[0] == "text":
++                return dict(type="text", text=target[0])
++            return dict(type=types[0])
++
++    def perform(key, needs_channel):
++        view.clipboard_shortcut(key)
++        job = view.clip_job
++        assert (job is not None) == needs_channel
++        if needs_channel:
++            assert job.done.wait(3) and not job.error
++            view.poll()
++        assert [e["code"] for e in view.desktop._take_commands()] == [modifier, key, key, modifier]
++
++    monkeypatch.setattr(pc_viewer.Peer, "connect", lambda peer, codec: Session())
++    monkeypatch.setattr(pc_clipboard, "sequence", lambda: source[0])
++    monkeypatch.setattr(pc_clipboard, "clipboard", board)
++    perform(86, True)
++    target[0] = "B"  # Host menu, not a shortcut captured by this viewer.
++    perform(86, False)
++    perform(86, False)
++    assert target == ["B"] and writes == ["A"]
++    perform(67, True)
++    assert source == [24, "B"]
++    target[0] = "C"
++    perform(86, False)
++    assert target == ["C"]
++    source[:] = [25, "A"]
++    perform(86, True)
++    assert writes == ["A", "A"]
++    # Explicitly selecting the local paste action remains possible.
++    view.paste_local_text()
++    job = view.clip_job
++    assert job.done.wait(3) and not job.error
++    view.poll()
++    assert writes == ["A", "A", "A"]
++
++
++def test_new_local_copy_after_success_does_not_confirm_an_old_paste(tmp_path, monkeypatch):
++    _, _, view = active(tmp_path, features("macos", "clipboard-copy-v1"))
++    counter = [17]
++    monkeypatch.setattr(pc_clipboard, "sequence", lambda: counter[0])
++    monkeypatch.setattr(pc_clipboard, "exchange", lambda *args, text_sequence, **kw: text_sequence)
++    view.mac_shortcut((91, 86))
++    job = view.clip_job
++    assert job.done.wait(3) and not job.error
++    counter[0] += 1
++    view.poll()
++    assert not view.desktop._take_commands()
++    view.mac_shortcut((91, 86))
++    next_job = view.clip_job
++    assert next_job and next_job.done.wait(3) and not next_job.error
++    view.poll()
++    assert [e["code"] for e in view.desktop._take_commands()] == [91, 86, 86, 91]
