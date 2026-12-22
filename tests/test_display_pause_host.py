@@ -551,34 +551,116 @@ def test_input_shutdown_wins_over_a_simultaneous_confirmation(phase):
     asyncio.run(exercise())
 
 
-def test_shutdown_deadline_still_stops_receiver_and_cancels_waiter(tmp_path, monkeypatch):
-    # On our Windows 3.10 runtime the Future deadline exception has its
-    # own type. A late cleanup must not escape the tray / handover path.
-    import concurrent.futures
+def test_receiver_cleans_up_if_loop_cannot_begin_shutdown_before_deadline(service, monkeypatch):
+    """A delayed event loop must still run cleanup after stop returns."""
+    host, connect, auth, captures, inputs, _, _ = service
+    monkeypatch.setattr(office_server, 'LISTENER_JOIN_TIMEOUT', .08)
+    entered, resume, closed = threading.Event(), threading.Event(), threading.Event()
+    loop, listener, thread, port = host._loop, host._listener, host._thread, host.port
+    shutdown = host._shutdown
 
-    class Deadline(concurrent.futures.Future):
-        def result(self, timeout=None):
-            assert 0 < timeout <= 1.5
-            raise concurrent.futures.TimeoutError()
+    async def cleanup():
+        await shutdown()
+        closed.set()
 
-    pending = Deadline()
-    events = []
-    loop = SimpleNamespace(is_running=lambda: True, call_soon_threadsafe=lambda f: f(),
-                           stop=lambda: events.append('stopped'))
+    def hold():
+        entered.set()
+        resume.wait(8)
 
-    def schedule(coro, target):
-        coro.close()
-        assert target is loop
-        return pending
+    monkeypatch.setattr(host, '_shutdown', cleanup)
+    with connect() as sock:
+        auth(sock)
+        until(sock, 'ready')
+        receive(sock)
+        press = dict(type='button', button=1, down=True)
+        send(sock, press)
+        wait_for(lambda: inputs[0].events == [press])
+        loop.call_soon_threadsafe(hold)
+        try:
+            assert entered.wait(2)
+            started = time.monotonic()
+            host.stop()
+            assert time.monotonic() - started < 1
+            assert not host.listening and listener.fileno() < 0
+            assert inputs[0].released.wait(1)
+            assert len(set(inputs[0].threads)) == 1
+            with pytest.raises(RuntimeError, match='still stopping'):
+                host.start()
+            with pytest.raises(RuntimeError, match='already prepared'):
+                host.reserve_endpoint()
+        finally:
+            resume.set()
+            thread.join(3)
+        try:
+            assert not thread.is_alive()
+            assert closed.is_set(), 'the previous event loop never finished cleanup'
+            assert listener.fileno() < 0 and loop.is_closed()
+            assert captures[0].closed and inputs[0].released.wait(1)
+        finally:
+            listener.close()
+    host.start()
+    assert host.port == port and host.listening
+    with connect() as fresh:
+        assert until(fresh, 'hello')['nonce']
 
-    host = office_server.OfficeReceiver(tmp_path)
-    host._loop = loop
-    host._thread = SimpleNamespace(join=lambda **kwargs: events.append('joined'))
-    monkeypatch.setattr(asyncio, 'run_coroutine_threadsafe', schedule)
+
+def test_start_timeout_closes_listener_before_late_loop_is_created(service, monkeypatch):
+    host = service[0]
     host.stop()
-    assert events == ['stopped', 'joined']
-    assert pending.cancelled()
-    assert host._thread is None and host._loop is None
+    first = host.port
+    resume = threading.Event()
+    make_loop = asyncio.new_event_loop
+
+    def delayed_loop():
+        resume.wait(5)
+        return make_loop()
+
+    try:
+        with monkeypatch.context() as late:
+            late.setattr(asyncio, 'new_event_loop', delayed_loop)
+            late.setattr(office_server, 'LISTENER_START_TIMEOUT', .08)
+            late.setattr(office_server, 'LISTENER_JOIN_TIMEOUT', .08)
+            with pytest.raises(RuntimeError, match='startup timed out'):
+                host.start()
+            thread = host._thread
+            assert not host.listening and host._listener.fileno() < 0
+    finally:
+        resume.set()
+    thread.join(3)
+    assert not thread.is_alive() and host._loop.is_closed()
+    host.start()
+    assert host.listening and host.port == first
+
+
+def test_shutdown_deadline_preserves_already_started_cleanup(service, monkeypatch):
+    host = service[0]
+    monkeypatch.setattr(office_server, 'LISTENER_JOIN_TIMEOUT', .08)
+    started, finish, cleaned = threading.Event(), threading.Event(), threading.Event()
+    loop, thread, first_port = host._loop, host._thread, host.port
+    original = host._shutdown
+
+    async def slow_cleanup():
+        started.set()
+        limit = time.monotonic() + 5
+        while not finish.is_set() and time.monotonic() < limit:
+            await asyncio.sleep(.005)
+        await original()
+        cleaned.set()
+
+    monkeypatch.setattr(host, '_shutdown', slow_cleanup)
+    try:
+        host.stop()
+        assert started.wait(1)
+        host.stop()
+        assert not host.listening and not cleaned.is_set()
+    finally:
+        finish.set()
+        thread.join(3)
+    assert cleaned.is_set() and loop.is_closed() and not thread.is_alive()
+    host.reserve_endpoint()
+    assert host.port == first_port and not host.listening
+    host.stop()
+    assert host._thread is host._loop is host._listener is None
 
 
 def test_encoder_reset_drops_motion_sample_and_tile_references():

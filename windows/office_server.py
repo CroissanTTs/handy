@@ -57,6 +57,8 @@ _HINT_PROTOCOLS = {
 MAX_JSON = 32768
 MAX_LOG = 262144
 IO_TIMEOUT = 5
+LISTENER_START_TIMEOUT = 2.0
+LISTENER_JOIN_TIMEOUT = 1.5
 SPLIT_JOIN_TIMEOUT = 30
 RESIZE_CONFIRM_TIMEOUT = 15
 TLS_HANDSHAKE_TIMEOUT = 10
@@ -1105,11 +1107,14 @@ class _InputWorker:
         self.apply({'type':'stop', '_released':released})
         return released
 
-    def close(self, on_closed=None):
-        self.on_closed = on_closed
+    def request_stop(self):
         self.closed.set()
         if self.target is not None and hasattr(self.target, 'request_stop'):
             self.target.request_stop()
+
+    def close(self, on_closed=None):
+        self.on_closed = on_closed
+        self.request_stop()
         if self.finished.is_set() and on_closed is not None:
             on_closed()
 
@@ -1155,7 +1160,8 @@ class OfficeReceiver:
         self.display_factory = display_factory or _default_display
         self.readonly_display_factory = readonly_display_factory or (lambda data: _ReadOnlyDisplay())
         self.fps = max(1, min(60, int(fps)))
-        self._thread = self._loop = self._listener = None
+        self._thread = self._loop = self._listener = self._stop_signal = None
+        self._stopping = False
         self._reservation = None
         self._connections = set()
         self._tls_counts = Counter()
@@ -1231,19 +1237,23 @@ class OfficeReceiver:
         """Read-only liveness for the optional local discovery announcement."""
         thread, listener = self._thread, self._listener
         task = getattr(self, '_accept_task', None)
-        return (thread is not None and thread.is_alive() and listener is not None
+        return (not self._stopping and thread is not None and thread.is_alive() and listener is not None
                 and listener.fileno() >= 0 and task is not None and not task.done())
 
     def reserve_endpoint(self):
         """Hold the exact endpoint without listening during temporary local approval."""
         with self._lifecycle:
+            self._reap_listener()
             if self._thread is not None or self._reservation is not None:
                 raise RuntimeError('Receiver already prepared')
             self._reservation = self._prepare_endpoint()
 
     def start(self):
         with self._lifecycle:
+            self._reap_listener()
             if self._thread is not None:
+                if self._stopping:
+                    raise RuntimeError('Receiver is still stopping')
                 return
             listener, context = self._reservation or self._prepare_endpoint()
             self._reservation = None
@@ -1255,20 +1265,67 @@ class OfficeReceiver:
                 raise
             self._listener, self._context = listener, context
             ready = threading.Event()
+            self._stopping = False
+
+            async def serve():
+                self._stop_signal = asyncio.Event()
+                self._accept_task = asyncio.create_task(self._accept())
+                ready.set()
+                if not self._stopping:
+                    await self._stop_signal.wait()
+                # A caller's join deadline must never cancel this cleanup.
+                await self._shutdown()
+
             def run():
                 loop = asyncio.new_event_loop()
                 asyncio.set_event_loop(loop)
                 self._loop = loop
-                self._accept_task = loop.create_task(self._accept())
-                ready.set()
                 try:
-                    loop.run_forever()
+                    loop.run_until_complete(serve())
                 finally:
+                    listener.close()
                     loop.close()
+                    self._log('listener_stopped')
+
             self._thread = threading.Thread(target=run, name='office-tls', daemon=True)
-            self._thread.start()
-            ready.wait(2)
+            try:
+                self._thread.start()
+            except RuntimeError:
+                listener.close()
+                self._reap_listener()
+                raise
+            if not ready.wait(LISTENER_START_TIMEOUT):
+                self._stop_listener()
+                raise RuntimeError('Receiver startup timed out')
             self._log('listener_started')
+
+    def _reap_listener(self):
+        # Do not let a new endpoint inherit the previous loop's pending tasks.
+        if self._thread is not None and not self._thread.is_alive():
+            self._thread = self._loop = self._listener = self._stop_signal = None
+
+    def _stop_listener(self):
+        thread = self._thread
+        if thread is None:
+            return
+        if not self._stopping:
+            self._stopping = True
+            if self._stop_signal is not None:
+                try:
+                    self._loop.call_soon_threadsafe(self._stop_signal.set)
+                except RuntimeError:
+                    if not self._loop.is_closed():
+                        raise
+        if thread is threading.current_thread():
+            return
+        thread.join(timeout=LISTENER_JOIN_TIMEOUT)
+        self._reap_listener()
+        if self._thread is not None:
+            # Even if the loop is blocked, retire admission and held keys now.
+            # Only the owner thread finishes the TLS and display teardown.
+            self._listener.close()
+            for worker in self._control_workers.copy():
+                worker.request_stop()
 
     def stop(self):
         with self._lifecycle:
@@ -1278,22 +1335,7 @@ class OfficeReceiver:
             if self._reservation is not None:
                 self._reservation[0].close()
                 self._reservation = None
-            if self._thread is None:
-                return
-            loop, thread = self._loop, self._thread
-            if loop is not None and loop.is_running():
-                future = asyncio.run_coroutine_threadsafe(self._shutdown(), loop)
-                try:
-                    future.result(timeout=1.5)
-                except concurrent.futures.TimeoutError:
-                    # Distinct from builtins.TimeoutError on Python 3.10.
-                    future.cancel()
-                except concurrent.futures.CancelledError:
-                    pass
-                loop.call_soon_threadsafe(loop.stop)
-            thread.join(timeout=.3)
-            self._thread = self._loop = self._listener = None
-            self._log('listener_stopped')
+            self._stop_listener()
 
     async def _shutdown(self):
         self._accept_task.cancel()
@@ -1328,10 +1370,12 @@ class OfficeReceiver:
     async def _accept(self):
         loop = asyncio.get_running_loop()
         delay = 0
-        while True:
+        while not self._stopping:
             try:
                 raw = await self._accept_socket(loop)
             except OSError as error:
+                if self._stopping:
+                    return
                 # A client that resets while queued can fail AcceptEx itself
                 # (WinError 64). The listener is still bound. Keep accepting,
                 # but limit CPU and log volume if the failure persists.
@@ -1340,6 +1384,9 @@ class OfficeReceiver:
                 delay = min(.5, delay * 2) if delay else .01
                 await asyncio.sleep(delay)
                 continue
+            if self._stopping:
+                raw.close()
+                return
             if delay:
                 self._log('listener_accept_resumed')
                 delay = 0
