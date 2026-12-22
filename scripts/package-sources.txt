@@ -246,6 +246,7 @@ scripts/build-android.ps1
 scripts/build-mac-input.sh
 scripts/build-native.ps1
 scripts/check-apple.sh
+scripts/check_mobile_apk.py
 scripts/check_mobile_design.py
 scripts/check-spatial.py
 scripts/export-detail.py
@@ -420,6 +421,7 @@ tests/temporary_roundtrip.py
 tests/test_adaptive_interop.py
 tests/test_android_file_browser.py
 tests/test_android_v2_controls.py
+tests/test_check_mobile_apk.py
 tests/test_check_mobile_design.py
 tests/test_android_files.py
 tests/test_android_key_buttons.py

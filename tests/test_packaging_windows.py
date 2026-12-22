@@ -198,6 +198,7 @@ def test_reviewed_source_list_matches_product_inputs():
             'tests/test_pc_sync.py', 'tests/test_pc_sync_link.py', 'tests/test_pc_sync_native.py',
             'tests/test_pc_sync_host.py',
             'docs/collaboration/android-v2-controls.json', 'tests/test_android_v2_controls.py',
+            'scripts/check_mobile_apk.py', 'tests/test_check_mobile_apk.py',
             'scripts/check_mobile_design.py', 'tests/test_check_mobile_design.py',
             'tests/android/tablet/AppleControlsTest.java',
             'tests/android/tablet/DesktopClipboardEditorTest.java', 'tests/android/tablet/KeyboardParityTest.java',
