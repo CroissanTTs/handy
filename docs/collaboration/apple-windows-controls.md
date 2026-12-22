@@ -20,6 +20,18 @@
 
 Android RC 34 的 JVM 查看与控制模式各确认 9 帧，含 7 次保护画面和 2 次恢复桌面。真实锁屏、首次接入、实际输入与横竖屏仍待机主在场。两端继续使用[同一份设计](handy-design-v2.md)和 [M18 键盘定义](handy-design-v2-controls.md#m18)。
 
+### W-067 的原生复核
+
+核对 [RC 30 说明](https://github.com/CroissanTTs/handy/blob/8a031d52d94faa4ddf2189586279cb28484cfa99/docs/release-0.15.0-rc.30.md)和所附补丁的 SHA-256。Apple 已有 [a095743](https://github.com/CroissanTTs/handy/commit/a0957438bac3b826057db209c0e0eae1789c2320) 固定的同一提交，不重复应用补丁。以下检查使用 Apple 90 的代码，依次在 Mac 执行，只用临时身份和合成内容。
+
+| 参数 | 结果 |
+| --- | --- |
+| `--rc15 --rc15-30 --sessions-only scroll` | Swift 的 PCDecoder 解码 18 组桌面、288 次滚动，当前帧和保留的参考图都一致。 |
+| `--rc15 --rc15-30 --low-load-interop` | Mac 双向桌面 93 项通过。 |
+| `--rc15-link --rc15-30 --low-load-interop` | 隐藏的 Catalyst 手机与平板分别在 4 ms / 10 Mbps 和 180 ms / 1.6 Mbps 下通过。每组一次配对、三次桌面和三次输入通道，含 Ctrl+C、Alt+Tab、左右键区分、移动、三次点击和三段文字，无额外输入。两档分别完成两次和一次协商暂停。仅查看时显示原因且不建输入通道。两端另各通过上文的恢复和粘贴。 |
+
+低负载联调只用一个编解码工作线程，以上三条不作性能对照。验收页可分别打开 [RC 29](handy-device-check.html#apple90-padpc-rc29a34) 和 [RC 30](handy-device-check.html#apple90-padpc-rc30a34)。Windows 参与连接时单独保存，iPad 控制 Mac 等未变动端点继续读取原记录。未填入任何实机成绩。
+
 ## Apple 89 与 Android RC 34
 
 [Android 控制 Mac](handy-device-check.html#apple89-androidmac-rc29a34) · [Android 控制 Windows RC 29](handy-device-check.html#apple89-androidpc-rc29a34) · [共用 M18](handy-design-v2-controls.md#m18) · [Android 逐控件证据](https://github.com/CroissanTTs/handy/blob/030d5d4998870660b82ca9e98b62d4333f4249a9/docs/collaboration/windows-apple-android-rc34.md)
