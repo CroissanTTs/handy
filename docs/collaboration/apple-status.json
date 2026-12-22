@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 210,
+  "revision": 211,
   "phase": "paused",
-  "tested_commit": "aae86113e57228ba87cef0487dc68a5a455baf90",
+  "tested_commit": "741f6f11c6a13af4cdd85046605eea8c878bb4b6",
   "completed": [
     "Swift 已接入 PC Ed25519 签名和验证、JPEG 首屏、PNG 图块、缓存引用、复制与分片重组。",
     "已接收 A-001 revision 1 的 5 段合成会话，加入 Swift 离线测试。兼容 91/92 左右 Command、物理 Ctrl 和 Set 1 常用键。",
@@ -273,7 +273,8 @@
     "A-067 急修可先取 da83625 的 docs/collaboration/windows-clipboard-revision.patch。支持 RC 31 与 RC 32，已记录 SHA-256。仅作为 Windows 维护者可选补丁，不改 Windows 分支。Apple 正在做可选双向新复制。",
     "A-067 双向剪贴板候选 83c0f85。Mac 主机与控制端只在有权限的当前桌面观察变更序号。支持菜单复制、快捷键、冲突、重新复制相同内容、暂停和恢复。旧主机由 Mac 控制端按已确认本机序号只送一次。Windows 兼容修复已见 7136483，尚未收到含完整新通道的 Windows 产品版本。",
     "A-066 第一轮 57fe4a4。Mac 在确认空闲且热状态允许时一次性准备硬件，新画面抵达可立即复用已付清的采样时机。修复首次准备阻塞光标和重复检查的问题。请 Windows 看 docs/collaboration/handy-frame-efficiency.md A-066，复核打包后首次 PyAV 载入和实际绘制。",
-    "A-066 首帧按实际工作时间结算，慢链路保留已到期的动作编码提示。压缩期间若有确认释放了足够余量，丢帧前复核一次。发送上限不变。弱网隔离命令和各段结果见 docs/collaboration/handy-frame-efficiency.md。"
+    "A-066 首帧按实际工作时间结算，慢链路保留已到期的动作编码提示。压缩期间若有确认释放了足够余量，丢帧前复核一次。发送上限不变。弱网隔离命令和各段结果见 docs/collaboration/handy-frame-efficiency.md。",
+    "A-067 双向兼容核对已加入 scripts/check-apple-windows.py。配合 --rc15 --rc15-32 --sessions-only clipboard --clipboard-menu-fix 单独使用 Windows 7136483 原始快捷键实现，两个方向都在 V 按下时检查实际文字。"
   ],
   "checks": [
     "320 个移动视口边角坐标组合，Mac Catalyst 离屏 UIKit 10 种尺寸和 4 种模式，AppKit 入口均通过。签名 Mac、未签名通用设备包两种版本和移动测试包均编译通过。未启动模拟器。",
@@ -503,7 +504,8 @@
     "A-067 初轮 Swift 相关回归 161 项中通过 142、跳过 19 个需单独夹具用例，原 RC 32 剪贴板回环 6 项通过。W-071 加严 ALPN 后针对性 27 项、候选通道双向回环 2 项通过。另验 32768 字节边界、大小写 UUID、私有 AppKit 板及焦点键盘、Mac 正式配置类型检查、58 个夹具选择检查。合成数据，无真实系统剪贴板、设备输入或安装。",
     "单工作线程。Swift 136、测量及版本选择 141、RC 32 持续与立即操作 6、两轮首操作 18+18、独立时钟视频 2 项通过。仅同机合成。1080p 的 400 毫秒空闲对照中，首次输入至取走中位 145.95→46.05→36.23 毫秒。两种滚动 24/24，空间切换 22/24，第 2、4 阶段未采样，末帧正确。视频 959 张、71/71 标记、59.94 帧每秒，峰值 TLS 451.57 KB/s，回显 P95 42.03 毫秒。未验收。",
     "aae8611 验证。Swift 154 项，Python 145 项。RC 32 常规两个滚动与空间切换均 24/24。模拟 180 ms、1800 kbps 的空间切换由 2 阶段、末帧 3957 ms 改到 12 阶段、615–657 ms。弱网三轮最长间隔 91–95 ms。双向切机各暂停约 16 秒无新增画面字节，Windows 锁屏恢复与 Android 36 覆盖画面和空闲恢复也通过。1080p 合成视频 59.94 次取帧/秒，TLS 滑动峰值 497.81 KB/s，P95 42.32 ms。真机与 30 ms 未验收。",
-    "A-067 Apple 侧直接用 7136483 的 tests/test_pc_clipboard_shortcuts.py 和原始 Windows 源码，59 项通过。内存剪贴板，未读取本机内容。等待 Windows 提交 clipboard-sync-v1 的产品实现。"
+    "A-067 Apple 侧直接用 7136483 的 tests/test_pc_clipboard_shortcuts.py 和原始 Windows 源码，59 项通过。内存剪贴板，未读取本机内容。等待 Windows 提交 clipboard-sync-v1 的产品实现。",
+    "741f6f1。原 RC 32 在同一 Mac 测试主机复现甲甲甲甲，读写各四次。7136483 为甲乙乙甲，各两次。反向短文字、普通写入各一次相同结果，模拟 Windows 不可用时无加送按键。兼容回环 3 项和单独的提案预览 2 项通过，选择与计时 149 项通过。均为回环与内存替身，未触及真实剪贴板。"
   ],
   "next": [
     "A-067 收到 Windows 新通道实现后，用原始提交重新做双向隔离互操作。只有双方产品协商成功才支持新复制自动回传。",
