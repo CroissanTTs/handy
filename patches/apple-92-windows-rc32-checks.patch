@@ -1,0 +1,237 @@
+diff --git a/scripts/check-apple-windows.py b/scripts/check-apple-windows.py
+--- a/scripts/check-apple-windows.py
++++ b/scripts/check-apple-windows.py
+@@ -49,4 +49,5 @@
+ REVIEWED_015_RC30 = "d2504130e9c8cfab86119eefc816df1c72a6b23a"
+ REVIEWED_015_RC31 = "1e5ff8edce846ca03b5e285751290f6798bc7ebb"
++REVIEWED_015_RC32 = "902266685c4d2f60a4e44bcf4ec3dc3dcb72a10b"
+ # Only explicitly reviewed pins can be selected, even if new RCs appear remotely.
+ REVIEWED_HOSTS = {
+@@ -63,4 +64,5 @@
+     30: (REVIEWED_015_RC30, "with verified duplicate captures"),
+     31: (REVIEWED_015_RC31, "with verified PC and mobile scroll updates"),
++    32: (REVIEWED_015_RC32, "with optional short clipboard writes on the input channel"),
+ }
+ REVIEWED_015_DISPLAY_PHASE = "cfbee367b9953d2fc1c2904776246363d657d993"
+@@ -104,5 +106,5 @@
+     """Only the reviewed private functional fixture can use the one-worker codecs."""
+     if not any(reviewed == sha for sha, _ in REVIEWED_HOSTS.values()):
+-        raise ValueError("A single codec worker requires a reviewed RC 20–31 fixture")
++        raise ValueError("A single codec worker requires a reviewed RC 20–32 fixture")
+     for filename, old, new, expected in (
+         ("office_video.py", "self.workers = 4 if width * height >= 1280 * 720 and (os.cpu_count() or 1) >= 8 else 2",
+@@ -197,5 +199,5 @@
+                            help="W-031, fixed experimental peer and prepared mobile video only")
+     parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "caret", "handoff", "presence", "clipboard", "selected", "motion", "video", "scroll", "repeat", "both"), const="both",
+-                        help="test isolated TLS desktops with RC 12 or RC 14–31, or replay reviewed scroll and capture fixtures")
++                        help="test isolated TLS desktops with RC 12 or RC 14–32, or replay reviewed scroll and capture fixtures")
+     parser.add_argument("--display-clock", action="store_true",
+                         help="publish synthetic video surfaces at 60 Hz independently of desktop sampling")
+@@ -209,7 +211,9 @@
+                         help="build the synthetic motion or video host with Swift release optimizations and one worker")
+     parser.add_argument("--low-load-interop", action="store_true",
+-                        help="extend RC 20–31 desktop or Catalyst checks with one video worker in the disposable copy")
++                        help="extend RC 20–32 desktop or Catalyst checks with one video worker in the disposable copy")
+     parser.add_argument("--paste-only", action="store_true",
+-                        help="exercise explicit mobile Paste against the in-memory 0.15 RC 19–31 receiver")
++                        help="exercise explicit mobile Paste against the in-memory 0.15 RC 19–32 receiver")
++    parser.add_argument("--paste-input", action="store_true",
++                        help="require one legacy and two short writes on the RC 32 synthetic paste endpoint")
+     parser.add_argument("--input-only", action="store_true",
+                         help="check paired desktop pointer, shortcuts and input recovery only (with --rc15)")
+@@ -230,10 +234,10 @@
+     if args.low_load_interop and (not (args.rc15 or args.rc15_link) or not handoff_peer
+                                  or args.input_only or args.sessions_only):
+-        parser.error("--low-load-interop requires full --rc15 or --rc15-link checks with --rc15-20 through --rc15-31")
++        parser.error("--low-load-interop requires full --rc15 or --rc15-link checks with --rc15-20 through --rc15-32")
+     full_keys = args.rc15_19 or handoff_peer
+     caret_peer = args.rc15_17 or args.rc15_18 or full_keys
+     pause_peer = args.rc15_12 or args.rc15_14 or args.rc15_15 or args.rc15_16 or caret_peer
+     if args.sessions_only and (not args.rc15 or not pause_peer or args.input_only):
+-        parser.error("--sessions-only requires --rc15 and --rc15-12 or --rc15-14 through --rc15-31 without --input-only")
++        parser.error("--sessions-only requires --rc15 and --rc15-12 or --rc15-14 through --rc15-32 without --input-only")
+     if args.synthetic_surface and (not args.display_clock or host_rc != 31):
+         parser.error("--synthetic-surface requires --display-clock and --rc15-31")
+@@ -246,24 +250,26 @@
+     if args.release_motion and args.sessions_only not in ("motion", "video"):
+         parser.error("--release-motion requires --sessions-only motion or video")
+-    if args.sessions_only == "repeat" and host_rc not in (30, 31):
+-        parser.error("--sessions-only repeat requires --rc15 with --rc15-30 or --rc15-31")
++    if args.sessions_only == "repeat" and host_rc not in (30, 31, 32):
++        parser.error("--sessions-only repeat requires --rc15 with --rc15-30 through --rc15-32")
+     if args.sessions_only == "scroll" and host_rc < 29:
+-        parser.error("--sessions-only scroll requires --rc15 with --rc15-29 through --rc15-31")
++        parser.error("--sessions-only scroll requires --rc15 with --rc15-29 through --rc15-32")
+     if args.sessions_only == "video" and not (args.release_motion and native_end):
+-        parser.error("--sessions-only video requires --rc15 --release-motion and --rc15-24 through --rc15-31")
++        parser.error("--sessions-only video requires --rc15 --release-motion and --rc15-24 through --rc15-32")
+     if args.sessions_only == "motion" and host_rc < 23:
+-        parser.error("--sessions-only motion requires --rc15 and --rc15-23 through --rc15-31")
++        parser.error("--sessions-only motion requires --rc15 and --rc15-23 through --rc15-32")
+     if args.sessions_only == "selected" and host_rc < 27:
+-        parser.error("--sessions-only selected requires --rc15 and --rc15-27 through --rc15-31")
++        parser.error("--sessions-only selected requires --rc15 and --rc15-27 through --rc15-32")
+     if args.sessions_only == "clipboard" and host_rc < 25:
+-        parser.error("--sessions-only clipboard requires --rc15 and --rc15-25 through --rc15-31")
++        parser.error("--sessions-only clipboard requires --rc15 and --rc15-25 through --rc15-32")
+     if args.sessions_only == "presence" and not handoff_peer:
+-        parser.error("--sessions-only presence requires --rc15 and --rc15-20 through --rc15-31")
++        parser.error("--sessions-only presence requires --rc15 and --rc15-20 through --rc15-32")
+     if args.sessions_only == "handoff" and not handoff_peer:
+-        parser.error("--sessions-only handoff requires --rc15 and --rc15-20 through --rc15-31")
++        parser.error("--sessions-only handoff requires --rc15 and --rc15-20 through --rc15-32")
+     if args.sessions_only == "caret" and not caret_peer:
+-        parser.error("--sessions-only caret requires --rc15 and --rc15-17 through --rc15-31")
++        parser.error("--sessions-only caret requires --rc15 and --rc15-17 through --rc15-32")
+     if args.paste_only and not (args.rc15_link and full_keys):
+-        parser.error("--paste-only requires --rc15-link and --rc15-19 through --rc15-31")
++        parser.error("--paste-only requires --rc15-link and --rc15-19 through --rc15-32")
++    if args.paste_input and not (args.rc15_link and args.paste_only and host_rc == 32):
++        parser.error("--paste-input requires --rc15-link --rc15-32 --paste-only")
+     if args.input_only and not args.rc15:
+         parser.error("--input-only requires --rc15")
+@@ -288,5 +294,5 @@
+     if args.pc_names and (not names or not args.rc15_video_mobile or not args.prepared_motion
+                           or film[1] not in ("auto", "view")):
+-        parser.error("--pc-names requires a reviewed RC 6–9, 12, 14–31 and --rc15-video-mobile LAB auto|view --prepared-motion")
++        parser.error("--pc-names requires a reviewed RC 6–9, 12, 14–32 and --rc15-video-mobile LAB auto|view --prepared-motion")
+     if args.source_cadence and (not args.rc15_8 or not args.rc15_video_mobile or not args.prepared_motion
+                                 or film[1] not in ("auto", "view")):
+@@ -420,5 +426,5 @@
+         sys.path[:0] = [str(peer), str(ROOT)]
+         if args.sessions_only == "repeat":
+-            if reviewed not in (REVIEWED_015_RC30, REVIEWED_015_RC31):
++            if reviewed not in (REVIEWED_015_RC30, REVIEWED_015_RC31, REVIEWED_015_RC32):
+                 raise ValueError("Unreviewed duplicate capture fixture")
+             limit_interop_codecs(peer, reviewed)
+@@ -427,9 +433,9 @@
+             return verify_repeat(peer)
+         if args.sessions_only == "scroll":
+-            if reviewed not in (REVIEWED_015_RC29, REVIEWED_015_RC30, REVIEWED_015_RC31):
++            if reviewed not in (REVIEWED_015_RC29, REVIEWED_015_RC30, REVIEWED_015_RC31, REVIEWED_015_RC32):
+                 raise ValueError("Unreviewed scroll fixture")
+             sys.path.insert(0, str(ROOT / "scripts/mobile-lab"))
+             from scroll_replay import verify
+-            return verify(peer, mobile_capture=reviewed == REVIEWED_015_RC31)
++            return verify(peer, mobile_capture=reviewed in (REVIEWED_015_RC31, REVIEWED_015_RC32))
+         from tests import pc_synthetic_host, test_office_server, test_office_session_v3
+         from windows import office_server
+@@ -482,5 +488,6 @@
+                     from windows_link import run_suite
+                     with catalyst(link=True) as binary:
+-                        run_suite(binary, test_office_server.service, paste_only=args.paste_only)
++                        run_suite(binary, test_office_server.service, paste_only=args.paste_only,
++                                  paste_input=args.paste_input)
+                         if args.low_load_interop and not args.paste_only:
+                             # Reuse the compiled client. Each run still has its own synthetic endpoints.
+diff --git a/scripts/test_apple_windows_releases.py b/scripts/test_apple_windows_releases.py
+--- a/scripts/test_apple_windows_releases.py
++++ b/scripts/test_apple_windows_releases.py
+@@ -36,5 +36,5 @@
+
+
+-@pytest.mark.parametrize('rc', range(20, 32))
++@pytest.mark.parametrize('rc', range(20, 33))
+ def test_reviewed_host_keeps_its_release_and_capabilities(monkeypatch, rc):
+     chosen = select(monkeypatch, ['--rc15', f'--rc15-{rc}', '--low-load-interop'])
+@@ -46,7 +46,14 @@
+ @pytest.mark.parametrize('rc, mode', [(29, 'scroll'), (30, 'scroll'), (30, 'repeat'),
+                                       (30, 'clipboard'), (30, 'motion'), (30, 'selected'),
+-                                      (31, 'scroll'), (31, 'repeat'), (31, 'selected')])
++                                      (31, 'scroll'), (31, 'repeat'), (31, 'selected'),
++                                      (32, 'scroll'), (32, 'repeat'), (32, 'clipboard'), (32, 'selected')])
+ def test_isolated_session_selects_correct_peer(monkeypatch, rc, mode):
+     assert select(monkeypatch, ['--rc15', f'--rc15-{rc}', '--sessions-only', mode]) == runner[f'REVIEWED_015_RC{rc}']
++
++
++@pytest.mark.parametrize('flags', [[], ['--paste-input']])
++def test_rc32_isolated_paste_selects_reviewed_source(monkeypatch, flags):
++    args = ['--rc15-link', '--rc15-32', '--paste-only', *flags]
++    assert select(monkeypatch, args) == runner['REVIEWED_015_RC32']
+
+
+@@ -80,4 +87,11 @@
+     ['--rc15-30'],
+     ['--rc15-31'],
++    ['--rc15-32'],
++    ['--rc15', '--rc15-31', '--rc15-32'],
++    ['--rc15-link', '--rc15-31', '--paste-only', '--paste-input'],
++    ['--rc15-link', '--rc15-32', '--paste-input'],
++    ['--rc15', '--rc15-32', '--paste-input'],
++    ['--rc15', '--rc15-32', '--sessions-only', 'video', '--release-motion', '--display-clock',
++     '--synthetic-surface', 'pool'],
+     ['--rc15', '--rc15-30', '--rc15-31'],
+ ])
+diff --git a/scripts/mobile-lab/windows_link.py b/scripts/mobile-lab/windows_link.py
+--- a/scripts/mobile-lab/windows_link.py
++++ b/scripts/mobile-lab/windows_link.py
+@@ -49,5 +49,5 @@
+
+
+-def observe(endpoint, source):
++def observe(endpoint, source, *, short_writes=None):
+     receiver, _, _, captures, inputs, _, _ = endpoint
+     auth, settings, acks = [], [], []
+@@ -58,4 +58,6 @@
+         if message['type'] == 'pc_auth':
+             auth.append(message['codec'])
++        elif message['type'] == 'clipboard_write' and short_writes is not None:
++            short_writes.append(message['id'])
+         elif message['type'] == 'config':
+             settings.append([message.get(k) for k in ('role', 'strategy', 'rate_kbps', 'tile_codec')])
+@@ -96,4 +98,7 @@
+                    LAB_CASE=shape, LAB_RUN=str(case), LAB_WINDOWS='1', LAB_DEFAULT_SCOPE=str(int(default_scope)),
+                    LAB_PASTE=str(int(paste)))
++        # This fixture always expects LabPaste.button (long), provider (short), then one rejection.
++        env.pop('LAB_PASTE_TEXT', None)
++        env.pop('LAB_PASTE_JOIN', None)
+         client = await asyncio.create_subprocess_exec(binary, env=env)
+         try:
+@@ -182,5 +187,5 @@
+
+
+-def check_paste(binary, service, folder, shape):
++def check_paste(binary, service, folder, shape, *, paste_input=False):
+     from tests.test_office_server import FakeCapture
+     from unittest.mock import patch
+@@ -207,5 +212,10 @@
+             pc_clipboard, '_write_styled', side_effect=ValueError('Only plain text in this fixture')):
+         with temporary_peer(folder, service) as endpoint:
+-            auth, settings, acks = observe(endpoint, FakeCapture())
++            short_writes = []
++            if paste_input:
++                # Only the disposable FakeInput service with the memory clipboard above.
++                endpoint[0]._input_clipboard_enabled = True
++                endpoint[0]._desktop_available = lambda: True
++            auth, settings, acks = observe(endpoint, FakeCapture(), short_writes=short_writes)
+             from scripts.apple_pause_trace import PauseTrace
+             trace = PauseTrace(endpoint[0], endpoint[3])
+@@ -213,12 +223,15 @@
+             trace.check_return()
+     events = [event for target in endpoint[4] for event in target.events]
+-    if (auth != ['pair', 'adaptive-v4', 'input-v1'] + ['clipboard-v1'] * 3 or not acks
+-            or len(settings) != 1 or streams != 6 or writes != samples or events != chord*2
++    inline = 2 if paste_input else 0
++    if (auth != ['pair', 'adaptive-v4', 'input-v1'] + ['clipboard-v1'] * (3 - inline) or not acks
++            or len(short_writes) != inline or len(set(short_writes)) != inline
++            or len(settings) != 1 or streams != 6 - inline or writes != samples or events != chord*2
+             or payload != {'confirmed': 2, 'rejected': 1, 'resumed': True}):
+         raise ValueError('Clipboard or keyboard events differ from the expected two confirmed pastes')
+-    print(f'Hidden {shape} / Windows: resumed, 2 confirmed pastes, 1 rejected, exactly 2 Ctrl+V chords', flush=True)
+-
+-
+-def run_suite(binary, service, *, paste_only=False):
++    print(f'Hidden {shape} / Windows: resumed, 2 confirmed pastes, 1 rejected, exactly 2 Ctrl+V chords, '
++          f'{inline} input clipboard requests', flush=True)
++
++
++def run_suite(binary, service, *, paste_only=False, paste_input=False):
+     from field_source import native_assets
+     tmp = ROOT/'.tmp'
+@@ -233,5 +246,5 @@
+                 for shape in SIZES:
+                     with tempfile.TemporaryDirectory(dir=root, prefix='case-') as folder:
+-                        check_paste(binary, service, Path(folder), shape)
++                        check_paste(binary, service, Path(folder), shape, paste_input=paste_input)
+                 return
+             native_assets(root)

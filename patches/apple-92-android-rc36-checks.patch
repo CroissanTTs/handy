@@ -1,0 +1,56 @@
+diff --git a/scripts/check-android-mac-lock.py b/scripts/check-android-mac-lock.py
+--- a/scripts/check-android-mac-lock.py
++++ b/scripts/check-android-mac-lock.py
+@@ -48,2 +48,4 @@
+ RC33_RC34 = (RC32_RC33[-1], ("f52dcc6736032d6ce46645b8059945211459983d", "c6e5c2b70dba6de9f8ba8465e373642737780aadce896f7fe063e28092dd3089"))
++RC34_RC35 = (RC33_RC34[-1], ("b2a567828ae8d4a9b1401ffe72991a63e16eda7a", "a70c6b73ef0857c535f9fd96b39bf6d84f0c95be18b2b2126361b4432b68681d"))
++RC35_RC36 = (RC34_RC35[-1], ("902266685c4d2f60a4e44bcf4ec3dc3dcb72a10b", "bd37b77c327b7dfabfefad6f0deccfcdfa436c1a6ddf105c3d0ee553df2c7ab4"))
+ REVIEWED = {
+@@ -53,5 +55,7 @@
+     30: RC29_RC30, 31: RC30_RC31,
+-    32: RC31_RC32, 33: RC32_RC33, 34: RC33_RC34,
++    32: RC31_RC32, 33: RC32_RC33, 34: RC33_RC34, 35: RC34_RC35, 36: RC35_RC36,
+ }
+-EXPECTED_CHANGES = {23: {"PcPairing"}, 27: {"OfficeConnection", "PcPairing"}}
++EXPECTED_CHANGES = {23: {"PcPairing"}, 27: {"OfficeConnection", "PcPairing"},
++                    35: {"DesktopPresence", "OfficeChannel"},
++                    36: {"ConfirmedPaste", "OfficeAuth", "OfficeConnection", "PcIdentity"}}
+ PROVIDER = "986b0fb92ec10e0c66b43e036ce0077e6150cfaecd1db9fb92b56672e157afe5"
+@@ -204,6 +208,6 @@
+     parser.add_argument("--video-rows", action="store_true",
+-                        help="decode an odd-width Mac 91 AVC sequence on the reviewed RC 34 transport")
++                        help="decode an odd-width Mac 91 AVC sequence on the reviewed RC 34, 35 or 36 transport")
+     args = parser.parse_args()
+-    if args.video_rows and (args.rc != 34 or args.policy == "office" or args.idle or args.covers):
+-        parser.error("--video-rows needs --rc34 and --policy auto or video without --idle or --covers")
++    if args.video_rows and (args.rc not in (34, 35, 36) or args.policy == "office" or args.idle or args.covers):
++        parser.error("--video-rows needs --rc34, --rc35 or --rc36 and --policy auto or video without --idle or --covers")
+     if args.covers and (args.rc < 13 or args.policy != "office" or args.idle):
+diff --git a/scripts/check-handy-mobile-controls.py b/scripts/check-handy-mobile-controls.py
+--- a/scripts/check-handy-mobile-controls.py
++++ b/scripts/check-handy-mobile-controls.py
+@@ -180,2 +180,6 @@
+          '79ad8df2b20a212bd5abed608b1fb8bc417ddef02be3b666e81b4273f87dae29'),
++    35: ('b2a567828ae8d4a9b1401ffe72991a63e16eda7a', 'aa71602a908ce88a3be6e69f88c39ba4ef5dde9c', 92,
++         '1ad535d4f832e93fa46e2fec944cf61d7af868eb772c33ecbaa8d5d3f31371f8'),
++    36: ('902266685c4d2f60a4e44bcf4ec3dc3dcb72a10b', '44f96218b5150247130a8b0795f37c6110844ad9', 92,
++         '3f2b610515701e73b2bf9826192fbb002a591645aefbcb4dd47e4f547b5a31b6'),
+ }
+@@ -245,3 +249,3 @@
+           'Missing Android evidence or inconsistent totals')
+-    if 25 <= rc <= 34:
++    if 25 <= rc <= 36:
+         # RC 29 adds zoom controls. RC 30 adds the switcher, compact toolbar and session tabs.
+@@ -253,2 +257,4 @@
+         resolved = ['M09.2', 'M11.3', 'M12.4', 'M14.1'] if rc >= 27 else []
++        if rc >= 35:
++            resolved.append('M02.2')
+         if rc >= 30:
+@@ -260,4 +266,5 @@
+             aligned = {f"{r['page']}.{r['row']}" for r in rows if r['state'] == 'aligned'}
+-            check(set(resolved) <= aligned, 'Android A-062 alignment incomplete')
+-            matched, platform = (137, 38) if rc >= 30 else (122, 35) if rc == 29 else (115, 35)
++            check(set(resolved) <= aligned, 'Android A-062/A-065 alignment incomplete')
++            matched, platform = ((138, 37) if rc >= 35 else (137, 38) if rc >= 30
++                                 else (122, 35) if rc == 29 else (115, 35))
+             check(states == Counter(aligned=matched, platform=platform),

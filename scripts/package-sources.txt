@@ -45,8 +45,10 @@ patches/apple-87-android-rc31-checks.patch
 patches/apple-88-android-rc33-checks.patch
 patches/apple-88-android-rc34-checks.patch
 patches/apple-92-android-rc35-checks.patch
+patches/apple-92-android-rc36-checks.patch
 patches/apple-89-windows-rc30-checks.patch
 patches/apple-90-windows-rc31-checks.patch
+patches/apple-92-windows-rc32-checks.patch
 docs/collaboration/mobile-appearance-73.md
 docs/collaboration/windows-apple-rc20.md
 docs/collaboration/windows-apple-rc21.md

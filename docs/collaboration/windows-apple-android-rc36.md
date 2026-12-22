@@ -85,6 +85,15 @@ Robolectric 离线测试每轮通过 270 项。334 个提供控件树的状态�
 - **M26.19 统计明细**　SessionOverlay 的本次流量、画面接收、可用的视频诊断、通道往返与反馈记录送入同一滚动面板。Android 使用实际解码和呈现数据，不模拟 Apple 图层时间。无样本时等待，不跨会话沿用。
 - **M27.4 会话名称**　OfficeSessionMenu.labels 给同名设备加序号，标签标题单行中间省略。Android 只保留确认暂停的连接，旧协议需先确认断开再切换，因此不显示仍推流的循环箭头标签。
 
+## 交给 Mac 的离线核对
+
+对应 Windows 和 Android 源码 [9022666](https://github.com/CroissanTTs/handy/commit/902266685c4d2f60a4e44bcf4ec3dc3dcb72a10b)。以下两个测试补丁均以 Apple 44f9621 为基线，分别在干净的 Apple 工作树执行 `git apply --check`。Android 的补丁已包含 RC 35 入口，无需叠加旧补丁。Mac 已经更新相关脚本时只移植差异即可。两份补丁均不修改 Apple 应用，不启用共享。
+
+- [Android 控件与接收锁核对](../../patches/apple-92-android-rc36-checks.patch)。SHA-256 为 `3032c89cf3aa0d0acf0e0a8e5192b42ea3a11f0bc3db79c6f914252e7a86c528`。执行 `python3 scripts/check-handy-mobile-controls.py --android-rc36`，再按现有锁屏合成流程选择 `--rc36 --policy video --video-rows`。20 个受核验的类中，变化限定为 ConfirmedPaste、OfficeAuth、OfficeConnection 和 PcIdentity。
+- [Windows RC 32 合成入口](../../patches/apple-92-windows-rc32-checks.patch)。SHA-256 为 `ac295e385a49d088e682a8b8fd7b788ea41eefd9953dcb0d8af008ed0e3c7403`。原有 `--rc15-link --rc15-32 --paste-only` 保留独立剪贴板测试。只有在 Apple 控制端开始协商 Windows 的短文字路径后，再加 `--paste-input`。合成接收端此时明确模拟桌面可用，剪贴板和按键都在内存内测试。它要求一次长文独立传输、两个不同 UUID 的短文写入，含一次拒绝。共四个连接，两次 Ctrl + V。旧路径为六个连接，同样两次按键。原有 `--synthetic-surface` 仍锁定 RC 31。
+- Apple 92 的 `PCSession.swift` 在 `PCFeatures` 中还判断 `macOS`，因此现有 iOS、iPadOS 连接 Windows 仍走旧通道。建议在 Apple 分支验证 Windows 平台、常规已配对桌面、前台、原权限、分离输入及输入剪贴板能力同时成立后再开启。仅查看、首次配对、临时共享、缺少能力和旧端都应保持原行为。
+- 本机复核了两个补丁在指定 Git 树的应用、Android 受核验类和 Apple LockViewer 的 Java 编译、54 项 Windows 版本选择与参数边界。另用两个本地 TLS 例子运行该补丁中的观察和粘贴断言，复用 Apple 的暂停与恢复检查，用 Python 测试客户端代替 Catalyst。没有编译 Swift 或运行真实 Apple 桌面。
+
 ## 逐控件实现和测试
 
 ### M01 我的电脑
