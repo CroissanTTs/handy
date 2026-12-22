@@ -184,6 +184,7 @@ def test_reviewed_source_list_matches_product_inputs():
             'docs/collaboration/windows-apple-android-rc32.md', 'docs/release-android-0.15.0-rc.32.md',
             'docs/collaboration/windows-apple-android-rc33.md', 'docs/release-android-0.15.0-rc.33.md',
             'docs/collaboration/windows-apple-android-rc34.md', 'docs/release-android-0.15.0-rc.34.md',
+            'docs/collaboration/windows-apple-android-rc35.md', 'docs/release-android-0.15.0-rc.35.md',
             'docs/collaboration/android-v2-controls.json', 'tests/test_android_v2_controls.py',
             'scripts/check_mobile_design.py', 'tests/test_check_mobile_design.py',
             'tests/android/tablet/AppleControlsTest.java',
@@ -219,7 +220,7 @@ def test_reviewed_source_list_matches_product_inputs():
             'tests/pc_switch_smoke.py', 'tests/pc_feedback.py',
             'tests/pc_marker_feedback.py', 'tests/test_pc_marker_feedback.py',
             'tests/android/tablet/DesktopKeyboardTest.java',
-            'tests/android/tablet/DesktopPresenceUiTest.java',
+            'tests/android/tablet/DesktopPresenceUiTest.java', 'tests/android/tablet/SavedPollTest.java',
             'docs/handy-design/assets/brand/android/res/mipmap-anydpi-v21/ic_handy.xml'} <= wanted
     for setting in ('receiver-manual', 'network-manual', 'pc-picture.json'):
         assert release.omitted(setting)
@@ -298,7 +299,7 @@ def test_names_and_transport_compatibility():
     assert release.product_name(release.BUILD, True)+'.zip' in intro
     assert release.android_filename(release.BUILD) in intro
     assert release.BUILD == '0.15.0-rc.31'
-    assert release.ANDROID_BUILD == '0.15.0-rc.34'
+    assert release.ANDROID_BUILD == '0.15.0-rc.35'
     assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.31'
     assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.31'
     with pytest.raises(TypeError):

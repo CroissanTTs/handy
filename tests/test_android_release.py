@@ -152,7 +152,7 @@ def test_android_explicit_release_and_single_admission_to_windows(java, service,
         assert len(receiver.pc_pairs.devices()) == 2
 
 
-@pytest.mark.parametrize('mode', ['status-IDLE', 'status-UNKNOWN', 'status-IDENTITY',
+@pytest.mark.parametrize('mode', ['status-IDLE', 'status-UNKNOWN', 'status-UNSUPPORTED', 'status-IDENTITY',
                                   'owner-cancel', 'owner-stale', 'owner-old'])
 def test_android_pinned_status_or_lookup_never_starts_or_releases_a_desktop(java, tmp_path, mode):
     tls, fp = host(tmp_path, 'host')
@@ -168,7 +168,7 @@ def test_android_pinned_status_or_lookup_never_starts_or_releases_a_desktop(java
             with link(server, tls, fp, 'adaptive-v4', alpn='handy-pc-v4') as (viewer, public, nonce):
                 assert receive(viewer)[1]['role'] == 'display'
                 send(viewer, dict(type='error', code=-3, reason='desktop_active', release=token))
-        if mode in ('status-UNKNOWN', 'owner-old', 'status-IDENTITY'):
+        if mode in ('status-UNKNOWN', 'status-UNSUPPORTED', 'owner-old', 'status-IDENTITY'):
             if mode == 'status-IDENTITY':
                 tls, _ = host(tmp_path, 'other')
             else:
@@ -181,6 +181,10 @@ def test_android_pinned_status_or_lookup_never_starts_or_releases_a_desktop(java
             else:
                 with tls.wrap_socket(raw, server_side=True) as old:
                     assert old.selected_alpn_protocol() is None
+                    if mode.startswith('status-'):
+                        # RC 23 sends a pinned hello but does not select the status channel.
+                        nonce = 'invalid' if mode == 'status-UNKNOWN' else secrets.token_urlsafe(32)
+                        send(old, dict(type='hello', host=fp, nonce=nonce))
                     assert old.recv(1) == b''
         elif mode == 'status-IDLE':
             with link(server, tls, fp, 'desktop-status-v1', alpn=alpn) as (peer, _, _):

@@ -134,15 +134,30 @@ public class AppleControlsTest {
         EditText draft=new EditText(page);
         sheet.input.addView(draft);
         sheet.actions(draft,new Button(page),new Button(page),new Button(page),new Button(page));
-        sheet.update(true,true,false);
+        String suggestion="未安装 Whisper 离线模型，可使用系统听写或键盘输入。";
+        sheet.update(true,true,SpeechSession.Mode.WHISPER,false,false);
+        assertNotNull(find(sheet,suggestion));
+        assertFalse(start.isEnabled());assertEquals(.5f,start.getAlpha(),.001f);
         assertNull(find(sheet,"中文输出"));
-        sheet.update(true,true,true);
+        for(var mode:List.of(SpeechSession.Mode.LOCAL,SpeechSession.Mode.SYSTEM,SpeechSession.Mode.ONLINE,
+                SpeechSession.Mode.LIVE)){
+            sheet.update(true,true,mode,false,false);
+            assertTrue(start.isEnabled());assertNull(find(sheet,"中文输出"));
+            sheet.update(true,true,mode,true,false);
+            assertNull(find(sheet,suggestion));assertNull(find(sheet,"中文输出"));
+        }
+        sheet.update(true,false,SpeechSession.Mode.WHISPER,true,false);
+        assertFalse(start.isEnabled());
+        sheet.update(true,true,SpeechSession.Mode.WHISPER,true,true);
+        assertFalse(start.isEnabled());
+        sheet.update(true,true,SpeechSession.Mode.WHISPER,true,false);
+        assertTrue(start.isEnabled());assertEquals(1f,start.getAlpha(),.001f);
         assertEquals("漢語",sheet.convertLocalResult("漢語"));
         tap(sheet,"简体");assertEquals("汉语",sheet.convertLocalResult("漢語"));
         draft.setText("原稿 漢語");
         tap(sheet,"繁体");assertEquals("漢語",sheet.convertLocalResult("汉语"));
         assertEquals("原稿 漢語",draft.getText().toString());
-        sheet.update(false,true,true);
+        sheet.update(false,true,SpeechSession.Mode.WHISPER,true,false);
         assertFalse(button(sheet,"保留原字").isEnabled());
         sheet.startTimer();assertNotNull(find(sheet,"剩余 25 秒"));
         sheet.stopTimer();assertNull(find(sheet,"剩余 25 秒"));

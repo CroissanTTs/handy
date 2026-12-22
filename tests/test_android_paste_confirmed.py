@@ -19,7 +19,7 @@ def test_android_paste_payload_whitespace_and_envelope(java):
 
 
 @pytest.mark.parametrize('platform,mode', [
-    ('windows','ok'), ('macos','ok'), ('macos','blur'), ('windows','switch'),
+    ('windows','ok'), ('macos','ok'), ('macos','inline-advertised'), ('macos','blur'), ('windows','switch'),
     ('windows','permission'), ('macos','denied'), ('windows','unexpected'),
     ('macos','lost'), ('windows','close'), ('macos','cancel'),
     ('windows','exact'), ('macos','exact'), ('windows','oversize'), ('macos','oversize'),
@@ -32,6 +32,9 @@ def test_android_paste_payload_whitespace_and_envelope(java):
 def test_confirmed_paste_only_on_original_authorized_desktop(service, java, platform, mode, monkeypatch):
     receiver, _, _, _, inputs, _, directory = service
     setup(receiver)
+    inline = mode == 'inline-advertised'
+    if inline:
+        mode = 'ok'
     sent, written = [], []
     requests = record_requests(receiver, monkeypatch)
     original = receiver._write
@@ -79,6 +82,9 @@ def test_confirmed_paste_only_on_original_authorized_desktop(service, java, plat
         if kind == b'J':
             if value.get('type') == 'ready':
                 value = dict(value, platform=platform)
+                if inline:
+                    assert {'input-v1', 'clipboard-v1'} <= set(value['capabilities'])
+                    value['capabilities'] = [*value['capabilities'], 'clipboard-input-v1']
                 if mode == 'panel-old' or platform == 'macos':
                     value['capabilities'] = [x for x in value['capabilities'] if x != 'clipboard-text-read-v1']
             if mode == 'panel-malformed' and value.get('type') == 'text':
@@ -145,3 +151,4 @@ def test_confirmed_paste_only_on_original_authorized_desktop(service, java, plat
     assert [codec for _, codec in proof] == (['pair', 'adaptive-v4', 'input-v1'] +
                                              (['clipboard-v1'] if sends_clipboard else []))
     assert len(set(reader for reader, _ in proof)) == len(proof)
+    assert not any(r['type'] == 'clipboard_write' for _, r in requests)

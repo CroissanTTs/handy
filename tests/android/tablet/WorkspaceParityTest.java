@@ -324,10 +324,138 @@ public class WorkspaceParityTest {
         click(home,"清除搜索");
         assertNotNull(find(home,"选择 工作电脑，状态未知"));
         assertTrue(sent.isEmpty());
-        click(home,"停止搜索");
-        home.searching(false);
-        click(home,"刷新设备状态并搜索局域网");
-        assertEquals(List.of("stopSearch","refresh"),sent);
+        assertNull(find(home,"停止搜索"));
+        assertNull(find(home,"查找附近电脑"));
+        required(home,"刷新已知设备状态");
+        assertTrue(sent.isEmpty());
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void m02LegacyVerifiedHintKeepsConnectionAndClearsOnNewReply()throws Exception {
+        String hint="这台电脑未提供状态查询，仍可尝试连接。请更新电脑上的 Handy 并使用常规接收。";
+        for(int width:new int[]{390,1024}) {
+            Context app=context(width,844,1);
+            HandyUi.preferences(app).edit().remove("selection").remove("preferredComputer").apply();
+            PcIdentity.Entry pc=DesktopPresenceUiTest.entry(51,51);
+            HandyWorkspace home=new HandyWorkspace(app,(op,d,a)->fail(op));
+            List<Runnable> queue=new ArrayList<>();
+            List<DesktopPresence.State> replies=new ArrayList<>(List.of(
+                    DesktopPresence.State.UNSUPPORTED,DesktopPresence.State.IDLE));
+            WorkspacePresence model=new WorkspacePresence(queue::add,(e,p)->replies.remove(0),
+                    ()->org.robolectric.util.ReflectionHelpers.callInstanceMethod(home,"refreshBadges"));
+            org.robolectric.util.ReflectionHelpers.setField(home,"presence",model);
+            org.robolectric.util.ReflectionHelpers.setField(home,"pcPeers",List.of(pc));
+            home.submit(List.of());layout(home,width,844);
+            if(width==390) {
+                org.robolectric.util.ReflectionHelpers.setField(home,"detailOpen",true);
+                org.robolectric.util.ReflectionHelpers.callInstanceMethod(home,"build");
+                layout(home,width,844);
+            }
+            assertNull(find(home,hint));
+            model.show(List.of(pc));DesktopPresenceUiTest.advance(200);
+            queue.remove(0).run();DesktopPresenceUiTest.advance(1);
+            layout(home,width,844);
+            required(home,"不支持查询");required(home,hint);
+            assertTrue(button(home,WorkspaceTools.primaryLabel(app)).isEnabled());
+            render(home,"status-old-"+width);
+            model.refresh();DesktopPresenceUiTest.advance(120);
+            required(home,hint);
+            if(width>400) {
+                required(home,"正在刷新设备状态");
+                layout(home,width,844);
+                ViewGroup slot=(ViewGroup)required(home,"正在刷新设备状态");
+                View progress=slot.getChildAt(1);
+                Bitmap first=Bitmap.createBitmap(20,20,Bitmap.Config.ARGB_8888);
+                try {
+                    progress.draw(new Canvas(first));
+                    int ink=0;
+                    for(int x=0;x<20;x++)for(int y=0;y<20;y++)if(first.getPixel(x,y)!=0)ink++;
+                    assertTrue("progress must have a visible first frame",ink>=32);
+                } finally {first.recycle();}
+                render(home,"status-progress-"+width);
+            }
+            queue.remove(0).run();DesktopPresenceUiTest.advance(1);
+            assertNull(find(home,hint));required(home,"空闲");
+            model.clear();
+        }
+    }
+
+    @Test public void m02RefreshIgnoresSearchAndSkipsConnectedAndUnpairedComputers()throws Exception {
+        OfficeSessions.clear();
+        var life=Robolectric.buildActivity(Activity.class).setup();
+        try {
+            Activity a=life.get();
+            HandyUi.preferences(a).edit().remove("selection").remove("preferredComputer").apply();
+            List<String> calls=new ArrayList<>();
+            List<Runnable> pending=new ArrayList<>();
+            ComputerDetails held=computer(3),nearby=computer(4);
+            nearby.serverCert=null;
+            nearby.pairState=PairingManager.PairState.NOT_PAIRED;
+            hold(a,held);
+            HandyWorkspace home=new HandyWorkspace(a,(action,device,anchor)->fail(action),false,null,
+                    (saved,done)->{
+                        for(ComputerDetails d:saved)calls.add(d.uuid);
+                        pending.add(done);
+                    });
+            home.submit(List.of(held,nearby));
+            for(String name:new String[]{"resumed","peersReady"}) {
+                Field flag=HandyWorkspace.class.getDeclaredField(name);
+                flag.setAccessible(true);flag.setBoolean(home,true);
+            }
+            a.setContentView(home);ShadowLooper.idleMainLooper();
+            windowVisible(home,View.VISIBLE);
+            layout(home,390,844);
+            String label="刷新已知设备状态",busy="正在刷新设备状态";
+            ViewGroup refresh=(ViewGroup)required(home,label);
+            assertEquals(44,refresh.getWidth());assertEquals(44,refresh.getHeight());
+            assertFalse(refresh.isEnabled());assertEquals(.45f,refresh.getAlpha(),.001f);
+            home.submit(List.of(computer(1),held,computer(2),nearby));
+            EditText search=(EditText)required(home,"搜索名称、代号、地址或机型");
+            search.setText("192.0.2.2");
+            click(home,label);assertEquals(List.of("test-1","test-2"),calls);
+            assertSame(refresh,required(home,busy));
+            assertFalse(refresh.isEnabled());assertEquals(Button.class.getName(),refresh.getAccessibilityClassName());
+            ImageView icon=(ImageView)refresh.getChildAt(0);
+            assertNotNull(icon.getDrawable());assertEquals(View.GONE,icon.getVisibility());
+            View spinner=refresh.getChildAt(1);
+            assertTrue(spinner instanceof android.widget.ProgressBar);
+            assertEquals(View.VISIBLE,spinner.getVisibility());
+            refresh.performClick();assertEquals(1,pending.size());
+            assertEquals("192.0.2.2",search.getText().toString());
+            pending.remove(0).run();ShadowLooper.idleMainLooper();
+            assertTrue(required(home,label).isEnabled());
+            assertEquals(View.VISIBLE,icon.getVisibility());assertEquals(View.GONE,spinner.getVisibility());
+            click(home,"清除搜索");
+            click(home,"筛选设备，全部设备  4");
+            AlertDialog d=ShadowAlertDialog.getLatestAlertDialog();
+            var choices=d.getListView().getAdapter();
+            assertEquals(3,choices.getCount());
+            assertEquals("全部设备",choices.getItem(0));
+            assertEquals("已配对",choices.getItem(1));
+            assertEquals("已固定",choices.getItem(2));
+            d.dismiss();
+        } finally {OfficeSessions.clear();life.pause().stop().destroy();}
+    }
+
+    @Test public void m02NearbySearchOnlyRunsFromAddAndStopsOnDismiss() {
+        var life=Robolectric.buildActivity(Activity.class).setup();
+        try {
+            Activity a=life.get();
+            List<String> actions=new ArrayList<>();
+            HandyWorkspace home=new HandyWorkspace(a,(op,device,anchor)->actions.add(op),false,host->fail());
+            a.setContentView(home);layout(home,390,844);
+            assertFalse(required(home,"刷新已知设备状态").isEnabled());
+            click(home,"添加电脑");
+            View form=dialog();
+            assertTrue(actions.isEmpty());
+            click(form,"查找附近电脑");home.searching(true);
+            assertEquals(List.of("searchNearby"),actions);
+            required(form,"停止查找");
+            home.searchFeedback("测试查找");
+            assertNull(find(home,"测试查找"));assertNull(find(home,"停止搜索"));
+            ShadowAlertDialog.getLatestAlertDialog().dismiss();ShadowLooper.idleMainLooper();
+            assertEquals(List.of("searchNearby","stopSearch"),actions);
+        } finally {life.pause().stop().destroy();}
     }
 
     @Test public void addedComputerIsOnlySelectedUntilTheUserChoosesPair() {

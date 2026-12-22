@@ -170,26 +170,31 @@ public final class PcDesktopReleaseTest implements OfficeConnection.Listener {
         String ready="{\"type\":\"desktop_status\",\"state\":\"idle\"}";
         for (String state:new String[]{"idle","desktop_active","desktop_paused","controller_active",
                 "approval_pending","transfer_active","temporary_access","desktop_transition","host_locked",
-                "bogus","old","wrong","extra","restricted","unpaired","revoked","timeout","failed"}) {
+                "bogus","old","wrong","extra","restricted","unpaired","revoked","timeout","failed",
+                "oldEmpty","oldHost","oldNonce","oldRevoked","noProvider"}) {
             ByteArrayOutputStream wrote=new ByteArrayOutputStream();
             OfficeChannel.Connector connector=(channel,h,pin,secure)->{
                 check(java.util.Arrays.equals(channel.protocols(),new String[]{"handy-desktop-status-v1"}));
                 if(state.equals("timeout"))throw new java.net.SocketTimeoutException();
                 if(state.equals("failed"))throw new IOException();
-                channel.selectProtocol(state.equals("old")?null:"handy-desktop-status-v1");
+                if(!state.equals("noProvider"))channel.selectProtocol(state.equals("oldEmpty")?"":
+                        state.startsWith("old")?null:"handy-desktop-status-v1");
                 String status=switch(state) {
                     case "extra" -> ready.replace("}",",\"release\":\""+TOKEN+"\"}");
                     case "restricted" -> "{\"type\":\"error\",\"code\":-4}";
                     case "unpaired" -> "{\"type\":\"error\",\"code\":-2}";
                     default -> ready.replace("idle",state);
                 };
-                channel.bind(new ByteArrayInputStream(packets(hello(state.equals("wrong")?"wrong":fingerprint,FIRST),status)),
+                channel.bind(new ByteArrayInputStream(packets(hello(
+                        state.equals("wrong")||state.equals("oldHost")?"wrong":fingerprint,
+                        state.equals("oldNonce")?"bad":FIRST),status)),
                         wrote,n->{});
             };
             DesktopPresence probe=new DesktopPresence(connector);
             AtomicInteger checks=new AtomicInteger();
             String result=probe.check(HOST,key.pin,key::auth,()->{
-                if(checks.incrementAndGet()==2&&state.equals("revoked"))throw new GeneralSecurityException();
+                if(checks.incrementAndGet()==2&&(state.equals("revoked")||state.equals("oldRevoked")))
+                    throw new GeneralSecurityException();
             }).name();
             check(result.equals(switch(state) {
                 case "idle" -> "IDLE";
@@ -197,12 +202,14 @@ public final class PcDesktopReleaseTest implements OfficeConnection.Listener {
                 case "controller_active","approval_pending","transfer_active","temporary_access","desktop_transition" -> "BUSY";
                 case "host_locked" -> "LOCKED";
                 case "restricted" -> "RESTRICTED";
-                case "unpaired","revoked" -> "UNPAIRED";
+                case "unpaired","revoked","oldRevoked" -> "UNPAIRED";
+                case "old","oldEmpty" -> "UNSUPPORTED";
                 case "timeout" -> "OFFLINE";
-                case "wrong" -> "IDENTITY";
+                case "wrong","oldHost" -> "IDENTITY";
                 default -> "UNKNOWN";
             }));
-            boolean shouldWrite=!java.util.Set.of("timeout","failed","wrong","old","revoked").contains(state);
+            boolean shouldWrite=!state.startsWith("old")&&
+                    !java.util.Set.of("timeout","failed","wrong","noProvider","revoked").contains(state);
             check((wrote.size()!=0)==shouldWrite);
             if(shouldWrite) {
                 var fields=OfficeAuth.parseMessage(java.util.Arrays.copyOfRange(wrote.toByteArray(),5,wrote.size()));

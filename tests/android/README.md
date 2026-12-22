@@ -1,5 +1,13 @@
 # 在独立 Android 模拟器验证画面与输入
 
+Android RC 35 补充了 Apple 92 开发稿的回归用例。用实际编译的 Android 控件、合成消息和内存剪贴板即可复查，无需真实设备。
+
+- `WorkspaceParityTest.m02*` 核对刷新范围、进度环首帧、精确的三个筛选项、添加页主动查找及关闭取消。用 `workspace-status-old-390.png`、`workspace-status-old-1024.png`、`workspace-status-progress-1024.png` 观察旧端提示和按钮。
+- `DesktopPresenceUiTest` 检查手动刷新合并、过期、切换列表、目标移除和旧版 120 秒间隔。`com.limelight.computers.SavedPollTest` 使用模拟轮询线程检查唤醒与退出。
+- `DragBadgeUiTest.m26*` 在 API 21、28、34、35 通过 Android MotionEvent 模拟双指先后移动、指针顺序变化、两指分开抬起与缩放。另见 `tests/java/TrackpadInputTest.java` 的横向及纵向、正向及反向、精细及分格滚动测试。
+- `DesktopKeyboardTest.mainReturn*` 检查单色回车的实际图形与配色。`AppleControlsTest.localScript*` 检查离线包不可用、识别及录音中的中文输出状态。
+- `python -B -m pytest -q tests/test_android_release.py tests/test_android_paste_confirmed.py tests/test_pc_clipboard_shortcuts.py tests/test_android_v2_controls.py` 复核隔离回环中的旧主机、剪贴板确认与逐控件链接。已缓存 Robolectric 多版运行库时，可给后文的 Gradle 命令加上 `-PhandyTestSdkDir=运行库目录`。
+
 Android RC 34 的 `DesktopKeyboardTest` 从设置页和已建立会话两处进入同一页。检查最窄 44 dp、键高 52 dp 的五键试按，切换 Windows 与 Mac 后重置试按状态。按键下沉特效、选色、展开 Android 扩展均不接通远端输入。用 `deck-m18-pcprefs-light.png` 和 `deck-m18-bookprefs-light.png` 对照两张 Apple 原稿。
 
 按 Apple 89 的 M18 说明，另在 API 21 和 34 上用同一窗口反复切换 479 和 480 dp 的可用高度，滚到底后验证平台与预览区的位置。Windows 和 Mac 各保留两张 `deck-m18-scroll-*.png`。用 `deck-m18-mac-custom-shift.png` 检查 Mac 自定义回车键与左 Shift 高亮。连续两次点左 Shift、改按任意其余试按键或切换平台，均应取消高亮。

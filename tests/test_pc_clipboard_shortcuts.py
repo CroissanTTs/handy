@@ -11,6 +11,7 @@ from tests.test_office_session_v2 import setup_display
 from tests.test_pc_apple_conflicts import advertise_mac
 from tests.test_pc_multi_windows import pair_of_windows, Value
 from tests.test_pc_remote import approved, wait_for
+from tests.test_pc_split_client import record_requests
 from windows import pc_clipboard, pc_viewer
 from windows.pc_controls import Controls
 from windows.pc_desktop import Desktop, ReceiverFeatures, configuration
@@ -146,12 +147,23 @@ def test_mac_menu_respects_toggle_and_never_turns_control_c_into_command(tmp_pat
     assert [e['code'] for e in view.desktop._take_commands()] == [17, 67, 67, 17, 91, 86, 86, 91]
 
 
-@pytest.mark.parametrize('split', [False, True])
+@pytest.mark.parametrize('split,inline', [(False, False), (True, False), (True, True)])
 @pytest.mark.parametrize('entry', ['physical', 'menu', 'remapped_ctrl'])
-def test_windows_copy_to_macos_pastes_once_after_ack(service, monkeypatch, tmp_path, split, entry):
+def test_windows_copy_to_macos_pastes_once_after_ack(service, monkeypatch, tmp_path, split, inline, entry):
     host, _, _, _, inputs, *_ = service
     setup_display(host)
     advertise_mac(host, monkeypatch)
+    requests = record_requests(host, monkeypatch)
+    if inline:
+        send = host._write
+
+        async def announce(writer, lock, kind, value, *args, **kwargs):
+            if kind == b'J' and value.get('type') == 'ready':
+                assert {'input-v1', 'clipboard-v1'} <= set(value['capabilities'])
+                value = dict(value, capabilities=[*value['capabilities'], 'clipboard-input-v1'])
+            return await send(writer, lock, kind, value, *args, **kwargs)
+
+        monkeypatch.setattr(host, '_write', announce)
     peer = approved(service, clipboard=True)
     desk = Desktop(peer, ack_on_paint=True, split=split)
     hub, other, view = active(tmp_path)
@@ -215,6 +227,9 @@ def test_windows_copy_to_macos_pastes_once_after_ack(service, monkeypatch, tmp_p
             wait_for(lambda: len(inputs[0].events) >= len(expected))
             assert [(e['code'], e['down']) for e in inputs[0].events] == expected
             assert view.native.enabled and not other.desktop._take_commands()
+            channels = [v['codec'] for _, v in requests if v.get('type') == 'pc_auth']
+            assert channels.count('clipboard-v1') == 1
+            assert not any(v.get('type') == 'clipboard_write' for _, v in requests)
         finally:
             release.set()
             view.cancel_clip()

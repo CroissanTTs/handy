@@ -118,6 +118,55 @@ public final class TrackpadInputTest {
                 else p.expect();
             }
         });
+        test("staggered scrolling matches parallel contacts for both axes and input modes",()->{
+            for(boolean direct:new boolean[]{false,true}) for(boolean fine:new boolean[]{false,true})
+            for(boolean horizontal:new boolean[]{false,true}) for(int sign:new int[]{1,-1}) {
+                List<String> reference=null;
+                for(boolean drift:new boolean[]{false,true}) {
+                    Pad p=new Pad();p.input.setFullScreen(true);p.input.setDesktopScroll(fine);
+                    if(direct)p.input.setDirect((x,y)->{
+                        check(x==220&&y==220,"first position changed");p.events.add("target");return true;
+                    });
+                    p.input.begin(7,180,220,0);p.addSecond(180,220,260,220,0);
+                    int tick=0;
+                    for(int step:new int[]{4,12,24,32,0}) {
+                        tick++;
+                        int dx=horizontal?step*sign:0,dy=horizontal?0:step*sign;
+                        int jitter=drift?(tick==1?3:tick==2?4:5):0;
+                        int lead=drift&&!horizontal&&tick==1?4*sign:0;
+                        float x=180+dx-jitter,y=220+dy+lead,u=260+dx+jitter,v=220+dy-lead;
+                        if(drift&&tick%2!=0)p.input.move(new int[]{8,7},new float[]{u,x},new float[]{v,y},tick*17);
+                        else p.two(x,y,u,v,tick*17);
+                    }
+                    p.input.end(110);
+                    check(p.zooms.isEmpty()&&!p.events.isEmpty(),"drift should scroll");
+                    if(reference==null)reference=new ArrayList<>(p.events);
+                    else check(reference.equals(p.events),"staggered scroll lost its first delta");
+                }
+            }
+        });
+        test("ambiguous start waits at the initial focus and later delivers the whole movement",()->{
+            Pad p=new Pad();p.input.setFullScreen(true);p.input.setDesktopScroll(true);
+            p.input.setDirect((x,y)->{check(x==180&&y==190,"wrong origin");return true;});
+            p.input.begin(7,155,160,0);p.addSecond(155,160,205,220,0);
+            p.two(155,160,205,234,10);p.expect();check(p.zooms.isEmpty(),"premature zoom");
+            p.input.move(new int[]{8,7},new float[]{205,155},new float[]{239,189},30);
+            p.expect("scroll 120 0");
+            p.two(120,189,240,239,50);p.input.end(60);p.expect();
+            check(p.zooms.isEmpty(),"switched intent after scroll lock");
+        });
+        test("opposing fingers wait through six dp then scale locally from the initial span",()->{
+            for(int sign:new int[]{-1,1}){
+                Pad p=new Pad();p.input.setFullScreen(true);p.input.setDesktopScroll(true);
+                p.input.begin(7,170,220,0);p.addSecond(170,220,250,220,0);
+                p.two(170-3*sign,220,250+3*sign,220,10);
+                check(p.zooms.isEmpty(),"a six dp change should wait");
+                p.two(170-6*sign,220,250+6*sign,220,20);
+                check(p.zooms.size()==1&&Math.abs(p.zooms.get(0)[4]-(1+.15*sign))<.0001,"initial scale");
+                p.two(170-6*sign,240,250+6*sign,240,40);p.input.end(56);
+                p.expect();check(p.zooms.size()==2,"local pan follows pinch");
+            }
+        });
         test("PC scrolling keeps pinch local, reorders fingers and caps abrupt jumps",()->{
             Pad p=new Pad();p.input.setFullScreen(true);p.input.setDesktopScroll(true);
             p.input.begin(7,40,200,0);p.addSecond(40,200,140,200,0);
@@ -231,17 +280,17 @@ public final class TrackpadInputTest {
         test("asymmetric pinch owns focus, midpoint drift and both lifts without host input", () -> {
             Pad p=new Pad(); p.input.setFullScreen(true);
             p.input.begin(7,20,40,0);p.addSecond(20,40,20,80,20);
-            p.two(20,40,20,91,40); // one anchor stays still, midpoint moved 5.5dp
+            p.two(20,40,20,91,40); // one stationary contact is still ambiguous
+            check(p.zooms.isEmpty(),"stationary finger should wait");
             p.input.move(new int[]{8,7},new float[]{25,25},new float[]{123,43},51);
             p.two(45,83,45,163,65); // parallel motion pans once zoom owns the gesture
             p.input.changePointers(new int[]{8},new float[]{45},new float[]{163},85);
             p.input.move(new int[]{8},new float[]{210},new float[]{510},99);
             check(!p.input.end(117),"pinch cannot be a click");p.expect();
-            check(p.zooms.size()==3,"expected three local transforms");
-            float[] first=p.zooms.get(0),second=p.zooms.get(1),last=p.zooms.get(2);
-            check(first[0]==20 && first[1]==60 && first[2]==20 && first[3]==65.5f,"initial focus");
-            check(second[0]==20 && second[1]==65.5f && second[2]==25 && second[3]==83,"reordered focus");
-            check(Math.abs(first[4]*second[4]-2)<.0001f && last[4]==1,"scale composes, pan keeps scale");
+            check(p.zooms.size()==2,"expected two local transforms after intent");
+            float[] first=p.zooms.get(0),last=p.zooms.get(1);
+            check(first[0]==20 && first[1]==60 && first[2]==25 && first[3]==83,"original focus after reorder");
+            check(Math.abs(first[4]-2)<.0001f && last[4]==1,"scale composes, pan keeps scale");
             p.input.begin(7,0,0,130);p.input.end(175);
             p.expect("button 1 true","button 1 false");
         });
@@ -252,11 +301,11 @@ public final class TrackpadInputTest {
             p.one(50,36,736);p.one(250,225,790);p.input.end(830);p.expect();
             check(p.zooms.size()==2 && p.zooms.get(0)[4]<1,"pinch-in after long hold");
         });
-        test("a two-finger spread below each tap slop is still a pinch", () -> {
+        test("a small spread cannot turn into a right click when released early", () -> {
             Pad p=new Pad(); p.input.setFullScreen(true);
             p.input.begin(7,10,30,0);p.addSecond(10,30,80,30,10);
             p.two(7,30,83,30,20);p.one(7,30,35);p.input.end(44);p.expect();
-            check(p.zooms.size()==1,"span slop must beat the right-click test");
+            check(p.zooms.isEmpty(),"wait below the pinch threshold");
         });
         test("pinch cancel, third finger and disconnection swallow stale motion", () -> {
             Pad p=new Pad();p.input.setFullScreen(true);
@@ -272,7 +321,7 @@ public final class TrackpadInputTest {
         test("one stationary contact and diagonal drift cannot start the wheel", () -> {
             Pad p=new Pad();p.input.setFullScreen(true);
             p.input.begin(7,0,0,0);p.addSecond(0,0,130,0,10);
-            p.two(0,0,130,12,20);p.two(0,0,145,26,37);p.two(0,40,145,66,54);
+            p.two(0,0,130,12,20);p.two(0,0,151,26,37);p.two(0,40,151,66,54);
             p.input.end(60);p.expect();
             check(!p.zooms.isEmpty(),"deferred asymmetric spread must eventually zoom");
         });
@@ -282,7 +331,7 @@ public final class TrackpadInputTest {
             p.two(100,106,200,107,40);
             p.two(95,109,208,110,60);p.two(85,140,220,140,71);
             p.one(85,140,81);p.input.end(105);p.expect();
-            check(p.zooms.size()==2,"spread must win over small parallel drift");
+            check(p.zooms.size()==1,"ambiguous drift must wait for a clear spread");
         });
         test("full screen hold arms drag, movement presses before first delta, cancel releases", () -> {
             Pad p=new Pad(); p.input.setFullScreen(true);p.input.begin(7,0,0,100);

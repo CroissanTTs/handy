@@ -76,24 +76,72 @@ public class DesktopPresenceUiTest {
     @Test public void legacyBackoffAndManualRefreshPreserveFreshLabels()throws Exception {
         PcIdentity.Entry a=entry(1,1),legacy=entry(2,2);
         List<Runnable> queue=new ArrayList<>();
-        WorkspacePresence model=new WorkspacePresence(queue::add,(peer,p)->peer==a?State.IDLE:State.UNKNOWN,()->{});
+        WorkspacePresence model=new WorkspacePresence(queue::add,(peer,p)->peer==a?State.IDLE:State.UNSUPPORTED,()->{});
         model.show(List.of(a,legacy));advance(200);queue.remove(0).run();advance(120);
         queue.remove(0).run();advance(1);
-        assertEquals(State.IDLE,model.state(a));assertEquals(State.UNKNOWN,model.state(legacy));
+        assertEquals(State.IDLE,model.state(a));assertEquals(State.UNSUPPORTED,model.state(legacy));
         model.hide();advance(1000);model.show(List.of(a,legacy));advance(500);
         assertTrue(queue.isEmpty());advance(20_000);
         assertEquals(1,queue.size());queue.remove(0).run();advance(160);
         assertTrue(queue.isEmpty());
-        model.refresh();advance(1);
+        model.refresh();model.refresh();advance(1);
+        assertTrue(model.refreshing());
         assertEquals(State.IDLE,model.state(a));assertEquals(1,queue.size());
         queue.remove(0).run();advance(119);assertTrue(queue.isEmpty());
         advance(1);assertEquals(1,queue.size());
         queue.remove(0).run();advance(0);
+        assertFalse(model.refreshing());
         model.clear();advance(120_000);
         assertTrue(queue.isEmpty());
     }
 
+    @Test public void m02ManualRefreshHoldsLabelsAndJoinsTheCurrentPass()throws Exception {
+        PcIdentity.Entry a=entry(1,1),b=entry(2,2);
+        List<Runnable> queue=new ArrayList<>();
+        List<String> calls=new ArrayList<>();
+        WorkspacePresence model=new WorkspacePresence(queue::add,(peer,p)->{
+            calls.add(peer.host);
+            if(peer==b)return State.UNSUPPORTED;
+            return calls.size()==1?State.IDLE:State.CONTROLLED;
+        },()->{});
+        model.show(List.of());model.refresh();assertFalse(model.refreshing());
+        model.show(List.of(a,b));advance(200);queue.remove(0).run();advance(120);
+        queue.remove(0).run();advance(20_000);
+        assertEquals(1,queue.size()); // automatic pass already running
+        model.refresh();model.refresh();model.show(List.of(a,b));advance(31_000);
+        assertEquals(State.IDLE,model.state(a));assertTrue(model.refreshing());
+        assertEquals(State.UNSUPPORTED,model.state(b));
+        queue.remove(0).run();advance(120);
+        assertEquals(State.CONTROLLED,model.state(a));assertTrue(model.refreshing());
+        model.refresh();queue.remove(0).run();advance(350);
+        assertEquals(List.of(a.host,b.host,a.host,b.host),calls);
+        assertTrue(queue.isEmpty());assertFalse(model.refreshing());
+        model.show(List.of(b));advance(119_000);
+        assertEquals(State.UNSUPPORTED,model.state(b));assertTrue(queue.isEmpty());
+        advance(1_000);assertEquals(1,queue.size());
+        model.refresh();model.show(List.of());
+        assertFalse(model.refreshing());
+        queue.remove(0).run();advance(1);assertEquals(State.CHECKING,model.state(b));
+        model.clear();
+    }
+
+    @Test public void m02FailedQueryDoesNotLeaveProgressOrSuppressNextCheck()throws Exception {
+        PcIdentity.Entry a=entry(1,1);
+        List<Runnable> queue=new ArrayList<>();
+        WorkspacePresence model=new WorkspacePresence(queue::add,(peer,p)->{
+            throw new IllegalStateException();
+        },()->{});
+        model.show(List.of(a));model.refresh();advance(200);
+        queue.remove(0).run();advance(0);
+        assertEquals(State.UNKNOWN,model.state(a));assertFalse(model.refreshing());
+        advance(20_000);assertEquals(1,queue.size());
+        model.refresh();model.hide();assertFalse(model.refreshing());
+        queue.remove(0).run();advance(0);
+        model.clear();
+    }
+
     @Test public void labelsMatchTheSharedTable() {
+        assertEquals("不支持查询",State.UNSUPPORTED.label);
         assertEquals(0xff16734f,State.IDLE.color(false));
         assertEquals(0xff76cda5,State.IDLE.color(true));
         assertEquals(0xff935200,State.CONTROLLED.color(false));

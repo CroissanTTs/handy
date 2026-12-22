@@ -2,13 +2,13 @@
   "format": 1,
   "reference": {
     "repo": "CroissanTTs/handy",
-    "revision": "ebf775519dccd12ffb386fa58ea83a6960dad626",
-    "build": 90,
-    "mobileSource": "a5a48a03083eaddc4ca563b89340d7c15ad1e17d",
+    "revision": "aa71602a908ce88a3be6e69f88c39ba4ef5dde9c",
+    "build": 92,
+    "mobileSource": "d90995152475a441953cc09c04cabd6f8573b415",
     "path": "docs/collaboration/handy-design-v2-controls.md",
-    "sha256": "80f1ecf3c80a96919f4fd11c1ae00b83c8cc3ad133146247180eb7f945f6e180"
+    "sha256": "faefff1a59ef975b815aac1f4e4c70a63b20029e4da60c60dc894ecf76d9506d"
   },
-  "android": "0.15.0-rc.34",
+  "android": "0.15.0-rc.35",
   "scope": "移动控制端，手机与平板横竖屏。逐项比对设计、源码和所覆盖的自动化场景。没有将模拟截图视作实机验证。",
   "states": {
     "aligned": "控件和交互对齐",
@@ -16,8 +16,8 @@
     "pending": "尚待处理"
   },
   "summary": {
-    "aligned": 137,
-    "platform": 38,
+    "aligned": 138,
+    "platform": 37,
     "pending": 0
   },
   "pages": [
@@ -56,9 +56,9 @@
     {"page":"M01","row":4,"control":"还没有电脑、没有符合条件的电脑","state":"aligned","evidence":"HandyWorkspace.renderTargets 区分空目录和筛选无结果，清空后恢复全部。renderDetail 无目标时显示添加或选择说明。"},
     {"page":"M01","row":5,"control":"添加电脑","state":"aligned","evidence":"HandyWorkspace.reflowDirectory 高 280 或大字 460 时固定添加按钮，否则随列表滚动，无多余底部入口。"},
     {"page":"M02","row":1,"control":"搜索电脑、清除搜索","state":"aligned","evidence":"HandyWorkspace 搜索名称、代号、地址、机型，清除保留过滤范围且计数更新。WorkspaceParityTest 覆盖地址检索。"},
-    {"page":"M02","row":2,"control":"筛选设备","state":"platform","evidence":"HandyWorkspace 优先显示全部设备、已配对、已固定、附近发现。另保留 Android 在线和待配对筛选，均不发起连接。"},
-    {"page":"M02","row":3,"control":"刷新设备状态并搜索局域网","state":"aligned","evidence":"PcView 与 HandyWorkspace.searchFeedback 显示搜索进度、停止和结果。仅停止本轮局域网搜索，已保存设备仍可选。"},
-    {"page":"M02","row":4,"control":"设备状态","state":"platform","evidence":"HandyWorkspace.addState 对目录和详情复用 8 点及文本，优先已连接。普通桌面发现心跳不能证明空闲，未核实时标状态未知。"},
+    {"page":"M02","row":2,"control":"筛选设备","state":"aligned","evidence":"HandyWorkspace.filters 只列全部设备、已配对、已固定。分组和搜索只影响可见列表，不改变刷新范围。"},
+    {"page":"M02","row":3,"control":"刷新已知设备状态","state":"aligned","evidence":"HandyWorkspace.refreshKnown 在 44×44 dp 原位切换刷新图标和进度环。无目标或刷新中禁用，跳过已连接项，保留上次结果。WorkspacePresence 合并查询，普通串流沿用已配对轮询。查找附近电脑只从添加电脑进入。"},
+    {"page":"M02","row":4,"control":"设备状态","state":"platform","evidence":"HandyWorkspace.addState 复用 8 dp 圆点与文字，优先已连接。DesktopPresence 核验绑定、证书和 hello 后才可判不支持查询，详情仍可连接。普通串流心跳不能判空闲，未核实时显示状态未知。"},
     {"page":"M02","row":5,"control":"受限与身份异常","state":"aligned","evidence":"DesktopPresence 与 HandyWorkspace.statusColor 区分访问受限、权限受限、需核对配对、身份已变化，使用警告色。"},
     {"page":"M03","row":1,"control":"我的电脑、返回、设备详情","state":"aligned","evidence":"HandyWorkspace.renderDetail、backToDevices 在单栏、双栏及子页只退一层，顶栏普通上下 12、短屏 4。"},
     {"page":"M03","row":2,"control":"固定这台电脑、取消固定","state":"aligned","evidence":"HandyWorkspace 以独立偏好记忆固定目标，44 热区及实心图钉随列表同步，不改变配对。"},
@@ -148,7 +148,7 @@
     {"page":"M17","row":6,"control":"粘贴本机文字、剪贴板","state":"platform","evidence":"DesktopKeyboard 使用 Android 本机粘贴图标 44×44 和「剪贴板」58×44，未授权时同时隐藏。退回功能栏、切机或重新授权后旧按钮失效。InputDock 额外操作页也撤下本机粘贴，保留远端快捷键。iOS 15 用文字，16 起的虚线仅在设计样图标注系统槽位。"},
     {"page":"M17","row":7,"control":"键帽","state":"aligned","evidence":"DesktopKeys 以 44 dp 行高、44–72 dp 单位宽排布。DesktopKeyCap 为两类主机绘制四向箭头，Windows 空格键有字，Mac 留白。最多四个修饰键。设备不支持的键降至 36% 并禁用，按压动画不阻塞输入。"},
     {"page":"M18","row":1,"control":"虚拟键盘、配列与配色","state":"aligned","evidence":"设置 → 输入与操作 → 虚拟键盘默认显示 Windows。会话的配列与配色跟随目标系统。两处直达同页，最大宽 620 dp，左右 16 dp。Windows 默认 86 键，Mac 默认中国大陆，配列与配色本机保存，按键下沉两平台共用。"},
-    {"page":"M18","row":2,"control":"平台、试按","state":"platform","evidence":"Windows 在左，Mac 在右。默认仅一排左 Shift、A、C、V、主回车，键高 52 dp、宽至少 44 dp。左 Shift 切换高亮，其他按键或切换平台清除。Windows 显示 Enter，Mac 采用地区与自定义键帽。可用高度达 480 dp 固定平台和试按区，更矮时整页滚动。另有默认折叠的 13 键 Android 扩展，试按仅本机生效。"},
+    {"page":"M18","row":2,"control":"平台、试按","state":"platform","evidence":"Windows 在左，Mac 在右。默认仅一排左 Shift、A、C、V、主回车，键高 52 dp、宽至少 44 dp。左 Shift 切换高亮，其他按键或切换平台清除。Windows 显示 Enter，Mac 符号回车用随键帽变色的单色折返矢量，保留英文与自定义键帽。可用高度达 480 dp 固定平台和试按区，更矮时整页滚动。另有默认折叠的 13 键 Android 扩展，试按仅本机生效。"},
     {"page":"M18","row":3,"control":"键盘地区","state":"aligned","evidence":"KeyboardSettings.region 仅 Mac 显示五地区，香港另选英文、拼音、倉頡。DesktopKeyboard 按地区能力置灰，标识不改输入法。"},
     {"page":"M18","row":4,"control":"键盘配列","state":"aligned","evidence":"KeyboardSettings.windows 仅 Windows 显示 72、86、104 键分段，每格高 44，说明随配列改变，DesktopKeyboard 按本机选项更新。"},
     {"page":"M18","row":5,"control":"按键下沉特效","state":"aligned","evidence":"KeyboardSettings 的按键下沉特效整行可点，默认关。DesktopKeyCap 以 45/95 毫秒只移动键帽表面，Mac 1.5、Windows 3.5 dp。减弱动态时仅高亮并提示。"},
@@ -179,7 +179,7 @@
     {"page":"M22","row":3,"control":"剪贴板、粘贴本机文字、读远端文字","state":"platform","evidence":"DesktopClipboardEditor 已有草稿先确认读取并替换，未提供纯文字读取时置灰读远端并说明仍可写入。Windows 主机要求 clipboard-text-read-v1，Mac 也核对授权。系统粘贴使用 Android 接口，切换会话后丢弃迟到结果。"},
     {"page":"M22","row":4,"control":"剪贴板文字草稿、整段格式","state":"aligned","evidence":"DesktopClipboardEditor 仅在支持格式时显示整段粗体、斜体和下划线。短横屏草稿最小高 85，常规 105，最高 180 dp。按 UTF-8 检查 16,384 字节，交换中禁改。"},
     {"page":"M22","row":5,"control":"写入远端剪贴板、复制纯文字到本机、取消","state":"aligned","evidence":"DesktopClipboardEditor 分离写远端和复制到本机操作，禁用空、无效、超长及忙碌状态。取消后丢弃迟到结果，提示核对远端。"},
-    {"page":"M23","row":1,"control":"语音输入、中文输出","state":"platform","evidence":"SpeechPanel 与 SpeechUi.Sheet 在离线 Whisper 模型可用且 Android 10 以上时显示保留原字、简体、繁体。Android 还保留系统听写及用户配置的服务。"},
+    {"page":"M23","row":1,"control":"语音输入、中文输出","state":"platform","evidence":"SpeechPanel 与 SpeechUi.Sheet 在选用本机 Whisper、有离线模型且 Android 10 以上时显示中文输出，录音、识别中不可切换。缺少模型时提示系统听写或键盘输入，保留用户配置的服务。"},
     {"page":"M23","row":2,"control":"开始录音","state":"aligned","evidence":"SpeechPanel 在可用会话中按开始录音后才申请麦克风，获准后需再点一次，单次上限 25 秒。没有自动上传或自动发送。"},
     {"page":"M23","row":3,"control":"结束并识别、取消","state":"platform","evidence":"SpeechUi 显示剩余秒数，本机模型显示结束并识别和本机识别中，可随时取消。系统识别及用户选用的服务采用各自停止和授权流程。"},
     {"page":"M23","row":4,"control":"待确认文字、清空、确认发送","state":"aligned","evidence":"SpeechPanel 核对待确认文字，编辑区至少 120 dp，支持清空。无效内容禁止发送，手动确认后交付，离开页面即关麦并清空编辑器。"},
@@ -200,7 +200,7 @@
     {"page":"M26","row":2,"control":"仅控制、纯文字输入","state":"aligned","evidence":"OfficeActivity、InputDock 和 ControlPanel 在纯文字模式保留整行可点的 44 dp 输入区、麦克风与收起。停止订阅画面，禁止远端退格、修饰键及物理键转发。"},
     {"page":"M26","row":3,"control":"兼容工具、全屏、工具栏","state":"platform","evidence":"OfficeToolbar 仅在小窗口、特大字号、临时或非桌面等条件使用兼容栏。平板头高 48、把手 44 × 60，窄屏固定操作使用带读屏名的独立图形，宽屏恢复图文。纯鼠标、纯文字和双向剪贴板保留实时状态，连接状态柱形区分显示与隐藏。旧串流入口的键盘折叠也改用同一键盘图形和 44 dp 热区。 LocalZoomDialog 参照 Apple 87 兼容查看面板，定位光标、缩小、放大与调整入口均有矢量图标。普通悬浮栏长按画面进入本机选项，兼容工具从画面进入。"},
     {"page":"M26","row":4,"control":"兼容快捷键","state":"aligned","evidence":"ControlPanel 兼容按键面板支持左右修饰键暂存、清空和单独发送，按下一键后逆序释放，折叠或失去输入权限清空。"},
-    {"page":"M26","row":5,"control":"触控手势说明","state":"aligned","evidence":"SessionOverlay 按鼠标、直接触控和本机浏览提供手势说明。TrackpadTouch 与 TabletSessionTools 处理失焦释放及浮层触点隔离。"},
+    {"page":"M26","row":5,"control":"触控手势说明","state":"aligned","evidence":"SessionOverlay 提示对应模式。TrackpadInput 在鼠标和直接触控中允许双指先后起步及小幅指距变化，滚动保留初始落点与首段位移，明确捏合仅本机缩放。判定后锁定到抬手或取消。"},
     {"page":"M26","row":6,"control":"放大画面、调整缩放","state":"aligned","evidence":"OfficeActivity 对照前台会话、首帧和当前输入状态。沿用兼容工具和画面选单，普通浮栏不加常驻按钮。适配大小时从 2 倍开始，已放大时保留原倍率。"},
     {"page":"M26","row":7,"control":"本机查看 · 单指平移，双指缩放","state":"aligned","evidence":"LocalZoomDialog 位于右上角，外距 6 dp、宽度上限 262 dp、圆角 16 dp。窄屏可换行。采用 Android 主题的面板底色和强调色。"},
     {"page":"M26","row":8,"control":"定位光标","state":"aligned","evidence":"有有效光标时显示准星。OfficeDesktopView 按像素中心在本机定位，倍率至少 2 倍，保留已放大的画面。仅显示时也能定位。"},

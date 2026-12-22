@@ -1,6 +1,6 @@
-# Handy Windows RC 31 与 Android RC 34
+# Handy Windows RC 31 与 Android RC 35
 
-解压 `Handy-Windows-0.15.0-rc.31.zip`，从完整目录启动 `Handy.exe`。Android 沿用 [`Handy-Android-0.15.0-rc.34.apk`](release-android-0.15.0-rc.34.md)，界面详见 [Apple 89 移动端核对表](collaboration/windows-apple-android-rc34.md)。无需更改已有配对、键盘、分辨率或画质设置。
+解压 `Handy-Windows-0.15.0-rc.31.zip`，从完整目录启动 `Handy.exe`。Android 可独立安装 [`Handy-Android-0.15.0-rc.35.apk`](release-android-0.15.0-rc.35.md)，界面详见 [Apple 92 移动端核对表](collaboration/windows-apple-android-rc35.md)。无需更改已有配对、键盘、分辨率或画质设置。
 
 ## 滚动长文档
 

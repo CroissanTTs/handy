@@ -69,6 +69,7 @@ docs/collaboration/windows-apple-android-rc31.md
 docs/collaboration/windows-apple-android-rc32.md
 docs/collaboration/windows-apple-android-rc33.md
 docs/collaboration/windows-apple-android-rc34.md
+docs/collaboration/windows-apple-android-rc35.md
 docs/collaboration/windows-apple-check-86.md
 docs/collaboration/windows-apple-check-87-android29.md
 docs/collaboration/windows-apple-check-87-android30.md
@@ -187,6 +188,7 @@ docs/release-android-0.15.0-rc.31.md
 docs/release-android-0.15.0-rc.32.md
 docs/release-android-0.15.0-rc.33.md
 docs/release-android-0.15.0-rc.34.md
+docs/release-android-0.15.0-rc.35.md
 docs/release-0.2.0.md
 docs/release-0.3.0.md
 docs/release-0.3.1.md
@@ -257,6 +259,7 @@ tests/android/tablet/SessionChromeParityTest.java
 tests/android/tablet/WorkspaceParityTest.java
 tests/android/tablet/WorkspaceProbeSmokeTest.java
 tests/android/tablet/DesktopPresenceUiTest.java
+tests/android/tablet/SavedPollTest.java
 tests/android/tablet/DragBadgeUiTest.java
 tests/android/tablet/PictureSettingsUiTest.java
 tests/android/tablet/LauncherIconUiTest.java

@@ -1141,6 +1141,42 @@ public class DesktopKeyboardTest {
         }
     }
 
+    @Test public void mainReturnUsesATintedVectorWithoutReplacingWordsOrCustomCaptions() throws Exception {
+        Activity activity=Robolectric.buildActivity(Activity.class).get();
+        for(boolean dark:new boolean[]{false,true}) {
+            HandyUi ui=new HandyUi(activity,dark);
+            var prefs=HandyUi.preferences(activity);
+            for(DesktopKeys.Region region:DesktopKeys.Region.values()) {
+                for(KeyboardOptions.HongKong hk:KeyboardOptions.HongKong.values()) {
+                    prefs.edit().putString(KeyboardOptions.REGION,region.name())
+                            .putString(KeyboardOptions.HK,hk.name()).apply();
+                    KeyboardOptions opts=new KeyboardOptions(ui,true);
+                    boolean word=region==DesktopKeys.Region.US||region==DesktopKeys.Region.HONG_KONG&&
+                            hk!=KeyboardOptions.HongKong.PINYIN;
+                    assertEquals("return",opts.legend("ENTER").main);
+                    assertEquals(word?null:"return",opts.legend("ENTER").symbol);
+                    assertNull(opts.legend("NUMENTER").symbol);
+                    assertNull(new KeyboardOptions(ui,false).legend("ENTER").symbol);
+                    if(!word)for(boolean sample:new boolean[]{false,true}) {
+                        DesktopKeyCap cap=new DesktopKeyCap(ui,"ENTER",opts,true,sample);
+                        layout(cap,88,52);
+                        for(boolean selected:new boolean[]{false,true}) {
+                            cap.setSelected(selected);
+                            Bitmap frame=draw(cap,false);
+                            int cx=sample?44:71;
+                            int ink=selected?ui.onAccent:opts.colors.special!=0?0xffffffff:opts.colors.ink;
+                            int colored=0;
+                            for(int y=16;y<=35;y++)for(int x=cx-10;x<cx+10;x++)
+                                if(frame.getPixel(x,y)==ink)colored++;
+                            assertTrue("return icon lost its template tint: "+region+" / "+colored,colored>=8);
+                        }
+                    }
+                    if(region!=DesktopKeys.Region.HONG_KONG)break;
+                }
+            }
+        }
+    }
+
     @Test public void m18FiveKeyPreviewUsesLocalLegendsAndClearsShift() throws Exception {
         Activity activity=Robolectric.buildActivity(Activity.class).get();
         HandyUi ui=new HandyUi(activity,false);
@@ -1161,7 +1197,8 @@ public class DesktopKeyboardTest {
                 for(int i=0;i<expected.length;i++)
                     assertEquals(expected[i],((DesktopKeyCap)keys.get(i)).position);
                 KeyboardOptions.Legend last=(KeyboardOptions.Legend)legend.get(keys.get(4));
-                assertEquals(mac?(caption.isEmpty()?"↩":caption):"Enter",last.main);
+                assertEquals(mac?(caption.isEmpty()?"return":caption):"Enter",last.main);
+                assertEquals(mac&&caption.isEmpty()?"return":null,last.symbol);
                 View shift=keys.get(0);
                 assertFalse(shift.isSelected());
                 assertTrue(shift.performClick()&&shift.isSelected());

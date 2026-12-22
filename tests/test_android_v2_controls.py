@@ -13,10 +13,10 @@ PAGES = (5, 5, 8, 6, 4, 5, 5, 8, 4, 4, 5, 9, 4, 5, 5, 8, 7, 8, 9, 6, 4, 5, 4, 8,
 
 def test_each_apple_control_has_a_review_and_a_stable_address():
     audit = json.loads((ROOT / "docs/collaboration/android-v2-controls.json").read_text("utf-8"))
-    assert audit["reference"]["sha256"] == "80f1ecf3c80a96919f4fd11c1ae00b83c8cc3ad133146247180eb7f945f6e180"
-    assert audit["reference"]["build"] == 90
-    assert audit["reference"]["revision"] == "ebf775519dccd12ffb386fa58ea83a6960dad626"
-    assert audit["reference"]["mobileSource"] == "a5a48a03083eaddc4ca563b89340d7c15ad1e17d"
+    assert audit["reference"]["sha256"] == "faefff1a59ef975b815aac1f4e4c70a63b20029e4da60c60dc894ecf76d9506d"
+    assert audit["reference"]["build"] == 92
+    assert audit["reference"]["revision"] == "aa71602a908ce88a3be6e69f88c39ba4ef5dde9c"
+    assert audit["reference"]["mobileSource"] == "d90995152475a441953cc09c04cabd6f8573b415"
     assert f'versionName "{audit["android"]}"' in PATCH
     pages = [(f"M{i:02}", count) for i, count in enumerate(PAGES, start=1)]
     assert [(p["page"], p["items"]) for p in audit["pages"]] == pages
@@ -29,6 +29,13 @@ def test_each_apple_control_has_a_review_and_a_stable_address():
     assert set(audit["summary"]) == set(audit["states"])
     assert not audit["summary"]["pending"]
     by_id = {(row["page"], row["row"]): row for row in rows}
+    assert by_id["M02", 2]["state"] == "aligned"
+    assert by_id["M02", 3]["control"] == "刷新已知设备状态"
+    assert 'FILTERS={"全部设备","已配对","已固定"}' in PATCH
+    assert "刷新设备状态并搜索局域网" not in PATCH
+    assert 'case "searchNearby": startLocalSearch(true)' in PATCH
+    assert 'UNSUPPORTED("不支持查询")' in PATCH
+    assert "系统听写或键盘输入" in PATCH
     assert by_id["M06", 3]["control"] == "本次核对安全码、机主已指定这台设备"
     assert by_id["M06", 3]["state"] == "aligned"
     assert by_id["M07", 4]["state"] == "aligned"
@@ -92,8 +99,8 @@ def test_mobile_review_links_still_point_into_their_android_class_and_test():
 
 def test_every_action_points_to_real_vector_artwork():
     icons = re.findall(r'^\+\s+case "([^"]+)": return R\.drawable\.(handy(?:77|_ui)_\w+);$', PATCH, re.M)
-    assert len(icons) == len(dict(icons)) == 99
-    for name in ("hand.draw", "desktopcomputer", "chart.bar", "chart.bar.fill", "gyroscope", "pause.circle", "scope",
+    assert len(icons) == len(dict(icons)) == 100
+    for name in ("return", "hand.draw", "desktopcomputer", "chart.bar", "chart.bar.fill", "gyroscope", "pause.circle", "scope",
                  "minus.magnifyingglass", "plus.magnifyingglass", "magnifyingglass.circle.fill"):
         assert dict(icons)[name] == "handy_ui_" + name.replace(".", "_")
     assert dict(icons)["keyboard.chevron.compact.down"] == "handy77_keyboard_hide"

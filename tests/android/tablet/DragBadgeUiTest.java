@@ -242,6 +242,64 @@ public class DragBadgeUiTest {
         }
     }
 
+    private void contacts(TrackpadTouch touch,long t,int elapsed,int action,float... points) {
+        float density=pad.getResources().getDisplayMetrics().density;
+        int n=points.length/3;
+        MotionEvent.PointerProperties[] ids=new MotionEvent.PointerProperties[n];
+        MotionEvent.PointerCoords[] coords=new MotionEvent.PointerCoords[n];
+        for(int i=0;i<n;i++) {
+            ids[i]=new MotionEvent.PointerProperties();
+            ids[i].id=(int)points[3*i];
+            ids[i].toolType=MotionEvent.TOOL_TYPE_FINGER;
+            coords[i]=new MotionEvent.PointerCoords();
+            coords[i].x=points[3*i+1]*density;
+            coords[i].y=points[3*i+2]*density;
+            coords[i].pressure=1f;
+        }
+        MotionEvent event=MotionEvent.obtain(t,t+elapsed,action,n,ids,coords,0,0,1f,1f,0,0,
+                android.view.InputDevice.SOURCE_TOUCHSCREEN,0);
+        try {touch.touch(event,TrackpadInput.LEFT);} finally {event.recycle();}
+    }
+
+    @Test public void m26UnevenMotionEventsScrollOrZoomWithoutSendingAnyTap() {
+        for(boolean direct:new boolean[]{false,true}) {
+            List<Integer> wheel=new ArrayList<>();
+            List<Float> zoom=new ArrayList<>();
+            List<Float> targets=new ArrayList<>();
+            TrackpadInput input=new TrackpadInput(new TrackpadInput.Sink(){
+                public void button(int key,boolean down){fail("two-finger movement clicked");}
+                public void move(int x,int y){fail("two-finger movement moved cursor");}
+                public void scroll(int y,int x){assertEquals(0,x);wheel.add(y);}
+            },(fx,fy,tx,ty,scale)->zoom.add(scale));
+            input.setFullScreen(true);input.setDesktopScroll(true);
+            if(direct)input.setDirect((x,y)->{targets.add(x);targets.add(y);return true;});
+            input.setReady(true);
+            TrackpadTouch touch=new TrackpadTouch(pad,input);
+            long t=android.os.SystemClock.uptimeMillis();
+            contacts(touch,t,0,MotionEvent.ACTION_DOWN,7,140,200);
+            contacts(touch,t,1,MotionEvent.ACTION_POINTER_DOWN|(1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                    7,140,200,8,220,200);
+            contacts(touch,t,18,MotionEvent.ACTION_MOVE,8,223,200,7,137,208);
+            assertTrue(zoom.isEmpty()&&wheel.isEmpty()&&targets.isEmpty());
+            contacts(touch,t,35,MotionEvent.ACTION_MOVE,7,136,212,8,224,212);
+            contacts(touch,t,52,MotionEvent.ACTION_POINTER_UP,8,226,224,7,134,224);
+            contacts(touch,t,69,MotionEvent.ACTION_UP,7,134,226);
+            assertEquals(List.of(60,60),wheel);
+            assertEquals(direct?List.of(180f,200f):List.of(),targets);
+            assertTrue(zoom.isEmpty());
+            wheel.clear();targets.clear();
+            t+=100;
+            contacts(touch,t,0,MotionEvent.ACTION_DOWN,7,140,200);
+            contacts(touch,t,1,MotionEvent.ACTION_POINTER_DOWN,8,220,200,7,140,200);
+            contacts(touch,t,18,MotionEvent.ACTION_MOVE,7,132,200,8,228,200);
+            contacts(touch,t,35,MotionEvent.ACTION_MOVE,7,132,224,8,228,224);
+            contacts(touch,t,52,MotionEvent.ACTION_POINTER_UP,8,228,224,7,132,224);
+            contacts(touch,t,69,MotionEvent.ACTION_UP,7,132,224);
+            assertEquals(1.2f,zoom.get(0),.0001f);
+            assertTrue(wheel.isEmpty()&&targets.isEmpty());
+        }
+    }
+
     @Test public void actualGestureBubbleAndHaptic() throws Exception {
         List<Boolean> buttons = new ArrayList<>();
         TrackpadInput input = new TrackpadInput(new TrackpadInput.Sink() {
