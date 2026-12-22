@@ -33,6 +33,14 @@
 
 安装包从已验证的补丁树构建。与 RC 34 比对，调试证书、应用标识、权限、四种 ABI、13 个原生库以及 120 个已有 Handy 图形资源均一致。增加 1 个回车矢量。Android 版本号 74，最低 API 21。
 
+## Mac 端复核
+
+[Apple 92 检查补丁](../../patches/apple-92-android-rc35-checks.patch)仅修改两份检查脚本，基于 Apple `aa71602`。先在临时检出中核对是否已支持本版。需要时单独应用，保留 RC 34 的历史快照。核查时 Git 本地需有 Android `b2a567828ae8d4a9b1401ffe72991a63e16eda7a` 及引用的 Apple 历史。
+
+- `python3 scripts/check-handy-mobile-controls.py --android-rc35` 应报告 27 组 175 项，共用 138、平台差异 37、待核 0。与此版设计对照时控件行和原图均无变化。可以另跑 `--android-rc34` 检查前一版基线。
+- `python3 scripts/check-android-mac-lock.py --rc35 --provider "$PROVIDER"` 需要 Mac、Xcode、JDK 21 和锁定的 bcprov 1.85.2。另以 `--policy auto --video-rows` 和 `--policy video --video-rows` 复核奇数宽画面。
+- Windows 端已验证两版对照、20 个传输类的内容和 Java 编译。相对 RC 34 有变化的传输类为 `DesktopPresence` 和 `OfficeChannel`。Swift 端收发和 Apple 实机体验需在 Mac 侧确认。
+
 ## 逐项定位
 
 下表对应此版本的源码补丁和同页测试。部分控件共用测试场景。用 `python -B -m pytest -q tests/test_android_v2_controls.py` 检查名称及行号。本地有 Apple 分支时可用 `python -X utf8 -IB scripts/check_mobile_design.py --apple aa71602a908ce88a3be6e69f88c39ba4ef5dde9c` 比对设计表与关联源码。

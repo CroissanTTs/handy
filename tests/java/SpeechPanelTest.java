@@ -192,7 +192,9 @@ final class SpeechUi {
         final LinearLayout body = column(), editor = column(), details = column(), input = column();
         Sheet() { super(SpeechUi.this.owner); }
         void prepare(Button record) {}
-        void update(boolean idle,boolean valid,boolean local) {}
+        void update(boolean idle, boolean valid, SpeechSession.Mode mode, boolean installed, boolean busy) {
+            assert mode == SpeechSettings.mode && !busy;
+        }
         String convertLocalResult(String text){return text;}
         void startTimer(){}
         void stopTimer(){}

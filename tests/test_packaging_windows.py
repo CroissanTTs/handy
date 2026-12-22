@@ -210,6 +210,7 @@ def test_reviewed_source_list_matches_product_inputs():
             'patches/apple-87-android-rc31-checks.patch',
             'patches/apple-88-android-rc33-checks.patch',
             'patches/apple-88-android-rc34-checks.patch',
+            'patches/apple-92-android-rc35-checks.patch',
             'patches/apple-89-windows-rc30-checks.patch',
             'patches/apple-90-windows-rc31-checks.patch',
             'docs/handy-design/DESIGN.md',
