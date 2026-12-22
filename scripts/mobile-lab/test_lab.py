@@ -125,6 +125,56 @@ class Measurements(unittest.TestCase):
             with self.assertRaises(ValueError):
                 with_offset_switch(invalid)
 
+    def test_language_summary_requires_both_orders_and_identical_reference_frames(self):
+        from column_result import compare
+        control = dict(width=1366, height=768, pitch=5504, samples=120, warmup=12, decoded=132,
+                       scroll=120, reused_offsets=100, exposed_rows=900, full_height=False, stride=True,
+                       source='scroll60', pixels='a' * 64, stream='b' * 64, wire_bytes_including_warmup=127180)
+        batches = []
+        for order in ['abba', 'baab', 'baab', 'abba']:
+            batches.append([dict(control, column_calls=140, language='swift' if c == 'a' else 'rust',
+                                 mJ=3 if i in (0, 3) else 2, cpu_ms=1 if c == 'a' else 0.75, p95_ms=1.5,
+                                 million_instructions=7, performance_core_share=0.9)
+                            for i, c in enumerate(order)])
+        result = compare(control, batches)
+        self.assertEqual(result['cpu_ms']['rust_change_pct'], -25)
+        self.assertEqual(result['mJ']['rust_change_pct'], 0)
+        self.assertEqual(result['mJ']['swift'], 2.5)
+        self.assertEqual(result['mJ']['batch_change_pct'][1], 50)
+        for bad in [batches[:3], [batches[0]] * 4, [batches[0][1:]] + batches[1:]]:
+            with self.assertRaises(ValueError):
+                compare(control, bad)
+        for key, value in [('language', 'rust'), ('column_calls', 0), ('column_calls', 141),
+                           ('decoded', 131), ('reused_offsets', 0), ('pixels', 'f' * 64),
+                           ('width', 1370), ('mJ', 0), ('cpu_ms', float('nan')),
+                           ('performance_core_share', 1.1), ('full_height', True)]:
+            first = [dict(batches[0][0], **{key: value})] + batches[0][1:]
+            with self.assertRaises(ValueError, msg=key):
+                compare(control, [first] + batches[1:])
+        with self.assertRaises(ValueError):
+            compare(dict(control, stream='e' * 64), batches)
+
+    def test_language_switch_only_wraps_the_current_column_scan_in_an_isolated_copy(self):
+        from build import CORE, with_column_switch
+        original = CORE / 'MacFrameEncoder.swift'
+        source = original.read_text()
+        start = '        private func changedColumns(from base: Bitmap, rows: Range<Int>? = nil) -> Range<Int> {'
+        end = '            return min(left, right)..<right'
+        altered = with_column_switch(source)
+        self.assertEqual(source, original.read_text())
+        self.assertNotIn('LabColumns', source)
+        before, after = source.split(start)
+        self.assertTrue(altered.startswith(before + start))
+        self.assertTrue(altered.endswith(after))
+        self.assertEqual(altered.count('LabColumns.chooseRust()'), 1)
+        self.assertEqual(altered.count('LabColumns.scan('), 1)
+        self.assertIn('withExtendedLifetime((self, base))', altered)
+        self.assertIn('pixels, base.pixels, width, height, rows', altered)
+        for invalid in ['', altered, source + source, source.replace(start, ''),
+                        source.replace(end, ''), source.replace('} else if right == 0 {', '} else {')]:
+            with self.assertRaises(ValueError):
+                with_column_switch(invalid)
+
     def test_scroll_scan_control_keeps_the_verified_offset_and_checks_the_switch_once(self):
         from build import CORE, with_scan_switch
         source = (CORE / 'MacFrameEncoder.swift').read_text()

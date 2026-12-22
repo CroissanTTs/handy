@@ -46,6 +46,51 @@ def with_offset_switch(body):
     return body.replace(hint, 'let hint = (LabVideo.freshOffset ? nil : committedScroll).flatMap')
 
 
+def with_column_switch(body):
+    # Only for the opt-in Swift / Rust encoder comparison. Verify the current
+    # short-circuit algorithm is still present before inserting one branch.
+    start = '        private func changedColumns(from base: Bitmap, rows: Range<Int>? = nil) -> Range<Int> {'
+    end = '            return min(left, right)..<right'
+    if 'LabColumns' in body or body.count(start) != 1 or body.count(end) != 1:
+        raise ValueError('MacFrameEncoder column scan changed')
+    method = body.split(start, 1)[1].split('\n        }\n', 1)[0]
+    if end not in method or '} else if right == 0 {' not in method:
+        raise ValueError('MacFrameEncoder single-pass scan changed')
+    return body.replace(start, start + """
+            if LabColumns.chooseRust() {
+                precondition(width == base.width && height == base.height)
+                return withExtendedLifetime((self, base)) {
+                    LabColumns.scan(pixels, base.pixels, width, height, rows)
+                }
+            }""")
+
+
+def surface_rust(folder):
+    if not shutil.which('rustc'):
+        raise ValueError('surface-rust requires a local rustc')
+    columns = LAB.parent/'column-study'
+    original = CORE/'MacFrameEncoder.swift'
+    with tempfile.TemporaryDirectory(prefix='columns-', dir=folder) as tmp:
+        work = Path(tmp)
+        alternate = work/original.name
+        alternate.write_text(with_column_switch(original.read_text()))
+        sources = sorted(CORE.glob('*.swift'))
+        sources[sources.index(original)] = alternate
+        header = work/'Study.h'
+        header.write_text('#include "ControllerUsage.h"\n#include "Columns.h"\n')
+        lib = work/'libcolumns.a'
+        subprocess.run(['rustc', '--edition=2021', '--crate-type=staticlib',
+                        '-C', 'opt-level=3', '-C', 'codegen-units=1',
+                        '-C', 'overflow-checks=yes', '-C', 'panic=abort',
+                        columns/'columns.rs', '-o', lib], check=True)
+        subprocess.run([*compiler('macosx', 'macos14.0'), '-D', 'COLUMN_STUDY',
+                        '-I', LAB, '-I', columns, '-import-objc-header', header,
+                        *sources, LAB/'Pictures.swift', LAB/'CaptureSeries.swift',
+                        LAB/'SurfaceStudy.swift', LAB/'RustColumns.swift', lib,
+                        '-o', work/'surface-rust'], check=True)
+        (work/'surface-rust').replace(folder/'surface-rust')
+
+
 def with_scan_switch(body):
     # Build the old scan alongside the new one. Reading a task-local switch
     # for every row distorts the cost of the old path in particular.
@@ -310,7 +355,8 @@ def mobile(path, core=True):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('part', choices=['new', 'mac', 'trial60', 'mobile', 'ui', 'assets', 'portable',
-                                         'sink', 'region-host', 'region-sink', 'quality', 'surface', 'viewer', 'color'])
+                                         'sink', 'region-host', 'region-sink', 'quality', 'surface', 'surface-rust',
+                                         'viewer', 'color'])
     parser.add_argument('path', type=Path, nargs='?')
     args = parser.parse_args()
     if args.part == 'new':
@@ -326,6 +372,8 @@ if __name__ == '__main__':
             color(folder)
         elif args.part == 'viewer':
             viewer(folder)
+        elif args.part == 'surface-rust':
+            surface_rust(folder)
         elif args.part == 'surface':
             encoder = CORE/'MacFrameEncoder.swift'
             alternate = folder/'SurfaceEncoder.swift'

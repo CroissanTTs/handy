@@ -19,6 +19,9 @@ enum LabVideo {
         case canvas = "--compare-canvas"
         case identical = "--compare-repeat"
         case scan = "--compare-scan"
+        #if COLUMN_STUDY
+        case language = "--compare-language"
+        #endif
     }
 
     @TaskLocal static var baseline: Comparison?
@@ -72,13 +75,17 @@ private enum SurfaceStudy {
 
     private struct Evidence: Equatable {
         let stream, pixels: SHA256.Digest
-        let decoded, scrolls, scanHits: Int
+        let decoded, scrolls, scanHits, columnCalls: Int
     }
 
     private static func trial(_ frames: [MacDisplayRaster], useStride: Bool, scene: String,
                               comparison: LabVideo.Comparison?) async throws -> Evidence {
         let compareRepeat = comparison == .identical
+        #if COLUMN_STUDY
+        let compareScan = comparison == .language
+        #else
         let compareScan = comparison == .scan
+        #endif
         let encoder = MacFrameEncoder(strategy: scene == "full60" ? .video : .auto,
                                       dictionary: true, cadence: .smooth)
         let warmup = 12, count = 120
@@ -89,7 +96,12 @@ private enum SurfaceStudy {
         packets.reserveCapacity(warmup + count)
         for i in 0..<(warmup + count) {
             if i.isMultiple(of: 10), ProcessInfo.processInfo.thermalState.rawValue >= 2 { throw LabError.thermal }
-            if i == warmup { start = controllerUsage() }
+            if i == warmup {
+                #if COLUMN_STUDY
+                _ = LabColumns.takeCounts()
+                #endif
+                start = controllerUsage()
+            }
             let phase = i % 30
             // On a repeat cycle the feed publishes a new picture, then a
             // pixel-identical replacement which remains current for two more polls.
@@ -132,6 +144,16 @@ private enum SurfaceStudy {
         }
         let end = controllerUsage()
         guard end.cycles > start.cycles, end.cpu_us > start.cpu_us, !packets.isEmpty else { throw LabError.invalid }
+        #if COLUMN_STUDY
+        let calls = LabColumns.takeCounts()
+        let rust = LabVideo.baseline == nil
+        let columnCalls = rust ? calls.rust : calls.swift
+        guard columnCalls >= count, (rust ? calls.swift : calls.rust) == 0,
+              end.energy_nj > start.energy_nj, end.instructions > start.instructions,
+              end.pcycles >= start.pcycles else { throw LabError.mismatch }
+        #else
+        let columnCalls = 0
+        #endif
         // Verify after sampling. Hardware bitstreams may differ even when
         // their decoded pixels match. Include the entire warmup in both.
         var wireHash = SHA256(), pixels = SHA256()
@@ -159,7 +181,8 @@ private enum SurfaceStudy {
         let denominator = Double(count)
         timings.sort()
         let evidence = Evidence(stream: wireHash.finalize(), pixels: pixels.finalize(),
-                                decoded: packets.count, scrolls: scrolls, scanHits: compareScan ? reusedOffsets : 0)
+                                decoded: packets.count, scrolls: scrolls, scanHits: compareScan ? reusedOffsets : 0,
+                                columnCalls: columnCalls)
         if compareScan {
             guard evidence.decoded == warmup + count, scrolls == count, reusedOffsets > 0,
                   exposedRows == 9 * reusedOffsets else { throw LabError.mismatch }
@@ -184,6 +207,10 @@ private enum SurfaceStudy {
             "million_instructions": Double(end.instructions - start.instructions) / (denominator * 1e6),
             "performance_core_share": Double(end.pcycles - start.pcycles) / Double(end.cycles - start.cycles)
         ]
+        #if COLUMN_STUDY
+        row["language"] = rust ? "rust" : "swift"
+        row["column_calls"] = columnCalls
+        #endif
         if compareScan {
             row["full_height"] = LabVideo.fullHeight
             row["exposed_rows"] = exposedRows
@@ -217,12 +244,21 @@ private enum SurfaceStudy {
             guard args.count == 5 || args.count == 6,
                   ["full60", "scroll60", "drag60"].contains(args[2]),
                   let w = Int(args[3]), let h = Int(args[4]) else { throw LabError.invalid }
+            #if COLUMN_STUDY
+            guard args.count == 6, args[2] == "scroll60",
+                  ["--compare-language", "--compare-language-baab"].contains(args[5])
+            else { throw LabError.invalid }
+            let comparison: LabVideo.Comparison? = .language
+            let reverse = args[5].hasSuffix("-baab")
+            #else
             let comparison = args.count == 6 ? LabVideo.Comparison(rawValue: args[5]) : nil
             guard args.count == 5 || (args[2] == "scroll60" && comparison != nil) else { throw LabError.invalid }
+            let reverse = false
+            #endif
             let pictures = try Pictures(URL(fileURLWithPath: args[1]), args[2])
             let frames = try CaptureSeries(pictures, width: w, height: h, paired: comparison == .identical).frames
             var reference: Evidence?
-            for updated in [false, true, true, false] {
+            for updated in [reverse, !reverse, !reverse, reverse] {
                 let result = try await LabVideo.$baseline.withValue(updated ? nil : comparison) {
                     try await trial(frames, useStride: comparison != nil || updated, scene: args[2],
                                     comparison: comparison)

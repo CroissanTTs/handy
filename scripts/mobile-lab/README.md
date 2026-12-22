@@ -575,6 +575,35 @@ nice -n 19 "$folder/surface" "$folder" scroll60 1663 1080
 - 依次输出四行 JSON，`stride` 为关、开、开、关。每行先预热 12 帧，记录随后 120 个采样点的进程 CPU 时间、指令数、能耗和性能核周期占比。P50 和 P95 只覆盖编码调用。遇到系统严重热压力时停止。
 - 预先核对未压缩画面。在计量结束后逐帧解码，连预热一起核对 `decoded`、`pixels` 和 `wire_bytes_including_warmup`。硬件视频可能仅 `stream` 不同。比较同一程序中的两种行宽路径，后续编码策略变化需要另行比较。详见[测量及局限](../../docs/collaboration/handy-frame-efficiency.md#apple-86-的采集行宽)。
 
+## 在同一滚动编码器内比较 Swift 和 Rust
+
+这组对照只在 Mac 上运行，使用上节的合成素材和普通 `surface`。可选工具 `surface-rust` 另需本机的 `rustc`。应用和普通测量程序不依赖它。试验用 Rust 1.100.1，同一时间只编译或测量一项。先确认 [1,568 组扫描样例](../column-study/compare.py)通过，再编译可选工具。
+
+```sh
+py=.venv/apple/bin/python
+lab=scripts/mobile-lab
+nice -n 19 "$py" -B scripts/column-study/compare.py verify --rust
+nice -n 19 "$py" -B "$lab/build.py" surface-rust "$folder"
+```
+
+下面以 1920 × 1080 为例。逐条执行，通过退出码确认每次都成功后再继续。其他四种尺寸为 1280 × 720、1366 × 768、1512 × 982、1663 × 1080。要复现[五个尺寸的汇总](../../docs/collaboration/handy-frame-efficiency.md#在完整滚动编码里替换列扫描)，每批遍历一次全部尺寸。第 1、3 批按照宽度递增，第 2、4 批递减。
+
+```sh
+w=1920
+h=1080
+out="$folder/columns-${w}x${h}"
+nice -n 19 "$folder/surface" "$folder" scroll60 "$w" "$h" --compare-scan > "$out-reference"
+nice -n 19 "$folder/surface-rust" "$folder" scroll60 "$w" "$h" --compare-language > "$out-1"
+nice -n 19 "$folder/surface-rust" "$folder" scroll60 "$w" "$h" --compare-language-baab > "$out-2"
+nice -n 19 "$folder/surface-rust" "$folder" scroll60 "$w" "$h" --compare-language-baab > "$out-3"
+nice -n 19 "$folder/surface-rust" "$folder" scroll60 "$w" "$h" --compare-language > "$out-4"
+nice -n 19 "$py" -B "$lab/column_result.py" "$out-reference" "$out-1" "$out-2" "$out-3" "$out-4"
+```
+
+- A 使用现有 Swift 列扫描，B 同步借用两块位图调用 `rust_single`。默认顺序为 ABBA，另一个选项为 BAAB。两者都在每次扫描入口读取一次开关、记一次调用。原生画面、线程、偏移量判定、残余修复与编码不变。两端不会重新分配跨语言图像。
+- `column_calls` 只计 120 次正式取样。部分画面需要按新边界再查一次。汇总前要求各轮调用数相同、路径没有混用、位移复核次数与参考相同。对照 132 帧的逐包内容和解码像素摘要，并检查输出总字节数。
+- 汇总的 `rust_change_pct` 使用各语言八轮均值计算，正数表示 Rust 数值更高。`batch_change_pct` 分四批列出变化。应检查顺序、性能核周期占比和方向是否一致。计时仅覆盖离线合成编码，不能替代实际会话的输入响应或整机功耗。
+
 ## 相同画面再次取样
 
 沿用前面的 `surface` 构建和合成素材。检查新的一张图与已发送像素完全相同、采集源随后继续提供这张新图的情况。普通连续滚动另用 `--compare-offset` 与 `--compare-canvas`，将两种负载分开记录。
