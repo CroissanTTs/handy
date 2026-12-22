@@ -1,5 +1,25 @@
 # Windows 与 Mac 双向控制
 
+## Apple 90 与 Windows RC 30、Android RC 34
+
+[Apple 90 源码](https://github.com/CroissanTTs/handy/tree/a5a48a03083eaddc4ca563b89340d7c15ad1e17d) · [Windows RC 30 源码](https://github.com/CroissanTTs/handy/tree/d2504130e9c8cfab86119eefc816df1c72a6b23a) · [实机检查](../apple-first-release.md#apple-90-实机检查) · [回放步骤](../../scripts/mobile-lab/README.md#windows-rc-30-的静止画面与光标)
+
+两端分别减少重复采集时的工作量，保留既有协议和权限。Windows 对只读的同内容图像复用已核对过的参考。Mac 在已确认重复的原生采集上[减少重复写入](handy-frame-efficiency.md#在写入画布前核对原生画面)。两项功能都可单独使用。以下结果来自同机运行的合成图像、临时身份与本机回环。
+
+- 双向功能回环 93 项通过，运动回环另有 6 项通过。iPhone 和 iPad 的隐藏测试界面分别恢复窗口、确认两次粘贴、拒绝一次。Windows 每端只收到两次 Ctrl+V。未读取系统剪贴板。
+- Windows 向 Apple 发送。对 [RC 30 只读和可写图像](https://github.com/CroissanTTs/handy/blob/d2504130e9c8cfab86119eefc816df1c72a6b23a/tests/pc_repeat_capture.py)各取五种尺寸、办公和自动两种模式，每组逐包相同。Apple 解码核对初图、8 次纯指针移动、16 次不发包和末尾单像素变化，保留的初图不变。另有 18 组桌面的 288 次滚动更新逐帧核对通过。
+- Mac 向 Windows 发送。下表分别记录接收端识别出的不同阶段，首张从发送输入开始计时。切换桌面的第 2 阶段没有被采样。第 1 阶段编码至提交约 18.90 ms、查看端约 9.50 ms。三个场景取到了末帧。未实际切换系统空间。
+
+| 24 阶段短片 | 收到阶段数 | 首张变化 ms | 相邻取帧最长间隔 ms | 末张变化 ms |
+| --- | ---: | ---: | ---: | ---: |
+| 整页滚动 | 24 | 19.61 | 17.54 | 391.78 |
+| 固定栏内滚动 | 24 | 20.72 | 16.99 | 393.43 |
+| 切换桌面 | 23 | 36.33 | 20.38 | 397.84 |
+
+1080p 合成视频按需生成，16 秒模拟往返 4 ms、下行 10 Mbps。Windows 确认 960 帧，平均每秒取帧 60 次。TLS 下行平均 439.33 KB/s，滑动一秒峰值 451.727 KB/s。取帧间隔 P95 为 25.41 ms，最长 28.00 ms。71 个输入标记全部识别，输入到取帧中位数 33.72 ms、P95 为 40.84 ms，仍高于 30 ms 目标。第 40 个标记分段为输入 3.23、等待采样 15.20、合成绘制 0.76、编码至提交 11.19、传输 6.04、查看端 4.42 ms。显示器呈现时间未计入。不可据此确认实机总流量、实际显示帧率或操作回显。
+
+Android RC 34 的 JVM 查看与控制模式各确认 9 帧，含 7 次保护画面和 2 次恢复桌面。真实锁屏、首次接入、实际输入与横竖屏仍待机主在场。两端继续使用[同一份设计](handy-design-v2.md)和 [M18 键盘定义](handy-design-v2-controls.md#m18)。
+
 ## Apple 89 与 Android RC 34
 
 [Android 控制 Mac](handy-device-check.html#apple89-androidmac-rc29a34) · [Android 控制 Windows RC 29](handy-device-check.html#apple89-androidpc-rc29a34) · [共用 M18](handy-design-v2-controls.md#m18) · [Android 逐控件证据](https://github.com/CroissanTTs/handy/blob/030d5d4998870660b82ca9e98b62d4333f4249a9/docs/collaboration/windows-apple-android-rc34.md)
