@@ -491,6 +491,18 @@ const macTrials={phone:[189.31,1145],pad:[179.45,1153]}
 const availableBuilds=new Set(Array.from($('build').options,item=>item.value))
 // Keep explicit historical links and saved checks limited to selectable pairs.
 const availableSuites=new Set(Array.from($('suite').options,item=>item.value))
+// Keep the last RC digit visible on a phone. Values, report text and saved keys stay unchanged.
+const smallSuite=matchMedia('(max-width: 520px)')
+function sizeSuiteLabels(){
+ for(const option of $('suite').options){
+  const full=option.textContent
+  if(smallSuite.matches){
+   option.label=full.replace(/^Windows /,'Win ').replace('Android ','安卓 ').replace(/RC (\d+)/g,'RC$1')
+  }else option.removeAttribute('label')
+ }
+}
+sizeSuiteLabels()
+smallSuite.addEventListener('change',sizeSuiteLabels)
 const suite90='rc31a34'
 const suite89='rc29a34'
 const pairedSuites=new Set([...availableSuites].filter(id=>/^rc(?:28|29|30|31|32)a\d{2}$/.test(id)))
