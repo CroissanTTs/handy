@@ -15,7 +15,7 @@ async function run(){
   page.setDefaultTimeout(6000)
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
   await page.goto(sheet)
-  assert.equal(await page.inputValue("#build"),"90mac91")
+  assert.equal(await page.inputValue("#build"),"92")
   assert.equal(await page.inputValue("#suite"),"rc31a34")
   const routes75=['androidmac','pcmac','phone','pad','androidpc','macpc','phonepc','padpc']
   // RC 23 and Android 14 have their own history. Old hashes must still
@@ -27,6 +27,36 @@ async function run(){
     await page.waitForFunction(([b,r,s])=>$('build').value===b&&$('route').value===r&&$('suite').value===s,[build,route,expected])
     return page.evaluate(id=>({ids:[...document.querySelectorAll('#list [data-id]')].map(el=>el.dataset.id),
       key:storeKey(id),version:version(id),input:!$('inputModeField').hidden}),route)
+  }
+  const predecessors=[90,89,88,87,86,85,84,83,82,81,80,79,78,75]
+  const apple92=['92',...[91,...predecessors].map(n=>'92mac'+n),...predecessors.map(n=>n+'mac92')]
+  if(process.argv.length===2||process.argv.includes('--apple92')){
+    for(const build of apple92)for(const route of routes75){
+      const {ids,version}=await openRelease(build,route,'')
+      const current=build.startsWith('92')&&/^(phone|pad)/.test(route)
+      const toMac=current&&!route.endsWith('pc')
+      for(const id of ['known92','scroll92'])assert.equal(ids.includes(id),current,build+route)
+      for(const id of ['return92','paste92'])assert.equal(ids.includes(id),toMac,build+route)
+      assert.equal(new Set(ids).size,ids.length,version)
+      if(toMac)assert.equal((await page.locator('[data-id=paste92]').innerText()).includes('旧主机'),build!=='92',build)
+    }
+    await openRelease('92','padpc','rc23a14')
+    assert.match(await page.locator('[data-id=presence80]').innerText(),/不支持查询/)
+    await openRelease('92','padpc','rc24a16')
+    assert.match(await page.locator('[data-id=presence80]').innerText(),/绿色空闲/)
+    const active=await openRelease('92','pad','')
+    await page.click('[data-id=paste92] [data-status=issue]')
+    for(const build of ['92mac91','90mac92','90mac91']){
+      const legacy=await openRelease(build,'pad','')
+      assert.notEqual(active.key,legacy.key)
+      assert.doesNotMatch(await page.inputValue('#note'),/切回桌面粘贴　有问题/)
+    }
+    await openRelease('92','pad','')
+    assert.match(await page.inputValue('#note'),/切回桌面粘贴　有问题/)
+    await page.click('[data-id=paste92] [data-status=pending]')
+    assert.deepEqual(bad,[])
+    console.log(apple92.length*routes75.length+' Apple 92 routes, legacy status, paste and isolated history passed')
+    if(process.argv.includes('--apple92'))return
   }
   const appleBuilds=['77','78','78mac79','75mac79','80','80mac79','78mac80','75mac80','80mac81','78mac81','75mac81',
     '82','82mac79','82mac80','82mac81','80mac82','78mac82','75mac82',
@@ -44,7 +74,7 @@ async function run(){
     const older=[89,...previousApple]
     const latestBuilds=['90',...older.map(n=>'90mac'+n),...older.map(n=>n+'mac90'),'75mac90']
     const mac91=[90,...older,75].map(n=>n+'mac91')
-    const builds=[...appleBuilds,...newBuilds,...layerBuilds,...updates,...latestBuilds,...mac91]
+    const builds=[...appleBuilds,...newBuilds,...layerBuilds,...updates,...latestBuilds,...mac91,...apple92]
     const versions=[25,26,27,28,29,30,31,32,33,34].map(a=>[29,a]).concat([[30,34],[31,34]])
     for(const build of builds){
       for(const route of routes75){
@@ -1560,7 +1590,7 @@ async function run(){
   await page.goto(pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href)
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
-  assert.equal(await page.inputValue("#build"),"90mac91")
+  assert.equal(await page.inputValue("#build"),"92")
   assert.equal(await page.inputValue("#suite"),"rc31a34")
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{

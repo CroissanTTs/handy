@@ -1,6 +1,23 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。当前组合为 Mac 91、移动 90、Windows 0.15 RC 31 和 Android 0.15 RC 34。按实机显示的构建号选记录页，旧版结果分别保存。见 [Apple 使用说明](apple-prototype.md#mac-91-的硬件视频)和[跨端进度](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。当前回归组合为 Mac 92、移动 92、Windows 0.15 RC 31 和 Android 0.15 RC 34。按实机显示的构建号选记录页，旧版结果分别保存。见 [Apple 使用说明](apple-prototype.md#apple-92-的设备状态和输入)和[跨端进度](collaboration/apple-status.json)。
+
+## Apple 92 实机检查
+
+[iPad 控制 Mac](collaboration/handy-device-check.html#apple92-pad-rc31a34) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple92-phone-rc31a34) · [iPad 控制 Windows RC 23](collaboration/handy-device-check.html#apple92-padpc-rc23a14) · [iPad 控制 Windows RC 31](collaboration/handy-device-check.html#apple92-padpc-rc31a34) · [移动 90 控制 Mac 92](collaboration/handy-device-check.html#apple90mac92-pad-rc31a34) · [移动 92 控制 Mac 91](collaboration/handy-device-check.html#apple92mac91-pad-rc31a34)
+
+同一设备沿用原应用标识，旧语音包覆盖为标准内容。移动端最低 15.0，Mac 控制端最低 13，接收端最低 14。只有两端都支持新通道时才比较短文字加速。各版本的记录分开保存。
+
+1. **设备状态**　在「全部设备」点刷新，确认更新已配对电脑，当前会话保持。RC 23 及更早的普通接收端核实身份后提示「不支持查询」。RC 24 起核对空闲、控制中、离线及恢复。身份未确认时不能推断对方版本。
+2. **滚动和回车**　鼠标、触控各试十次双指起步，记录误缩放次数和首次滚动是否丢失。再分别捏合和张开。检查 Mac 地区键帽，符号回车随主题显示单色箭头。
+3. **粘贴**　用另一应用复制短测试句，带首尾空格、连续三个换行和组合字符。回到原 Mac 桌面，分别在可操作后立即按键、自动同步完成后按键，每次只插入一份。普通 ⌘V 与未改映射的 Ctrl+V、系统粘贴、Handy 键盘分别检查。长文和旧版对照使用原通道。只记时间与结果，不记录剪贴板内容。
+4. **分段计时**　分别记录桌面恢复、系统读取或授权、按键到文字出现。另测权限拒绝、断线、切换电脑，确认没有使用旧剪贴板、重复粘贴或自动按键。回环只覆盖[传输和按键确认](collaboration/apple-windows-controls.md#apple-92-的短文字回环)，端到端速度需要实机验收。
+
+### 已核对的设备记录
+
+- iPad 90 控制 Windows 时，机主确认 Windows 升到 0.15 RC 31 后可以刷新状态。保留旧端结果作为兼容性参考。
+- 第 8 代 iPad、iPadOS 15.2.1 通过已配对的网络连接从 90 原位升级到 92 标准内容。安装返回成功，重新连接设备服务后回读到一个 Handy 92。原应用标识未变。此记录确认安装，交互、配对复用与端到端粘贴耗时仍待实测。
+- 移动端安装后，Mac 91 正常退出。Mac 92 使用相同签名和原固定路径启动，复核仅有一个应用进程和一个接收监听。此处没有发起真实桌面输入或读取系统剪贴板。
 
 ## Mac 91 与移动 90 实机检查
 

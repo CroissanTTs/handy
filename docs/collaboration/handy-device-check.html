@@ -109,6 +109,22 @@ footer{padding:20px 2px}
 <div class="title"><h1>真机功能验收</h1>
 <div class="selectors">
  <select id="build" aria-label="Apple 构建">
+ <option value="92">Apple 92</option>
+ <option value="92mac91">移动 92 · Mac 91</option><option value="92mac90">移动 92 · Mac 90</option>
+ <option value="92mac89">移动 92 · Mac 89</option><option value="92mac88">移动 92 · Mac 88</option>
+ <option value="92mac87">移动 92 · Mac 87</option><option value="92mac86">移动 92 · Mac 86</option>
+ <option value="92mac85">移动 92 · Mac 85</option><option value="92mac84">移动 92 · Mac 84</option>
+ <option value="92mac83">移动 92 · Mac 83</option><option value="92mac82">移动 92 · Mac 82</option>
+ <option value="92mac81">移动 92 · Mac 81</option><option value="92mac80">移动 92 · Mac 80</option>
+ <option value="92mac79">移动 92 · Mac 79</option><option value="92mac78">移动 92 · Mac 78</option>
+ <option value="92mac75">移动 92 · Mac 75</option><option value="90mac92">移动 90 · Mac 92</option>
+ <option value="89mac92">移动 89 · Mac 92</option><option value="88mac92">移动 88 · Mac 92</option>
+ <option value="87mac92">移动 87 · Mac 92</option><option value="86mac92">移动 86 · Mac 92</option>
+ <option value="85mac92">移动 85 · Mac 92</option><option value="84mac92">移动 84 · Mac 92</option>
+ <option value="83mac92">移动 83 · Mac 92</option><option value="82mac92">移动 82 · Mac 92</option>
+ <option value="81mac92">移动 81 · Mac 92</option><option value="80mac92">移动 80 · Mac 92</option>
+ <option value="79mac92">移动 79 · Mac 92</option><option value="78mac92">移动 78 · Mac 92</option>
+ <option value="75mac92">移动 75 · Mac 92</option>
  <option value="90mac91">移动 90 · Mac 91</option><option value="89mac91">移动 89 · Mac 91</option>
  <option value="88mac91">移动 88 · Mac 91</option><option value="87mac91">移动 87 · Mac 91</option>
  <option value="86mac91">移动 86 · Mac 91</option><option value="85mac91">移动 85 · Mac 91</option>
@@ -591,6 +607,7 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
  const mobile69=appleMobile&&build>=69
  // Build 76 unifies the phone and tablet directory, rail and input flows.
  const mobile76=appleMobile&&build>=76
+ const mobile92=appleMobile&&build>=92
  const textEditor=android?rc26:id!=='pcmac'&&build>=84
  const controller80=android||id==='pcmac'?rc24:build>=80
  const receiver80=macHost?hostBuild>=80:rc24
@@ -612,8 +629,16 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
   '试把右 Ctrl 改为右 '+(macHost?'⌘':'Win')+'，右 Shift 改为 Esc。核对左侧不变，切走即松键。检查取消、保存、重启和恢复默认，切换目标平台应使用独立配置。'
  const overlapping='将右 Ctrl 映射为右 '+(macHost?'⌘':'Win')+'，实体右 ⌘ 保持默认。按住两键，松开右 Ctrl，目标键应仍保持按下。最后松开右 ⌘ 时，目标键才应松开。交换按下、松开顺序再试。切换布局或失焦也应松键。'
  const required=[
+ ...(mobile92?[
+   ['known92','只刷新已知电脑','打开「全部设备」点刷新，核对已保存的电脑逐一更新，连点不会重复发起查询，已打开的桌面不受影响。附近发现只从「添加电脑」发起。断网或身份未确认时不能把目标误报为旧版本。'],
+   ['scroll92','双指第一下','鼠标与触控模式各试十次。两指先后落下，同向滑动时稍微改变指距，第一下应滚动且不缩放。再分开、合拢双指，检查有意的缩放。抬手后方向可重新选择。'],
+ ]:[]),
+ ...(mobile92&&macHost?[
+   ['return92','回车键图标','打开 Handy 键盘并切换五种地区键帽。显示符号的回车使用单色系统图标，文字标签和自定义键帽仍显示原文。在空白测试文档按一次，只产生一次换行。'],
+   ['paste92','切回桌面粘贴','在 iPad 或 iPhone 的另一应用复制带首尾空格和连续三次换行的测试短句。回到同一桌面，能输入后立即按 ⌘V，再换一句用 Ctrl+V。每次应只插入一次，保留格式。记录系统授权提示和首次显示文字的等待时间。'+(hostBuild>=92?'分别在自动同步中途、完成后测试，再对照长文。停用剪贴板权限后不得粘贴旧文字。':'旧主机沿用原剪贴板通道，单独记录耗时。'),true],
+ ]:[]),
  ...(controller80?[
-   ['presence80','同一台电脑的状态','打开「我的电脑」。'+(receiver80?'用允许测试的目标分别验证绿色空闲、橙色控制中、灰色离线，恢复后刷新。':'对方版本如果不支持桌面状态，显示「状态未知」，仍可主动连接。')+'检查设备行与详情名称和状态一致。禁止因刷新弹出授权、改变原会话或重排列表。'],
+   ['presence80','同一台电脑的状态','打开「我的电脑」。'+(receiver80?'用允许测试的目标分别验证绿色空闲、橙色控制中、灰色离线，恢复后刷新。':mobile92?'身份已核对但未协商状态通道时显示「不支持查询」，仍可主动连接。':'对方版本如果不支持桌面状态，显示「状态未知」，仍可主动连接。')+'检查设备行与详情名称和状态一致。禁止因刷新弹出授权、改变原会话或重排列表。'],
    ['takeover80','设备使用中','在另一台获准的测试设备已连接时主动连接。弹窗只显示主机核实的控制端名称，缺失时显示「另一台设备」。点「返回」保留原连接和选择。取得有效许可后才可「断开并连接」。不支持接管的旧端应保留原会话。仅经机主同意才测试接管，核对过期请求不能断开新用户。',true],
    ['end80','中断与自动恢复','用独立测试会话验证短暂断线、恢复失败与主动退出。恢复期间保留允许展示的末帧，失败时回到该电脑并给出原因。切到其他设备时不遮住前台，返回后再提示。主动退出不报错。'+(receiver80?'接管后显示原因，不得自动抢回。':'旧主机没有协商接管原因时，不能把普通断线误报成接管。'),true],
    ['motion80','动效不阻塞操作','快速切换设备和菜单，关闭弹窗立即重开。'+(mobile?'拖动右把手，再展开、收起和反向点按。已收起区域不能挡住桌面。横竖屏旋转和键盘折叠不移动画面。':'检查控制台切页和设备选择。')+'减弱动态效果时没有缩放或侧滑。视频、光标和滚轮不跟随控件做过渡。'],

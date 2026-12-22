@@ -2,6 +2,8 @@
 
 [项目首页](../README.md#开发计划) 概括可用功能和计划。本页用于记录真机联调结果。基线为 Windows v0.10.0 和 Android v0.9.3。下文的实现顺序是开发建议，不承诺发布时间。
 
+[Apple 92 实机检查](apple-first-release.md#apple-92-实机检查) 覆盖已配对设备状态刷新、双指起步、回车图标与跨应用粘贴。优先记录 iPad 返回 Mac 桌面后按 ⌘V 到文字出现的时间，分开记录系统许可与连接恢复。共用 [V2](collaboration/handy-design-v2.md#92-的已知设备和输入) 与 [A-065](collaboration/apple-windows-controls.md#a-065-已知设备刷新与短文字粘贴)。后续在标准版内评估离线语音，不再单独分发语音包。
+
 [Mac 91 与移动 90 实机检查](apple-first-release.md#mac-91-与移动-90-实机检查) 重点确认两种硬件编码路径的实际使用比例、奇数宽度的边缘和拖窗时的 CPU 成本。[视频回环](collaboration/handy-frame-efficiency.md#奇数宽度的独立时钟回环)中发送进程能量下降，输入到取帧 P95 仍超过 30 ms。下一步分开测量输入后等待新画面、编码发送、解码及显示的时间，并在实际设备上验证功耗和流畅度。
 
 [Apple 90 实机检查](apple-first-release.md#apple-90-实机检查) 对照 Windows RC 31 和 Android RC 34，覆盖静止与单点变化、滚动、切换桌面、键盘操作失效、实显和能耗。以[共用 V2](collaboration/handy-design-v2.md)核对入口。下文的历史记录保留原始测试版本。
