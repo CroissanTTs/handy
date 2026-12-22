@@ -950,6 +950,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         defer { defaults.removePersistentDomain(forName: suite) }
         let image = UIGraphicsImageRenderer(size: CGSize(width: 180, height: 120)).image { _ in }
         guard let cg = image.cgImage else { throw Failure(detail: "Missing paste canvas") }
+        try checkRetiredKeyboardActions(cg, defaults)
         let sample = "\n  第一行🙂  \r\n\r\n\tsecond  line \n\n\n" + String(repeating: "  缩进　e\u{301}  \t\n\n", count: 64)
         func waitFor(_ condition: () -> Bool) {
             let deadline = ProcessInfo.processInfo.systemUptime + 2
@@ -3014,6 +3015,80 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         print("Virtual keyboard settings preview, layout and press switch passed at four sizes")
     }
 
+    private static func checkRetiredKeyboardActions(_ image: CGImage, _ prefs: UserDefaults) throws {
+        for platform in ["windows", "macos"] {
+            let remote = Remote(preferences: prefs), sink = LayoutInput()
+            sink.edits = []
+            remote.attachFixture(sink)
+            let input = ["input", "input-v1"]
+            let allowed = try PCFeatures(platform: platform, capabilities: input + ["clipboard-v1"], splitMode: .desktop)
+            let denied = try PCFeatures(platform: platform, capabilities: input, splitMode: .desktop)
+            var reads = 0, writes: [String] = []
+            let sample = "  abc\n\n\n  合成文字 \t🙂  "
+            remote.testClipboardRead = { reads += 1; return sample }
+            remote.testClipboardWrite = { writes.append($0.text) }
+            remote.fixtureEvent(.features(allowed))
+            remote.fixtureEvent(.frame(PCFrame(sequence: 1, image: image, x: 32, y: 40, visible: true)))
+            guard remote.beginDirectTyping(generation: remote.inputGeneration),
+                  remote.setKeyboardDock(.computer, generation: remote.inputGeneration)
+            else { throw Failure(detail: "Missing host keyboard") }
+
+            var keys = ComputerKeys()
+            func header() -> ComputerKeyHeader {
+                ComputerKeyHeader(remote: remote, generation: remote.inputGeneration,
+                                  keys: Binding(get: { keys }, set: { keys = $0 }))
+            }
+            func expired(_ old: ComputerKeyHeader, _ label: String) throws {
+                guard !old.paste(), !old.paste(read: { reads += 1; return nil }), reads == 0,
+                      !old.showClipboard(), remote.actionToken == nil, sink.edits == [] else {
+                    throw Failure(detail: "Stale keyboard action after " + label + " on " + platform)
+                }
+            }
+            let old = header()
+            _ = keys.tap(59)
+            try expired(old, "modifier selection")
+            let modifier = header()
+            _ = keys.tap(60)
+            modifier.cancel()
+            guard modifier.takeModifiers() == nil, keys.modifiers == [59, 60] else {
+                throw Failure(detail: "Stale modifier action affected a newer chord")
+            }
+            header().cancel()
+            try expired(old, "modifier cancellation")
+            _ = keys.tap(61)
+            guard header().takeModifiers() == [61], keys.modifiers.isEmpty else {
+                throw Failure(detail: "Current modifier action lost")
+            }
+            let grant = header()
+            remote.fixtureEvent(.features(denied))
+            try expired(grant, "revocation")
+            remote.fixtureEvent(.features(allowed))
+            try expired(grant, "restoring a clipboard grant")
+            let dock = header()
+            guard remote.setKeyboardDock(.bar, generation: remote.inputGeneration),
+                  remote.setKeyboardDock(.computer, generation: remote.inputGeneration)
+            else { throw Failure(detail: "Cannot park and reopen the host keyboard") }
+            try expired(dock, "reopening the keyboard")
+            let fresh = header()
+            remote.fixtureEvent(.features(allowed))
+            let expected = PCKeys.chord([platform == "macos" ? 91 : 17, 86])
+            let sent = HandyLayout.exerciseIOS15 ? fresh.paste() : fresh.paste(read: { sample })
+            guard sent, reads == (HandyLayout.exerciseIOS15 ? 1 : 0), sink.edits == [] else {
+                throw Failure(detail: "Current paste raced the write or reread the system clipboard")
+            }
+            let deadline = Date().addingTimeInterval(1)
+            while sink.edits == [] && Date() < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+            }
+            guard writes.count == 1, writes[0].utf8.elementsEqual(sample.utf8), sink.edits == expected,
+                  fresh.showClipboard(), remote.actionToken != nil else {
+                throw Failure(detail: "Current header lost whitespace, duplicate command or clipboard panel")
+            }
+            remote.releaseInputs()
+        }
+        print("Keyboard headers: stale actions rejected, one exact paste and current panel on both hosts")
+    }
+
     private static func checkKeyboardHeaders() throws {
         let suite = "HandyKeyboardHeaders." + UUID().uuidString
         guard let prefs = UserDefaults(suiteName: suite) else { throw Failure(detail: "Missing header preferences") }
@@ -3023,6 +3098,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         let image = UIGraphicsImageRenderer(size: CGSize(width: 1920, height: 1080), format: format)
             .image { sampleSlate($0) }
         guard let source = image.cgImage else { throw Failure(detail: "Missing keyboard desktop") }
+        try checkRetiredKeyboardActions(source, prefs)
         let version = HandyLayout.exerciseIOS15 ? "15" : "16"
         func show(_ w: Int, _ h: Int, allowed: Bool = true, touch: Bool = true,
                   mac: Bool = false, dark: Bool = true) throws {

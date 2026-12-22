@@ -128,7 +128,12 @@ struct DesktopKeyboardBar: View {
 /// Only local selections survive between taps. Pressing a non-modifier
 /// sends one complete chord through the target's existing key map.
 struct ComputerKeys {
-    private(set) var modifiers: [UInt16] = []
+    private(set) var selectionRevision: UInt = 0
+    private(set) var modifiers: [UInt16] = [] {
+        didSet {
+            if modifiers != oldValue { selectionRevision &+= 1 }
+        }
+    }
 
     mutating func tap(_ key: UInt16) -> [UInt16]? {
         guard PCKeyLayout.supports(key) else { return nil }
@@ -169,6 +174,55 @@ struct ComputerKeys {
         default:
             return PhysicalKeyEditor.name(key, windows: !mac).replacingOccurrences(of: "数字键盘 ", with: "")
         }
+    }
+}
+
+/// Keep the keyboard's input route attached to its header actions, including
+/// text delivered asynchronously by the system PasteButton.
+@MainActor
+struct ComputerKeyHeader {
+    private let remote: Remote
+    private let generation: UUID
+    private let selection, grant: UInt
+    @Binding private var keys: ComputerKeys
+
+    init(remote: Remote, generation: UUID, keys: Binding<ComputerKeys>) {
+        self.remote = remote
+        self.generation = generation
+        self._keys = keys
+        selection = keys.wrappedValue.selectionRevision
+        grant = remote.keyboardGrantRevision
+    }
+
+    private var current: Bool {
+        remote.inputGeneration == generation && remote.keyboardDock == .computer &&
+            remote.keyboardGrantRevision == grant && keys.selectionRevision == selection
+    }
+
+    private var canUseClipboard: Bool {
+        current && keys.modifiers.isEmpty && remote.canExchangeClipboard
+    }
+
+    @discardableResult
+    func paste(read: (() -> String?)? = nil) -> Bool {
+        guard canUseClipboard else { return false }
+        return remote.pasteLocal(generation: generation, read: read)
+    }
+
+    @discardableResult
+    func showClipboard() -> Bool {
+        guard canUseClipboard else { return false }
+        return remote.beginActions(at: .clipboard, generation: generation) != nil
+    }
+
+    func cancel() {
+        guard current else { return }
+        _ = keys.takeModifiers()
+    }
+
+    func takeModifiers() -> [UInt16]? {
+        guard current, !keys.modifiers.isEmpty else { return nil }
+        return keys.takeModifiers()
     }
 }
 
@@ -240,12 +294,13 @@ struct DesktopComputerKeyboard: View {
     }
 
     private func resetKeys() {
-        keys = ComputerKeys()
+        _ = keys.takeModifiers()
         extended = false
     }
 
     private func header(compact: Bool) -> some View {
-        HStack(spacing: 4) {
+        let actions = ComputerKeyHeader(remote: remote, generation: generation, keys: $keys)
+        return HStack(spacing: 4) {
             if hasExtra {
                 Button { extended.toggle() } label: {
                     Label(extraTitle, systemImage: onExtra ? "keyboard" : "square.grid.3x3")
@@ -260,7 +315,7 @@ struct DesktopComputerKeyboard: View {
             Spacer(minLength: 0)
             Button {
                 guard remote.setKeyboardDock(.appearance, generation: generation) else { return }
-                keys = ComputerKeys()
+                _ = keys.takeModifiers()
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "paintpalette").font(.system(size: 17, weight: .medium))
@@ -274,25 +329,25 @@ struct DesktopComputerKeyboard: View {
             .accessibilityIdentifier("computer.appearance")
             .measuredForLayoutCheck("computer.appearance")
             if !keys.modifiers.isEmpty {
-                Button("取消") { keys = ComputerKeys() }.frame(minWidth: 44, minHeight: 44)
-                Button("单独发送") { send(keys.takeModifiers()) }
+                Button("取消") { actions.cancel() }.frame(minWidth: 44, minHeight: 44)
+                Button("单独发送") { if let positions = actions.takeModifiers() { send(positions) } }
                     .padding(.horizontal, 6).frame(minHeight: 44)
                     .accessibilityIdentifier("computer.modifiers")
             } else if clipboard {
                 if #available(iOS 16, macCatalyst 16, *), !HandyLayout.exerciseIOS15 {
                     PasteButton(payloadType: String.self) { values in
                         guard let text = values.first else { return }
-                        remote.pasteLocal(generation: generation, read: { text })
+                        actions.paste(read: { text })
                     }
                     .labelStyle(.iconOnly).accessibilityLabel("粘贴本机文字")
                     .accessibilityIdentifier("computer.paste").frame(width: 44, height: 44)
                     .measuredForLayoutCheck("computer.paste")
                 } else {
-                    Button("粘贴本机") { remote.pasteLocal(generation: generation) }
+                    Button("粘贴本机") { actions.paste() }
                         .frame(minWidth: 44, minHeight: 44).accessibilityIdentifier("computer.paste")
                         .measuredForLayoutCheck("computer.paste")
                 }
-                Button("剪贴板") { remote.beginActions(at: .clipboard, generation: generation) }
+                Button("剪贴板") { actions.showClipboard() }
                     .frame(minWidth: 58, minHeight: 44).accessibilityIdentifier("computer.clipboard")
                     .measuredForLayoutCheck("computer.clipboard")
             }

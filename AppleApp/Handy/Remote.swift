@@ -1529,6 +1529,9 @@ final class Remote: ObservableObject {
             }
         case .features(let value):
             #if os(iOS)
+            if features?.clipboard != value.clipboard || features?.macOS != value.macOS {
+                keyboardGrantRevision &+= 1
+            }
             if !value.clipboard || !value.macOS { stopMirroring() }
             if !value.clipboard { cancelPaste() }
             if !value.input { pendingDock = nil }
@@ -2315,6 +2318,9 @@ final class Remote: ObservableObject {
     /// A short-lived keyboard target. Old touches, draft callbacks and IME
     /// operations must not cross either edge of a direct typing interval.
     private var zoomBeforeTyping: DesktopZoom?
+    // Clipboard grants can be withdrawn and restored without ending input.
+    // Mirror writes do not change the grant or retire visible buttons.
+    private(set) var keyboardGrantRevision: UInt = 0
     @Published private(set) var keyboardDock = KeyboardDock.hidden
     private var restoreKeyboardBar = false
 
