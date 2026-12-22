@@ -2,6 +2,14 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
+## Apple 90 的静止画面与光标
+
+[iPad 控制 Mac](collaboration/handy-device-check.html#apple90-pad-rc30a34) · [iPhone 控制 Windows](collaboration/handy-device-check.html#apple90-phonepc-rc30a34) · [Windows 控制 Mac](collaboration/handy-device-check.html#apple90-pcmac-rc30a34) · [Android 控制 Mac](collaboration/handy-device-check.html#apple90-androidmac-rc30a34)
+
+- 本轮对应 Windows 0.15 RC 30 和 Android 0.15 RC 34。主要变化在 Mac 被控端。iPhone 和 iPad 仍支持 15.0，延续 89 的界面和交互。移动端运行 89 时可直接使用 Mac 90 的这项优化，无需重做配对。升级移动端时选原来安装的产品类型。
+- Mac 连续收到内容相同的新采集图时，先核对有效像素再决定是否写入画布。移动指针仍要更新，修复细字仍要继续。单点变化不会被当成静止画面，连续运动会停用这项额外检查。协议、权限与视频参数保持不变。
+- [能耗对照](collaboration/handy-frame-efficiency.md#在写入画布前核对原生画面)列明了有效场景和代价。[实机记录](apple-first-release.md#apple-90-实机检查)按两端版本选择。测试结果不含真实锁屏和实机电池续航。
+
 ## Apple 89 的连续滚动和键盘粘贴
 
 [iPad 控制 Windows](collaboration/handy-device-check.html#apple89-padpc-rc29a34) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple89-phone-rc29a34) · [Windows 控制 Mac](collaboration/handy-device-check.html#apple89-pcmac-rc29a34) · [Android 控制 Mac](collaboration/handy-device-check.html#apple89-androidmac-rc29a34) · [Mac 控制 Windows](collaboration/handy-device-check.html#apple89-macpc-rc29a34) · [iPhone 控制 Windows](collaboration/handy-device-check.html#apple89-phonepc-rc29a34) · [iPad 控制 Mac](collaboration/handy-device-check.html#apple89-pad-rc29a34) · [Android 控制 Windows](collaboration/handy-device-check.html#apple89-androidpc-rc29a34)
