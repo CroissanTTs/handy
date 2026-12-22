@@ -46,7 +46,8 @@ def test_reviewed_host_keeps_its_release_and_capabilities(monkeypatch, rc):
 @pytest.mark.parametrize('rc, mode', [(29, 'scroll'), (30, 'scroll'), (30, 'repeat'),
                                       (30, 'clipboard'), (30, 'motion'), (30, 'selected'),
                                       (31, 'scroll'), (31, 'repeat'), (31, 'selected'),
-                                      (32, 'scroll'), (32, 'repeat'), (32, 'clipboard'), (32, 'selected')])
+                                      (32, 'scroll'), (32, 'repeat'), (32, 'clipboard'), (32, 'selected'),
+                                      (31, 'onset'), (32, 'onset')])
 def test_isolated_session_selects_correct_peer(monkeypatch, rc, mode):
     assert select(monkeypatch, ['--rc15', f'--rc15-{rc}', '--sessions-only', mode]) == runner[f'REVIEWED_015_RC{rc}']
 
@@ -66,13 +67,22 @@ def test_clipboard_preview_is_explicit_and_only_in_the_private_archive(monkeypat
         assert 'HANDY_SYNC_HOST' not in os.environ
 
 
+def test_decoder_preload_requires_release_onset(monkeypatch):
+    args = ['--rc15', '--rc15-32', '--sessions-only', 'onset', '--release-motion', '--preload-decoder']
+    assert select(monkeypatch, args) == runner['REVIEWED_015_RC32']
+    assert 'HANDY_PC_PRELOAD_AV' not in os.environ
+    assert select(monkeypatch, args[:-1], inherited={'HANDY_PC_PRELOAD_AV': '1'}) == runner['REVIEWED_015_RC32']
+    assert 'HANDY_PC_PRELOAD_AV' not in os.environ
+
+
+@pytest.mark.parametrize('rc', [31, 32])
 @pytest.mark.parametrize('source', [None, 'pool', 'opaque', 'odd-copy', 'odd-pool'])
-def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, source):
-    args = ['--rc15', '--rc15-31', '--sessions-only', 'video', '--release-motion', '--display-clock']
+def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, rc, source):
+    args = ['--rc15', f'--rc15-{rc}', '--sessions-only', 'video', '--release-motion', '--display-clock']
     if source:
         args.extend(['--synthetic-surface', source])
     flag = 'HANDY_PC_SYNTHETIC_SURFACE'
-    assert select(monkeypatch, args, inherited={flag: 'opaque'}) == runner['REVIEWED_015_RC31']
+    assert select(monkeypatch, args, inherited={flag: 'opaque'}) == runner[f'REVIEWED_015_RC{rc}']
     # The runner clears inherited fixture flags before loading any peer code.
     assert flag not in os.environ
 
@@ -94,6 +104,10 @@ def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, source):
     ['--rc15', '--rc15-32', '--sessions-only', 'selected', '--preview-clipboard-sync'],
     ['--rc15', '--rc15-32', '--low-load-interop', '--preview-clipboard-sync'],
     ['--rc15', '--rc15-22', '--sessions-only', 'motion'],
+    ['--rc15', '--rc15-30', '--sessions-only', 'onset'],
+    ['--rc15', '--rc15-32', '--sessions-only', 'onset', '--display-clock'],
+    ['--rc15', '--rc15-32', '--sessions-only', 'onset', '--preload-decoder'],
+    ['--rc15', '--rc15-32', '--sessions-only', 'motion', '--release-motion', '--preload-decoder'],
     ['--rc15', '--rc15-19', '--low-load-interop'],
     ['--rc15', '--rc15-29', '--rc15-30'],
     ['--rc15-30'],
@@ -103,7 +117,7 @@ def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, source):
     ['--rc15-link', '--rc15-31', '--paste-only', '--paste-input'],
     ['--rc15-link', '--rc15-32', '--paste-input'],
     ['--rc15', '--rc15-32', '--paste-input'],
-    ['--rc15', '--rc15-32', '--sessions-only', 'video', '--release-motion', '--display-clock',
+    ['--rc15', '--rc15-32', '--sessions-only', 'video', '--release-motion',
      '--synthetic-surface', 'pool'],
     ['--rc15', '--rc15-30', '--rc15-31'],
 ])

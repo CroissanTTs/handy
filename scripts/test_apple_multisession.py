@@ -8,7 +8,7 @@ import time
 import pytest
 
 from scripts.apple_pause_trace import PauseTrace
-from scripts.apple_video_trace import (Receipt, SurfaceClock, feedback_rows, motion_trace,
+from scripts.apple_video_trace import (EncoderTrace, Receipt, SurfaceClock, feedback_rows, motion_trace,
                                        scheduling_bounds, summarize, surface_report, video_due)
 from scripts.test_apple_loopback import ROOT, mac_test_command
 from tests.test_office_server import service
@@ -442,9 +442,19 @@ def video16_response(viewer, downlink):
     return receipts, observed
 
 
+def motion_cases():
+    if os.environ.get("HANDY_PC_VIDEO16_FIXTURE") == "1":
+        return ["video16"]
+    if os.environ.get("HANDY_PC_ONSET") == "1":
+        paths = ["cold", "timer", "offer"] if os.environ.get("HANDY_RELEASE_MOTION") == "1" else ["timer", "offer"]
+        # Rotate which path comes first. Each case starts its own isolated Mac receiver.
+        return [f"{action}-{path}-{delay}" for action in ("wheel", "space")
+                for i, delay in enumerate((4, 8, 12)) for path in paths[i:] + paths[:i]]
+    return ["space", "wheel", "space24", "wheel24", "wheelBody24"]
+
+
 @pytest.mark.skipif(os.environ.get("HANDY_PC_MOTION_FIXTURE") != "1", reason="Use the one-worker motion fixture")
-@pytest.mark.parametrize("gesture", ["video16"] if os.environ.get("HANDY_PC_VIDEO16_FIXTURE") == "1"
-                         else ["space", "wheel", "space24", "wheel24", "wheelBody24"])
+@pytest.mark.parametrize("gesture", motion_cases())
 def test_windows_motion_mac(tmp_path, monkeypatch, gesture):
     """Use the actual receiver and its split input path, never system events or a live display."""
     from concurrent.futures import ThreadPoolExecutor
@@ -486,6 +496,7 @@ def test_windows_motion_mac(tmp_path, monkeypatch, gesture):
             wait("source timings", path.is_file)
             submitted = json.loads(path.read_text())
             clock = None
+            encoder = None
             if os.environ.get("HANDY_PC_VIDEO_CLOCK") == "1":
                 clock = SurfaceClock(json.loads((tmp_path / "offers.json").read_text()))
                 snapshots = json.loads((tmp_path / "costs.json").read_text())
@@ -499,15 +510,30 @@ def test_windows_motion_mac(tmp_path, monkeypatch, gesture):
                 if source := os.environ.get("HANDY_PC_SYNTHETIC_SURFACE"):
                     paths = json.loads((tmp_path / "surfaces.json").read_text())
                     print(surface_report(source, paths, observed), flush=True)
-            rows = feedback_rows(submitted, receipts, clock=clock)
+                    encoder = EncoderTrace(json.loads((tmp_path / "encoder.json").read_text()),
+                                           json.loads((tmp_path / "processed.json").read_text()))
+            rows = feedback_rows(submitted, receipts, clock=clock, encoder=encoder)
             print(summarize(rows), flush=True)
             print(scheduling_bounds(rows), flush=True)
             return
         sustained = gesture.endswith("24")
+        onset = "-" in gesture
         # The full-size striped page crosses the 200 ms JPEG startup budget.
         # The original small canvas deliberately keeps its JPEG first image.
         assert viewer.codec == ("h264" if sustained else "jpeg")
         wait("initial ACK", lambda: (tmp_path / "acknowledged").is_file())
+        if onset:
+            # Keep the same idle interval in both variants. The first trip through
+            # h264() may otherwise include a one-off PyAV load before codec timing.
+            import sys
+            settled = time.monotonic() + .400
+            imported = "av" in sys.modules
+            preload_ms = 0.0
+            if not imported and os.environ.get("HANDY_PC_PRELOAD_AV") == "1":
+                begin = time.monotonic()
+                __import__("av")
+                preload_ms = (time.monotonic() - begin) * 1000
+            time.sleep(max(0, settled - time.monotonic()))
         if sustained:
             assert motion_phase(first[1], gesture) == 0
             # Allow the initial picture and static repairs to drain before input.
@@ -535,12 +561,42 @@ def test_windows_motion_mac(tmp_path, monkeypatch, gesture):
             receipts = sustained_response(viewer, gesture, start, before)
         else:
             moved = viewer.frames.get(timeout=5)
+            ready = time.perf_counter()
+            if onset:
+                with viewer._lock:
+                    arrived, decode = viewer._pending[moved[0]]
+                    sample = viewer._video_samples[moved[0]]
             assert viewer.presented(moved[0]) and moved[0] == first[0] + 1
             assert viewer.codec == "h264" and moved[1].size == first[1].size
             assert moved[1].tobytes() != first[1].tobytes()
         (tmp_path / "end").touch()
         viewer.cancel()
         task.result(timeout=5)
+        if onset:
+            import json
+            path = tmp_path / "onset.json"
+            wait("fresh surface", path.is_file)
+            stale, offer, pickup = json.loads(path.read_text())
+            index = None
+            if os.environ.get("HANDY_RELEASE_MOTION") == "1":
+                assert moved[1].size == (1920, 1080)
+                index = json.loads((tmp_path / "index.json").read_text())
+                assert type(index) is int and index in (0, 1)
+                if "-cold-" in gesture:
+                    assert index == 0
+            # A different codec alone changes pixel bytes. Check the actual moved stripe.
+            for image, bright, dark in ((first[1], 40, 56), (moved[1], 56, 40)):
+                assert min(image.getpixel((bright, 45))[:3]) > 180
+                assert min(image.getpixel((dark, 45))[:3]) < 160
+            assert 0 < stale < offer <= pickup
+            assert start <= stale / 1e9 <= pickup / 1e9 <= arrived <= ready
+            assert 0 <= sample.decode_ns + sample.rgb_ns <= decode * 1e9
+            print(f"onset {gesture} feedback_ms={(ready-start)*1000:.3f} "
+                  f"producer_ms={(offer-stale)/1e6:.3f} pickup_ms={(pickup-offer)/1e6:.3f} "
+                  f"pre_sample_ms={stale/1e6-start*1000:.3f} to_receiver_ms={arrived*1000-pickup/1e6:.3f} "
+                  f"decode_ms={decode*1000:.3f} codec_ms={sample.decode_ns/1e6:.3f} "
+                  f"rgb_ms={sample.rgb_ns/1e6:.3f} video_index={index} "
+                  f"av_loaded={int(imported)} preload_ms={preload_ms:.3f}", flush=True)
         if sustained and os.environ.get("HANDY_RELEASE_MOTION") == "1":
             import json
             path = tmp_path / "submitted.json"

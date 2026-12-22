@@ -691,6 +691,23 @@ nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc
 
 对比 1661 × 1080 时，将两条回环命令末尾的参数分别换成 `--synthetic-surface odd-copy` 与 `--synthetic-surface odd-pool`。两者用 1920 × 1080 图案中从左边起的 1661 列。首列和所有输入标记位置不变。控制组复制后提交，实验组直接写入编码池，均不借用采集帧。控制端每帧检查解码宽高。只有硬件 H.264 计入 `copy_ack`、`pool_ack` 或 `direct_ack`，其余计入 `other_ack`。可把预热偏移 8 ms 换成 3 或 13 ms，按组分开记录。[奇数宽度结果](../../docs/collaboration/handy-frame-efficiency.md#保留原尺寸的编码缓冲)。
 
+## Windows RC 32 首次滚动与桌面切换
+
+固定 Windows RC 32 的隔离源码，编码和接收各使用一个编解码工作线程。一次只运行一条命令。沿用本节前面的 Python 环境，首轮 Swift 发布配置构建用时较长。电脑热状态异常或另有构建时先暂停。本组只用合成画面、临时身份和回环连接。
+
+```sh
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-32 --sessions-only motion --release-motion
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-32 --sessions-only onset --release-motion
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-32 --sessions-only onset --release-motion --preload-decoder
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-32 --sessions-only video --release-motion --display-clock --source-age-ms 8 --synthetic-surface opaque
+```
+
+- `motion` 在首次确认后立即操作，另测有明确时间线的 24 个变化阶段。各项打印未采样、未提交、未取走的阶段，终点必须到达。完成测试不保证看见所有中间画面。
+- `onset` 从 JPEG 首屏确认后等待 400 毫秒。每轮用新进程生成 Mac 端，在两次相反滚轮输入或切换空间的第二个按键后先取一次旧图，让新图在约 4、8、12 毫秒后到达。按交错顺序测冷启动（cold）、仅等待计时器（timer）和新画面通知（offer）。校验 H.264 首图内的白条实际从 x=32 移至 x=48。每种时机以实际耗时为准。生产版不含选择冷启动的测试入口。
+- `video_index` 为首次发送的硬件编码帧在当前编码会话中的序号。0 表示没有提前准备，1 表示私有准备帧已丢弃，首张真实画面独立编码。低电量模式、热状态、硬件能力或慢确认可让准备跳过。报告时区分实际序号。未加 `--release-motion` 的 `onset` 仅核对 321 × 181 两条计时路径，不输出序号。
+- `feedback_ms` 计第二次滚轮或第一个按键发出至 Python 取走首张变化画面。`pickup_ms` 计新画面到下一次采样，`to_receiver_ms` 计采样到接收端收齐数据。`decode_ms` 包含 H.264 初始化、解码和转色。使用同一台 Mac 的时钟，不含原生窗口绘制。首轮的 `av_loaded=0` 表示尚未载入 PyAV。加 `--preload-decoder` 只在原有空闲时间内先导入一次库，单列 `preload_ms`。不能把首次加载和后续会话直接比较。
+- `video` 的 `opaque` 和 `odd-pool` 分别测 1920 × 1080 直接提交与 1661 × 1080 奇数宽缓冲池。按确认序号关联主机各段。准备、VideoToolbox 提交到回调、取回结果和封装合计为编码耗时。单列的 `processed` 是本机网络框架处理完成回调，可能与传输重叠，不加进总反馈时间。
+
 ## Windows RC 31 的字典图块与反向滚动
 
 沿用 RC 30 的隔离目录和版本校验。固定 [Windows RC 31 源码](https://github.com/CroissanTTs/handy/tree/1e5ff8edce846ca03b5e285751290f6798bc7ebb)，按顺序运行以下命令，每次等待上一项结束。两项完整回环将临时副本的编解码工作线程限制为一个，仅用于功能检查。运动和视频也限制为单个编解码工作线程，使用优化编译的 Mac 发送端，另计同机取帧和流量。

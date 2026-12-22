@@ -73,7 +73,7 @@ struct MacFrameWindow {
     // different points in the interval. Track only actual surface offers.
     // A mouse event or an idle wake tells us nothing about display phase.
     private struct SurfacePhase {
-        private var latest: TimeInterval?
+        private(set) var latest: TimeInterval?
         private var regular = 0
         private var floor: TimeInterval?
         private var releaseAfter: TimeInterval?
@@ -159,7 +159,16 @@ struct MacFrameWindow {
     private var lastWheel: TimeInterval?
     private var wheelBegan: TimeInterval?
     private var lastMotion: TimeInterval?
+    private var retriedMotionAt: TimeInterval?
+    private(set) var waitingForMotionSurface = false
     var idleWait: Bool { idleStart != nil }
+
+    /// A first duplicate can be followed immediately by input. Wait for
+    /// a full quiet interval, without scheduling another timer or capture.
+    func canPrepareFirstMotion(at now: TimeInterval) -> Bool {
+        guard pcTiles, responsive, idleWait, let lastActivity else { return false }
+        return now - lastActivity >= 0.125
+    }
 
     /// Short 60 Hz waits alone need sub-millisecond leeway. Avoid strict
     /// timers on still desktops, slow links and exclusive refreshes.
@@ -252,6 +261,7 @@ struct MacFrameWindow {
                             primary: Bool = true, animated: Bool = false) -> Bool {
         if !primary {
             lastMotion = nil
+            waitingForMotionSurface = false
         } else if animated {
             lastMotion = now
         } else {
@@ -302,6 +312,7 @@ struct MacFrameWindow {
         lastWheel = nil
         wheelBegan = nil
         lastMotion = nil
+        waitingForMotionSurface = false
     }
 
     private var responsive: Bool {
@@ -336,6 +347,10 @@ struct MacFrameWindow {
             lastChange = now
             if surface && pcTiles && bytesPerSecond >= 4096 * 125 {
                 surfacePhase.observe(now)
+                if waitingForPace, waitingForMotionSurface, responsive, now < earliest {
+                    resumeMotion(at: now)
+                    return true
+                }
                 if waitingForPace, canSample, needsPreciseTimer, !phase.hasFeedback,
                    now < earliest, pending.isEmpty || now >= lastStart + spacing,
                    surfacePhase.wake(at: now) {
@@ -402,6 +417,7 @@ struct MacFrameWindow {
         if let videoLimit {
             guard video, bytes <= videoLimit else { throw MacHostIdentity.Failure.protocolError }
         } else if let deltaLimit, !delta || bytes > deltaLimit { throw MacHostIdentity.Failure.protocolError }
+        waitingForMotionSurface = false
         let pipelined = video && pipelineVideo
         draining = early != nil || retired == 0 ||
             (pipelined ? bytes > byteLimit : !delta || bytes > min(Self.maxDelta, byteLimit))
@@ -506,8 +522,17 @@ struct MacFrameWindow {
         draining = !pending.isEmpty
     }
 
+    // One stale read consumed no frame and no bytes. Spend that already-paid slot
+    // when the compositor supplies a surface, without polling or moving the next frame up.
+    private mutating func resumeMotion(at now: TimeInterval) {
+        waitingForMotionSurface = false
+        retriedMotionAt = now
+        earliest = now
+    }
+
     mutating func skipped(start: TimeInterval, now: TimeInterval, videoDropped: Bool = false) throws -> Bool {
         guard canSample, lastActivity != nil else { throw MacHostIdentity.Failure.protocolError }
+        waitingForMotionSurface = false
         nextCursor = nil
         retryAnchor = nil
         surfacePhase.cancelWake()
@@ -541,6 +566,17 @@ struct MacFrameWindow {
                 && start < lastStart + period && (videoPaidThrough ?? .infinity) <= start
                 && pending.count <= 2 && pendingBytes <= byteLimit / 2 && lastPresentationDelay < period * 2
             moving = false
+            let gesture = awaitingScroll && wheelBegan != nil ? lastWheel : (awaitingMotion ? lastMotion : nil)
+            if let gesture, !retry, !videoDropped, pcTiles, responsive, start >= earliest,
+               start >= lastStart + period, now < start + period,
+               retriedMotionAt.map({ gesture > $0 && start >= $0 + period }) ?? true {
+                // The notification can race an asynchronous comparison of the previous pixels.
+                if let offer = surfacePhase.latest, offer > start, offer <= now {
+                    resumeMotion(at: now)
+                    return false
+                }
+                waitingForMotionSurface = true
+            }
             if retry { retryAnchor = earliest }
             earliest = retry ? lastStart + period : max(earliest, start + period)
             return false

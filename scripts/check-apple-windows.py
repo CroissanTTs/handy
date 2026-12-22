@@ -197,14 +197,14 @@ def main():
                                help=f"check Windows 0.15 RC {number} {description}")
     candidate.add_argument("--pc-phase", choices=("off", "on"),
                            help="W-031, fixed experimental peer and prepared mobile video only")
-    parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "caret", "handoff", "presence", "clipboard", "selected", "motion", "video", "scroll", "repeat", "both"), const="both",
+    parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "caret", "handoff", "presence", "clipboard", "selected", "motion", "onset", "video", "scroll", "repeat", "both"), const="both",
                         help="test isolated TLS desktops with RC 12 or RC 14–32, or replay reviewed scroll and capture fixtures")
     parser.add_argument("--display-clock", action="store_true",
                         help="publish synthetic video surfaces at 60 Hz independently of desktop sampling")
     parser.add_argument("--source-age-ms", type=int, choices=(3, 8, 13),
                         help="shift the artificial display once during warm-up for matched phase comparisons")
     parser.add_argument("--synthetic-surface", choices=("pool", "opaque", "odd-copy", "odd-pool"),
-                        help="compare tight 1920 or padded 1661 pixel synthetic video inputs against Windows RC 31")
+                        help="compare tight 1920 or padded 1661 pixel synthetic video inputs against Windows RC 31 or RC 32")
     parser.add_argument("--timer-only", action="store_true",
                         help="keep the synthetic 60 Hz offers but disable source phase tracking in the fixture")
     parser.add_argument("--release-motion", action="store_true",
@@ -227,6 +227,8 @@ def main():
                         help="use the 16-frame ping-pong source from Windows video_path_probe")
     parser.add_argument("--preview-clipboard-sync", action="store_true",
                         help="use only the reviewed RC 32 private copy with the proposed A-067 text extension")
+    parser.add_argument("--preload-decoder", action="store_true",
+                        help="measure a single PyAV import during the release onset idle interval")
     args = parser.parse_args()
     host_rc = args.host_rc or 0
     if args.preview_clipboard_sync and not (args.rc15 and host_rc == 32 and args.sessions_only == "clipboard"):
@@ -243,16 +245,20 @@ def main():
     pause_peer = args.rc15_12 or args.rc15_14 or args.rc15_15 or args.rc15_16 or caret_peer
     if args.sessions_only and (not args.rc15 or not pause_peer or args.input_only):
         parser.error("--sessions-only requires --rc15 and --rc15-12 or --rc15-14 through --rc15-32 without --input-only")
-    if args.synthetic_surface and (not args.display_clock or host_rc != 31):
-        parser.error("--synthetic-surface requires --display-clock and --rc15-31")
+    if args.synthetic_surface and (not args.display_clock or host_rc not in (31, 32)):
+        parser.error("--synthetic-surface requires --display-clock and --rc15-31 or --rc15-32")
     if args.source_age_ms is not None and not args.display_clock:
         parser.error("--source-age-ms requires --display-clock")
     if args.timer_only and not args.display_clock:
         parser.error("--timer-only requires --display-clock")
     if args.display_clock and args.sessions_only != "video":
         parser.error("--display-clock requires --sessions-only video")
-    if args.release_motion and args.sessions_only not in ("motion", "video"):
-        parser.error("--release-motion requires --sessions-only motion or video")
+    if args.release_motion and args.sessions_only not in ("motion", "onset", "video"):
+        parser.error("--release-motion requires --sessions-only motion, onset or video")
+    if args.sessions_only == "onset" and host_rc not in (31, 32):
+        parser.error("--sessions-only onset requires --rc15 with --rc15-31 or --rc15-32")
+    if args.preload_decoder and not (args.release_motion and args.sessions_only == "onset"):
+        parser.error("--preload-decoder requires --sessions-only onset --release-motion")
     if args.sessions_only == "repeat" and host_rc not in (30, 31, 32):
         parser.error("--sessions-only repeat requires --rc15 with --rc15-30 through --rc15-32")
     if args.sessions_only == "scroll" and host_rc < 29:
@@ -317,7 +323,8 @@ def main():
                  "HANDY_PC_RC19_FIXTURE", "HANDY_PC_RC20_FIXTURE", "HANDY_PC_RC22_FIXTURE",
                  "HANDY_PC_RC24_FIXTURE", "HANDY_PC_RC26_FIXTURE", "HANDY_PC_RC27_FIXTURE", "HANDY_PC_RC28_FIXTURE", "HANDY_PC_MOTION_FIXTURE", "HANDY_RELEASE_MOTION",
                  "HANDY_MOTION_HOST", "HANDY_MOTION_GESTURE", "HANDY_PC_VIDEO16_FIXTURE", "HANDY_PC_VIDEO_CLOCK",
-                 "HANDY_PC_TIMER_ONLY", "HANDY_PC_SOURCE_AGE_MS", "HANDY_PC_SYNTHETIC_SURFACE",
+                 "HANDY_PC_TIMER_ONLY", "HANDY_PC_SOURCE_AGE_MS", "HANDY_PC_SYNTHETIC_SURFACE", "HANDY_PC_ONSET",
+                 "HANDY_PC_PRELOAD_AV",
                  "HANDY_TABS_HOST", "HANDY_TABS_VIEWER", "HANDY_LOCK_HOST", "HANDY_CARET_HOST", "HANDY_CARET_MODE"):
         os.environ.pop(flag, None)
     if host_selected:
@@ -410,10 +417,14 @@ def main():
                 if not entry.isfile() or not (entry.name.endswith(".py") or entry.name in design):
                     raise ValueError("Unexpected receiver archive entry")
                 archive.extract(entry, peer, filter="data")
-        if args.low_load_interop or args.sessions_only in ("motion", "video", "clipboard", "selected"):
+        if args.low_load_interop or args.sessions_only in ("motion", "onset", "video", "clipboard", "selected"):
             limit_interop_codecs(peer, reviewed)
             if host_rc >= 23:
                 os.environ["HANDY_PC_MOTION_FIXTURE"] = "1"
+                if args.sessions_only == "onset":
+                    os.environ["HANDY_PC_ONSET"] = "1"
+                    if args.preload_decoder:
+                        os.environ["HANDY_PC_PRELOAD_AV"] = "1"
                 if args.release_motion:
                     os.environ["HANDY_RELEASE_MOTION"] = "1"
                     if args.sessions_only == "video":
@@ -593,7 +604,7 @@ def main():
             cases.append(selection)
         if pause_peer and mobile is None and not args.input_only:
             sessions = ["scripts/test_apple_multisession.py"]
-            if args.sessions_only == "video":
+            if args.sessions_only in ("video", "onset"):
                 sessions = ["scripts/test_apple_multisession.py::test_windows_motion_mac"]
             elif args.sessions_only == "motion":
                 sessions = ["scripts/test_apple_multisession.py::test_windows_motion_mac",

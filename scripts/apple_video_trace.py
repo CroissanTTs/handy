@@ -133,7 +133,35 @@ class SurfaceClock:
                 f"age_median_ms={median(ages):.2f} age_p95_ms={p95:.2f} age_max_ms={max(ages):.2f}{usage}")
 
 
-def feedback_rows(submitted, receipts, count=71, *, clock=None):
+class EncoderTrace:
+    """Synthetic host only. Join by the submitted frame, never by the most recent callback."""
+    def __init__(self, encodes, completions):
+        def index(records, fields):
+            result = {}
+            for record in records:
+                if (len(record) != fields or any(type(x) is not int or x <= 0 for x in record)
+                        or record[0] in result):
+                    raise ValueError("Invalid or duplicate encoder record")
+                result[record[0]] = record[1:]
+            return result
+
+        self.encodes = index(encodes, 4)
+        self.completions = index(completions, 2)
+
+    def intervals(self, sequence, drawn, submitted):
+        if sequence not in self.encodes or sequence not in self.completions:
+            raise ValueError("Missing timing for consumed video frame")
+        begin, callback, drained = self.encodes[sequence]
+        processed, = self.completions[sequence]
+        if not drawn <= begin <= callback <= drained <= submitted <= processed:
+            raise ValueError("Host encoding clock reversed")
+        # contentProcessed is a local notification. It may overlap transfer and decode.
+        return dict(prepare=(begin - drawn) / MS, vt=(callback - begin) / MS,
+                    drain=(drained - callback) / MS, pack=(submitted - drained) / MS,
+                    processed=(processed - submitted) / MS)
+
+
+def feedback_rows(submitted, receipts, count=71, *, clock=None, encoder=None):
     """Times on both sides are in ns. Never join different machines or combine marginal percentiles."""
     if count < 1 or set(receipts) != set(range(1, count + 1)):
         raise ValueError("Missing input marker")
@@ -168,6 +196,8 @@ def feedback_rows(submitted, receipts, count=71, *, clock=None):
                    busy=busy / MS, room=(start - injected - busy) / MS)
         if clock is not None:
             row.update(clock.delays(marker, injected, start, injected + busy))
+        if encoder is not None:
+            row.update(encoder.intervals(sequence, drawn, encoded))
         if peer.stages is not None:
             codec, color = peer.stages
             if min(codec, color) < 0 or codec + color > peer.decode:

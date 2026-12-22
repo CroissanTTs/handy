@@ -760,6 +760,103 @@ final class MacVideoEncoderTests: XCTestCase {
         }
     }
 
+    func testIdlePreparationDoesNotHoldTheSamplerWhileThePrivateFrameIsPending() async throws {
+        let still = try MacTestPicture.motion(0)
+        let started = expectation(description: "Only the primer should have been submitted")
+        let finish = DispatchSemaphore(value: 0)
+        defer { finish.signal() }
+        let enc = MacFrameEncoder(strategy: .auto, dictionary: true, cadence: .smooth) {
+            session, pixels, time, duration, props, info, done in
+            if time.value == 0 {
+                started.fulfill()
+                XCTAssertEqual(finish.wait(timeout: .now() + 2), .success,
+                               "Waiting for the private frame must not block capture or the first duplicate")
+            }
+            return MacVideoEncoder.submit(session, pixels, time, duration, props, info, done)
+        }
+        let probe = try MacVideoEncoder(width: 321, height: 181, rateKbps: 4096, cadence: .smooth)
+        if probe.hardware != true { throw XCTSkip("Requires hardware H.264") }
+        _ = try await enc.encode(still, sequence: 1, at: 0)
+        let scheduled = await enc.prepareFirstMotion(at: 0.25)
+        XCTAssertTrue(scheduled)
+        await fulfillment(of: [started], timeout: 2)
+        let duplicate = try await enc.encode(still, sequence: 2, at: 0.26)
+        XCTAssertNil(duplicate)
+        let point = HostCursor(width: 321, height: 181, position: CGPoint(x: 50, y: 60))
+        let cursor = try await enc.encodeCursor(point, sequence: 2)
+        XCTAssertEqual(cursor?.early, .cursor)
+        finish.signal()
+        let current = try await enc.encode(MacTestPicture.motion(1), sequence: 3, at: 0.28, motionHint: true)
+        XCTAssertEqual(current?.isVideo, true)
+        XCTAssertEqual(current?.wire[6], 3)
+    }
+
+    func testIdlePreparationIsLocalAndFirstMotionIsIndependentlyDecodable() async throws {
+        let still = try MacTestPicture.motion(0, width: 1280, height: 720)
+        let moved = try MacTestPicture.motion(1, width: 1280, height: 720)
+        var times = [Int64]()
+        let enc = MacFrameEncoder(strategy: .auto, dictionary: true, cadence: .smooth) {
+            session, pixels, time, duration, props, info, done in
+            times.append(time.value)
+            return MacVideoEncoder.submit(session, pixels, time, duration, props, info, done)
+        }
+        let first = try await enc.encode(still, sequence: 1, at: 0)
+        XCTAssertEqual(first?.isVideo, false)
+        let prepared = await enc.prepareFirstMotion(at: 0.1)
+        XCTAssertTrue(prepared)
+        let duplicate = await enc.prepareFirstMotion(at: 0.12)
+        XCTAssertFalse(duplicate)
+        let unchanged = try await enc.encode(still, sequence: 2, at: 0.13)
+        XCTAssertNil(unchanged)
+        let actual = try await enc.encode(moved, sequence: 2, at: 0.18, motionHint: true)
+        let wire = try XCTUnwrap(actual?.wire)
+        if actual?.hardwareVideo != true { throw XCTSkip("Requires hardware H.264") }
+        XCTAssertEqual(times, [0, 1])
+        XCTAssertEqual(wire[4], OfficeWire.Kind.h264.rawValue)
+        let unit = try AVCAccessUnit(wire.dropFirst(24))
+        XCTAssertTrue(unit.isIDR && unit.sps != nil && unit.pps != nil)
+        let frame = try XCTUnwrap(PCDecoder(dictionary: true).decode(.h264, wire.dropFirst(5)))
+        XCTAssertEqual(frame.sequence, 2)
+        XCTAssertEqual(frame.image.width, 1280)
+        XCTAssertEqual(frame.image.height, 720)
+        let bytes = try pixels(frame.image)
+        // The white stripe moved from x=32 to x=48. Ignore the unused alpha byte.
+        XCTAssertLessThan(bytes[40 * 4 + 1], 160, "Neither the primer nor the old stripe may be visible")
+        XCTAssertGreaterThan(bytes[56 * 4 + 1], 180, "The first desktop must already show the new stripe")
+    }
+
+    func testIdlePreparationSkipsOtherProfilesAndDoesNotPoisonVideoAfterFailure() async throws {
+        let still = try MacTestPicture.motion(0)
+        for enc in [MacFrameEncoder(strategy: .office, dictionary: true, cadence: .smooth),
+                    MacFrameEncoder(strategy: .auto, dictionary: true),
+                    MacFrameEncoder(strategy: .auto, cadence: .smooth),
+                    MacFrameEncoder(strategy: .auto, dictionary: true, regions: true, cadence: .smooth),
+                    MacFrameEncoder(rateKbps: 2048, strategy: .auto, dictionary: true, cadence: .smooth)] {
+            _ = try await enc.encode(still, sequence: 1, at: 0)
+            let prepared = await enc.prepareFirstMotion(at: 0.1)
+            XCTAssertFalse(prepared)
+        }
+        var fail = true
+        let enc = MacFrameEncoder(strategy: .auto, dictionary: true, cadence: .smooth) {
+            session, pixels, time, duration, props, info, done in
+            if fail { fail = false; return -1 }
+            return MacVideoEncoder.submit(session, pixels, time, duration, props, info, done)
+        }
+        let empty = await enc.prepareFirstMotion(at: 0)
+        XCTAssertFalse(empty)
+        _ = try await enc.encode(still, sequence: 1, at: 0)
+        let scheduled = await enc.prepareFirstMotion(at: 0.1)
+        XCTAssertTrue(scheduled)
+        let first = try await enc.encode(MacTestPicture.motion(1), sequence: 2, at: 0.2, motionHint: true)
+        if fail {
+            let probe = try MacVideoEncoder(width: 321, height: 181, rateKbps: 4096, cadence: .smooth)
+            if probe.hardware != true { throw XCTSkip("Requires hardware H.264") }
+            XCTFail("The first hardware submission must have been attempted")
+        }
+        XCTAssertEqual(first?.isVideo, true)
+        XCTAssertEqual(first?.videoFailed, false)
+    }
+
     func testIdleHardwareExpiresWithoutAnotherCapture() async throws {
         let page = try MacTestPicture.motionSequence(space: true)
         let base = try page(0)

@@ -177,6 +177,9 @@ final class MacPairingTests: XCTestCase {
         #if HANDY_VIDEO_TIMING
         var injected = [UInt64]()
         var submissions = [[UInt64]]()
+        var encodingTimes = [[UInt64]]()
+        var onsetIndex: Int64?
+        var processedTimes = [[UInt64]]()
         var surfacePaths = [[UInt32]]()
         var motionSamples = [[UInt64]]()
 
@@ -187,12 +190,18 @@ final class MacPairingTests: XCTestCase {
                 let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
                 self?.submissions.append([UInt64(marker), UInt64(sequence), injected,
                                           start, drawn, now, UInt64(encoded.wire.count)])
+                if let trial = encoded.trial {
+                    self?.encodingTimes.append([UInt64(sequence), trial.submitted, trial.callback, trial.drained])
+                }
                 let path: UInt32
                 if !encoded.isVideo || encoded.hardwareVideo != true { path = 0 }
                 else if encoded.usedCaptureSurface { path = 2 }
                 else if encoded.usedVideoSurface { path = 1 }
                 else { path = 3 }
                 self?.surfacePaths.append([sequence, path])
+            }
+            picture.processed = { [weak self] sequence in
+                self?.processedTimes.append([UInt64(sequence), clock_gettime_nsec_np(CLOCK_UPTIME_RAW)])
             }
             return picture
         }
@@ -2105,8 +2114,14 @@ final class MacPairingTests: XCTestCase {
     func testWindowsViewerStartsMotionOnMac() async throws {
         let env = ProcessInfo.processInfo.environment
         let cases = ["space", "wheel", "space24", "wheel24", "wheelBody24", "video16"]
+        let parts = env["HANDY_MOTION_GESTURE"]?.split(separator: "-") ?? []
+        let fullOnset = env["HANDY_RELEASE_MOTION"] == "1"
+        let onset = env["HANDY_PC_ONSET"] == "1" && parts.count == 3 &&
+            ["space", "wheel"].contains(parts[0]) &&
+            (["offer", "timer"].contains(parts[1]) || (fullOnset && parts[1] == "cold")) &&
+            ["4", "8", "12"].contains(parts[2])
         guard env["HANDY_PC_MOTION_FIXTURE"] == "1", let path = env["HANDY_MOTION_HOST"],
-              let kind = env["HANDY_MOTION_GESTURE"], cases.contains(kind) else {
+              let kind = env["HANDY_MOTION_GESTURE"], cases.contains(kind) || onset else {
             throw XCTSkip("Use scripts/check-apple-windows.py --rc15 --rc15-23 --sessions-only motion")
         }
         let root = URL(fileURLWithPath: path)
@@ -2130,6 +2145,7 @@ final class MacPairingTests: XCTestCase {
                         .scrollAt(x: 22, y: 13, vertical: -120, horizontal: 0)]
         }
         var ticks = 0
+        var onsetTimes = [UInt64]()
         var triggered: TimeInterval?
         var waitMS = 0.0, drawMS = 0.0
         if video {
@@ -2184,6 +2200,34 @@ final class MacPairingTests: XCTestCase {
                 return current
                 #endif
             }
+        } else if onset {
+            let w = fullOnset ? 1920 : 321, h = fullOnset ? 1080 : 181
+            let base = try MacTestPicture.motion(0, width: w, height: h)
+            var moved = try MacTestPicture.motion(1, width: w, height: h)
+            #if HANDY_VIDEO_TIMING
+            if parts[1] == "cold" { MacReceiver.skipMotionPreparationForTrial() }
+            moved.submitted = { [weak host] _, encoded in
+                guard let host, host.onsetIndex == nil else { return }
+                host.onsetIndex = encoded.trial?.index
+            }
+            #endif
+            let delay = try XCTUnwrap(Int(parts[2]))
+            let notify = parts[1] == "offer"
+            host.nextPicture = { [unowned host] in
+                guard host.incoming.count >= 2 else { return base }
+                if onsetTimes.isEmpty {
+                    // Both paths first sample the old surface. Only the offer path
+                    // can tell the sampler when the replacement is actually ready.
+                    onsetTimes.append(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
+                    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak host] in
+                        onsetTimes.append(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
+                        if notify { host?.receiver.surfaceAvailable() }
+                    }
+                }
+                guard onsetTimes.count > 1 else { return base }
+                if onsetTimes.count == 2 { onsetTimes.append(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) }
+                return moved
+            }
         } else {
             let base = try MacTestPicture.motion(0), moved = try MacTestPicture.motion(1)
             host.nextPicture = { [unowned host] in
@@ -2205,15 +2249,30 @@ final class MacPairingTests: XCTestCase {
         // receipt before testing a gesture on an already drawn desktop.
         try await host.waitUntil { host.firstDisplayAcknowledged }
         try Data().write(to: root.appendingPathComponent("acknowledged"))
-        try await host.waitUntil(seconds: video ? 28 : 8) { host.incoming.count >= expected.count && ticks > 2 }
+        try await host.waitUntil(seconds: video ? 28 : 8) {
+            host.incoming.count >= expected.count && (onset ? onsetTimes.count == 3 : ticks > 2)
+        }
         XCTAssertEqual(host.incoming, expected)
         XCTAssertEqual(host.reviews, 1)
         try await host.waitUntil(seconds: 8) { FileManager.default.fileExists(atPath: root.appendingPathComponent("end").path) }
         XCTAssertEqual(host.incoming, expected)
+        if onset {
+            #if HANDY_VIDEO_TIMING
+            if fullOnset {
+                try JSONEncoder().encode(XCTUnwrap(host.onsetIndex)).write(
+                    to: root.appendingPathComponent("index.json"), options: .atomic)
+            }
+            #endif
+            try JSONEncoder().encode(onsetTimes).write(to: root.appendingPathComponent("onset.json"), options: .atomic)
+        }
         #if HANDY_VIDEO_TIMING
         if let videoClock {
             videoClock.stop()
             if videoClock.surfaces != nil {
+                try JSONEncoder().encode(host.encodingTimes).write(
+                    to: root.appendingPathComponent("encoder.json"), options: .atomic)
+                try JSONEncoder().encode(host.processedTimes).write(
+                    to: root.appendingPathComponent("processed.json"), options: .atomic)
                 try JSONEncoder().encode(host.surfacePaths).write(
                     to: root.appendingPathComponent("surfaces.json"), options: .atomic)
             }

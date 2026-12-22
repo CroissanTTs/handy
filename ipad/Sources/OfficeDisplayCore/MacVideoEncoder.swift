@@ -19,9 +19,16 @@ final class MacVideoEncoder {
     private final class Output: @unchecked Sendable {
         private let lock = NSLock()
         private var result: Result<CMSampleBuffer?, PCDecoder.Failure>?
+        #if HANDY_VIDEO_TIMING
+        private var arrived: UInt64 = 0
+        var callbackTime: UInt64 { lock.withLock { arrived } }
+        #endif
 
         func store(_ status: OSStatus, _ flags: VTEncodeInfoFlags, _ sample: CMSampleBuffer?) {
             lock.withLock {
+                #if HANDY_VIDEO_TIMING
+                arrived = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+                #endif
                 // Only a single, successful drop with no output can leave the
                 // predictor intact. A missing or contradictory result is unsafe.
                 guard result == nil, status == noErr else { result = .failure(.video); return }
@@ -46,9 +53,17 @@ final class MacVideoEncoder {
     private let fps: Int
     private static let invalid = PCDecoder.Failure.video
     let hardware: Bool?
+    #if HANDY_VIDEO_TIMING
+    struct Trial: Sendable {
+        let index: Int64
+        let submitted, callback, drained: UInt64
+    }
+    private(set) var trial: Trial?
+    #endif
 
     init(width: Int, height: Int, rateKbps: Int, extendedGroup: Bool = false,
-         cadence: MacStreamCadence = .standard, submitFrame: @escaping Submit = MacVideoEncoder.submit) throws {
+         cadence: MacStreamCadence = .standard, requireHardware: Bool = false,
+         submitFrame: @escaping Submit = MacVideoEncoder.submit) throws {
         self.submitFrame = submitFrame
         fps = cadence.rawValue
         self.width = width
@@ -61,7 +76,9 @@ final class MacVideoEncoder {
             kCVPixelBufferWidthKey: codedWidth, kCVPixelBufferHeightKey: codedHeight,
             kCVPixelBufferIOSurfacePropertiesKey: [:] as [String: Any]
         ]
-        let specification = [kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: true]
+        let hardwareKey = requireHardware ? kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder
+                                         : kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder
+        let specification = [hardwareKey: true]
         var created: VTCompressionSession?
         guard VTCompressionSessionCreate(allocator: kCFAllocatorDefault, width: Int32(codedWidth),
             height: Int32(codedHeight), codecType: kCMVideoCodecType_H264,
@@ -135,6 +152,19 @@ final class MacVideoEncoder {
         return pixels
     }
 
+    /// Start the hardware on a private, solid surface. The first desktop submitted
+    /// afterwards must reset the predictor. No packet is returned to the caller.
+    func prepareIndependentStart() throws {
+        guard index == 0, let pixels = makeFullSurface(),
+              CVPixelBufferLockBaseAddress(pixels, []) == kCVReturnSuccess else { throw Self.invalid }
+        do {
+            defer { CVPixelBufferUnlockBaseAddress(pixels, []) }
+            guard let base = CVPixelBufferGetBaseAddress(pixels) else { throw Self.invalid }
+            memset(base, 0xff, CVPixelBufferGetBytesPerRow(pixels) * CVPixelBufferGetHeight(pixels))
+        }
+        guard try encodeFull(pixels).idr else { throw Self.invalid }
+    }
+
     private func buffer(_ bitmap: CGContext, area: PCRegion?) throws -> CVPixelBuffer {
         let value = try newBuffer()
         guard bitmap.width == width, bitmap.height == height, bitmap.bitsPerPixel == 32,
@@ -201,6 +231,9 @@ final class MacVideoEncoder {
         let time = CMTime(value: index, timescale: Int32(fps))
         let independent = restart || index == 0
         let force = [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary
+        #if HANDY_VIDEO_TIMING
+        let submitted = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        #endif
         let status = submitFrame(session, pixels, time,
             CMTime(value: 1, timescale: time.timescale), independent ? force : nil, nil) { status, flags, sample in
                 output.store(status, flags, sample)
@@ -208,6 +241,10 @@ final class MacVideoEncoder {
         guard status == noErr,
               VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid) == noErr
         else { throw Self.invalid }
+        #if HANDY_VIDEO_TIMING
+        trial = Trial(index: index, submitted: submitted, callback: output.callbackTime,
+                      drained: clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
+        #endif
         guard let sample = try output.read() else {
             // Never wait indefinitely for a first picture or a stalled encoder.
             guard !independent, canSkip else { throw Self.invalid }

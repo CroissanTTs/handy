@@ -23,6 +23,11 @@ public enum MacHostEvent {
 /// previously paired primary. A second, input-only invitation is session scoped.
 @MainActor
 public final class MacReceiver {
+    #if HANDY_VIDEO_TIMING
+    // A cold control in a fresh synthetic host. Never re-enable this for a second peer.
+    static func skipMotionPreparationForTrial() { MacPeer.mayPrepareVideo = false }
+    #endif
+
     public typealias Capture = () async throws -> HostPicture
     /// Read the current position without a screen capture. Return nil if the
     /// authorized display or its mapping has changed or is unavailable.
@@ -973,6 +978,9 @@ private struct MacDeviceExchange {
 /// grant permissions or route file channels. Only the primary receives a capture closure.
 @MainActor
 private final class MacPeer {
+    // Only the first hardware launch in this process incurs the full startup cost.
+    // This flag never shares a session, a pixel buffer or a predictor between peers.
+    fileprivate static var mayPrepareVideo = true
     private var allowDisplay, allowInput, files, fileBrowser: Bool
     var clipboard: Bool
     private let clipboardCopy: Bool
@@ -1829,14 +1837,15 @@ private final class MacPeer {
 
     // A write completion or a cumulative ACK can free space. Both converge on a single sampler.
     private func pace(_ current: NWConnection, nanoseconds: UInt64) async throws {
-        guard frames.needsPreciseTimer else {
+        let precise = frames.needsPreciseTimer
+        guard precise || frames.waitingForMotionSurface else {
             try await Task.sleep(for: .nanoseconds(nanoseconds), tolerance: .microseconds(500))
             return
         }
         // Single shot on the capture owner's queue. Both expiry and a
         // disconnect go through cancellation, resuming the waiter once.
         // The caller rechecks the deadline, budget and session on wake.
-        let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
+        let timer = DispatchSource.makeTimerSource(flags: precise ? .strict : [], queue: .main)
         pacingTimer = timer
         await withCheckedContinuation { wake in
             timer.setCancelHandler { wake.resume() }
@@ -2033,9 +2042,20 @@ private final class MacPeer {
             if protectedSource != nil { waitingScreenSent = true }
             if try frames.skipped(start: started, now: now) { send(["type": "ping"]) }
             if report { event(.metrics(metrics)) }
+            if Self.mayPrepareVideo, frames.canPrepareFirstMotion(at: now), metrics.firstAckMS != nil,
+               lastRepairInterruption.map({ now - $0 >= 0.150 }) ?? true,
+               allowInput, split.enabled, split.control, inputLink != nil, dictionary, !regions,
+               strategy == .auto, cadence == .smooth, rateKbps >= 4096,
+               protectedSource == nil, picture.loginSession == nil, !picture.isWaitingScreen, !picture.blocksInput,
+               resize == .idle, !needsResumeAck, pendingQuality == nil, !displayPaused,
+               ProcessInfo.processInfo.thermalState == .nominal, !ProcessInfo.processInfo.isLowPowerModeEnabled {
+                Self.mayPrepareVideo = false
+                _ = await owner.prepareFirstMotion(at: now)
+            }
             return
         }
 
+        if encoded.isVideo { Self.mayPrepareVideo = false }
         if geometry == nil, !ready(width: w, height: h, source: picture.captureGeometry) { return }
         // Resampling always requires a fresh full frame and ACK. Only announce
         // a new media state for a published change or an explicit replacement.
@@ -2067,10 +2087,16 @@ private final class MacPeer {
         let newPeak = frames.count > metrics.peakPendingFrames
         metrics.observe(frames)
         if frames.count == 1 { timeout(15) }
+        #if HANDY_VIDEO_TIMING
+        let processed = encoded.processed
+        #endif
         current.send(content: encoded.wire, completion: .contentProcessed { [weak self, weak current] error in
             MainActor.assumeIsolated {
                 guard let self, let current, self.active === current, self.stage == .stream else { return }
                 if error != nil { return self.close() }
+                #if HANDY_VIDEO_TIMING
+                processed?(number)
+                #endif
                 if self.frames.written(number) { self.nextFrame() }
             }
         })

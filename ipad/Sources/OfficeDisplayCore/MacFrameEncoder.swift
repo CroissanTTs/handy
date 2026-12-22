@@ -19,6 +19,7 @@ public struct HostPicture: Sendable {
     #if HANDY_VIDEO_TIMING
     // Only synthetic video and motion fixtures enable this. No hook in an app build.
     var submitted: (@MainActor @Sendable (UInt32, MacFrameEncoder.Encoded) -> Void)?
+    var processed: (@MainActor @Sendable (UInt32) -> Void)?
     var forceVideoCopy = false
     #endif
 
@@ -94,6 +95,10 @@ actor MacFrameEncoder {
         let usedVideoSurface: Bool
         var usedCaptureSurface = false
         var repeatedScrollScan: Range<Int>?
+        #if HANDY_VIDEO_TIMING
+        var trial: MacVideoEncoder.Trial?
+        var processed: (@MainActor @Sendable (UInt32) -> Void)?
+        #endif
         var earlyCursor: Bool { early == .cursor }
         var isVideo: Bool { wire[4] == OfficeWire.Kind.h264.rawValue }
         var cursorOnly: Bool { wire.count == 24 }
@@ -975,8 +980,22 @@ actor MacFrameEncoder {
     // One short-lived hardware session after a quiet repair. The viewer
     // may have discarded every video reference, so require an IDR on reuse.
     private static let standbySeconds: TimeInterval = 3
-    private var standby: (encoder: MacVideoEncoder, since: TimeInterval, expiry: Task<Void, Never>)? {
-        didSet { oldValue?.expiry.cancel() }
+    // One producer initializes a private encoder. Only the owning actor may
+    // consume it, once, after the task has returned and the slot is rechecked.
+    private struct Primed: @unchecked Sendable { let encoder: MacVideoEncoder }
+    private enum Standby {
+        case ready(MacVideoEncoder)
+        case preparing(Task<Primed?, Never>)
+
+        func cancel() {
+            if case .preparing(let task) = self { task.cancel() }
+        }
+    }
+    private var standby: (source: Standby, since: TimeInterval, expiry: Task<Void, Never>)? {
+        didSet {
+            oldValue?.expiry.cancel()
+            oldValue?.source.cancel()
+        }
     }
     private let submitVideo: MacVideoEncoder.Submit
     private let cadence: MacStreamCadence
@@ -996,16 +1015,40 @@ actor MacFrameEncoder {
         self.strategy = Self.strategy(strategy, rateKbps: rateKbps)
     }
 
-    deinit { standby?.expiry.cancel() }
+    deinit {
+        standby?.expiry.cancel()
+        standby?.source.cancel()
+    }
 
-    private func park(_ encoder: MacVideoEncoder, at now: TimeInterval) {
+    /// Use the existing short-lived standby slot after the first still desktop.
+    /// Return whether preparation was scheduled. No live image or capture closure
+    /// crosses to the worker. A slow first VT submit must not stall the sampler.
+    func prepareFirstMotion(at now: TimeInterval) -> Bool {
+        guard !Task.isCancelled, cadence == .smooth, strategy == .auto, dictionary, regionBasis == nil,
+              rateKbps >= 4096, videoEncoder == nil, standby == nil, let previous,
+              min(previous.width, previous.height) >= 64, previous.width * previous.height <= 1920 * 1080
+        else { return false }
+        let width = previous.width, height = previous.height
+        let task = Task.detached(priority: .utility) { [rateKbps, cadence, submitVideo] () -> Primed? in
+            guard !Task.isCancelled,
+                  let encoder = try? MacVideoEncoder(width: width, height: height, rateKbps: rateKbps,
+                      extendedGroup: true, cadence: cadence, requireHardware: true, submitFrame: submitVideo),
+                  !Task.isCancelled, (try? encoder.prepareIndependentStart()) != nil, !Task.isCancelled
+            else { return nil }
+            return Primed(encoder: encoder)
+        }
+        park(.preparing(task), at: now)
+        return true
+    }
+
+    private func park(_ source: Standby, at now: TimeInterval) {
         // Release even when a static capture source stops producing frames.
         // The task holds neither the encoder nor its owner across the sleep.
         let expiry = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(Self.standbySeconds)) } catch { return }
             await self?.expireStandby()
         }
-        standby = (encoder, now, expiry)
+        standby = (source, now, expiry)
     }
 
     private func expireStandby() {
@@ -1013,13 +1056,27 @@ actor MacFrameEncoder {
         if !Task.isCancelled { standby = nil }
     }
 
-    private func restartHardware(_ bitmap: Bitmap, at now: TimeInterval) -> MacVideoEncoder.Picture? {
-        guard let standby else { return nil }
-        self.standby = nil
+    private func restartHardware(_ bitmap: Bitmap, at now: TimeInterval,
+                                 anticipated: Bool) async throws -> MacVideoEncoder.Picture? {
+        guard let slot = standby, (0..<Self.standbySeconds).contains(now - slot.since) else { return nil }
+        let encoder: MacVideoEncoder
+        switch slot.source {
+        case .ready(let existing):
+            guard anticipated else { return nil }
+            encoder = existing
+        case .preparing(let task):
+            // Join only when this very frame already requires a new encoder.
+            // Cursor, COPY, tiles, JPEG and duplicate checks never wait on VT.
+            let prepared = await task.value
+            try Task.checkCancellation()
+            guard case .preparing(let current) = standby?.source, task == current,
+                  !task.isCancelled, let prepared else { return nil }
+            encoder = prepared.encoder
+        }
+        standby = nil
         // A dropped or non-IDR restart must fall back to a fresh encoder.
-        guard (0..<Self.standbySeconds).contains(now - standby.since),
-              let key = try? standby.encoder.encode(bitmap.independentCanvas(), restart: true) else { return nil }
-        videoEncoder = standby.encoder
+        guard let key = try? encoder.encode(bitmap.independentCanvas(), restart: true) else { return nil }
+        videoEncoder = encoder
         return key
     }
 
@@ -1304,7 +1361,7 @@ actor MacFrameEncoder {
     func encode(_ picture: HostPicture, sequence: UInt32, at now: TimeInterval = ProcessInfo.processInfo.systemUptime,
                 lastInput: TimeInterval? = nil, afterScroll: Bool = false, motionHint: Bool = false,
                 deltaLimit: Int? = nil, videoLimit: Int? = nil,
-                earlyEdit: Bool = false) throws -> Encoded? {
+                earlyEdit: Bool = false) async throws -> Encoded? {
         try Task.checkCancellation()
         let w = picture.image.width, h = picture.image.height
         guard (1...4096).contains(w), (1...4096).contains(h), w * h <= 8_847_360
@@ -1438,7 +1495,7 @@ actor MacFrameEncoder {
             // Both viewers must be able to discard the AVC predictor on any non-video frame.
             if isRepair, smoothVideo, strategy == .auto, regionBasis == nil,
                let videoEncoder, videoEncoder.hardware == true {
-                park(videoEncoder, at: now)
+                park(.ready(videoEncoder), at: now)
             }
             if kind != .h264 { videoEncoder = nil }
             if kind != .tiles { standby = nil }
@@ -1463,11 +1520,19 @@ actor MacFrameEncoder {
             }
             cursor = point
             let onSurface = kind == .h264 && area == nil && !reused && bitmap.mapping?.usage == .reference
-            return Encoded(wire: wire, patches: patches, references: references, isRepair: isRepair,
+            let frame = Encoded(wire: wire, patches: patches, references: references, isRepair: isRepair,
                            isScroll: scroll != nil, hardwareVideo: videoEncoder?.hardware, videoFailed: videoFailed,
                            jpegCharge: kind == .visual ? charge : nil, softened: softened, early: earlyEdit ? .edit : nil,
                            usedVideoSurface: onSurface && !captureInput, usedCaptureSurface: onSurface && captureInput,
                            repeatedScrollScan: scroll?.exposedRows)
+            #if HANDY_VIDEO_TIMING
+            var measured = frame
+            measured.trial = videoEncoder?.trial
+            measured.processed = picture.processed
+            return measured
+            #else
+            return frame
+            #endif
         }
 
         if let videoLimit {
@@ -1638,7 +1703,7 @@ actor MacFrameEncoder {
         let anticipated = motionHint && smoothVideo && regionBasis == nil
         let useAVC = strategy == .video || (strategy == .auto && (repeated || anticipated))
         if startAVC || (previous != nil && min(w, h) >= 64 && useAVC) {
-            if anticipated, let key = restartHardware(bitmap, at: now) {
+            if standby != nil, let key = try await restartHardware(bitmap, at: now, anticipated: anticipated) {
                 return packet(.h264, body: key.body, idr: key.idr)
             }
             standby = nil

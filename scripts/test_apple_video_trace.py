@@ -62,6 +62,33 @@ def viewer(sequence=8, stages=None):
     return Receipt(sequence, 1000 * MS, 1022 * MS, 1028 * MS, 5 * MS, stages)
 
 
+def test_encoder_phases_join_only_the_consumed_sequence_and_keep_write_completion_separate():
+    from scripts.apple_video_trace import EncoderTrace
+    # A local send callback can be scheduled after the receiver has already taken the picture.
+    trace = EncoderTrace([[8, 1012400000, 1014300000, 1014600000]], [[8, 1030 * MS]])
+    row, = feedback_rows([host()], {1: viewer()}, count=1, encoder=trace)
+    assert [row[key] for key in ("prepare", "vt", "drain", "pack")] == [.4, 1.9, .3, .4]
+    assert row["encode"] == 3 and row["processed"] == 15 and row["link"] == 7
+    assert row["feedback"] == 28
+    assert "vt=1.90" in summarize([row])
+
+
+@pytest.mark.parametrize("times,completed", [
+    ([], [[8, 1016]]), ([[7, 1012, 1013, 1014]], [[8, 1016]]),
+    ([[8, 1011, 1013, 1014]], [[8, 1016]]), ([[8, 1014, 1013, 1014]], [[8, 1016]]),
+    ([[8, 1012, 1015, 1014]], [[8, 1016]]), ([[8, 1012, 1014, 1016]], [[8, 1016]]),
+    ([[8, 1012, 1013, 1014]], []), ([[8, 1012, 1013, 1014]], [[8, 1014]]),
+    ([[8, 1012, 1013, 1014]] * 2, [[8, 1016]]), ([[8, 1012, 1013, 1014]], [[8, 1016]] * 2),
+    ([[8, 1012, 1013, 1014]], [[8, 1016.5]]), ([[8, 1012, 1013]], [[8, 1016]]),
+])
+def test_encoder_phases_reject_missing_duplicate_or_impossible_clocks(times, completed):
+    from scripts.apple_video_trace import EncoderTrace
+    def ns(rows):
+        return [[n, *(t * MS for t in values)] for n, *values in rows]
+    with pytest.raises(ValueError):
+        feedback_rows([host()], {1: viewer()}, count=1, encoder=EncoderTrace(ns(times), ns(completed)))
+
+
 def test_matching_marker_is_not_enough_when_receiver_skips_a_frame():
     actual = host(sequence=9)
     actual[3:6] = [t + 3 * MS for t in actual[3:6]]

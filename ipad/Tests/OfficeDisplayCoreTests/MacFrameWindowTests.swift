@@ -1129,6 +1129,90 @@ final class MacFrameWindowTests: XCTestCase {
         XCTAssertFalse(w.expectsMotion(at: 5.13))
     }
 
+    private func paidMotionWindow(rate: Int = 4096, cadence: MacStreamCadence = .smooth,
+                                  pcTiles: Bool = true, ack: Double = 0.010) throws -> MacFrameWindow {
+        var w = MacFrameWindow(rateKbps: rate, pipelineVideo: true, pcTiles: pcTiles, cadence: cadence)
+        try w.sent(start: 0, now: 0, bytes: 1000, delta: false)
+        _ = w.written(1)
+        _ = try w.acknowledge(1, at: ack)
+        return w
+    }
+
+    func testFirstMotionPreparationRequiresAnIdleIntervalOnAFastPaidDesktop() throws {
+        var window = try paidMotionWindow()
+        XCTAssertFalse(window.canPrepareFirstMotion(at: 1))
+        _ = try window.skipped(start: 0.02, now: 0.021)
+        XCTAssertFalse(window.canPrepareFirstMotion(at: 0.120))
+        _ = try window.skipped(start: 0.145, now: 0.146)
+        XCTAssertTrue(window.canPrepareFirstMotion(at: 0.146))
+        window.noteInput(.scroll(120, 0), at: 0.175)
+        XCTAssertFalse(window.canPrepareFirstMotion(at: 0.176))
+        for initial in try [paidMotionWindow(ack: 0.060), paidMotionWindow(rate: 2048),
+                            paidMotionWindow(pcTiles: false), paidMotionWindow(cadence: .standard)] {
+            var limited = initial
+            _ = try limited.skipped(start: 0.2, now: 0.201)
+            XCTAssertFalse(limited.canPrepareFirstMotion(at: 0.201))
+        }
+    }
+
+    func testFreshSurfaceAfterStaleWheelOrSpaceSampleSpendsOnePaidSlot() throws {
+        let period = 1.0 / 60
+        for animation in [false, true] {
+            for millisecond in 1...16 {
+                var w = try paidMotionWindow()
+                let input: PCInput = animation ? .key(0x1cd, true) : .scrollAt(x: 40, y: 50, vertical: -5, horizontal: 0)
+                w.noteInput(input, at: 0.999, animated: animation)
+                _ = try w.skipped(start: 1, now: 1.0005)
+                let arrival = 1 + Double(millisecond) / 1000
+                XCTAssertEqual(w.remaining(at: 1), period, accuracy: 0.000001)
+                XCTAssertTrue(w.noteDisplayChange(at: arrival, surface: true, waitingForPace: true))
+                XCTAssertEqual(w.remaining(at: arrival), 0)
+                XCTAssertFalse(w.noteDisplayChange(at: arrival, surface: true, waitingForPace: true))
+                XCTAssertEqual(w.sequence, 1)
+                try w.sent(start: arrival, now: arrival + 0.0005, bytes: 1024, delta: true)
+                XCTAssertEqual(w.remaining(at: arrival), period, accuracy: 0.000001)
+                XCTAssertEqual(w.pendingBytes, 1024)
+            }
+        }
+    }
+
+    func testSurfaceOfferedWhileComparingAStaleWheelSampleIsNotLost() throws {
+        var w = try paidMotionWindow()
+        w.noteInput(.scroll(3, 0), at: 1)
+        XCTAssertFalse(w.noteDisplayChange(at: 1.004, surface: true))
+        _ = try w.skipped(start: 1.001, now: 1.006)
+        XCTAssertEqual(w.remaining(at: 1.006), 0)
+        _ = try w.skipped(start: 1.006, now: 1.007)
+        XCTAssertFalse(w.noteDisplayChange(at: 1.010, surface: true, waitingForPace: true))
+        XCTAssertGreaterThan(w.remaining(at: 1.010), 0)
+    }
+
+    func testFreshMotionOfferDoesNotAdvanceOtherWaits() throws {
+        for scenario in ["legacy", "standard", "slow", "limited", "ordinary", "secondary", "cancelled",
+                         "unpaid", "pending", "dropped", "notSurface", "noTimer", "late"] {
+            var w = try paidMotionWindow(rate: scenario == "limited" ? 2048 : 4096,
+                                         cadence: scenario == "standard" ? .standard : .smooth,
+                                         pcTiles: scenario != "legacy", ack: scenario == "slow" ? 0.05 : 0.01)
+            if scenario == "unpaid" || scenario == "pending" {
+                let start = scenario == "pending" ? 0.95 : 0.98
+                try w.sent(start: start, now: start + 0.001, bytes: 15000, delta: true)
+                _ = w.written(2)
+                if scenario == "unpaid" { _ = try w.acknowledge(2, at: 0.995) }
+            }
+            w.noteInput(scenario == "ordinary" ? .move(10, 10) : .scroll(-2, 0), at: 1,
+                        primary: scenario != "secondary")
+            // A normal repaint can shorten an idle wait. Compare the active fallback timer here.
+            if scenario == "ordinary" { w.noteDisplayChange(at: 1.0015) }
+            _ = try w.skipped(start: 1.001, now: 1.002, videoDropped: scenario == "dropped")
+            if scenario == "cancelled" { w.cancelScroll() }
+            let now = scenario == "late" ? 1.030 : 1.005
+            let before = w.remaining(at: now)
+            XCTAssertFalse(w.noteDisplayChange(at: now, surface: scenario != "notSurface",
+                                               waitingForPace: scenario != "noTimer"), scenario)
+            XCTAssertEqual(w.remaining(at: now), before, accuracy: 0.000001, scenario)
+        }
+    }
+
     func testWheelBurstSurvivesThreeOldSurfacesWithoutCreatingFrameCredit() throws {
         let tick = 1.0 / 60
         for (rate, ack, second, cancel) in [(4096, 0.010, true, false), (4096, 0.010, false, false),
