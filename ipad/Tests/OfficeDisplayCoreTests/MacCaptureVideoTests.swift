@@ -139,6 +139,39 @@ final class MacCaptureVideoTests: XCTestCase {
     }
 
     @MainActor
+    func testNetworkBackpressureDoesNotDisableCaptureSubmission() async throws {
+        guard #available(macOS 14, *) else { throw XCTSkip("Requires the streaming capture API") }
+        let calls = Submissions()
+        let encoder = MacFrameEncoder(strategy: .video, dictionary: true, cadence: .smooth, submitVideo: calls.submit)
+        let decoder = PCDecoder(dictionary: true)
+        for step in 0...3 {
+            let source = try Self.buffer()
+            let frame = try Self.paint(source, step: step)
+            calls.source = source
+            let sequence = UInt32(step + 1)
+            let now = Double(step) / 60
+            if step == 2 {
+                do {
+                    _ = try await encoder.encode(frame, sequence: sequence, at: now - 0.001,
+                                                 deltaLimit: 24_576, videoLimit: 24, refreshedVideoLimit: { 25 })
+                    XCTFail("An unacknowledged video group has insufficient credit")
+                } catch is MacFrameEncoder.NeedsDrain {}
+                let committed = await encoder.canReusePixels(of: frame)
+                XCTAssertFalse(committed)
+                XCTAssertEqual(calls.fromCapture.last, true)
+            }
+            let result = try await encoder.encode(frame, sequence: sequence, at: now)
+            let packet = try XCTUnwrap(result)
+            if step == 0, packet.hardwareVideo != true { throw XCTSkip("Requires hardware H.264") }
+            XCTAssertTrue(packet.isVideo && !packet.videoFailed)
+            if step == 2 { XCTAssertEqual(packet.wire[6], 3, "Discard the unsent predictor and restart with an IDR") }
+            XCTAssertEqual(try decoder.decode(.h264, packet.wire.dropFirst(5))?.sequence, sequence)
+        }
+        XCTAssertEqual(calls.fromCapture, [false, true, true, false, true],
+                       "After the restart a healthy capture must bypass the copy again")
+    }
+
+    @MainActor
     func testRejectedCaptureRestartsInTheOwnedPoolAndDoesNotTryTheDriverAgain() async throws {
         guard #available(macOS 14, *) else { throw XCTSkip("Requires the streaming capture API") }
         for pending in [false, true] {

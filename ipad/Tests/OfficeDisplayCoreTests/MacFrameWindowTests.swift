@@ -380,6 +380,55 @@ final class MacFrameWindowTests: XCTestCase {
         XCTAssertTrue(window.canSample)
     }
 
+    func testFullVideoWindowWaitsBeforeEncodingAndResumesOnPartialCredit() throws {
+        var w = MacFrameWindow(pipelineVideo: true, cadence: .smooth)
+        try w.sent(start: 0, now: 0, bytes: 1024, delta: false)
+        _ = w.written(1)
+        _ = try w.acknowledge(1, at: 0.01)
+        for i in 0..<4 {
+            let t = 1 + Double(i) * 0.03
+            try w.sent(start: t, now: t, bytes: 15_360, delta: false, video: true)
+            XCTAssertEqual(w.written(w.sequence), i < 3)
+        }
+        XCTAssertEqual(w.videoLimit, 4096)
+        XCTAssertFalse(w.canSample, "A fifth similar picture would erase the prediction chain")
+        XCTAssertEqual(w.ackDeadline, 16)
+        XCTAssertNil(try w.acknowledge(1, at: 1.095))
+        XCTAssertFalse(w.canSample)
+        let unpaid = w.remaining(at: 1.10)
+        XCTAssertGreaterThan(unpaid, 0)
+        XCTAssertEqual(try w.acknowledge(2, at: 1.10), 1)
+        XCTAssertTrue(w.canSample, "One ACK freed enough room without draining the group")
+        XCTAssertEqual(w.remaining(at: 1.10), unpaid, accuracy: 0.000001)
+        XCTAssertEqual(w.videoLimit, 19_456)
+        try w.sent(start: 1.13, now: 1.13, bytes: 15_360, delta: false, video: true)
+        _ = try w.acknowledge(5, at: 1.135)
+        XCTAssertFalse(w.canSample, "Credit cannot overtake the active socket write")
+        XCTAssertTrue(w.written(6))
+        XCTAssertEqual(w.count, 1)
+        XCTAssertEqual(w.pendingBytes, 15_360)
+    }
+
+    func testVariableVideoSizesAndNonVideoUpdatesKeepTheirExistingCredit() throws {
+        func ready(_ sizes: [Int], cadence: MacStreamCadence = .smooth, video: Bool = true) throws -> Bool {
+            var w = MacFrameWindow(pipelineVideo: true, cadence: cadence)
+            try w.sent(start: 0, now: 0, bytes: 1024, delta: false)
+            _ = w.written(1)
+            _ = try w.acknowledge(1, at: 0.01)
+            for (index, size) in sizes.enumerated() {
+                let t = 1 + Double(index) * 0.12
+                try w.sent(start: t, now: t, bytes: size, delta: !video, video: video)
+                _ = w.written(w.sequence)
+            }
+            return w.canSample
+        }
+        XCTAssertTrue(try ready([61_440]), "An IDR alone does not predict the next frame")
+        XCTAssertTrue(try ready([53_000, 2_000, 6_000]), "A small recent P frame still fits")
+        XCTAssertTrue(try ready([28_000, 29_003]), "One full tick of credit is sufficient")
+        XCTAssertTrue(try ready([15_360, 15_360, 15_360, 15_360], cadence: .standard))
+        XCTAssertTrue(try ready([22_000, 22_000, 21_512], video: false), "A cursor can use the last 24 bytes")
+    }
+
     func testSplitVideoFlightsStaySeparateFromDeltasAndRespectByteCap() throws {
         var w = MacFrameWindow(rateKbps: 1024, pipelineVideo: true)
         try w.sent(start: 0, now: 0, bytes: 1234, delta: false)

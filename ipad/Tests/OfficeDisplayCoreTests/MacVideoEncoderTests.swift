@@ -134,6 +134,80 @@ final class MacVideoEncoderTests: XCTestCase {
         XCTAssertEqual(checks, 1, "Only reconsider a packet that exceeded its original room")
     }
 
+    func testCreditMissReusesHealthyHardwareOnlyForAFreshIndependentPicture() async throws {
+        enum Trial: CaseIterable { case normal, expired, restartFailed, auto, cancelled, changedRate }
+        // Optional alternating comparison. Both paths must pass the same
+        // decode and freshness checks. Timing is never a pass criterion.
+        let measure = ProcessInfo.processInfo.environment["HANDY_CREDIT_TRIAL"] == "1"
+        let pairs: [Trial] = [.normal, .expired, .expired, .normal]
+        let trials = measure ? Array(repeating: pairs, count: 6).flatMap { $0 } : Trial.allCases
+        for scenario in trials {
+            var times = [Int64]()
+            let auto = scenario == .auto
+            var failNext = false
+            let encoder = MacFrameEncoder(strategy: auto ? .auto : .video, dictionary: true, cadence: .smooth) {
+                session, pixels, time, duration, props, info, done in
+                times.append(time.value)
+                if failNext {
+                    failNext = false
+                    if time.value > 0 { return kVTVideoEncoderMalfunctionErr }
+                }
+                return MacVideoEncoder.submit(session, pixels, time, duration, props, info, done)
+            }
+            func source(_ step: Int) throws -> HostPicture {
+                try MacTestPicture.motion(step, width: 1280, height: 720)
+            }
+            for step in 0..<3 {
+                let sample = try await encoder.encode(source(step), sequence: UInt32(step + 1),
+                                                      at: Double(step) / 60, motionHint: auto)
+                if step == 2, sample?.hardwareVideo != true { throw XCTSkip("Requires hardware H.264") }
+            }
+            let dropped = try source(3)
+            let attempt = Task {
+                try await encoder.encode(dropped, sequence: 4, at: 0.05, motionHint: auto,
+                                         deltaLimit: 24_576, videoLimit: 24) {
+                    if scenario == .cancelled { withUnsafeCurrentTask { $0?.cancel() } }
+                    return 25
+                }
+            }
+            do {
+                _ = try await attempt.value
+                XCTFail("No credit for this picture")
+            } catch is MacFrameEncoder.NeedsDrain {}
+            if scenario == .changedRate { await encoder.reconfigure(rate: .kbps2048, strategy: .video) }
+            let before = times
+            failNext = scenario == .restartFailed
+            let now = scenario == .expired ? 4.0 : 0.12
+            let fresh = try source(4)
+            let start = ProcessInfo.processInfo.systemUptime
+            let result = try await encoder.encode(fresh, sequence: 4, at: now, motionHint: auto)
+            let elapsed = (ProcessInfo.processInfo.systemUptime - start) * 1000
+            let packet = try XCTUnwrap(result)
+            if measure {
+                print("credit-recovery mode=\(scenario) ms=\(elapsed) bytes=\(packet.wire.count)")
+            }
+            let next = try XCTUnwrap(before.last) + 1
+            let expected: [Int64]
+            switch scenario {
+            case .expired, .cancelled, .changedRate: expected = [0]
+            case .restartFailed: expected = [next, 0]
+            case .normal, .auto: expected = [next]
+            }
+            XCTAssertEqual(Array(times.dropFirst(before.count)), expected, String(describing: scenario))
+            let unit = try AVCAccessUnit(packet.wire.dropFirst(24))
+            XCTAssertTrue(unit.isIDR && unit.sps != nil && unit.pps != nil)
+            let decoder = PCDecoder(dictionary: true)
+            let image = try XCTUnwrap(decoder.decode(.h264, packet.wire.dropFirst(5)))
+            XCTAssertEqual(image.sequence, 4)
+            let bytes = try pixels(image.image)
+            XCTAssertLessThan(bytes[88 * 4 + 1], 160, "Do not replay the rejected stripe")
+            XCTAssertGreaterThan(bytes[104 * 4 + 1], 180, "Show the latest capture on restart")
+            let resumed = try await encoder.encode(source(5), sequence: 5, at: now + 0.02, motionHint: auto)
+            let following = try XCTUnwrap(resumed)
+            XCTAssertEqual(try decoder.decode(.h264, following.wire.dropFirst(5))?.sequence, 5)
+        }
+    }
+
     func testRejectedVideoBudgetDoesNotReplaceSubmittedSurface() async throws {
         let encoder = MacFrameEncoder(strategy: .video, dictionary: true, cadence: .smooth)
         func frame(_ step: Int) throws -> HostPicture {

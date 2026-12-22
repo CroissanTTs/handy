@@ -224,7 +224,16 @@ struct MacFrameWindow {
     var count: Int { pending.count }
     var ackDeadline: TimeInterval? { pending.first.map { $0.sent + 15 } }
     var canSample: Bool {
-        writing == nil && !draining && count < Self.maxFrames && byteLimit - pendingBytes >= 24
+        let room = byteLimit - pendingBytes
+        guard writing == nil, !draining, count < Self.maxFrames, room >= 24 else { return false }
+        guard pipelineVideo, videoPending, cadence == .smooth, count >= 2 else { return true }
+        // Encoding a P picture that cannot be sent destroys its reference chain.
+        // Stop before sampling when even the smaller of two recent pictures
+        // would not fit. Cap the estimate at one tick so a large keyframe or
+        // burst cannot stall a healthy stream. A partial ACK can reopen this
+        // window immediately. The caller samples the latest surface then.
+        let recent = min(pending[count - 1].bytes, pending[count - 2].bytes)
+        return room >= min(recent, bytesPerSecond / cadence.rawValue)
     }
     /// Never mix AVC and non-AVC flights. A video_error does not carry a sequence.
     var videoLimit: Int? {

@@ -977,7 +977,7 @@ actor MacFrameEncoder {
     private var videoEncoder: MacVideoEncoder?
     // One rejected source is enough to prefer our own pool for this session.
     private var acceptsCapturedVideo = true
-    // One short-lived hardware session after a quiet repair. The viewer
+    // One short-lived hardware session after a quiet repair or credit miss. The viewer
     // may have discarded every video reference, so require an IDR on reuse.
     private static let standbySeconds: TimeInterval = 3
     // One producer initializes a private encoder. Only the owning actor may
@@ -985,6 +985,7 @@ actor MacFrameEncoder {
     private struct Primed: @unchecked Sendable { let encoder: MacVideoEncoder }
     private enum Standby {
         case ready(MacVideoEncoder)
+        case creditMiss(MacVideoEncoder)
         case preparing(Task<Primed?, Never>)
 
         func cancel() {
@@ -1063,6 +1064,10 @@ actor MacFrameEncoder {
         switch slot.source {
         case .ready(let existing):
             guard anticipated else { return nil }
+            encoder = existing
+        case .creditMiss(let existing):
+            // A previously active stream already selected video again.
+            // A forced IDR must replace the picture the viewer never saw.
             encoder = existing
         case .preparing(let task):
             // Join only when this very frame already requires a new encoder.
@@ -1565,28 +1570,33 @@ actor MacFrameEncoder {
                     nextCheck = ScrollCheck(at: now, scroll: scroll)
                 }
             }
+            let area = localArea()
+            let picture: MacVideoEncoder.Picture
             do {
-                let area = localArea()
-                let picture = try bitmap.compress(encoder, area: area, reused: reused)
-                let bytes = picture.body.count + (area == nil ? 24 : 32)
-                if bytes > videoLimit {
-                    // An ACK can retire older pictures while VideoToolbox is busy.
-                    // Recheck once before discarding the predictor. Never wait
-                    // for a future ACK or hold this frame for retransmission.
-                    guard let room = await refreshedVideoLimit?(), !Task.isCancelled,
-                          bytes <= room else { throw NeedsDrain() }
-                }
-                return packet(.h264, body: picture.body, idr: picture.idr, area: area)
+                picture = try bitmap.compress(encoder, area: area, reused: reused)
             } catch let drop as MacVideoEncoder.Dropped {
                 if !reused { scratch = bitmap.reusable }
                 throw drop
             } catch {
                 if bitmap.mapping?.usage == .capture { acceptsCapturedVideo = false }
-                // VideoToolbox may have advanced even if the outgoing picture did not fit.
-                // Recreate it for a fresh IDR. Never queue or retry the oversized bytes.
                 videoEncoder = nil
                 throw NeedsDrain()
             }
+            let bytes = picture.body.count + (area == nil ? 24 : 32)
+            if bytes > videoLimit {
+                // An ACK can retire older pictures while VideoToolbox is busy.
+                // Recheck once. Never queue, wait for, or retry the rejected bytes.
+                let room = await refreshedVideoLimit?()
+                guard videoEncoder === encoder else { throw NeedsDrain() }
+                guard !Task.isCancelled, let room, bytes <= room else {
+                    videoEncoder = nil
+                    if !Task.isCancelled, smoothVideo, regionBasis == nil, encoder.hardware == true {
+                        park(.creditMiss(encoder), at: now)
+                    }
+                    throw NeedsDrain()
+                }
+            }
+            return packet(.h264, body: picture.body, idr: picture.idr, area: area)
         }
 
         let limit = min(patchBudget, (deltaLimit ?? Int.max) - 24)
