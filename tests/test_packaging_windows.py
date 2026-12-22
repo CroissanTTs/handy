@@ -208,6 +208,7 @@ def test_reviewed_source_list_matches_product_inputs():
             'patches/apple-87-android-rc31-checks.patch',
             'patches/apple-88-android-rc33-checks.patch',
             'patches/apple-88-android-rc34-checks.patch',
+            'patches/apple-89-windows-rc30-checks.patch',
             'docs/handy-design/DESIGN.md',
             'docs/collaboration/mobile-keyboard-75.md',
             'patches/apple-75-same-size-state.patch', 'tests/test_pc_mac_surfaces.py',

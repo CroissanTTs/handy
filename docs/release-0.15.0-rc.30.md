@@ -27,3 +27,17 @@ Windows 的 DXGI 采集有时会提供一张新图，内容与上一张完全相
 ## 移动端
 
 [Android 控件核对表](collaboration/windows-apple-android-rc34.md) 收录了收起键盘、配列与配色、手势、文件和剪贴板等入口。手机、平板和 Mac 无需为本项改动重新安装。临时共享的范围和时长仍由被控电脑设置。
+
+## Apple 89 联调
+
+Apple 端的 `5f16953` 校验脚本已支持 Android RC 34，Windows 校验参数保留到 RC 29。供 Mac 开发时审阅的 [RC 30 校验脚本增量](../patches/apple-89-windows-rc30-checks.patch) 新增 `--rc15-30`，固定读取 `d2504130e9c8cfab86119eefc816df1c72a6b23a`，保留 RC 29 的独立入口。它只改两个联调脚本。若已接入新参数，跳过这份增量。
+
+在 Mac 的隔离测试目录按 Apple 端要求准备好依赖并核实两端版本后，可按下列顺序回放合成滚动、测试桌面与移动客户端。
+
+```sh
+python3 -B scripts/check-apple-windows.py --rc15 --rc15-30 --sessions-only scroll
+python3 -B scripts/check-apple-windows.py --rc15 --rc15-30 --low-load-interop
+python3 -B scripts/check-apple-windows.py --rc15-link --rc15-30 --low-load-interop
+```
+
+Windows 侧离线复核了参数分派、版本限制和补丁正反应用。用 Apple 的首帧封装和 Windows 解码器检查了 18 个合成桌面、120 个首帧分片和 288 次滚动，当前画面与保留的上一画面逐像素一致。Swift 解码器和原生回环仍需在 Mac 侧验证。单工作线程仅用于合成联调，不用于比较性能。
