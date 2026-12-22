@@ -344,8 +344,11 @@ def video16_response(viewer, downlink):
     """
     from math import ceil
 
+    source = os.environ.get("HANDY_PC_SYNTHETIC_SURFACE")
+    expected = (1661 if source in ("odd-copy", "odd-pool") else 1920, 1080)
+
     def marker(image):
-        assert image.size == (1920, 1080)
+        assert image.size == expected
         return sum(1 << n for n in range(8) if image.getpixel((48 + n * 32, 16))[0] > 127)
 
     def p95(values):

@@ -2394,7 +2394,9 @@ private struct SenderMetrics: View {
                 let encoder = value.hardwareVideo.map { $0 ? "硬件" : "软件" } ?? "未识别"
                 LabeledContent("其中 H.264", value: "\(value.videoFrames) 帧 · \(number(Double(value.videoBytes) / 1024)) KiB · \(encoder)编码")
                 LabeledContent("直接使用采集帧", value: "\(value.directVideoFrames) / \(value.videoFrames)")
-                    .help("已直接交给硬件编码器的采集帧数，占本次连接全部 H.264 帧的比例。其他帧使用独立缓冲区。")
+                    .help("本次直接交给硬件编码器的采集帧数。尺寸或颜色信息不合适时为 0 也正常。")
+                LabeledContent("直接写入编码缓冲", value: "\(value.pooledVideoFrames) / \(value.videoFrames)")
+                    .help("将画面一次写入编码器的独立缓冲区。两行分别统计，每帧最多计入一行，分母是 H.264 总帧数。")
             }
             if value.skippedVideoFrames > 0 {
                 LabeledContent("编码器单次跳帧", value: "\(value.skippedVideoFrames) 次")

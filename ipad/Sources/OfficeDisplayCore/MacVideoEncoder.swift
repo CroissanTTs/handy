@@ -117,12 +117,21 @@ final class MacVideoEncoder {
         return value
     }
 
-    /// Only tight, full-size surfaces support the encoder's existing byte comparisons.
-    /// Odd edges and cropped regions still need padding in the copying path.
+    /// The display rectangle can be one pixel smaller than the coded H.264
+    /// rectangle. Neither rectangle includes the allocator's row alignment.
+    static func fitsFullFrame(_ buffer: CVPixelBuffer, width: Int, height: Int) -> Bool {
+        guard (1...4096).contains(width), (1...4096).contains(height) else { return false }
+        let w = width + width % 2, h = height + height % 2
+        let pitch = CVPixelBufferGetBytesPerRow(buffer)
+        return CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA &&
+            CVPixelBufferGetWidth(buffer) == w && CVPixelBufferGetHeight(buffer) == h &&
+            (w * 4...4096 * 4).contains(pitch) && pitch.isMultiple(of: 4) &&
+            CVPixelBufferGetDataSize(buffer) >= pitch * h
+    }
+
     func makeFullSurface() -> CVPixelBuffer? {
-        guard hardware == true, width.isMultiple(of: 2), height.isMultiple(of: 2),
-              let pixels = try? newBuffer(), CVPixelBufferGetBytesPerRow(pixels) == width * 4,
-              CVPixelBufferGetDataSize(pixels) >= width * height * 4 else { return nil }
+        guard hardware == true, let pixels = try? newBuffer(),
+              Self.fitsFullFrame(pixels, width: width, height: height) else { return nil }
         return pixels
     }
 
@@ -173,9 +182,8 @@ final class MacVideoEncoder {
     }
 
     func encodeFull(_ pixels: CVPixelBuffer, captured: Bool = false) throws -> Picture {
-        guard CVPixelBufferGetWidth(pixels) == width, CVPixelBufferGetHeight(pixels) == height,
-              CVPixelBufferGetPixelFormatType(pixels) == kCVPixelFormatType_32BGRA,
-              width.isMultiple(of: 2), height.isMultiple(of: 2) else { throw Self.invalid }
+        guard Self.fitsFullFrame(pixels, width: width, height: height),
+              !captured || (width.isMultiple(of: 2) && height.isMultiple(of: 2)) else { throw Self.invalid }
         return try compress(pixels, region: false, restart: false, captured: captured)
     }
 

@@ -4,19 +4,23 @@ import XCTest
 @testable import OfficeDisplayCore
 
 final class MacVideoEncoderTests: XCTestCase {
-    func testFullSizeVideoPoolOnlyOffersEvenDenseHardwareSurfaces() throws {
-        for (w, h) in [(1280, 720), (1279, 720), (1280, 719), (321, 181)] {
+    func testFullSizeVideoPoolValidatesCodedExtentAndRowPitch() throws {
+        for (w, h) in [(1280, 720), (1279, 720), (1280, 719), (321, 181), (1661, 1080)] {
             let encoder = try MacVideoEncoder(width: w, height: h, rateKbps: 4096, cadence: .smooth)
             let surface = encoder.makeFullSurface()
-            if w % 2 != 0 || h % 2 != 0 || encoder.hardware != true {
+            if encoder.hardware != true {
                 XCTAssertNil(surface)
-            } else if let surface {
-                XCTAssertEqual(CVPixelBufferGetWidth(surface), w)
-                XCTAssertEqual(CVPixelBufferGetHeight(surface), h)
-                XCTAssertEqual(CVPixelBufferGetBytesPerRow(surface), w * 4)
-                XCTAssertEqual(CVPixelBufferGetPixelFormatType(surface), kCVPixelFormatType_32BGRA)
             } else {
-                throw XCTSkip("This driver has no tightly packed BGRA hardware surface")
+                let pixels = try XCTUnwrap(surface)
+                XCTAssertEqual(CVPixelBufferGetWidth(pixels), w + w % 2)
+                XCTAssertEqual(CVPixelBufferGetHeight(pixels), h + h % 2)
+                XCTAssertGreaterThanOrEqual(CVPixelBufferGetBytesPerRow(pixels), (w + w % 2) * 4)
+                XCTAssertEqual(CVPixelBufferGetPixelFormatType(pixels), kCVPixelFormatType_32BGRA)
+                XCTAssertFalse(MacVideoEncoder.fitsFullFrame(pixels, width: w - 2, height: h))
+                XCTAssertFalse(MacVideoEncoder.fitsFullFrame(pixels, width: w, height: h + 2))
+                if w % 2 != 0 || h % 2 != 0 {
+                    XCTAssertThrowsError(try encoder.encodeFull(pixels, captured: true))
+                }
             }
         }
     }
@@ -723,8 +727,8 @@ final class MacVideoEncoderTests: XCTestCase {
     }
 
     func testSmoothDragKeepsPredictorAcrossBriefScrollAndReturnsToLosslessOnSustainedScroll() async throws {
-        let width = 1024, height = 768
-        for cadence in [MacStreamCadence.smooth, .standard] {
+        for (width, height, cadence) in [(1024, 768, MacStreamCadence.smooth),
+                                         (1024, 768, .standard), (1661, 1080, .smooth)] {
             let encoder = MacFrameEncoder(strategy: .auto, dictionary: true, cadence: cadence)
             let decoder = PCDecoder(dictionary: true)
             func send(_ source: HostPicture, _ id: UInt32, _ at: Double) async throws -> MacFrameEncoder.Encoded {
@@ -743,6 +747,9 @@ final class MacVideoEncoderTests: XCTestCase {
                 let packet = try await send(image, UInt32(i+4), 0.06 + 0.02 * Double(i))
                 if i < 3 && cadence == .smooth {
                     XCTAssertTrue(packet.isVideo, "Brief vertical motion during a drag should not restart AVC")
+                    if width == 1661, video.hardwareVideo == true {
+                        XCTAssertTrue(packet.usedVideoSurface, "The full-size session started before this scroll")
+                    }
                 } else if i == 6 || cadence == .standard {
                     XCTAssertTrue(packet.isScroll, "Return to COPY on sustained scrolling")
                 }

@@ -24,6 +24,8 @@ public struct MacHostMetrics {
     public private(set) var videoFrames = 0, videoBytes = 0, skippedVideoFrames = 0
     /// Locally counted subset of submitted video frames. No pixel data is retained.
     public private(set) var directVideoFrames = 0
+    /// Disjoint subset painted directly into an owned VideoToolbox buffer.
+    public private(set) var pooledVideoFrames = 0
     public private(set) var hardwareVideo: Bool?
     public private(set) var videoFallback = false
     public private(set) var patches = 0, references = 0
@@ -68,6 +70,7 @@ public struct MacHostMetrics {
             if packet.isVideo {
                 videoFrames += 1
                 if packet.usedCaptureSurface { directVideoFrames += 1 }
+                else if packet.usedVideoSurface { pooledVideoFrames += 1 }
                 videoBytes += packet.wire.count
                 hardwareVideo = packet.hardwareVideo
             }

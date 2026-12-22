@@ -50,7 +50,7 @@ def test_isolated_session_selects_correct_peer(monkeypatch, rc, mode):
     assert select(monkeypatch, ['--rc15', f'--rc15-{rc}', '--sessions-only', mode]) == runner[f'REVIEWED_015_RC{rc}']
 
 
-@pytest.mark.parametrize('source', [None, 'pool', 'opaque'])
+@pytest.mark.parametrize('source', [None, 'pool', 'opaque', 'odd-copy', 'odd-pool'])
 def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, source):
     args = ['--rc15', '--rc15-31', '--sessions-only', 'video', '--release-motion', '--display-clock']
     if source:

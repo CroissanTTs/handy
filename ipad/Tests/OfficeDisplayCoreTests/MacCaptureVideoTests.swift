@@ -60,13 +60,16 @@ final class MacCaptureVideoTests: XCTestCase {
     @MainActor
     func testSyntheticPoolMatchesTheWindowsGradientWithAndWithoutAnOpaqueTag() throws {
         guard #available(macOS 14, *) else { throw XCTSkip("Requires the streaming capture API") }
-        for mode in ["pool", "opaque"] {
+        for mode in ["pool", "opaque", "odd-copy", "odd-pool"] {
             let source = try MacTestPicture.VideoSurfaces(mode: mode)
             for step in [1, 3, 239, 240, 405, 1283] {
                 try autoreleasepool {
                     let result = try source.picture(step, inputs: 69)
                     let original = try MacTestPicture.videoPlane(step, inputs: 69)
-                    XCTAssertEqual(try MacTestPicture.rgba(result.image), try MacTestPicture.rgba(original.image))
+                    let width = mode.hasPrefix("odd-") ? 1661 : 1920
+                    let expected = try XCTUnwrap(original.image.cropping(to: CGRect(x: 0, y: 0, width: width, height: 1080)))
+                    XCTAssertEqual(result.image.width, width)
+                    XCTAssertTrue(try MacTestPicture.rgba(result.image) == MacTestPicture.rgba(expected))
                     XCTAssertEqual(result.raster.opaqueVideoBuffer != nil, mode == "opaque")
                 }
             }
@@ -217,6 +220,8 @@ final class MacCaptureVideoTests: XCTestCase {
         XCTAssertEqual(stats.skippedVideoFrames, 1)
         XCTAssertEqual(stats.videoFrames, 5)
         XCTAssertEqual(stats.directVideoFrames, 3)
+        XCTAssertEqual(stats.pooledVideoFrames, 1)
+        XCTAssertEqual(MacHostMetrics(start: 1).pooledVideoFrames, 0)
         XCTAssertEqual(MacHostMetrics(start: 1).directVideoFrames, 0)
     }
 

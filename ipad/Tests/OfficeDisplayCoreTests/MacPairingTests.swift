@@ -187,7 +187,12 @@ final class MacPairingTests: XCTestCase {
                 let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
                 self?.submissions.append([UInt64(marker), UInt64(sequence), injected,
                                           start, drawn, now, UInt64(encoded.wire.count)])
-                self?.surfacePaths.append([sequence, encoded.usedCaptureSurface ? 2 : encoded.usedVideoSurface ? 1 : 0])
+                let path: UInt32
+                if !encoded.isVideo || encoded.hardwareVideo != true { path = 0 }
+                else if encoded.usedCaptureSurface { path = 2 }
+                else if encoded.usedVideoSurface { path = 1 }
+                else { path = 3 }
+                self?.surfacePaths.append([sequence, path])
             }
             return picture
         }

@@ -16,6 +16,19 @@ def test_source_counts_join_accepted_frames_only(source, value):
     assert ("direct_ack=958 pool_ack=2" if source == "opaque" else "direct_ack=0 pool_ack=960") in report
 
 
+@pytest.mark.parametrize("source, value", [("odd-copy", 3), ("odd-pool", 1)])
+def test_odd_surface_counts_keep_the_copy_control_separate(source, value):
+    from scripts.apple_video_trace import surface_report
+    presented = list(range(1, 960))
+    sources = [[n, value] for n in presented]
+    report = surface_report(source, sources, presented)
+    assert f"synthetic={source} direct_ack=0" in report
+    assert ("copy_ack=959" if source == "odd-copy" else "pool_ack=959") in report
+    sources[-1][1] = 1 if value == 3 else 2
+    with pytest.raises(ValueError):
+        surface_report(source, sources, presented)
+
+
 @pytest.mark.parametrize("source, problem", [
     ("opaque", "wrong"), ("pool", "wrong"), ("opaque", "low"), ("pool", "missing"),
     ("pool", "duplicate"), ("opaque", "bool"), ("pool", "other"), ("unsafe", "mode")
@@ -35,7 +48,7 @@ def test_source_counts_reject_unverified_results(source, problem):
     if problem == "bool":
         kinds[-1][1] = True
     if problem == "other":
-        kinds[10][1] = 3
+        kinds[10][1] = 4
     with pytest.raises(ValueError):
         surface_report(source, kinds, presented)
 

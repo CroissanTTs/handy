@@ -19,6 +19,7 @@ public struct HostPicture: Sendable {
     #if HANDY_VIDEO_TIMING
     // Only synthetic video and motion fixtures enable this. No hook in an app build.
     var submitted: (@MainActor @Sendable (UInt32, MacFrameEncoder.Encoded) -> Void)?
+    var forceVideoCopy = false
     #endif
 
     /// A local waiting card is immutable until the listener refreshes its
@@ -177,7 +178,8 @@ actor MacFrameEncoder {
               image.alphaInfo == .noneSkipFirst || image.alphaInfo == .premultipliedFirst,
               image.bitmapInfo.rawValue == order | image.alphaInfo.rawValue,
               image.colorSpace?.name == CGColorSpace.sRGB, image.decode == nil, image.utType == nil,
-              context.bitsPerPixel == 32, context.bytesPerRow == w * 4,
+              context.bitsPerPixel == 32, (w * 4...4096 * 4).contains(context.bytesPerRow),
+              context.bytesPerRow.isMultiple(of: 4),
               context.bitmapInfo.rawValue == order | CGImageAlphaInfo.noneSkipFirst.rawValue,
               context.colorSpace?.name == CGColorSpace.sRGB,
               let data = image.dataProvider?.data, CFDataGetLength(data) == pitch * h,
@@ -248,8 +250,8 @@ actor MacFrameEncoder {
         }
     }
 
-    /// Normalize stride, pixel format and color space before comparing captures. The bitmap's
-    /// first row is the top of the desktop, matching the wire coordinates.
+    /// Retain the actual stride of each normalized image. Comparisons, COPY
+    /// and tiling operate only on visible pixels in top-down desktop order.
     private struct Bitmap {
         private enum Storage {
             case canvas(CGContext)
@@ -257,7 +259,17 @@ actor MacFrameEncoder {
         }
 
         private let storage: Storage
-        let width, height: Int
+        let width, height, rowBytes: Int
+
+        /// Borrow only while this bitmap remains alive and mapped. The next
+        /// frame can have a different pitch even at the same desktop size.
+        private struct Rows {
+            let origin: UnsafeRawPointer
+            let pitch: Int
+            subscript(_ y: Int) -> UnsafeRawPointer { origin + y * pitch }
+        }
+
+        private var lines: Rows { Rows(origin: pixels, pitch: rowBytes) }
         // Owned by these pixels only. Never read a scratch bitmap's previous
         // signatures after redraw, or those of a rejected speculative frame.
         private var fingerprints: (columns: Range<Int>, keys: [UInt64])?
@@ -274,12 +286,13 @@ actor MacFrameEncoder {
             }
         }
 
-        private static func canvas(_ width: Int, _ height: Int, data: UnsafeMutableRawPointer? = nil) throws -> CGContext {
+        private static func canvas(_ width: Int, _ height: Int, data: UnsafeMutableRawPointer? = nil,
+                                   pitch: Int? = nil) throws -> CGContext {
             guard let space = CGColorSpace(name: CGColorSpace.sRGB),
                   let context = CGContext(data: data, width: width, height: height, bitsPerComponent: 8,
-                    bytesPerRow: width * 4, space: space,
+                    bytesPerRow: pitch ?? width * 4, space: space,
                     bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue),
-                  context.data != nil, data == nil || context.data == data else { throw PCDecoder.Failure.image }
+                  context.bytesPerRow == (pitch ?? width * 4), context.data != nil, data == nil || context.data == data else { throw PCDecoder.Failure.image }
             context.interpolationQuality = .none
             return context
         }
@@ -288,11 +301,12 @@ actor MacFrameEncoder {
             self.width = width
             self.height = height
             if let mapping {
-                guard CVPixelBufferGetWidth(mapping.buffer) == width,
-                      CVPixelBufferGetHeight(mapping.buffer) == height,
-                      CVPixelBufferGetBytesPerRow(mapping.buffer) == width * 4 else { throw PCDecoder.Failure.image }
+                guard MacVideoEncoder.fitsFullFrame(mapping.buffer, width: width, height: height)
+                else { throw PCDecoder.Failure.image }
+                rowBytes = CVPixelBufferGetBytesPerRow(mapping.buffer)
                 storage = .surface(mapping)
             } else {
+                rowBytes = width * 4
                 storage = .canvas(try Self.canvas(width, height))
             }
         }
@@ -315,6 +329,7 @@ actor MacFrameEncoder {
             else { return nil }
             self.width = w
             self.height = h
+            rowBytes = w * 4
             storage = .surface(mapping)
         }
 
@@ -328,7 +343,13 @@ actor MacFrameEncoder {
         func independentCanvas() throws -> CGContext {
             if case .canvas(let context) = storage { return context }
             let copy = try Self.canvas(width, height)
-            memcpy(copy.data!, pixels, width * height * 4)
+            let target = copy.data!, row = width * 4
+            if rowBytes == row {
+                memcpy(target, pixels, row * height)
+            } else {
+                let source = lines
+                for y in 0..<height { memcpy(target + y * row, source[y], row) }
+            }
             return copy
         }
 
@@ -339,6 +360,20 @@ actor MacFrameEncoder {
         mutating func compress(_ encoder: MacVideoEncoder, area: PCRegion?, reused: Bool) throws -> MacVideoEncoder.Picture {
             guard !reused, area == nil, let mapping, mapping.usage != .reference else {
                 return try encoder.encode(independentCanvas(), area: area)
+            }
+            if mapping.usage == .drawing {
+                // Only the owned pool has a writable coded edge. Match the
+                // copy path, including the bottom-right corner for odd sizes.
+                if width % 2 != 0 {
+                    for y in 0..<height {
+                        let end = mapping.base + y * rowBytes + width * 4
+                        memcpy(end, end - 4, 4)
+                    }
+                }
+                if height % 2 != 0 {
+                    let end = mapping.base + height * rowBytes
+                    memcpy(end, end - rowBytes, (width + width % 2) * 4)
+                }
             }
             try mapping.finishForSubmission()
             // On failure discard the unmapped surface. JPEG fallback redraws
@@ -362,7 +397,7 @@ actor MacFrameEncoder {
             case .canvas(let owned): context = owned
             case .surface(let mapping):
                 guard mapping.usage == .drawing else { throw PCDecoder.Failure.image }
-                context = try Self.canvas(width, height, data: mapping.base)
+                context = try Self.canvas(width, height, data: mapping.base, pitch: rowBytes)
             }
             defer { if mapping != nil { context.flush() } }
             fingerprints = nil
@@ -401,7 +436,7 @@ actor MacFrameEncoder {
             let data = pixels.assumingMemoryBound(to: UInt8.self)
             var samples = 0, flat = 0, strokes = 0
             for line in 0..<min(height, 67) {
-                let row = data + (line * height / min(height, 67)) * width * 4
+                let row = data + (line * height / min(height, 67)) * rowBytes
                 func light(_ x: Int) -> Int {
                     let p = row + x * 4
                     return (Int(p[0]) + 2 * Int(p[1]) + Int(p[2])) / 4
@@ -421,18 +456,21 @@ actor MacFrameEncoder {
         func changes(from base: Bitmap, skipping verifiedRows: Int) -> [Region]? {
             // A context may detach its storage on a draw after makeImage(). Borrow only
             // during comparison, never retain the pointer across draws.
-            let bytes = pixels, old = base.pixels
+            let bytes = lines, old = base.lines
             var changes: [Region] = []
             var area = 0
             let row = width * 4
             for y in stride(from: verifiedRows, to: height, by: 64) {
                 let h = min(64, height - y)
-                if memcmp(bytes + y * row, old + y * row, row * h) == 0 { continue }
+                if bytes.pitch == row && old.pitch == row {
+                    if memcmp(bytes[y], old[y], row * h) == 0 { continue }
+                } else if (y..<(y + h)).allSatisfy({ memcmp(bytes[$0], old[$0], row) == 0 }) {
+                    continue
+                }
                 for x in stride(from: 0, to: width, by: 64) {
                     let w = min(64, width - x)
                     for line in y..<(y + h) {
-                        let offset = line * row + x * 4
-                        if memcmp(bytes + offset, old + offset, w * 4) == 0 { continue }
+                        if memcmp(bytes[line] + x * 4, old[line] + x * 4, w * 4) == 0 { continue }
                         area += w * h
                         guard changes.count < 64, area <= width * height / 4 else { return nil }
                         changes.append(Region(x: x, y: y, width: w, height: h))
@@ -446,10 +484,10 @@ actor MacFrameEncoder {
         // Exclude fixed sidebars, including those with a different pattern on each row.
         // All columns outside the result match at their original positions on these rows.
         private func changedColumns(from base: Bitmap, rows: Range<Int>? = nil) -> Range<Int> {
-            let bytes = pixels, old = base.pixels
+            let bytes = lines, old = base.lines
             var left = width, right = 0
             for y in rows ?? (0..<height) {
-                let a = bytes + y * width * 4, b = old + y * width * 4
+                let a = bytes[y], b = old[y]
                 if left > 0, memcmp(a, b, left * 4) != 0 {
                     var x = 0
                     while x < left && memcmp(a + x * 4, b + x * 4, 4) == 0 { x += 1 }
@@ -474,9 +512,9 @@ actor MacFrameEncoder {
         func damage(from base: Bitmap, basis: PCRegionBasis) -> PCRegion? {
             let columns = changedColumns(from: base)
             guard !columns.isEmpty else { return nil }
-            let bytes = pixels, old = base.pixels, stride = width * 4
+            let bytes = lines, old = base.lines, size = width * 4
             func equal(_ row: Int) -> Bool {
-                memcmp(bytes + row * stride, old + row * stride, stride) == 0
+                memcmp(bytes[row], old[row], size) == 0
             }
             var first = 0, last = height
             while first < height && equal(first) { first += 1 }
@@ -490,10 +528,10 @@ actor MacFrameEncoder {
             let p = hint.destination, offset = hint.offset
             guard p.x == columns.lowerBound, p.width == columns.count,
                   offset != 0, abs(offset) < height else { return nil }
-            let row = width * 4, size = p.width * 4
-            let current = pixels + p.x * 4, previous = base.pixels + p.x * 4
+            let x = p.x * 4, size = p.width * 4
+            let current = lines, previous = base.lines
             func same(_ y: Int) -> Bool {
-                memcmp(current + y * row, previous + y * row, size) == 0
+                memcmp(current[y] + x, previous[y] + x, size) == 0
             }
             let overlap = max(0, -offset)..<min(height, height - offset)
             var top = overlap.lowerBound, end = overlap.upperBound
@@ -501,7 +539,7 @@ actor MacFrameEncoder {
             while top < end && same(end - 1) { end -= 1 }
             guard end - top >= 64 else { return nil }
             for y in top..<end {
-                guard memcmp(current + y * row, previous + (y + offset) * row, size) == 0 else { return nil }
+                guard memcmp(current[y] + x, previous[y + offset] + x, size) == 0 else { return nil }
             }
             let target = Region(x: p.x, y: top, width: p.width, height: end - top)
             // The two same() scans proved the margins at their original
@@ -521,8 +559,7 @@ actor MacFrameEncoder {
                 return exact
             }
             let step = (columns.count + 95) / 96
-            let old = base.pixels, bytes = pixels
-            let pitch = width * 4
+            let old = base.lines, bytes = lines
             let minimumVotes = 8
             if height >= 384 {
                 // Include columns shared by the full and trimmed grids.
@@ -531,8 +568,8 @@ actor MacFrameEncoder {
                 // a shift, never authorize COPY without the residual check.
                 let pitchX = ((columns.count - 1) / step / 8) * step * 4
                 let x = columns.lowerBound * 4
-                func sample(_ pointer: UnsafeRawPointer, _ y: Int) -> UInt64 {
-                    let row = pointer + y * pitch + x
+                func sample(_ pointer: Rows, _ y: Int) -> UInt64 {
+                    let row = pointer[y] + x
                     var digest: UInt64 = 0
                     for k in 1...7 {
                         digest = digest &* 16_777_619 ^ UInt64(row.load(fromByteOffset: k * pitchX, as: UInt32.self))
@@ -544,17 +581,16 @@ actor MacFrameEncoder {
                 var candidates = 0
                 for y in 0..<height where prior.contains(sample(bytes, y)) {
                     // Unchanged title bars and letterboxing cannot vote for a move.
-                    let start = y * pitch + columns.lowerBound * 4
-                    if memcmp(bytes + start, old + start, columns.count * 4) == 0 { continue }
+                    if memcmp(bytes[y] + x, old[y] + x, columns.count * 4) == 0 { continue }
                     candidates += 1
                     if candidates >= minimumVotes { break }
                 }
                 guard candidates >= minimumVotes else { return nil }
             }
             typealias Vote = (count: Int, first: Int, last: Int)
-            func fingerprintsFor(_ pointer: UnsafeRawPointer, _ range: Range<Int>) -> [UInt64] {
+            func fingerprintsFor(_ pointer: Rows, _ range: Range<Int>) -> [UInt64] {
                 (0..<height).map { y in
-                    let row = pointer + y * pitch
+                    let row = pointer[y]
                     var key: UInt64 = 0
                     var x = range.lowerBound
                     while x < range.upperBound {
@@ -566,8 +602,8 @@ actor MacFrameEncoder {
             }
             func aligned(_ vote: Vote, _ offset: Int, in range: Range<Int>) -> Bool {
                 func matches(_ y: Int) -> Bool {
-                    let start = (y * width + range.lowerBound) * 4
-                    return memcmp(bytes + start, old + start + offset * pitch, range.count * 4) == 0
+                    let x = range.lowerBound * 4
+                    return memcmp(bytes[y] + x, old[y + offset] + x, range.count * 4) == 0
                 }
                 return matches(vote.first) && matches(vote.last)
             }
@@ -635,9 +671,9 @@ actor MacFrameEncoder {
             func edge(from anchor: Int, by step: Int) -> Int {
                 var end = anchor, y = anchor + step
                 while (0..<height).contains(y), (0..<height).contains(y + offset) {
-                    let start = (y * width + body.lowerBound) * 4
-                    if memcmp(bytes + start, old + start + offset * width * 4, body.count * 4) != 0 { break }
-                    if memcmp(bytes + start, old + start, body.count * 4) != 0 { end = y }
+                    let x = body.lowerBound * 4
+                    if memcmp(bytes[y] + x, old[y + offset] + x, body.count * 4) != 0 { break }
+                    if memcmp(bytes[y] + x, old[y] + x, body.count * 4) != 0 { end = y }
                     y += step
                 }
                 return end
@@ -651,7 +687,7 @@ actor MacFrameEncoder {
         // This also catches edits between the sample columns. Pack short exposed strips
         // from their first changed row, without rounding up to a full row of tiles.
         func residuals(from base: Bitmap, after scroll: Scroll) -> [Region]? {
-            let old = base.pixels, bytes = pixels, p = scroll.destination
+            let old = base.lines, bytes = lines, p = scroll.destination
             let moved = p.y..<(p.y + p.height)
             let width = self.width, height = self.height
             let rows = scroll.exposedRows ?? (0..<height)
@@ -674,7 +710,7 @@ actor MacFrameEncoder {
                     }
                     if y == rows.upperBound { break }
                     let source = inside && moved.contains(y) ? y + scroll.offset : y
-                    if memcmp(bytes + (y * width + x) * 4, old + (source * width + x) * 4, w * 4) != 0 {
+                    if memcmp(bytes[y] + x * 4, old[source] + x * 4, w * 4) != 0 {
                         if first == nil { first = y }
                         last = y
                     }
@@ -685,12 +721,12 @@ actor MacFrameEncoder {
         }
 
         func tile(_ p: Region) -> Tile {
-            let bytes = pixels
+            let bytes = lines
             let row = p.width * 4
             var data = Data(count: row * p.height)
             data.withUnsafeMutableBytes { target in
                 for line in 0..<p.height {
-                    let source = bytes + ((p.y + line) * width + p.x) * 4
+                    let source = bytes[p.y + line] + p.x * 4
                     memcpy(target.baseAddress! + line * row, source, row)
                 }
             }
@@ -1298,13 +1334,18 @@ actor MacFrameEncoder {
         var verifiedRows = 0
         var bitmap: Bitmap
         // Only an established, full-screen hardware session can borrow its
-        // pool. Never stage rectangles, padded edges or an unapproved size.
+        // pool. Never stage a region or a size outside the negotiated frame.
         let smoothVideo = cadence == .smooth && dictionary && rateKbps >= 4096
         if videoEncoder != nil || picture.raster.surfaceRowBytes == nil { nativeProbeBudget = 0 }
         if reused, let previous {
             bitmap = previous
         } else {
-            let fullVideo = smoothVideo && regionBasis == nil && w * h >= 1280 * 720
+            let eligible = smoothVideo && regionBasis == nil && w * h >= 1280 * 720
+            #if HANDY_VIDEO_TIMING
+            let fullVideo = eligible && !picture.forceVideoCopy
+            #else
+            let fullVideo = eligible
+            #endif
             if fullVideo, acceptsCapturedVideo, videoEncoder?.hardware == true,
                let capture = Bitmap(borrowing: picture.raster) {
                 bitmap = capture
