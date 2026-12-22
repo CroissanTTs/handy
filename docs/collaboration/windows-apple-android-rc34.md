@@ -1,26 +1,28 @@
-# Android RC 34 对照 Apple 88
+# Android RC 34 对照 Apple 89
 
-以[共用 V2 说明](https://github.com/CroissanTTs/handy/blob/eadf0cb76399a10af19933495bf5884d049cdc56/docs/collaboration/handy-design-v2.md)、[移动端逐控件表](https://github.com/CroissanTTs/handy/blob/eadf0cb76399a10af19933495bf5884d049cdc56/docs/collaboration/handy-design-v2-controls.md)和当前 iOS 实现为准。Apple `eadf0cb` 与 `2e5073f` 的移动端应用、控件表和样图相同。Mac 的重复采集改动不改变桌面协议。
+以[共用 V2 说明](https://github.com/CroissanTTs/handy/blob/5f169539fcfa8e8e93fc162c7d8edb6ee3e5476b/docs/collaboration/handy-design-v2.md)、[移动端逐控件表](https://github.com/CroissanTTs/handy/blob/5f169539fcfa8e8e93fc162c7d8edb6ee3e5476b/docs/collaboration/handy-design-v2-controls.md)和当前 iOS 实现为准。Apple 89 的设计表更新了 M18.1 和 M18.2。与 Android RC 34 发布时参照的 Apple 88 相比，iOS 应用实现和 84 张移动端原图未变。此次补充测试与文档，安装包沿用 `f52dcc6`。
 
 [Android 核对表](android-v2-controls.json)共 27 组 175 项，其中 137 项按共用要求对齐，38 项保留系统、协议或扩展差异，未核对 0 项。这里的对齐涵盖图标含义、操作顺序、状态和布局约束。不同系统的字体、系统弹窗和输入法仍可能有视觉差异。
 
 ## 本次改动
 
-- **M18 配列与配色**　按 [KeyboardSettings.swift](https://github.com/CroissanTTs/handy/blob/eadf0cb76399a10af19933495bf5884d049cdc56/AppleApp/Handy/KeyboardSettings.swift#L47-L163) 和两张设置原图，直接显示五键试按、配列或地区、特效、配色和适用的键帽设置。试按顺序为 Shift、A、C、V、回车，按键高 52 dp、宽至少 44 dp。切换系统清除试按的 Shift 状态。高度达到 480 dp 固定预览，短屏可整页滚动。
-- **M18.2 额外入口**　原交互稿 `v80-keys` 的两排试按键与额外「操作」开关保留在默认折叠的「Android 扩展」里。这是 M18.2 仍标注平台差异的原因。W-066 已询问 Mac 端关于原稿层级的说明。
+- **M18 配列与配色**　按 [KeyboardSettings.swift](https://github.com/CroissanTTs/handy/blob/5f169539fcfa8e8e93fc162c7d8edb6ee3e5476b/AppleApp/Handy/KeyboardSettings.swift#L47-L163) 和两张设置原图，直接显示五键试按、配列或地区、特效、配色和适用的键帽设置。试按顺序为 Shift、A、C、V、回车，按键高 52 dp、宽至少 44 dp。从「设置 → 输入与操作 → 虚拟键盘」进入默认显示 Windows，从会话「配列与配色」进入跟随被控系统。按键下沉特效为两种配列共用。
+- **M18.2 额外入口**　原交互稿 `v80-keys` 的两排试按键与额外「操作」开关保留在默认折叠的「Android 扩展」里。这是 M18.2 仍标注平台差异的原因。Mac 端在 W-066 确认 `v80-keys` 只作演示，正式入口使用单页五键。
 - **M13 连接状态**　概览读数和行标题改为 16 sp，图标 18 dp。保留原有采样与传输逻辑。窄屏用 712.6 KB/s、60 帧/秒等合成数值检查排版，数字不代表实测性能。
 - **M10 设备使用中**　旧图中还有「重新连接」和「断开原桌面」。当前 iOS 和 Android 均以「返回」为安全出口，核实可接管时才允许「断开并连接」。保持现行授权逻辑。
 - **M16 与 M17**　收起键盘仍使用键盘加下折角的矢量图。电脑版虚拟键盘增加手机 390 宽度的 72 键、86 键扩展区回归。粘贴入口遵循授权和当前目标，沿用 [RC 33](windows-apple-android-rc33.md) 的过期按键保护。
 
 ## 验证范围
 
-见 [Android 验证说明](../../tests/android/README.md)。已执行 254 项 Android 模拟界面用例，另用同一套用例扫描 326 个界面状态、7,538 个可操作控件样本和 3,918 个文字样本。76 处系统键盘与电脑键盘开合均有图标，触控样本最小宽高各 44 dp。336 张渲染图在两轮检查中逐张一致。84 张 Apple 移动端原稿均有相同画布尺寸的 Android 合成对照，弹窗以实际卡片尺寸居中，背景和连接数据为合成示例。
+见 [Android 验证说明](../../tests/android/README.md)。已执行 257 项 Android 模拟界面用例，另用同一套用例扫描 331 个界面状态、7,734 个可操作控件样本和 4,152 个文字样本。76 处系统键盘与电脑键盘开合均有图标，触控样本最小宽高各 44 dp。本次 341 张渲染图在两轮检查中逐张一致。与上次扫描相比已有控件记录未减少，深色应用图标选择器的 6 个小图内部有像素差异，卡片边界、选中标识和其余 335 张旧图均未变。84 张 Apple 移动端原稿均有相同画布尺寸的 Android 合成对照，弹窗以实际卡片尺寸居中，背景和连接数据为合成示例。
+
+新增两项 M18 检查。用同一窗口[在 479 和 480 dp 间切换](../../tests/android/tablet/DesktopKeyboardTest.java#L1114)，按可用高度验证整页滚动和固定预览。另检查[试按高亮与自定义键帽](../../tests/android/tablet/DesktopKeyboardTest.java#L1144)，左 Shift 可切换高亮，其他试按键或切换平台会清除高亮。Mac 自定义回车文字不影响 Windows 的 Enter。
 
 直接断言覆盖试按尺寸与顺序、初始选色、切换系统、扩展收放、短屏滚动、键盘开合图形、连接读数布局和多窗口前后台计时等。Android 包签名与权限沿用 RC 33，四种 ABI、13 个原生库和 120 份 Handy 图形资源均已复核。未操作实际电脑、系统剪贴板或相机。扫码、文件选择器、真实软键盘和实体设备刷新率仍需真机验收。
 
 ## Mac 端复核
 
-[Apple 88 校验脚本补丁](../../patches/apple-88-android-rc34-checks.patch) 适用于 `eadf0cb`，一次覆盖 Android RC 32 至 RC 34。取回 Windows 分支后确认有 `4bcc2f9`、`6fe5b49`、`f52dcc6` 三个提交。若已接入早期校验，请只合并缺少的条目，避免叠加旧补丁。补丁 SHA-256 为 `d14eb450c4ac2a99a75730d1c2ee9815eba3e05afe430f8e905ae6bd0433e86c`。
+Apple 89 的 `9abca24` 与 `bcb5738` 已接入 Android RC 32 至 RC 34 的验证。取回 Windows 分支后确认有 `4bcc2f9`、`6fe5b49`、`f52dcc6` 三个提交。仅在复核历史版本 `eadf0cb` 时才需要 [Apple 88 校验脚本补丁](../../patches/apple-88-android-rc34-checks.patch)。
 
 在 Mac 上按[回环环境说明](windows-apple-check-87-android30.md)准备依赖，再按本版参数运行。
 
@@ -29,11 +31,11 @@ python3 -B scripts/check-handy-mobile-controls.py --android-rc34
 python3 -B scripts/check-android-mac-lock.py --rc34 --covers --provider "$PROVIDER_JAR"
 ```
 
-Windows 侧已在隔离目录检查补丁正反应用、RC 22 至 RC 34 的移动控件表、回环参数分派及传输类差异。7 组异常控件表与 200 组额外传输改动均按预期被拒绝。原生回环仍需在 Mac 上运行。
+上述脚本复核 RC 34 发版提交 `f52dcc6`，其中记录当时的 Apple 88 参照。Apple 端已报告 RC 34 的合成 JVM 查看和控制各收到 9 次确认，各覆盖 7 次保护画面和 2 次正常桌面恢复。当前分支与 Apple 89 的逐项复核用下方命令。两项结果都未覆盖真机。
 
 ## 逐项定位
 
-下表链接指向本版本的源码补丁和相应页面的回归入口。多个控件共用场景，链接定位不等同于每个动作均有独立断言。可运行 `python -m pytest tests/test_android_v2_controls.py` 检查编号、按钮名、代码行号和测试入口。若本地已取回 Apple 分支，可用 `python -X utf8 -IB scripts/check_mobile_design.py --apple eadf0cb76399a10af19933495bf5884d049cdc56` 核对设计变化。
+下表链接指向本版本的源码补丁和相应页面的回归入口。多个控件共用场景，链接定位不等同于每个动作均有独立断言。可运行 `python -m pytest tests/test_android_v2_controls.py` 检查编号、按钮名、代码行号和测试入口。若本地已取回 Apple 分支，可用 `python -X utf8 -IB scripts/check_mobile_design.py --apple 5f169539fcfa8e8e93fc162c7d8edb6ee3e5476b` 核对设计变化。
 
 ### M01 我的电脑
 

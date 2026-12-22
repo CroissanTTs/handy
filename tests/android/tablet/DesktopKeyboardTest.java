@@ -1103,4 +1103,77 @@ public class DesktopKeyboardTest {
             assertNotNull(key(body,"虚拟键盘，配列与配色 · 按键特效"));
         } finally {controller.pause().stop().destroy();}
     }
+
+    private static ScrollView verticalParent(View child) {
+        for(View v=child;v.getParent() instanceof View parent;v=parent)
+            if(parent instanceof ScrollView scroller)return scroller;
+        return null;
+    }
+
+    @Test @Config(sdk={21,34})
+    public void m18MovesThePreviewWithTheAvailableHeightAt480dp() throws Exception {
+        Activity activity=Robolectric.buildActivity(Activity.class).get();
+        HandyUi ui=new HandyUi(activity,true);
+        for(boolean mac:new boolean[]{false,true}) {
+            KeyboardSettings page=new KeyboardSettings(ui,mac,true);
+            String layoutName=mac?"键盘地区":"键盘配列";
+            for(int height:new int[]{479,480,479,480}) {
+                layout(page,620,height);
+                View sample=key(page,"试按键帽，不发送输入");
+                View platform=key(page,mac?"Mac":"Windows");
+                ScrollView scroll=verticalParent(key(page,layoutName));
+                assertNotNull(scroll);
+                scroll.scrollTo(0,0);
+                int top=box(sample,page).top;
+                assertTrue(platform.isSelected());
+                assertTrue(box(platform,page).bottom<=top);
+                assertTrue(box(sample,page).bottom<=box(key(page,layoutName),page).top);
+                assertEquals(height<480?scroll:null,verticalParent(platform));
+                assertEquals(height<480?scroll:null,verticalParent(sample));
+                assertTrue(scroll.canScrollVertically(1));
+                scroll.scrollTo(0,scroll.getChildAt(0).getHeight());
+                assertTrue(scroll.getScrollY()>0);
+                if(height<480)assertEquals(top-scroll.getScrollY(),box(sample,page).top);
+                else assertEquals(top,box(sample,page).top);
+                if(android.os.Build.VERSION.SDK_INT==34)
+                    render(page,"m18-scroll-"+height+(mac?"-mac":"-windows"));
+            }
+        }
+    }
+
+    @Test public void m18FiveKeyPreviewUsesLocalLegendsAndClearsShift() throws Exception {
+        Activity activity=Robolectric.buildActivity(Activity.class).get();
+        HandyUi ui=new HandyUi(activity,false);
+        var prefs=HandyUi.preferences(activity);
+        var legend=DesktopKeyCap.class.getDeclaredField("legend");
+        legend.setAccessible(true);
+        // Same physical keys as Apple positions 56, 0, 8, 9 and 36.
+        int[] expected={0x12a,0x11e,0x12e,0x12f,0x11c};
+        for(String caption:new String[]{"","确认"}) {
+            assertTrue(KeyboardOptions.saveCaption(prefs,DesktopKeys.Region.MAINLAND,"ENTER",caption));
+            KeyboardSettings page=new KeyboardSettings(ui);
+            for(boolean mac:new boolean[]{false,true}) {
+                if(mac)click(page,"Mac");
+                layout(page,390,480);
+                View sample=key(page,"试按键帽，不发送输入");
+                List<View> keys=checkTargets(sample);
+                assertEquals(expected.length,keys.size());
+                for(int i=0;i<expected.length;i++)
+                    assertEquals(expected[i],((DesktopKeyCap)keys.get(i)).position);
+                KeyboardOptions.Legend last=(KeyboardOptions.Legend)legend.get(keys.get(4));
+                assertEquals(mac?(caption.isEmpty()?"↩":caption):"Enter",last.main);
+                View shift=keys.get(0);
+                assertFalse(shift.isSelected());
+                assertTrue(shift.performClick()&&shift.isSelected());
+                assertTrue(shift.performClick()&&!shift.isSelected());
+                for(int i=1;i<keys.size();i++) {
+                    assertTrue(shift.performClick()&&shift.isSelected());
+                    assertTrue(keys.get(i).performClick());
+                    assertFalse(shift.isSelected());
+                }
+                assertTrue(shift.performClick()&&shift.isSelected());
+                if(mac&&caption.length()>0)render(page,"m18-mac-custom-shift");
+            }
+        }
+    }
 }

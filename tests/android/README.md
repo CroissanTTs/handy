@@ -2,6 +2,8 @@
 
 Android RC 34 的 `DesktopKeyboardTest` 从设置页和已建立会话两处进入同一页。检查最窄 44 dp、键高 52 dp 的五键试按，切换 Windows 与 Mac 后重置试按状态。按键下沉特效、选色、展开 Android 扩展均不接通远端输入。用 `deck-m18-pcprefs-light.png` 和 `deck-m18-bookprefs-light.png` 对照两张 Apple 原稿。
 
+按 Apple 89 的 M18 说明，另在 API 21 和 34 上用同一窗口反复切换 479 和 480 dp 的可用高度，滚到底后验证平台与预览区的位置。Windows 和 Mac 各保留两张 `deck-m18-scroll-*.png`。用 `deck-m18-mac-custom-shift.png` 检查 Mac 自定义回车键与左 Shift 高亮。连续两次点左 Shift、改按任意其余试按键或切换平台，均应取消高亮。
+
 同尺寸对照沿用现有的渲染开关。平板占用提示 `apple82-compare-busy.png` 与重新授权 `workspace-compare-renew.png` 使用真实控件，放在合成背景上展示弹窗大小。状态以当前 M10 的授权要求为准。另检查 320 dp 窄屏有具体读数时的布局，恢复提示、侧栏、鼠标与触控和 72、86 键扩展均保留手机与平板用例。
 
 Android RC 33 在 `tablet/KeyboardParityTest.java` 模拟 Ctrl 与左右 Shift 连续选择、恢复原组合、撤销权限与重新授权。两个系统版本各用 Mac 和 Windows 两种模拟目标检查。启用离线渲染时，`cursor-tip-0.png`、`cursor-tip-1.png` 和 `cursor-tip-2.png` 分别为三档指针，以左上角为原点，热点为 (16, 16)。
