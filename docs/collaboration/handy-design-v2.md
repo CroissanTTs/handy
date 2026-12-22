@@ -18,6 +18,10 @@
 
 图稿来自隐藏的 Catalyst 测试窗口和合成桌面。用 `nice -n 19 python3 -IB scripts/check-mobile-layout.py --keyboard-headers-only` 依次验证两条系统路径共 18 个布局，加 `--home-samples .tmp/keyboard-samples` 导出到未使用的目录。控件按 44 点最小热区检查。系统 16 以上的原生粘贴按钮无法在此离屏绘制，导出时用虚线框和图标标注实测的 44×44 布局槽。标注只进样张。系统按钮外观、启用状态和粘贴效果待实机复核。导出和原型都不触发粘贴。
 
+[Apple 88 后的键盘更新](https://github.com/CroissanTTs/handy/blob/ecc9b84c576d00edf5b55d757ee4c383f9ecdeb7/AppleApp/Handy/DesktopKeyboard.swift#L180-L226)同步 M17.5、M17.6 的旧操作处理。原有输入代次已覆盖切机和收起。现在选中再取消修饰键、撤销再恢复剪贴板授权后，旧的粘贴和面板操作也会失效。新的选择不能被上一次的取消或单发操作清空。按钮位置与原稿不变。
+
+[合成回归](https://github.com/CroissanTTs/handy/blob/ecc9b84c576d00edf5b55d757ee4c383f9ecdeb7/scripts/UIKitLayoutCheck.swift#L3018-L3088)覆盖 Windows 与 Mac，使用 iOS 15 本机读取和 16 起的系统回调两种路径。新入口在收到写入确认后发送一次粘贴组合键，保留连续三个换行、制表符、行首行尾空格和表情。离屏测试使用代理读取函数与合成数据。系统按钮授权和实机手感仍需验收。
+
 [Android RC 31 的 33 组核对依据](https://github.com/CroissanTTs/handy/blob/0c58822ff230f7abf88cf43321f309b584fca410/docs/collaboration/windows-apple-android-rc31.md)已采用本节补图与 [fc868cb 的同一份控件表](https://github.com/CroissanTTs/handy/blob/fc868cbeb76e58c1590709485a71428c83f2935c/docs/collaboration/handy-design-v2-controls.md)。在 Apple 分支运行 `nice -n 19 python3 -IB scripts/check-handy-mobile-controls.py --android-rc31`，175 项仍为 137 项对齐、38 项平台差异，控件和原稿均无新增差异。[实现](https://github.com/CroissanTTs/handy/blob/0c58822ff230f7abf88cf43321f309b584fca410/patches/android.patch#L7679-L7732)与[键盘回归](https://github.com/CroissanTTs/handy/blob/0c58822ff230f7abf88cf43321f309b584fca410/tests/android/tablet/KeyboardParityTest.java#L505-L628)还核对了旧操作失效。按下粘贴后若切换目标、收起键盘、撤权或选择修饰键，即使旧回调到达也不得发送。两种平台分别验证系统粘贴，保留各自授权流程。此处只记录 Apple 侧的稿件和源码复核，真机按[现场检查页](handy-device-check.html#apple88-androidmac-rc29a31)单独验收。
 
 [Android RC 30](https://github.com/CroissanTTs/handy/blob/5ea5277e1c7d3981dcb88f75b6c04cdbbd6d62d0/docs/collaboration/windows-apple-android-rc30.md) 已按 Apple 87 的 27 组 175 项复核，记录 137 项对齐，38 项平台差异。相对 RC 29 新覆盖 M11.5、M26.13–20、M27.1–9，其中 15 项对齐。新增的三项差异为 M26.17 的体感校准、M26.19 的实际解码与呈现统计、M27.4 对不能确认暂停的旧主机保留断开确认。这三项沿用各自平台行为。
