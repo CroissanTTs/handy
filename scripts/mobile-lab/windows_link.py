@@ -48,7 +48,7 @@ def validate_events(events):
                          f'({len(events)} events, expected {len(expected)})')
 
 
-def observe(endpoint, source):
+def observe(endpoint, source, *, short_writes=None):
     receiver, _, _, captures, inputs, _, _ = endpoint
     auth, settings, acks = [], [], []
     original_read = receiver._read
@@ -57,6 +57,8 @@ def observe(endpoint, source):
         message = await original_read(reader)
         if message['type'] == 'pc_auth':
             auth.append(message['codec'])
+        elif message['type'] == 'clipboard_write' and short_writes is not None:
+            short_writes.append(message['id'])
         elif message['type'] == 'config':
             settings.append([message.get(k) for k in ('role', 'strategy', 'rate_kbps', 'tile_codec')])
         elif message['type'] == 'ack':
@@ -95,6 +97,9 @@ async def connect(binary, endpoint, shape, rtt, kbps, *, default_scope=False, pa
         env = dict(os.environ, LAB_NONCE=nonce, LAB_LEAF=leaf, LAB_PORT=str(bridge.local),
                    LAB_CASE=shape, LAB_RUN=str(case), LAB_WINDOWS='1', LAB_DEFAULT_SCOPE=str(int(default_scope)),
                    LAB_PASTE=str(int(paste)))
+        # This fixture always expects LabPaste.button (long), provider (short), then one rejection.
+        env.pop('LAB_PASTE_TEXT', None)
+        env.pop('LAB_PASTE_JOIN', None)
         client = await asyncio.create_subprocess_exec(binary, env=env)
         try:
             if paste:
@@ -181,7 +186,7 @@ def measure(binary, case, service, source, shape, rtt, kbps):
           f'movement, three clicks, three texts and no extra input, {pauses} negotiated pauses', flush=True)
 
 
-def check_paste(binary, service, folder, shape):
+def check_paste(binary, service, folder, shape, *, paste_input=False):
     from tests.test_office_server import FakeCapture
     from unittest.mock import patch
     from windows import pc_clipboard
@@ -206,20 +211,28 @@ def check_paste(binary, service, folder, shape):
     with patch.object(pc_clipboard, 'clipboard', exchange), patch.object(
             pc_clipboard, '_write_styled', side_effect=ValueError('Only plain text in this fixture')):
         with temporary_peer(folder, service) as endpoint:
-            auth, settings, acks = observe(endpoint, FakeCapture())
+            short_writes = []
+            if paste_input:
+                # Only the disposable FakeInput service with the memory clipboard above.
+                endpoint[0]._input_clipboard_enabled = True
+                endpoint[0]._desktop_available = lambda: True
+            auth, settings, acks = observe(endpoint, FakeCapture(), short_writes=short_writes)
             from scripts.apple_pause_trace import PauseTrace
             trace = PauseTrace(endpoint[0], endpoint[3])
             payload, streams = asyncio.run(connect(binary, endpoint, shape, 4, 10000, paste_trace=trace))
             trace.check_return()
     events = [event for target in endpoint[4] for event in target.events]
-    if (auth != ['pair', 'adaptive-v4', 'input-v1'] + ['clipboard-v1'] * 3 or not acks
-            or len(settings) != 1 or streams != 6 or writes != samples or events != chord*2
+    inline = 2 if paste_input else 0
+    if (auth != ['pair', 'adaptive-v4', 'input-v1'] + ['clipboard-v1'] * (3 - inline) or not acks
+            or len(short_writes) != inline or len(set(short_writes)) != inline
+            or len(settings) != 1 or streams != 6 - inline or writes != samples or events != chord*2
             or payload != {'confirmed': 2, 'rejected': 1, 'resumed': True}):
         raise ValueError('Clipboard or keyboard events differ from the expected two confirmed pastes')
-    print(f'Hidden {shape} / Windows: resumed, 2 confirmed pastes, 1 rejected, exactly 2 Ctrl+V chords', flush=True)
+    print(f'Hidden {shape} / Windows: resumed, 2 confirmed pastes, 1 rejected, exactly 2 Ctrl+V chords, '
+          f'{inline} input clipboard requests', flush=True)
 
 
-def run_suite(binary, service, *, paste_only=False):
+def run_suite(binary, service, *, paste_only=False, paste_input=False):
     from field_source import native_assets
     tmp = ROOT/'.tmp'
     tmp.mkdir(exist_ok=True)
@@ -232,7 +245,7 @@ def run_suite(binary, service, *, paste_only=False):
             if paste_only:
                 for shape in SIZES:
                     with tempfile.TemporaryDirectory(dir=root, prefix='case-') as folder:
-                        check_paste(binary, service, Path(folder), shape)
+                        check_paste(binary, service, Path(folder), shape, paste_input=paste_input)
                 return
             native_assets(root)
             source = Source(root, 30)

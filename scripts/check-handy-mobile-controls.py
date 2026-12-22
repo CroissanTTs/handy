@@ -178,6 +178,10 @@ ANDROID_REFERENCES = {
          '79ad8df2b20a212bd5abed608b1fb8bc417ddef02be3b666e81b4273f87dae29'),
     34: ('f52dcc6736032d6ce46645b8059945211459983d', 'eadf0cb76399a10af19933495bf5884d049cdc56', 88,
          '79ad8df2b20a212bd5abed608b1fb8bc417ddef02be3b666e81b4273f87dae29'),
+    35: ('b2a567828ae8d4a9b1401ffe72991a63e16eda7a', 'aa71602a908ce88a3be6e69f88c39ba4ef5dde9c', 92,
+         '1ad535d4f832e93fa46e2fec944cf61d7af868eb772c33ecbaa8d5d3f31371f8'),
+    36: ('902266685c4d2f60a4e44bcf4ec3dc3dcb72a10b', '44f96218b5150247130a8b0795f37c6110844ad9', 92,
+         '3f2b610515701e73b2bf9826192fbb002a591645aefbcb4dd47e4f547b5a31b6'),
 }
 
 
@@ -243,7 +247,7 @@ def android_comparison(pages, rc, html):
     states = Counter(r['state'] for r in rows)
     check(all(r['evidence'].strip() for r in rows) and states == Counter(audit['summary']),
           'Missing Android evidence or inconsistent totals')
-    if 25 <= rc <= 34:
+    if 25 <= rc <= 36:
         # RC 29 adds zoom controls. RC 30 adds the switcher, compact toolbar and session tabs.
         # Compare exact row sets. RC 27 resolved the four A-062 differences.
         design = (DOCS / 'handy-design-v2.md').read_text(encoding='utf-8')
@@ -251,6 +255,8 @@ def android_comparison(pages, rc, html):
         decisions = re.findall(r'\bM\d{2}\.\d+\b', section)
         expected = [f"{r['page']}.{r['row']}" for r in rows if r['state'] == 'platform']
         resolved = ['M09.2', 'M11.3', 'M12.4', 'M14.1'] if rc >= 27 else []
+        if rc >= 35:
+            resolved.append('M02.2')
         if rc >= 30:
             # Android keeps calibrated motion, decoder metrics and the older host's pause policy.
             decisions.extend(('M26.17', 'M26.19', 'M27.4'))
@@ -258,8 +264,9 @@ def android_comparison(pages, rc, html):
               f'Missing, duplicate or unexpected RC {rc} platform row')
         if resolved:
             aligned = {f"{r['page']}.{r['row']}" for r in rows if r['state'] == 'aligned'}
-            check(set(resolved) <= aligned, 'Android A-062 alignment incomplete')
-            matched, platform = (137, 38) if rc >= 30 else (122, 35) if rc == 29 else (115, 35)
+            check(set(resolved) <= aligned, 'Android A-062/A-065 alignment incomplete')
+            matched, platform = ((138, 37) if rc >= 35 else (137, 38) if rc >= 30
+                                 else (122, 35) if rc == 29 else (115, 35))
             check(states == Counter(aligned=matched, platform=platform),
                   'Unexpected Android alignment totals')
             if rc >= 29:

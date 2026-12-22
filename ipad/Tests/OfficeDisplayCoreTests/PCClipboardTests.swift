@@ -49,16 +49,26 @@ final class PCClipboardTests: XCTestCase {
         }
     }
 
-    func testInputClipboardRequiresAllThreeCapabilitiesAndAControllingMacDesktop() throws {
+    func testInputClipboardRequiresEveryGrantAndAControllingSplitDesktop() throws {
         let all = ["input", "input-v1", "clipboard-v1", "clipboard-input-v1"]
-        for omitted in all {
-            let caps = all.filter { $0 != omitted }
-            XCTAssertFalse(try PCFeatures(platform: "macos", capabilities: caps, splitMode: .desktop).inputClipboard)
+        for platform in ["macos", "windows"] {
+            for omitted in all {
+                let caps = all.filter { $0 != omitted }
+                XCTAssertFalse(try PCFeatures(platform: platform, capabilities: caps, splitMode: .desktop).inputClipboard,
+                               "\(platform) missing \(omitted)")
+            }
+            XCTAssertFalse(try PCFeatures(platform: platform, capabilities: all).inputClipboard)
+            XCTAssertFalse(try PCFeatures(platform: platform, capabilities: all, splitMode: .view).inputClipboard)
+            let paired = try PCFeatures(platform: platform, capabilities: all, splitMode: .desktop)
+            XCTAssertTrue(paired.inputClipboard, platform)
+            XCTAssertEqual(paired.canReadClipboardText, platform == "macos", "A write grant must not enable reads")
         }
-        XCTAssertFalse(try PCFeatures(platform: "macos", capabilities: all).inputClipboard)
-        XCTAssertFalse(try PCFeatures(platform: "windows", capabilities: all, splitMode: .desktop).inputClipboard)
-        XCTAssertFalse(try PCFeatures(platform: "macos", capabilities: all, splitMode: .view).inputClipboard)
-        XCTAssertTrue(try PCFeatures(platform: "macos", capabilities: all, splitMode: .desktop).inputClipboard)
+        for mode in [PCMode.desktop, .view] {
+            let selected = try PCFeatures(platform: "windows", capabilities: all, splitMode: mode, selectedMode: mode)
+            XCTAssertFalse(selected.inputClipboard)
+        }
+        XCTAssertThrowsError(try PCFeatures(platform: nil, capabilities: all, splitMode: .desktop))
+        XCTAssertThrowsError(try PCFeatures(platform: "other", capabilities: all, splitMode: .desktop))
     }
 
     func testInputClipboardBoundsExactBytesAndReceipts() throws {

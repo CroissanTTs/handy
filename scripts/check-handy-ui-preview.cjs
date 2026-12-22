@@ -30,6 +30,43 @@ async function run(){
   }
   const predecessors=[90,89,88,87,86,85,84,83,82,81,80,79,78,75]
   const apple92=['92',...[91,...predecessors].map(n=>'92mac'+n),...predecessors.map(n=>n+'mac92')]
+  if(process.argv.length===2||process.argv.includes('--rc32')){
+    for(const route of routes75){
+      const android=route.startsWith('android'),windows=route.includes('pc')
+      const prior=await openRelease('92',route,'rc31a34')
+      const middle=await openRelease('92',route,'rc31a35')
+      const latest=await openRelease('92',route,'rc32a36')
+      assert.equal(prior.key!==middle.key,android,route)
+      assert.equal(middle.key!==latest.key,android||windows,route)
+      assert.equal(latest.version.includes('Windows 0.15 RC 32'),windows,route)
+      assert.equal(latest.version.includes('Android 0.15 RC 36'),android,route)
+      assert.equal(middle.ids.includes('gestures35'),android,route)
+      assert.equal(middle.ids.includes('paste36'),false,route)
+      assert.equal(latest.ids.includes('paste36'),android,route)
+      assert.equal(latest.ids.includes('windowsPaste32'),['padpc','phonepc'].includes(route),route)
+      assert.equal(new Set(latest.ids).size,latest.ids.length,route)
+    }
+    for(const [route,item] of [['padpc','windowsPaste32'],['androidpc','paste36'],['androidmac','paste36']]){
+      await openRelease('92',route,'rc32a36')
+      await page.click('[data-id='+item+'] [data-status=issue]')
+      await openRelease('92',route,'rc31a35')
+      await page.reload()
+      assert(!await page.locator('[data-id='+item+']').count())
+      await openRelease('92',route,'rc32a36')
+      await page.reload()
+      assert.match(await page.inputValue('#note'),/粘贴　有问题/)
+      await page.click('[data-id='+item+'] [data-status=pending]')
+    }
+    for(const invalid of ['rc32a34','rc32a35','rc31a36','rc29a36']){
+      await openRelease('92','pad','')
+      await page.goto(sheet+'#apple92-androidpc-'+invalid)
+      assert.equal(await page.inputValue('#route'),'pad',invalid)
+      assert.equal(await page.inputValue('#suite'),'rc31a34',invalid)
+    }
+    assert.deepEqual(bad,[])
+    console.log('24 RC 31/32 and Android 34–36 routes, paste checks and isolated records passed')
+    if(process.argv.includes('--rc32'))return
+  }
   if(process.argv.length===2||process.argv.includes('--apple92')){
     for(const build of apple92)for(const route of routes75){
       const {ids,version}=await openRelease(build,route,'')
@@ -123,7 +160,7 @@ async function run(){
       }
     }
     // Adjacent RCs and unsupported pairings must not open a saved record.
-    for(const bad of ['rc30a33','rc30a35','rc31a33','rc31a35','rc32a34','rc29a24','rc29a35','rc28a26','rc29a333','rc04','rc11']){
+    for(const bad of ['rc30a33','rc30a35','rc31a33','rc31a36','rc32a34','rc29a24','rc29a35','rc28a26','rc29a333','rc04','rc11']){
       await openRelease('90','pad','')
       await page.goto(sheet+'#apple88-androidpc-'+bad)
       assert.equal(await page.inputValue('#build'),'90',bad)

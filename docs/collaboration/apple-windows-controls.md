@@ -1,5 +1,35 @@
 # Windows 与 Mac 双向控制
 
+## W-069 移动端与 Windows 短文字粘贴
+
+移动 92 控制 Windows 时使用独立剪贴板通道。92 之后的开发代码可以在 Windows RC 32 支持时复用已绑定的输入连接。Mac 的接收逻辑和界面均未改动。Windows 与 Android 对照源码为 `9022666`，核对脚本基于 `b0547a4`。
+
+| 控制端 | Windows 接收端 | 整轮连接数 | 通过输入连接写入短文字的请求数 |
+| --- | --- | ---: | ---: |
+| 移动 92 | RC 32，未声明新能力 | 6 | 0 |
+| 开发代码 | RC 31 | 6 | 0 |
+| 开发代码 | RC 32，未声明新能力 | 6 | 0 |
+| 开发代码 | RC 32，协商成功 | 4 | 2 |
+
+每一行都单独跑了手机和平板布局。合成桌面先暂停再恢复，依次测试长文成功、短文成功和短文写入失败。每轮都只发出两次 Ctrl+V，失败后没有多发按键。连接数包含配对、桌面与输入，不能换算为实机省下的时间。
+
+仅常规已配对的前台控制桌面同时拥有输入、分离输入和剪贴板写入能力，并协商 `clipboard-input-v1` 时，才可复用输入连接。读取权限单独判断。仅查看、临时访问、权限不完整时不启用。旧主机、长文和格式文本继续使用原有通道。已经发出的写入未获确认时不能改走另一条通道重试。
+
+Android RC 36 对照同一份 [V2 设计](handy-design-v2.md#92-的已知设备和输入)。已核对 27 组共 175 项控件，138 项沿用共同设计，37 项有平台差异。核对范围是源码、控件与原稿，真机横竖屏、手势起步和复制到显示的时间另行验收。
+
+在本机回环中，Android RC 36 解码了 8 帧 H.264 视频，核对了 1661 列可见区域与 1662 列编码边界。仅查看和控制会话各确认 9 帧，分别完成两次从保护画面回到测试桌面的切换。这个结果无法确认实际锁屏能显示什么，仍需实机复测。各方向可从 [Apple 92 实机检查](../apple-first-release.md#apple-92-实机检查) 选择实际版本。
+
+在项目的 Python 环境中串行运行以下检查。第一条让合成接收端省略新能力，第二条仅在隔离的测试服务中开启它。
+
+```sh
+nice -n 19 python3 -IB scripts/check-apple-windows.py --rc15-link --rc15-32 --low-load-interop --paste-only
+nice -n 19 python3 -IB scripts/check-apple-windows.py --rc15-link --rc15-32 --low-load-interop --paste-only --paste-input
+nice -n 19 python3 -IB scripts/check-apple-windows.py --rc15 --rc15-32 --sessions-only clipboard
+nice -n 19 python3 -IB scripts/check-apple-windows.py --rc15 --rc15-32 --sessions-only selected
+nice -n 19 python3 -IB scripts/check-handy-mobile-controls.py --android-rc36
+nice -n 19 node scripts/check-handy-ui-preview.cjs --rc32
+```
+
 ## A-065 已知设备刷新与短文字粘贴
 
 移动 92 的[共用设计](handy-design-v2.md#92-的已知设备和输入)覆盖设备列表、双指起步和回车图标。Windows RC 23 不提供状态通道。已配对目标通过证书和 hello 核对却没有协商状态通道时，显示「不支持查询」，保留连接入口。一般传输错误不能推断版本。RC 24 起普通接收支持状态和占用查询。使用 `scripts/check-apple-windows.py --rc15 --rc15-23 --sessions-only presence` 检查旧端，分别换成 `--rc15-24`、`--rc15-31` 检查新端。三组都只建立合成配对并核对状态，无桌面输入。

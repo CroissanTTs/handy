@@ -46,14 +46,18 @@ RC30_RC31 = (RC29_RC30[-1], ("0c58822ff230f7abf88cf43321f309b584fca410", "dad9da
 RC31_RC32 = (RC30_RC31[-1], ("4bcc2f92815c23789bbe141d51756a4462b2470e", "55520d0258ba3288ecdc3c4b3184a7f9ba573f34de425c58bc0cf516eb5a1790"))
 RC32_RC33 = (RC31_RC32[-1], ("6fe5b4951da8de90f3c6a5ec02a5d2ea85b83cca", "4163cd7d286ede680465500dae8baa9c86488c6b60b98ce457488a3cc08784fd"))
 RC33_RC34 = (RC32_RC33[-1], ("f52dcc6736032d6ce46645b8059945211459983d", "c6e5c2b70dba6de9f8ba8465e373642737780aadce896f7fe063e28092dd3089"))
+RC34_RC35 = (RC33_RC34[-1], ("b2a567828ae8d4a9b1401ffe72991a63e16eda7a", "a70c6b73ef0857c535f9fd96b39bf6d84f0c95be18b2b2126361b4432b68681d"))
+RC35_RC36 = (RC34_RC35[-1], ("902266685c4d2f60a4e44bcf4ec3dc3dcb72a10b", "bd37b77c327b7dfabfefad6f0deccfcdfa436c1a6ddf105c3d0ee553df2c7ab4"))
 REVIEWED = {
     11: PATCHES, 13: RC12_RC13, 14: RC14, 16: RC15_RC16, 17: RC16_RC17,
     20: RC19_RC20, 21: RC21, 22: RC21_RC22, 23: RC22_RC23, 24: RC23_RC24,
     25: RC24_RC25, 26: RC25_RC26, 27: RC26_RC27, 28: RC27_RC28, 29: RC28_RC29,
     30: RC29_RC30, 31: RC30_RC31,
-    32: RC31_RC32, 33: RC32_RC33, 34: RC33_RC34,
+    32: RC31_RC32, 33: RC32_RC33, 34: RC33_RC34, 35: RC34_RC35, 36: RC35_RC36,
 }
-EXPECTED_CHANGES = {23: {"PcPairing"}, 27: {"OfficeConnection", "PcPairing"}}
+EXPECTED_CHANGES = {23: {"PcPairing"}, 27: {"OfficeConnection", "PcPairing"},
+                    35: {"DesktopPresence", "OfficeChannel"},
+                    36: {"ConfirmedPaste", "OfficeAuth", "OfficeConnection", "PcIdentity"}}
 PROVIDER = "986b0fb92ec10e0c66b43e036ce0077e6150cfaecd1db9fb92b56672e157afe5"
 SOURCES = """ChineseUi ConfirmedPaste DesktopRelease FileTransfer HostAddress MobileSyncLink
 OfficeAuth OfficeChannel OfficeConnection OfficeFrame OfficeFrameOrder OfficeInputQueue
@@ -202,10 +206,10 @@ def main():
     parser.add_argument("--policy", choices=("office", "auto", "video"), default="office")
     parser.add_argument("--covers", action="store_true", help="Mac protection transitions and two local returns")
     parser.add_argument("--video-rows", action="store_true",
-                        help="decode an odd-width Mac 91 AVC sequence on the reviewed RC 34 transport")
+                        help="decode an odd-width Mac 91 AVC sequence on the reviewed RC 34, 35 or 36 transport")
     args = parser.parse_args()
-    if args.video_rows and (args.rc != 34 or args.policy == "office" or args.idle or args.covers):
-        parser.error("--video-rows needs --rc34 and --policy auto or video without --idle or --covers")
+    if args.video_rows and (args.rc not in (34, 35, 36) or args.policy == "office" or args.idle or args.covers):
+        parser.error("--video-rows needs --rc34, --rc35 or --rc36 and --policy auto or video without --idle or --covers")
     if args.covers and (args.rc < 13 or args.policy != "office" or args.idle):
         parser.error("--covers needs a reviewed RC 13 or later and the office test without --idle")
     if sys.platform != "darwin":

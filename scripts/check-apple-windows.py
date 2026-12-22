@@ -48,6 +48,7 @@ REVIEWED_015_RC28 = "ac743af50371ebc77309192acd7fcf355cb800b8"
 REVIEWED_015_RC29 = "316efbab7b292edae51b9c39990ef721b96fc05f"
 REVIEWED_015_RC30 = "d2504130e9c8cfab86119eefc816df1c72a6b23a"
 REVIEWED_015_RC31 = "1e5ff8edce846ca03b5e285751290f6798bc7ebb"
+REVIEWED_015_RC32 = "902266685c4d2f60a4e44bcf4ec3dc3dcb72a10b"
 # Only explicitly reviewed pins can be selected, even if new RCs appear remotely.
 REVIEWED_HOSTS = {
     20: (REVIEWED_015_RC20, "with desktop handoff and confirmed paste"),
@@ -62,6 +63,7 @@ REVIEWED_HOSTS = {
     29: (REVIEWED_015_RC29, "with large scroll updates"),
     30: (REVIEWED_015_RC30, "with verified duplicate captures"),
     31: (REVIEWED_015_RC31, "with verified PC and mobile scroll updates"),
+    32: (REVIEWED_015_RC32, "with optional short clipboard writes on the input channel"),
 }
 REVIEWED_015_DISPLAY_PHASE = "cfbee367b9953d2fc1c2904776246363d657d993"
 ROOT = Path(__file__).resolve().parents[1]
@@ -103,7 +105,7 @@ def mobile_peer(folder):
 def limit_interop_codecs(peer, reviewed):
     """Only the reviewed private functional fixture can use the one-worker codecs."""
     if not any(reviewed == sha for sha, _ in REVIEWED_HOSTS.values()):
-        raise ValueError("A single codec worker requires a reviewed RC 20–31 fixture")
+        raise ValueError("A single codec worker requires a reviewed RC 20–32 fixture")
     for filename, old, new, expected in (
         ("office_video.py", "self.workers = 4 if width * height >= 1280 * 720 and (os.cpu_count() or 1) >= 8 else 2",
          "self.workers = 1", 1),
@@ -196,7 +198,7 @@ def main():
     candidate.add_argument("--pc-phase", choices=("off", "on"),
                            help="W-031, fixed experimental peer and prepared mobile video only")
     parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "caret", "handoff", "presence", "clipboard", "selected", "motion", "video", "scroll", "repeat", "both"), const="both",
-                        help="test isolated TLS desktops with RC 12 or RC 14–31, or replay reviewed scroll and capture fixtures")
+                        help="test isolated TLS desktops with RC 12 or RC 14–32, or replay reviewed scroll and capture fixtures")
     parser.add_argument("--display-clock", action="store_true",
                         help="publish synthetic video surfaces at 60 Hz independently of desktop sampling")
     parser.add_argument("--source-age-ms", type=int, choices=(3, 8, 13),
@@ -208,9 +210,11 @@ def main():
     parser.add_argument("--release-motion", action="store_true",
                         help="build the synthetic motion or video host with Swift release optimizations and one worker")
     parser.add_argument("--low-load-interop", action="store_true",
-                        help="extend RC 20–31 desktop or Catalyst checks with one video worker in the disposable copy")
+                        help="extend RC 20–32 desktop or Catalyst checks with one video worker in the disposable copy")
     parser.add_argument("--paste-only", action="store_true",
-                        help="exercise explicit mobile Paste against the in-memory 0.15 RC 19–31 receiver")
+                        help="exercise explicit mobile Paste against the in-memory 0.15 RC 19–32 receiver")
+    parser.add_argument("--paste-input", action="store_true",
+                        help="require one legacy and two short writes on the RC 32 synthetic paste endpoint")
     parser.add_argument("--input-only", action="store_true",
                         help="check paired desktop pointer, shortcuts and input recovery only (with --rc15)")
     parser.add_argument("--source-cadence", action="store_true",
@@ -229,12 +233,12 @@ def main():
     handoff_peer = host_rc in REVIEWED_HOSTS
     if args.low_load_interop and (not (args.rc15 or args.rc15_link) or not handoff_peer
                                  or args.input_only or args.sessions_only):
-        parser.error("--low-load-interop requires full --rc15 or --rc15-link checks with --rc15-20 through --rc15-31")
+        parser.error("--low-load-interop requires full --rc15 or --rc15-link checks with --rc15-20 through --rc15-32")
     full_keys = args.rc15_19 or handoff_peer
     caret_peer = args.rc15_17 or args.rc15_18 or full_keys
     pause_peer = args.rc15_12 or args.rc15_14 or args.rc15_15 or args.rc15_16 or caret_peer
     if args.sessions_only and (not args.rc15 or not pause_peer or args.input_only):
-        parser.error("--sessions-only requires --rc15 and --rc15-12 or --rc15-14 through --rc15-31 without --input-only")
+        parser.error("--sessions-only requires --rc15 and --rc15-12 or --rc15-14 through --rc15-32 without --input-only")
     if args.synthetic_surface and (not args.display_clock or host_rc != 31):
         parser.error("--synthetic-surface requires --display-clock and --rc15-31")
     if args.source_age_ms is not None and not args.display_clock:
@@ -245,26 +249,28 @@ def main():
         parser.error("--display-clock requires --sessions-only video")
     if args.release_motion and args.sessions_only not in ("motion", "video"):
         parser.error("--release-motion requires --sessions-only motion or video")
-    if args.sessions_only == "repeat" and host_rc not in (30, 31):
-        parser.error("--sessions-only repeat requires --rc15 with --rc15-30 or --rc15-31")
+    if args.sessions_only == "repeat" and host_rc not in (30, 31, 32):
+        parser.error("--sessions-only repeat requires --rc15 with --rc15-30 through --rc15-32")
     if args.sessions_only == "scroll" and host_rc < 29:
-        parser.error("--sessions-only scroll requires --rc15 with --rc15-29 through --rc15-31")
+        parser.error("--sessions-only scroll requires --rc15 with --rc15-29 through --rc15-32")
     if args.sessions_only == "video" and not (args.release_motion and native_end):
-        parser.error("--sessions-only video requires --rc15 --release-motion and --rc15-24 through --rc15-31")
+        parser.error("--sessions-only video requires --rc15 --release-motion and --rc15-24 through --rc15-32")
     if args.sessions_only == "motion" and host_rc < 23:
-        parser.error("--sessions-only motion requires --rc15 and --rc15-23 through --rc15-31")
+        parser.error("--sessions-only motion requires --rc15 and --rc15-23 through --rc15-32")
     if args.sessions_only == "selected" and host_rc < 27:
-        parser.error("--sessions-only selected requires --rc15 and --rc15-27 through --rc15-31")
+        parser.error("--sessions-only selected requires --rc15 and --rc15-27 through --rc15-32")
     if args.sessions_only == "clipboard" and host_rc < 25:
-        parser.error("--sessions-only clipboard requires --rc15 and --rc15-25 through --rc15-31")
+        parser.error("--sessions-only clipboard requires --rc15 and --rc15-25 through --rc15-32")
     if args.sessions_only == "presence" and not handoff_peer:
-        parser.error("--sessions-only presence requires --rc15 and --rc15-20 through --rc15-31")
+        parser.error("--sessions-only presence requires --rc15 and --rc15-20 through --rc15-32")
     if args.sessions_only == "handoff" and not handoff_peer:
-        parser.error("--sessions-only handoff requires --rc15 and --rc15-20 through --rc15-31")
+        parser.error("--sessions-only handoff requires --rc15 and --rc15-20 through --rc15-32")
     if args.sessions_only == "caret" and not caret_peer:
-        parser.error("--sessions-only caret requires --rc15 and --rc15-17 through --rc15-31")
+        parser.error("--sessions-only caret requires --rc15 and --rc15-17 through --rc15-32")
     if args.paste_only and not (args.rc15_link and full_keys):
-        parser.error("--paste-only requires --rc15-link and --rc15-19 through --rc15-31")
+        parser.error("--paste-only requires --rc15-link and --rc15-19 through --rc15-32")
+    if args.paste_input and not (args.rc15_link and args.paste_only and host_rc == 32):
+        parser.error("--paste-input requires --rc15-link --rc15-32 --paste-only")
     if args.input_only and not args.rc15:
         parser.error("--input-only requires --rc15")
     film = args.rc15_video or args.rc15_video_mobile
@@ -287,7 +293,7 @@ def main():
     names = args.rc15_6 or guests
     if args.pc_names and (not names or not args.rc15_video_mobile or not args.prepared_motion
                           or film[1] not in ("auto", "view")):
-        parser.error("--pc-names requires a reviewed RC 6–9, 12, 14–31 and --rc15-video-mobile LAB auto|view --prepared-motion")
+        parser.error("--pc-names requires a reviewed RC 6–9, 12, 14–32 and --rc15-video-mobile LAB auto|view --prepared-motion")
     if args.source_cadence and (not args.rc15_8 or not args.rc15_video_mobile or not args.prepared_motion
                                 or film[1] not in ("auto", "view")):
         parser.error("--source-cadence requires --rc15-8 --rc15-video-mobile LAB auto|view --prepared-motion")
@@ -419,18 +425,18 @@ def main():
         (peer / "tests/__init__.py").touch()
         sys.path[:0] = [str(peer), str(ROOT)]
         if args.sessions_only == "repeat":
-            if reviewed not in (REVIEWED_015_RC30, REVIEWED_015_RC31):
+            if reviewed not in (REVIEWED_015_RC30, REVIEWED_015_RC31, REVIEWED_015_RC32):
                 raise ValueError("Unreviewed duplicate capture fixture")
             limit_interop_codecs(peer, reviewed)
             sys.path.insert(0, str(ROOT / "scripts/mobile-lab"))
             from scroll_replay import verify_repeat
             return verify_repeat(peer)
         if args.sessions_only == "scroll":
-            if reviewed not in (REVIEWED_015_RC29, REVIEWED_015_RC30, REVIEWED_015_RC31):
+            if reviewed not in (REVIEWED_015_RC29, REVIEWED_015_RC30, REVIEWED_015_RC31, REVIEWED_015_RC32):
                 raise ValueError("Unreviewed scroll fixture")
             sys.path.insert(0, str(ROOT / "scripts/mobile-lab"))
             from scroll_replay import verify
-            return verify(peer, mobile_capture=reviewed == REVIEWED_015_RC31)
+            return verify(peer, mobile_capture=reviewed in (REVIEWED_015_RC31, REVIEWED_015_RC32))
         from tests import pc_synthetic_host, test_office_server, test_office_session_v3
         from windows import office_server
 
@@ -481,7 +487,8 @@ def main():
                     from build import catalyst
                     from windows_link import run_suite
                     with catalyst(link=True) as binary:
-                        run_suite(binary, test_office_server.service, paste_only=args.paste_only)
+                        run_suite(binary, test_office_server.service, paste_only=args.paste_only,
+                                  paste_input=args.paste_input)
                         if args.low_load_interop and not args.paste_only:
                             # Reuse the compiled client. Each run still has its own synthetic endpoints.
                             run_suite(binary, test_office_server.service, paste_only=True)

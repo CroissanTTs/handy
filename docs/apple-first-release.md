@@ -4,6 +4,10 @@ Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。当前回归
 
 ## Apple 92 实机检查
 
+Windows RC 32 与 Android RC 36 可单独记录。移动 92 连接 Windows RC 32 仍走原剪贴板通道，比较短文字速度时请保留实际构建号。见 [W-069 验证范围](collaboration/apple-windows-controls.md#w-069-移动端与-windows-短文字粘贴)。
+
+[iPad 控制 Windows RC 32](collaboration/handy-device-check.html#apple92-padpc-rc32a36) · [iPhone 控制 Windows RC 32](collaboration/handy-device-check.html#apple92-phonepc-rc32a36) · [Android RC 36 控制 Mac](collaboration/handy-device-check.html#apple92-androidmac-rc32a36) · [Android RC 36 控制 Windows RC 32](collaboration/handy-device-check.html#apple92-androidpc-rc32a36) · [Android RC 35 控制 Windows RC 31](collaboration/handy-device-check.html#apple92-androidpc-rc31a35)
+
 [iPad 控制 Mac](collaboration/handy-device-check.html#apple92-pad-rc31a34) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple92-phone-rc31a34) · [iPad 控制 Windows RC 23](collaboration/handy-device-check.html#apple92-padpc-rc23a14) · [iPad 控制 Windows RC 31](collaboration/handy-device-check.html#apple92-padpc-rc31a34) · [移动 90 控制 Mac 92](collaboration/handy-device-check.html#apple90mac92-pad-rc31a34) · [移动 92 控制 Mac 91](collaboration/handy-device-check.html#apple92mac91-pad-rc31a34)
 
 同一设备沿用原应用标识，旧语音包覆盖为标准内容。移动端最低 15.0，Mac 控制端最低 13，接收端最低 14。只有两端都支持新通道时才比较短文字加速。各版本的记录分开保存。

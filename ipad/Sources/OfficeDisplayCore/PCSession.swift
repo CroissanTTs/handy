@@ -104,7 +104,8 @@ public struct PCFeatures {
         regionalMacKeyboard = input && macOS && !legacyMacKeyboard &&
             capabilities?.contains(PCKeys.regionalCapability) == true
         clipboard = selectedMode == nil && input && capabilities?.contains("clipboard-v1") == true
-        inputClipboard = clipboard && macOS && splitInput && capabilities?.contains(PCInputClipboard.capability) == true
+        // Both desktop hosts can offer short writes. Clipboard reads remain separately negotiated.
+        inputClipboard = clipboard && splitInput && capabilities?.contains(PCInputClipboard.capability) == true
         styledClipboard = clipboard && capabilities?.contains("clipboard-runs-v1") == true
         if clipboard && macOS {
             clipboardRead = .mac
