@@ -1814,7 +1814,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                                           pending: false, denied: false, share: false, mutual: false)
             return TabletComputer(row: row, profile: profile, look: PCDeviceLook(kinds[index]),
                                   lastSession: now.addingTimeInterval(-[30, 4200, 86400, 432000][index]),
-                                  presence: [.controlled, .idle, .offline, PCDesktopPresence.unknown][index])
+                                  presence: [.controlled, .idle, .offline, PCDesktopPresence.unsupported][index])
         }
     }
 
@@ -2204,7 +2204,25 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         let sample = sampleComputers(Date())
         let pinned = ComputerRow(host: "first.invalid", preferred: true, saved: false, nearby: false)
         let rows = sample.map(\.row) + [pinned]
-        guard TabletDeviceFilter.allCases.map({ filter in rows.filter(filter.includes).count }) == [5, 4, 1, 3],
+        let directory = DirectoryPresence()
+        let saved = ComputerRow.list(preferred: pinned.host, saved: ["one.invalid", "two.invalid", "one.invalid"],
+                                     nearby: ["one.invalid", "nearby.invalid"])
+        let targets = DirectoryPresence.targets(in: saved) { $0 == "two.invalid" }
+        guard targets == ["one.invalid"], !directory.refreshing,
+              !DirectoryPresence.shouldProbe(.unsupported, age: 20, manual: false),
+              DirectoryPresence.shouldProbe(.unsupported, age: 20, manual: true),
+              DirectoryPresence.shouldProbe(.unsupported, age: 120, manual: false),
+              DirectoryPresence.shouldProbe(.unknown, age: 20, manual: false),
+              sample.last?.badge(HandyPalette(scheme: .light), connection: nil).label == "不支持查询",
+              sample.last?.badge(HandyPalette(scheme: .light), connection: .desktop).label == "已连接" else {
+            throw Failure(detail: "Known devices, active sessions or query capability labels")
+        }
+        directory.requestRefresh()
+        directory.requestRefresh()
+        guard directory.refreshing, directory.revision == 1 else {
+            throw Failure(detail: "An overlapping refresh started a second round")
+        }
+        guard TabletDeviceFilter.allCases.map({ filter in rows.filter(filter.includes).count }) == [5, 4, 1],
               sample.filter({ $0.matches("旅行") }).map(\.id) == ["mobile.invalid"],
               sample.filter({ $0.matches("STUDIO.") }).map(\.id) == ["studio.local"],
               sample.filter({ $0.matches("台式") }).map(\.id) == ["studio.local"],
@@ -3282,6 +3300,10 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
               british.key(10).main == "§", british.key(20).upper == "£",
               japanese.key(102).main == "英数", japanese.key(104).main == "かな",
               japanese.key(0).guide == "ち", japanese.key(93).main == "¥",
+              mainland.key(36).symbol == "return", japanese.key(36).symbol == "return",
+              UIImage(systemName: "return") != nil, american.key(36).main == "return",
+              KeyboardLegends(region: .mainland, labels: [36: "确认"]).key(36).symbol == nil,
+              KeyboardLegends.windows(36).main == "Enter",
               KeyboardLegends(region: .us, shift: .symbol).key(60).main == "⇧",
               KeyboardLegends(region: .mainland, shift: .word).key(56).main == "shift" else {
             throw Failure(detail: "Regional labels or Shift override were lost")

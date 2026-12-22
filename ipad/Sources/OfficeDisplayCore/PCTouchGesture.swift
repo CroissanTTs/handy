@@ -79,16 +79,29 @@ enum PCTwoFingerIntent {
     case waiting, scroll, pinch
 
     init(from p: CGPoint, _ q: CGPoint, to a: CGPoint, _ b: CGPoint) {
-        func parallel(_ first: CGPoint, _ second: CGPoint) -> Bool {
-            let ax = first.x - p.x, ay = first.y - p.y
-            let bx = second.x - q.x, by = second.y - q.y
-            return abs(ax - bx) <= 4 && abs(ay - by) <= 4 &&
-                (min(abs(ax), abs(bx)) >= 8 || min(abs(ay), abs(by)) >= 8)
-        }
-        let span = hypot(p.x - q.x, p.y - q.y)
-        if abs(hypot(a.x - b.x, a.y - b.y) - span) > 4 { self = .pinch }
-        else if parallel(a, b) || parallel(b, a) { self = .scroll }
-        else { self = .waiting }
+        // UIKit can return contacts in either order. Align them with the
+        // original pair before comparing each finger's signed travel.
+        let swapped = (q.x - p.x) * (b.x - a.x) + (q.y - p.y) * (b.y - a.y) < 0
+        let first = swapped ? b : a, second = swapped ? a : b
+        let ax = first.x - p.x, ay = first.y - p.y
+        let bx = second.x - q.x, by = second.y - q.y
+        let dx = (ax + bx) / 2, dy = (ay + by) / 2
+        let vertical = abs(dy) >= abs(dx)
+        let slower = vertical ? min(abs(ay), abs(by)) : min(abs(ax), abs(bx))
+        let sameDirection = vertical ? ay * by > 0 : ax * bx > 0
+        let travel = max(abs(dx), abs(dy))
+        let spread = abs(hypot(a.x - b.x, a.y - b.y) - hypot(p.x - q.x, p.y - q.y))
+
+        // Allow different fingertip speeds and a little lateral drift. Wait
+        // with the original anchor while one finger is still settling.
+        if sameDirection && slower >= 8 && spread <= max(10, travel * 0.5) {
+            self = .scroll
+        } else if spread >= 8 && ax * bx + ay * by < 0 && spread > travel {
+            self = .pinch
+        } else if spread >= 20 && spread > travel * 0.65 {
+            // A pinch may pivot on a stationary finger or move its midpoint.
+            self = .pinch
+        } else { self = .waiting }
     }
 }
 

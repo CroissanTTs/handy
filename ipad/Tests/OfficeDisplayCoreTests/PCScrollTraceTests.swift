@@ -11,7 +11,7 @@ final class PCScrollTraceTests: XCTestCase {
     }
 
     private func trace(_ offsets: [CGFloat], hz: Int, mode: Mode, horizontal: Bool = false,
-                       fine: Bool = false) throws -> [Output] {
+                       fine: Bool = false, contacts: ((Int, [CGPoint]) -> [CGPoint])? = nil) throws -> [Output] {
         let view = try XCTUnwrap(DesktopViewport(desktopWidth: 600, desktopHeight: 600, in: area))
         var pad = PCFullScreenPad(bounds: area, role: mode == .control ? .control : .desktop,
                                   viewport: mode == .control ? nil : view, fineScrolling: fine)
@@ -20,10 +20,12 @@ final class PCScrollTraceTests: XCTestCase {
         var anchor: CGPoint?
         for (i, offset) in offsets.enumerated() {
             let dx: CGFloat = horizontal ? offset : 0, dy: CGFloat = horizontal ? 0 : offset
-            let points = [CGPoint(x: 180 + dx, y: 220 + dy), CGPoint(x: 260 + dx, y: 220 + dy)]
+            let pair = [CGPoint(x: 180 + dx, y: 220 + dy), CGPoint(x: 260 + dx, y: 220 + dy)]
+            let points = contacts?(i, pair) ?? pair
             let ending = i == offsets.count - 1
             let inputs = mode == .touch ? direct.sample(points, at: Double(i) / Double(hz), ending: ending) :
                 pad.sample(points, at: Double(i) / Double(hz), ending: ending)
+            XCTAssertNil(mode == .touch ? direct.pinchZoom : pad.pinchZoom, "Scroll became zoom at sample \(i)")
             for event in inputs {
                 let v, h: Int
                 switch event {
@@ -49,6 +51,56 @@ final class PCScrollTraceTests: XCTestCase {
         }
         XCTAssertTrue(pad.cancel().isEmpty && direct.cancel().isEmpty)
         return events
+    }
+
+    func testStaggeredFingersAndEarlySpanDriftStillUseTheFirstScrollDelta() throws {
+        // The second fingertip settles slightly later. The pair also changes
+        // span by 6–10 pt, with UIKit alternating contact order.
+        for mode in Mode.allCases {
+            for horizontal in [true, false] {
+                for direction: CGFloat in [-1, 1] {
+                    let path = [0, 4, 12, 24, 32, 0].map { CGFloat($0) * direction }
+                    for fine in [true, false] {
+                        let clean = try trace(path, hz: 60, mode: mode, horizontal: horizontal, fine: fine)
+                        let drift = try trace(path, hz: 60, mode: mode, horizontal: horizontal, fine: fine) { i, pair in
+                            guard i != 0 else { return pair }
+                            let jitter: CGFloat = i == 1 ? 3 : i == 2 ? 4 : 5
+                            let lead: CGFloat = i == 1 ? direction * 4 : 0
+                            let a = CGPoint(x: pair[0].x - jitter, y: pair[0].y + (horizontal ? 0 : lead))
+                            let b = CGPoint(x: pair[1].x + jitter, y: pair[1].y - (horizontal ? 0 : lead))
+                            return i.isMultiple(of: 2) ? [a, b] : [b, a]
+                        }
+                        XCTAssertEqual(drift, clean, "\(mode) fine=\(fine) horizontal=\(horizontal)")
+                    }
+                }
+            }
+        }
+    }
+
+    func testAmbiguousStartWaitsForTheSecondFingerButRealPinchesStayLocal() throws {
+        let start = [CGPoint(x: 155, y: 160), CGPoint(x: 205, y: 220)]
+        let lead = [start[0], CGPoint(x: 205, y: 234)]
+        let together = [CGPoint(x: 205, y: 239), CGPoint(x: 155, y: 189)]
+        var scroll = PCTouchGesture(surface: .desktop(width: 600, height: 600), bounds: area, fineScrolling: true)
+        XCTAssertEqual(scroll.sample(start, at: 0), [])
+        XCTAssertEqual(scroll.sample(lead, at: 0.01), [])
+        XCTAssertNil(scroll.pinchZoom)
+        XCTAssertEqual(scroll.sample(together, at: 0.03), [.scrollAt(x: 180, y: 190, vertical: 120, horizontal: 0)])
+        XCTAssertNil(scroll.pinchZoom)
+
+        for sign: CGFloat in [-1, 1] {
+            var gesture = PCTouchGesture(surface: .desktop(width: 600, height: 600), bounds: area,
+                                         zoom: DesktopZoom(scale: 2), fineScrolling: true)
+            func pair(_ delta: CGFloat) -> [CGPoint] {
+                [CGPoint(x: 170 - delta, y: 220), CGPoint(x: 250 + delta, y: 220)]
+            }
+            XCTAssertEqual(gesture.sample(pair(0), at: 0), [])
+            XCTAssertEqual(gesture.sample(pair(3 * sign), at: 0.01), [])
+            XCTAssertNil(gesture.pinchZoom)
+            XCTAssertEqual(gesture.sample(pair(6 * sign).reversed(), at: 0.02), [])
+            XCTAssertEqual(try XCTUnwrap(gesture.pinchZoom).scale, 2 * (1 + 0.15 * sign), accuracy: 0.001)
+            XCTAssertEqual(gesture.sample(pair(7 * sign), at: 0.03, ending: true), [])
+        }
     }
 
     func testFirstWheelAndReversalAtKnownSampleOffsets() throws {

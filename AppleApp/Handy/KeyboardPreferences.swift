@@ -87,6 +87,7 @@ struct KeyLegend: Equatable {
     let main: String
     var upper: String?
     var guide: String?
+    var symbol: String?
 }
 
 struct KeyboardLegends: Equatable {
@@ -132,7 +133,7 @@ struct KeyboardLegends: Equatable {
         case 57: return KeyLegend(main: pinyin ? "中/英" : english ? "caps lock" : "⇪")
         case 48: return KeyLegend(main: english ? "tab" : "⇥")
         case 51: return KeyLegend(main: english ? "delete" : "⌫")
-        case 36: return KeyLegend(main: english ? "return" : "↩")
+        case 36: return KeyLegend(main: "return", symbol: english ? nil : "return")
         case 55, 54: return KeyLegend(main: "command", upper: "⌘")
         case 58, 61: return KeyLegend(main: "option", upper: "⌥")
         case 59, 62: return KeyLegend(main: "control", upper: "⌃")

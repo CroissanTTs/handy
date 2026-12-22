@@ -442,7 +442,13 @@ struct KeycapText: View {
                     Text(verbatim: upper)
                         .font(.system(size: mac && PCKeyLayout.modifiers.contains(position) ? 15 : 12, weight: .medium))
                 }
-                Text(verbatim: legend.main).font(.system(size: fontSize, weight: mac ? .regular : .medium))
+                if let symbol = legend.symbol {
+                    Image(systemName: symbol).renderingMode(.template)
+                        .font(.system(size: 16, weight: .medium))
+                        .accessibilityLabel(Text(verbatim: legend.main))
+                } else {
+                    Text(verbatim: legend.main).font(.system(size: fontSize, weight: mac ? .regular : .medium))
+                }
             }
             if let guide = legend.guide {
                 Text(verbatim: guide).font(.system(size: 11, weight: .medium))
