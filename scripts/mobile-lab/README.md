@@ -637,6 +637,16 @@ nice -n 19 "$folder/surface" "$folder" full60 1920 1080 --compare-motion
 - `--compare-edge` 每个相位改变最右下像素。它与持续滚动、拖窗和视频的 `--compare-motion` 都不得跳过写入。检查码流摘要和解码像素。只有硬件视频允许码流变化，解码像素仍要相同。
 - [进程能耗、各尺寸结果和限制](../../docs/collaboration/handy-frame-efficiency.md#在写入画布前核对原生画面)。普通运行无需 Rust、屏幕录制或联网。
 
+手动复核两批次时可以保存标准输出交给 [write_result.py](write_result.py)。在仓库根目录用同一份已经准备好的 `surface` 串行运行。下例只需代替上面同一尺寸的两条 `--compare-write` 命令。
+
+```sh
+nice -n 19 "$folder/surface" "$folder" scroll60 1920 1080 --compare-write > "$folder/write-abba.jsonl"
+nice -n 19 "$folder/surface" "$folder" scroll60 1920 1080 --compare-write --reverse > "$folder/write-baab.jsonl"
+nice -n 19 python3 -B scripts/mobile-lab/write_result.py write "$folder/write-abba.jsonl" "$folder/write-baab.jsonl"
+```
+
+首个参数用 `write`、`blink`、`edge` 或 `--compare-motion` 对应的 `scroll60`、`drag60`、`full60`。每次只比较同尺寸、同场景的两批。工具检查试验次序、行宽、计数、总字节与解码摘要。拖窗和全屏视频允许同字节数下的硬件码流差异。若字节数或解码画面有差异，应单独评估码率和画质。重复画面有 30 次有效变化，允许其中一部分用无损图块表示。例如 1440 × 900 使用 26 次滚动加 4 次无损更新。`change_pct` 表示 B 相对 A 的变化，`batch_change_pct` 保留两批各自的结果，包括变化方向相反的情况。
+
 ## Windows RC 30 的静止画面与光标
 
 以下检查用固定版本的 Windows 发送代码和 Apple `PCDecoder`。不接入正在运行的 Handy。先核对版本选择，再依次运行，不能并行。

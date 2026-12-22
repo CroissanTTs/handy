@@ -195,6 +195,76 @@ class Measurements(unittest.TestCase):
             with self.assertRaises(ValueError):
                 with_scan_switch(invalid)
 
+    def test_write_report_computes_both_orders_without_requiring_a_saving(self):
+        from write_result import compare
+        common = dict(source='scroll60', width=1366, height=768, pitch=5504, stride=True,
+                      warmup=12, samples=120, decoded=33, scroll=30, video=0, unchanged=90,
+                      stream='e' * 64, pixels='1' * 64, wire_bytes_including_warmup=8000,
+                      ordinary_tiles=False, fresh_offset=False, reused_offsets=26, rescan=False,
+                      lossless_updates=0, lossless_bytes=0, cpu_ms=2, p95_ms=3, million_instructions=5, performance_core_share=1)
+        batches = [[dict(common, force_write=c == 'a', skipped_writes=0 if c == 'a' else 30,
+                         mJ=2 if c == 'a' else energy) for c in order]
+                   for order, energy in [('abba', 1), ('baab', 4)]]
+        result = compare('write', batches)
+        self.assertEqual(result['mJ']['batch_change_pct'], [-50, 100])
+        self.assertEqual(result['mJ']['change_pct'], 25)
+        self.assertEqual(result['skipped_writes'], 30)
+        fallback = [[dict(r, scroll=26, reused_offsets=14, lossless_updates=4, lossless_bytes=904)
+                     for r in group] for group in batches]
+        self.assertEqual(compare('write', fallback)['skipped_writes'], 30)
+        for changes in (dict(lossless_updates=3), dict(lossless_bytes=0), dict(scroll=25)):
+            with self.assertRaises(ValueError):
+                compare('write', [[dict(r, **changes) for r in group] for group in fallback])
+        for bad in [batches[::-1], batches[:1], [batches[0]] * 2]:
+            with self.assertRaises(ValueError):
+                compare('write', bad)
+        for key, value in [('pitch', 5464), ('decoded', 32), ('unchanged', 91), ('force_write', 1),
+                           ('skipped_writes', 30), ('stream', 'd' * 64), ('source', 'full60'),
+                           ('mJ', 0), ('p95_ms', float('inf')), ('performance_core_share', 1.1)]:
+            damaged = [dict(batches[0][0], **{key: value})] + batches[0][1:]
+            with self.assertRaises(ValueError, msg=key):
+                compare('write', [damaged, batches[1]])
+        # Invalid values repeated in every row must not become a valid control.
+        for mode, key, value in [('blink', 'repair_packets', -1), ('write', 'pixels', 'x' * 64),
+                                 ('write', 'pitch', 5400), ('write', 'samples', True)]:
+            with self.assertRaises(ValueError, msg=key):
+                compare(mode, [[dict(r, **{key: value}) for r in group] for group in batches])
+
+    def test_write_report_checks_repairs_and_only_allows_hardware_bitstream_variation(self):
+        from write_result import compare
+        common = dict(source='scroll60', width=1366, height=768, pitch=5504, stride=True,
+                      warmup=12, samples=120, decoded=68, scroll=0, video=0, unchanged=58,
+                      stream='e' * 64, pixels='1' * 64, wire_bytes_including_warmup=8000,
+                      ordinary_tiles=False, fresh_offset=False, reused_offsets=0, repair_packets=6,
+                      cpu_ms=2, p95_ms=3, mJ=1, million_instructions=5, performance_core_share=0.5)
+        batches = [[dict(common, force_write=c == 'a', skipped_writes=0 if c == 'a' else 64)
+                    for c in order] for order in ('abba', 'baab')]
+        self.assertEqual(compare('blink', batches)['skipped_writes'], 64)
+        for group in batches:
+            for row in group:
+                row['repair_packets'] += 1
+        with self.assertRaises(ValueError):
+            compare('blink', batches)
+        for group in batches:
+            for row in group:
+                del row['repair_packets']
+                row.update(source='full60', video=120, decoded=132, unchanged=0, skipped_writes=0)
+        batches[1][2]['stream'] = 'd' * 64
+        self.assertFalse(compare('full60', batches)['same_stream'])
+        batches[1][2]['pixels'] = '2' * 64
+        with self.assertRaises(ValueError):
+            compare('full60', batches)
+        # At width 1440 the production scroll policy can send 8 of 120
+        # continuous updates as ordinary tiles. All 132 samples must decode.
+        for group in batches:
+            for row in group:
+                row.update(source='scroll60', width=1440, height=900, pitch=5760, video=0, scroll=112,
+                           stream='e' * 64, pixels='1' * 64, reused_offsets=92)
+        self.assertEqual(compare('scroll60', batches)['skipped_writes'], 0)
+        batches[1][2]['scroll'] = 120
+        with self.assertRaises(ValueError):
+            compare('scroll60', batches)
+
     def test_native_write_study_only_blocks_arming_and_counts_proven_duplicates(self):
         from build import CORE, with_write_switch
         source = (CORE / "MacFrameEncoder.swift").read_text()
