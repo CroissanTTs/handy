@@ -616,6 +616,39 @@ nice -n 19 "$folder/surface" "$folder" scroll60 1920 1080 --compare-repeat
 
 每轮 12 次预热与 120 次计量，使用模拟的取样时刻。每四次依次给出变化画面、像素相同的新对象、沿用该对象两次。A 保持上次发送时的对象标识，B 在比较整张图一致后更新弱引用。每个尺寸按 A、B、B、A 执行。除首次预览，只有每四次中的第一张能发出图块更新。其余三次均须无包。验证含预热的 33 张画面逐一可解码，码流和绘制后的像素摘要逐轮相同。`scroll` 和 `lossless_updates` 分别记录正式段内复制滚动与完整无损更新次数，两项相加应为 30。`lossless_bytes` 只计这类完整无损更新的字节数。未修复的预览图块需要重新发送，不以复制次数代替画质检查。
 
+## 写入画布前确认重复采集
+
+沿用[采集行宽](#采集行宽与发送进程开销)一节的 `folder` 和 `surface`。A 保留相同对象的复用，每张新采集图都先写入画布再检查变化。B 在确认过重复画面后，最多尝试两张新图。未发现重复时不额外读取图像。测试开关只阻止 A 打开这个窗口。两边使用同样的桌面、光标、位移检查和压缩器。
+
+```sh
+nice -n 19 "$folder/surface" "$folder" scroll60 1920 1080 --compare-write
+nice -n 19 "$folder/surface" "$folder" scroll60 1920 1080 --compare-write --reverse
+nice -n 19 "$folder/surface" "$folder" scroll60 1366 768 --compare-blink
+nice -n 19 "$folder/surface" "$folder" scroll60 1366 768 --compare-edge
+nice -n 19 "$folder/surface" "$folder" scroll60 1920 1080 --compare-motion
+nice -n 19 "$folder/surface" "$folder" drag60 1920 1080 --compare-motion
+nice -n 19 "$folder/surface" "$folder" full60 1920 1080 --compare-motion
+```
+
+每组先跑 ABBA，再加 `--reverse` 跑 BAAB。批量复查时将第二批的场景和尺寸顺序也反过来。先核对每行 `force_write`、`skipped_writes` 与 `unchanged`。前两项指强制写入和实际省掉的画布写入数，后一项是没有输出的次数。每轮预热 12 次、计量 120 次。取样使用合成时钟。
+
+- `--compare-write` 每四次给一张变化画面、一张内容相同的新采集图、两次相同对象。B 应省掉 30 次写入，A 和 B 都有 90 次不发包。较早的 `--compare-repeat` 仍仅检查同一对象复用，双方都关闭写入前核对。
+- `--compare-blink` 每两个相位改变最右下的一个像素，往返经过 16 个相位。计量段有 56 次单点变化和 64 次重复。每次变化都要有无损补丁，重复时允许发送 `repair_packets` 记录的修复包。B 应省掉 64 次写入。内容相同仍要完成旧 JPEG 的无损修复。
+- `--compare-edge` 每个相位改变最右下像素。它与持续滚动、拖窗和视频的 `--compare-motion` 都不得跳过写入。检查码流摘要和解码像素。只有硬件视频允许码流变化，解码像素仍要相同。
+- [进程能耗、各尺寸结果和限制](../../docs/collaboration/handy-frame-efficiency.md#在写入画布前核对原生画面)。普通运行无需 Rust、屏幕录制或联网。
+
+## Windows RC 30 的静止画面与光标
+
+以下检查用固定版本的 Windows 发送代码和 Apple `PCDecoder`。不接入正在运行的 Handy。先核对版本选择，再依次运行，不能并行。
+
+```sh
+nice -n 19 env PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/apple/bin/python -IB -m pytest -q -p no:cacheprovider scripts/test_apple_windows_releases.py
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-30 --sessions-only repeat
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-30 --sessions-only scroll
+```
+
+`repeat` 比较 [Windows RC 30](https://github.com/CroissanTTs/handy/blob/d2504130e9c8cfab86119eefc816df1c72a6b23a/tests/pc_repeat_capture.py) 可修改图片和只读采集图两种输入的每个原始包。在 1180 × 820、1366 × 768、1661 × 1080、1920 × 1080、2560 × 1440 上分别跑办公和自动模式。Apple 端核对初图、8 次纯光标变化和末尾单像素修改，另有 16 次静止时不发包。每步确认像素、光标状态和序号，末尾复查保留的第一张图。`scroll` 沿用 RC 29 的 18 组回放。
+
 ## 窄栏滚动与实时链路
 
 先按上一节建立私有目录，准备 `portable` 素材并构建 `surface`。固定采集行宽，只对照窄栏滚动策略。每次只执行一条命令。四行的 `ordinary_tiles` 应为真、假、假、真，`stride` 均为真。同一尺寸四次的 `decoded` 均应为 132，`pixels` 应完全相同。
