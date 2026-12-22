@@ -170,7 +170,7 @@ def test_reviewed_source_list_matches_product_inputs():
             'docs/collaboration/windows-apple-rc28.md', 'docs/release-0.15.0-rc.28.md',
             'docs/release-0.15.0-rc.29.md', 'tests/pc_scroll_decode.py',
             'docs/release-0.15.0-rc.30.md', 'tests/pc_repeat_capture.py',
-            'docs/release-0.15.0-rc.31.md', 'tests/pc_scroll_capture.py',
+            'docs/release-0.15.0-rc.31.md', 'tests/pc_scroll_capture.py', 'tests/pc_mapped_capture.py',
             'docs/collaboration/windows-apple-android-rc22.md', 'docs/release-android-0.15.0-rc.22.md',
             'docs/collaboration/windows-apple-android-rc23.md', 'docs/release-android-0.15.0-rc.23.md',
             'docs/collaboration/windows-apple-android-rc24.md', 'docs/release-android-0.15.0-rc.24.md',

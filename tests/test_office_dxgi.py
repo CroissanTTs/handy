@@ -71,6 +71,20 @@ def test_mapped_bgra_padded_rows_copied_before_unmap():
         dxgi._pixels(mapped, (1,2))
 
 
+def test_synthetic_mapped_cpu_phases_cover_idle_partial_and_full_motion(monkeypatch):
+    from tests.pc_mapped_capture import measure
+
+    monkeypatch.setattr(dxgi, '_call', lambda *args: pytest.fail('must not access a display'))
+    rows = {name: (phases, p95) for name, phases, p95 in measure((641, 504), samples=2)}
+    assert set(rows) == {'idle', 'duplicate', 'single', 'scroll-mobile', 'scroll-pc', 'repaint'}
+    assert rows['idle'][0][0] == 0
+    for name, (phases, p95) in rows.items():
+        assert len(phases) == 5 and min(phases) >= 0
+        assert p95 >= phases[-1]
+        if not name.startswith('scroll-'):
+            assert phases[3] == 0
+
+
 def test_static_timeout_skips_readback_and_failed_copy_always_releases_frame(monkeypatch):
     device = object.__new__(dxgi.DesktopDuplication)
     device.duplication = object()

@@ -375,6 +375,7 @@ tests/pc_device_page_smoke.py
 tests/pc_click_page_smoke.py
 tests/pc_shortcut_smoke.py
 tests/pc_performance_smoke.py
+tests/pc_mapped_capture.py
 tests/pc_repeat_capture.py
 tests/pc_scroll_capture.py
 tests/pc_scroll_decode.py
