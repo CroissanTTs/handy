@@ -197,6 +197,7 @@ footer{padding:20px 2px}
  <option value="70">Apple 70</option><option value="70mac65">移动 70 · Mac 65</option><option value="69mac70">移动 69 · Mac 70</option><option value="69">Apple 69</option><option value="69mac65">移动 69 · Mac 65</option><option value="64mac69">移动 64 · Mac 69</option><option value="68">Apple 68</option><option value="64mac68">移动 64 · Mac 68</option><option value="68mac65">移动 68 · Mac 65</option><option value="67">Apple 67</option><option value="64mac67">移动 64 · Mac 67</option><option value="67mac65">移动 67 · Mac 65</option><option value="64mac66">移动 64 · Mac 66</option><option value="64mac65">移动 64 · Mac 65</option><option value="64">Apple 64</option><option value="63mac64">移动 63 · Mac 64</option><option value="64mac63">移动 64 · Mac 63</option><option value="63">Apple 63</option><option value="55mac63">移动 55 · Mac 63</option><option value="58mac63">移动 58 · Mac 63</option><option value="59mac63">移动 59 · Mac 63</option><option value="60mac63">移动 60 · Mac 63</option><option value="62mac63">移动 62 · Mac 63</option><option value="63mac62">移动 63 · Mac 62</option><option value="63mac60">移动 63 · Mac 60</option><option value="63mac59">移动 63 · Mac 59</option><option value="63mac58">移动 63 · Mac 58</option><option value="62">Apple 62</option><option value="55mac62">移动 55 · Mac 62</option><option value="58mac62">移动 58 · Mac 62</option><option value="59mac62">移动 59 · Mac 62</option><option value="60mac62">移动 60 · Mac 62</option><option value="62mac60">移动 62 · Mac 60</option><option value="62mac59">移动 62 · Mac 59</option><option value="62mac58">移动 62 · Mac 58</option><option value="60">Apple 60</option><option value="55mac60">移动 55 · Mac 60</option><option value="58mac60">移动 58 · Mac 60</option><option value="59mac60">移动 59 · Mac 60</option><option value="60mac59">移动 60 · Mac 59</option><option value="60mac58">移动 60 · Mac 58</option><option value="59">Apple 59</option><option value="55mac59">移动 55 · Mac 59</option><option value="58mac59">移动 58 · Mac 59</option><option value="59mac58">移动 59 · Mac 58</option><option value="58">Apple 58</option><option value="55mac58">移动 55 · Mac 58</option><option value="57mac58">移动 57 · Mac 58</option><option value="58mac57">移动 58 · Mac 57</option><option value="58mac56">移动 58 · Mac 56</option><option value="57">Apple 57</option><option value="55mac57">移动 55 · Mac 57</option><option value="57mac56">移动 57 · Mac 56</option><option value="56">Apple 56</option><option value="55mac56">移动 55 · Mac 56</option><option value="55">Apple 55</option><option value="53mac55">移动 53 · Mac 55</option><option value="47mac55">移动 47 · Mac 55</option><option value="54">Apple 54</option><option value="53mac54">移动 53 · Mac 54</option><option value="52mac54">移动 52 · Mac 54</option><option value="47mac54">移动 47 · Mac 54</option><option value="53">Apple 53</option><option value="52mac53">移动 52 · Mac 53</option><option value="47mac53">移动 47 · Mac 53</option><option value="52">Apple 52</option><option value="51mac52">移动 51 · Mac 52</option><option value="47mac52">移动 47 · Mac 52</option><option value="51">Apple 51</option><option value="50mac51">移动 50 · Mac 51</option><option value="49mac51">移动 49 · Mac 51</option><option value="47mac51">移动 47 · Mac 51</option><option value="50">Apple 50</option><option value="49mac50">移动 49 · Mac 50</option><option value="47mac50">移动 47 · Mac 50</option><option value="49">Apple 49</option><option value="47mac49">移动 47 · Mac 49</option><option value="48">Apple 48</option><option value="47mac48">移动 47 · Mac 48</option><option value="47">Apple 47</option><option value="46">Apple 46</option><option value="45">Apple 45</option><option value="44">Apple 44</option><option value="43">Apple 43</option><option value="42">Apple 42</option></select>
  <select id="route" aria-label="连接方向"></select>
  <select id="suite" aria-label="Windows 和 Android 对照版本">
+  <option value="rc29a34">Windows 0.15 RC 29 · Android 0.15 RC 34</option>
   <option value="rc29a33">Windows 0.15 RC 29 · Android 0.15 RC 33</option>
   <option value="rc29a32">Windows 0.15 RC 29 · Android 0.15 RC 32</option>
   <option value="rc29a31">Windows 0.15 RC 29 · Android 0.15 RC 31</option>
@@ -449,6 +450,7 @@ const macTrials={phone:[189.31,1145],pad:[179.45,1153]}
 const availableBuilds=new Set(Array.from($('build').options,item=>item.value))
 // Keep explicit historical links and saved checks limited to selectable pairs.
 const availableSuites=new Set(Array.from($('suite').options,item=>item.value))
+const suite89='rc29a34'
 const pairedSuites=new Set([...availableSuites].filter(id=>/^rc(?:28|29)a\d{2}$/.test(id)))
 const mixedBuild=build=>availableBuilds.has(build)&&build.includes('mac')
 function buildKey(id,selection=$('build').value){
@@ -486,7 +488,7 @@ const supportsRC8=()=>Number($('build').value.slice(-2))>=52
 const currentBuilds=()=>release51()||supportsRC8()
 const defaultPC=()=>{
  const newest=Math.max(...$('build').value.split('mac').map(Number))
- return newest>=89?'rc29a33':newest>=88?'rc29a31':newest>=87?'rc29a29':newest>=86?'rc28a25':newest>=85?'rc27a22':newest>=84?'rc26a20':newest>=82?'rc25a17':newest>=80?'rc24a16':newest>=78?'rc23a14':newest>=74?'rc22a13':newest>=72?'rc21':newest>=71?'rc20':newest>=68?'rc19':newest>=66?'rc18':newest>=65?'rc17':newest>=64?'rc16':newest>=62?'rc14':newest>=58?'rc9':'rc8'
+ return newest>=89?suite89:newest>=88?'rc29a31':newest>=87?'rc29a29':newest>=86?'rc28a25':newest>=85?'rc27a22':newest>=84?'rc26a20':newest>=82?'rc25a17':newest>=80?'rc24a16':newest>=78?'rc23a14':newest>=74?'rc22a13':newest>=72?'rc21':newest>=71?'rc20':newest>=68?'rc19':newest>=66?'rc18':newest>=65?'rc17':newest>=64?'rc16':newest>=62?'rc14':newest>=58?'rc9':'rc8'
 }
 function recentAndroid(){
  if(!supportsRC8())return 0
@@ -871,6 +873,10 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
  ...(android&&androidBuild>=30?[
    ['tabs30','窄屏切机与标签','在手机横屏或平板小窗口中，打开有同名目标的切换器。当前会话要可见，底部动作不挡住列表。试仅显示、切回、单独关闭和中断恢复。未确认暂停的旧主机应保留断开确认。'],
    ['header30','键盘标题与撤权','用无私密内容的测试文字和空白文档，打开电脑键盘。检查功能栏、配色入口、本机粘贴和剪贴板。选修饰键、取消、切机和撤权后检查显隐。旧按钮不得向其他会话发送。']
+ ]:[]),
+ ...(android&&androidBuild>=34?[
+   ['trial34','同页五键试按','分别从设置与会话里的配列与配色进入。Windows 在左，Mac 在右。试按行依次为 Shift、A、C、V、回车，点字母或换系统后 Shift 取消高亮，远端不应收到输入。确认本页能直接改配列或地区、按键下沉特效和配色。可用高度达到 480 dp 时固定预览，短横屏随页面滚动。Android 扩展默认收起。'],
+   ['readings34','窄屏连接读数','点开信号图标。核对有实际读数时，往返时间、下载速度、接收帧率的图标、数字和单位在窄屏或分屏下都能看清，不截断或重叠。没有 320 dp 测试条件时保留待测。接收帧率不能代替面板实显。']
  ]:[]),
  ...(android&&androidBuild>=33?[
    ['chord33','组合变化与旧操作','在测试文档里选左 Ctrl，再加选右 Shift 并取消右 Shift。先前的取消或单独发送不能清空或送出当前组合。随后选择左 Shift 并单独发送，只应收到一次当前组合。无法复现旧操作时标为待测。']
@@ -1398,7 +1404,7 @@ function openBuild(){
   supportsRC8()&&requested?.[3]==='-rc23a14'?'rc23a14':
   supportsRC8()&&requested?.[3]==='-rc22a13'?'rc22a13':
   supportsRC8()&&requested?.[3]==='-rc22'?'rc22':
-  requested&&!requested[3]&&Math.max(...requested[1].split('mac').map(Number))>=89?'rc29a33':
+  requested&&!requested[3]&&Math.max(...requested[1].split('mac').map(Number))>=89?suite89:
   requested&&!requested[3]&&Math.max(...requested[1].split('mac').map(Number))>=88?'rc29a31':
   requested&&!requested[3]&&Math.max(...requested[1].split('mac').map(Number))>=87?'rc29a29':
   requested&&!requested[3]&&Math.max(...requested[1].split('mac').map(Number))>=86?'rc28a25':

@@ -1,5 +1,13 @@
 # Windows 与 Mac 双向控制
 
+## Apple 89 与 Android RC 34
+
+[Android 控制 Mac](handy-device-check.html#apple89-androidmac-rc29a34) · [Android 控制 Windows RC 29](handy-device-check.html#apple89-androidpc-rc29a34) · [共用 M18](handy-design-v2-controls.md#m18) · [Android 逐控件证据](https://github.com/CroissanTTs/handy/blob/030d5d4998870660b82ca9e98b62d4333f4249a9/docs/collaboration/windows-apple-android-rc34.md)
+
+- [RC 34 源码](https://github.com/CroissanTTs/handy/blob/f52dcc6736032d6ce46645b8059945211459983d/patches/android.patch#L17268-L17560)与 W-066 的正式入口一致。从设置与会话的配列与配色进入同一页，平台下方直接提供 Shift、A、C、V 和回车键。按可用高度 480 dp 分开核对固定预览和整页滚动。Android 额外的 13 键试按在页面尾部默认折叠。现场再核对 320 dp 窄屏连接读数与本地试按不会触发远端操作。
+- RC 34 对照 Apple eadf0cb 的 27 组 175 个控件记录中，137 项对齐，38 项保留平台差异，未核对 0 项。当前共用表只调整 M18.1 与 M18.2 的入口说明和源码定位，正式原图未变。以上为源码核对。
+- 20 个传输类从 RC 31 到 RC 34 内容相同。RC 34 的 Mac 合成主机与 Android JVM 查看端、控制端各确认 9 帧，其中 7 次保护画面、2 次返回桌面。未连接实机，不能据此确认现场锁屏、系统权限和触屏效果。Windows 仍使用 RC 29，沿用下节的回环数据。
+
 ## Apple 89 与 Windows RC 29、Android RC 32 和 33
 
 [Apple 构建源码](https://github.com/CroissanTTs/handy/tree/562490c0e7151e33bf8dfef0e24b20d0c1982567)与 [Windows RC 29](https://github.com/CroissanTTs/handy/tree/316efbab7b292edae51b9c39990ef721b96fc05f) 在同一台 Mac 通过合成图像和临时身份互通。双向功能回环 93 项通过。运动回环另跑 6 项，[Windows 控制 Mac](handy-device-check.html#apple89-pcmac-rc29a33) 的三段合成画面均收到 24 个不同阶段。没有控制真实电脑、切换实际空间或访问系统剪贴板。

@@ -1,10 +1,10 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。当前 Apple 构建 89 对照 Windows 0.15 RC 29、Android 0.15 RC 33。按实际连接的两个版本记录。旧版链接保留各自的验收结果。代码和核对方向见 [Apple 使用说明](apple-prototype.md#apple-89-的连续滚动和键盘粘贴)，跨端进度见[双方交接](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。当前 Apple 构建 89 对照 Windows 0.15 RC 29、Android 0.15 RC 34。按实际连接的两个版本记录。旧版链接保留各自的验收结果。代码和核对方向见 [Apple 使用说明](apple-prototype.md#apple-89-的连续滚动和键盘粘贴)，跨端进度见[双方交接](collaboration/apple-status.json)。
 
 ## Apple 89 实机检查
 
-[Windows 控制 Mac](collaboration/handy-device-check.html#apple89-pcmac-rc29a33) · [Android 控制 Mac](collaboration/handy-device-check.html#apple89-androidmac-rc29a33) · [Mac 控制 Windows](collaboration/handy-device-check.html#apple89-macpc-rc29a33) · [iPad 控制 Mac](collaboration/handy-device-check.html#apple89-pad-rc29a33) · [iPad 控制 Windows](collaboration/handy-device-check.html#apple89-padpc-rc29a33) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple89-phone-rc29a33) · [iPhone 控制 Windows](collaboration/handy-device-check.html#apple89-phonepc-rc29a33) · [Android 控制 Windows](collaboration/handy-device-check.html#apple89-androidpc-rc29a33)
+[Windows 控制 Mac](collaboration/handy-device-check.html#apple89-pcmac-rc29a34) · [Android 控制 Mac](collaboration/handy-device-check.html#apple89-androidmac-rc29a34) · [Mac 控制 Windows](collaboration/handy-device-check.html#apple89-macpc-rc29a34) · [iPad 控制 Mac](collaboration/handy-device-check.html#apple89-pad-rc29a34) · [iPad 控制 Windows](collaboration/handy-device-check.html#apple89-padpc-rc29a34) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple89-phone-rc29a34) · [iPhone 控制 Windows](collaboration/handy-device-check.html#apple89-phonepc-rc29a34) · [Android 控制 Windows](collaboration/handy-device-check.html#apple89-androidpc-rc29a34)
 
 1. **保持现场条件一致。** 由机主选择设备并批准真实会话。沿用已配对身份，不为测试清除权限。使用[同一组合成素材](../scripts/mobile-lab/README.md#在-mac-与-windows-上播放相同画面)，核对版本、分辨率、缩放、策略和网络。先测静止，再测整页滚动、固定栏内滚动和切换桌面。记录起滚、反向、停止后清晰度、光标落点和最长停顿。
 2. **检查键盘与剪贴板。** 仅使用无敏感信息的测试文本和空白文档。选择修饰键后再改变组合，旧的取消、单独发送和粘贴都应失效。测试收起键盘、切机、撤权后的迟到操作。确认正常粘贴只出现一次，保留首尾空格、连续空行和表情。核对[共用 M18](collaboration/handy-design-v2-controls.md#m18)的五键试按和短横屏滚动。试按不能发往远端。
