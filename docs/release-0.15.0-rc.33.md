@@ -1,6 +1,6 @@
 # Handy Windows RC 33
 
-完整解压 `Handy-Windows-0.15.0-rc.33.zip`，在该目录运行 `Handy.exe`。手机继续用 [`Handy-Android-0.15.0-rc.36.apk`](release-android-0.15.0-rc.36.md)。本版更新电脑之间的剪贴板和停止共享时的清理，沿用现有配对和已授予的权限。没有调整分辨率、编码或帧率。
+完整解压 `Handy-Windows-0.15.0-rc.33.zip`，在该目录运行 `Handy.exe`。手机可安装 [`Handy-Android-0.15.0-rc.37.apk`](release-android-0.15.0-rc.37.md)，也兼容 [Android RC 36](release-android-0.15.0-rc.36.md)。本版更新电脑之间的剪贴板和停止共享时的清理，沿用现有配对和已授予的权限。没有调整分辨率、编码或帧率。
 
 ## 远端刚复制的文字不会再被上一次粘贴覆盖
 

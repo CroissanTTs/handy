@@ -1,9 +1,10 @@
 # 在独立 Android 模拟器验证画面与输入
 
-Android RC 36 对照 Apple 92 的[移动端控件表](../../docs/collaboration/windows-apple-android-rc36.md)。可以直接用实际编译的控件、合成消息和内存剪贴板复查，无需真实设备。
+Android RC 37 对照 Apple 93 的[移动端控件表](../../docs/collaboration/windows-apple-android-rc37.md)。可以直接用实际编译的控件、合成消息和内存剪贴板复查，无需真实设备。
 
 - `SessionChromeParityTest` 和 `AppleControlsTest` 检查可见键帽、实体 Control / Command + V、映射与转发状态。`KeyboardParityTest` 核对弹出键盘、收起键盘和电脑键盘的图形与操作。
-- 仓库根目录运行 `python -m pytest -q tests/test_android_paste_confirmed.py tests/test_pc_input_clipboard.py`，检验两种通道和失效场景。链路对照单独运行 `python -m pytest -q -s tests/android_clipboard_timing.py`，需要 JDK。它使用本机回环与合成内容，打印匿名计时，不读写本机剪贴板。
+- `SessionChromeParityTest.railFitsBothDevicesWithFixedCollapseAndRealIcons` 校验前台控制条的实际矢量图、方向和尺寸。`WorkspaceParityTest.fileSelectionReviewAndNarrowerGrantsKeepTheCurrentFolderClear` 在 5 种宽高上检查跨页选择、上传位置与撤权。渲染开启后生成 10 个 `workspace-transfer-*.png` 离线状态。
+- 仓库根目录运行 `python -m pytest -q tests/test_android_mobile_clipboard.py tests/test_android_paste_confirmed.py tests/test_pc_input_clipboard.py`，检查前台复制版本、菜单复制后的连贴、输入法给出的正文以及两种通道的失效场景。链路对照单独运行 `python -m pytest -q -s tests/android_clipboard_timing.py`，需要 JDK。它使用本机回环与合成内容，打印匿名计时，不读写本机剪贴板。
 - 复查已有设备、滚动与语音时，可继续使用下列 RC 35 添加的用例。
 
 - `WorkspaceParityTest.m02*` 核对刷新范围、进度环首帧、精确的三个筛选项、添加页主动查找及关闭取消。用 `workspace-status-old-390.png`、`workspace-status-old-1024.png`、`workspace-status-progress-1024.png` 观察旧端提示和按钮。

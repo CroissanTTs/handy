@@ -13,10 +13,10 @@ PAGES = (5, 5, 8, 6, 4, 5, 5, 8, 4, 4, 5, 9, 4, 5, 5, 8, 7, 8, 9, 6, 4, 5, 4, 8,
 
 def test_each_apple_control_has_a_review_and_a_stable_address():
     audit = json.loads((ROOT / "docs/collaboration/android-v2-controls.json").read_text("utf-8"))
-    assert audit["reference"]["sha256"] == "0d3b0b4c779708f2f61a3446e13694b89c9d4153e8d853935dffd5363f31c51b"
-    assert audit["reference"]["build"] == 92
-    assert audit["reference"]["revision"] == "44f96218b5150247130a8b0795f37c6110844ad9"
-    assert audit["reference"]["mobileSource"] == "cc8a47d1af2146f940db39f443e87f7f8d93e3ff"
+    assert audit["reference"]["sha256"] == "bab9c116bc66c407ab35e8c8c0d0db9b7aa55b19092b295e11b9ea0c215ddd11"
+    assert audit["reference"]["build"] == 93
+    assert audit["reference"]["revision"] == "aed89c9d866894ed1c417f7b2a39f641133a416b"
+    assert audit["reference"]["mobileSource"] == "c82805e0953eb0feb191f4d835b0a474cd260878"
     assert f'versionName "{audit["android"]}"' in PATCH
     pages = [(f"M{i:02}", count) for i, count in enumerate(PAGES, start=1)]
     assert [(p["page"], p["items"]) for p in audit["pages"]] == pages
@@ -31,6 +31,8 @@ def test_each_apple_control_has_a_review_and_a_stable_address():
     by_id = {(row["page"], row["row"]): row for row in rows}
     assert by_id["M20", 6]["control"] == "外接键、转发中"
     assert by_id["M22", 2]["control"] == "系统粘贴、实体 Command 加 V、Mac 的 Control 加 V"
+    assert "确认后只发送目标粘贴键" in by_id["M22", 2]["evidence"]
+    assert "再次复制同文" in by_id["M22", 2]["evidence"]
     assert "PasteShortcut.keycap(macPeer,stroke)" in PATCH
     assert "layout.mappedControlPaste(left,right)" in PATCH
     assert 'features.contains("clipboard-input-v1")' in PATCH

@@ -1,15 +1,59 @@
 package com.limelight.control;
 
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.TextView;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 /** Review the actual UI tree even when saving preview images is disabled. */
 final class MobileActionChecks {
     private MobileActionChecks() {}
+
+    // Compare the rendered ink against the known vector at the same size and tint.
+    // A plain arrow, a string fallback or an invisible image must fail the check.
+    static void checkIcon(String label,ImageView icon,int expected) {
+        checkIcon(label,icon,expected,icon.getColorFilter());
+    }
+
+    static void checkIcon(String label,ImageView icon,int expected,android.graphics.ColorFilter tint) {
+        assertEquals(label,View.VISIBLE,icon.getVisibility());
+        assertEquals(label,1f,icon.getAlpha(),0f);
+        assertTrue(label+" missing vector",icon.getDrawable()!=null);
+        int w=icon.getWidth(),h=icon.getHeight();
+        assertTrue(label+" has no bounds",w>0&&h>0);
+        ImageView sample=new ImageView(icon.getContext());
+        sample.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        sample.setImageResource(expected);
+        sample.setColorFilter(tint);
+        sample.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
+        sample.layout(0,0,w,h);
+        Bitmap actual=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+        Bitmap reference=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+        try {
+            // Compare the face only. The badge plate changes fill with selection.
+            android.graphics.drawable.Drawable background=icon.getBackground();
+            try {
+                icon.setBackground(null);
+                icon.draw(new Canvas(actual));
+            } finally {
+                icon.setBackground(background);
+            }
+            assertFalse(label+" has no ink",actual.sameAs(reference));
+            sample.draw(new Canvas(reference));
+            assertTrue(label+" does not match the reference vector",actual.sameAs(reference));
+        } finally {
+            reference.recycle();
+            actual.recycle();
+        }
+    }
 
     // A weighted caption may be remeasured at its final width after its parent's
     // height was fixed. Check the actual last line, not just the touch target.

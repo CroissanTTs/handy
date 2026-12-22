@@ -1089,6 +1089,23 @@ public class SessionChromeParityTest {
         assertFalse(OfficeToolbar.railFits(host,visible));
     }
 
+    private static void checkRailIcon(ViewGroup slot,String label) {
+        int expected=switch(label) {
+            case "画面" -> com.limelight.R.drawable.handy_ui_display;
+            case "操作方式，鼠标" -> com.limelight.R.drawable.handy_ui_cursorarrow;
+            case "输入" -> com.limelight.R.drawable.handy77_keyboard;
+            case "收起工具栏" -> com.limelight.R.drawable.handy_ui_chevron_right;
+            case "展开工具栏" -> com.limelight.R.drawable.handy_ui_chevron_left;
+            default -> throw new AssertionError(label);
+        };
+        ImageView face=(ImageView)slot.getChildAt(0);
+        int size=label.equals("输入")?23:label.equals("操作方式，鼠标")?19:22;
+        assertEquals(label,size,face.getWidth());
+        assertEquals(label,size,face.getHeight());
+        MobileActionChecks.checkIcon(label,face,expected,
+                new android.graphics.PorterDuffColorFilter(0xffffffff,android.graphics.PorterDuff.Mode.SRC_IN));
+    }
+
     @Test public void railFitsBothDevicesWithFixedCollapseAndRealIcons() throws Exception {
         Activity a=Robolectric.buildActivity(Activity.class).create().get();
         for(String theme:new String[]{"light","dark"}) {
@@ -1119,7 +1136,7 @@ public class SessionChromeParityTest {
                     ViewGroup slot=(ViewGroup)required(rail,label);
                     assertEquals(58,slot.getWidth());
                     assertTrue(slot.getHeight()>=44&&slot.getHeight()<=56);
-                    assertNotNull(((ImageView)slot.getChildAt(0)).getDrawable());
+                    checkRailIcon(slot,label);
                     assertEquals(0xffffffff,((TextView)slot.getChildAt(1)).getCurrentTextColor());
                 }
                 if(size[0]==390||size[0]==768||size[0]==1180||size[0]==820||size[0]==667)
@@ -1134,6 +1151,7 @@ public class SessionChromeParityTest {
                 assertEquals((size[1]-size[2])/2f,rail.getY()+30,.5f);
                 if(size[0]==390)render(root,"folded-"+theme);
                 if(size[0]==1180&&size[1]==820)render(root,"compare-screen-"+theme);
+                checkRailIcon((ViewGroup)required(rail,"展开工具栏"),"展开工具栏");
                 click(rail,"展开工具栏");
             }
             tools.close();

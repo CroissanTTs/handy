@@ -218,6 +218,12 @@ public final class OfficeVideoSurfaceTest {
                     latch(view,texture);waitFor(()->cb.rendered==3);
                     view.pause();waitFor(()->MediaCodec.live==0);check(Surface.live==0,"pause releases worker-owned surface");
                     check(view.displayedSurface(321,181)==null,"a cancelled H no longer owns a readable surface");
+                    // The old reader may reach submit only after pause has advanced the surface epoch.
+                    int queuedBeforePause=MediaCodec.queued;
+                    Callback retired=new Callback(){@Override public boolean cancelledBeforeSubmit(){return true;}};
+                    view.submit(frame(4,true),retired);
+                    check(retired.cancelled==1&&retired.failed==0&&retired.rendered==0&&MediaCodec.queued==queuedBeforePause,
+                            "retired reset must never begin the next decoder segment");
                     view.submit(frame(4,false),cb);waitFor(()->cb.failed==1);
                     view.submit(frame(4,true),cb);waitFor(()->MediaCodec.renders==4);
                     view.onSurfaceTextureUpdated(texture);

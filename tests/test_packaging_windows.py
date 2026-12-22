@@ -186,6 +186,7 @@ def test_reviewed_source_list_matches_product_inputs():
             'docs/collaboration/windows-apple-android-rc34.md', 'docs/release-android-0.15.0-rc.34.md',
             'docs/collaboration/windows-apple-android-rc35.md', 'docs/release-android-0.15.0-rc.35.md',
             'docs/collaboration/windows-apple-android-rc36.md', 'docs/release-android-0.15.0-rc.36.md',
+            'docs/collaboration/windows-apple-android-rc37.md', 'docs/release-android-0.15.0-rc.37.md',
             'docs/release-0.15.0-rc.32.md', 'tests/android_clipboard_timing.py', 'tests/test_pc_input_clipboard.py',
             'docs/release-0.15.0-rc.33.md', 'docs/collaboration/windows-apple-rc33.md',
             'windows/pc_sync.py', 'windows/pc_sync_link.py', 'windows/pc_sync_native.py',
@@ -310,7 +311,7 @@ def test_names_and_transport_compatibility():
     assert release.product_name(release.BUILD, True)+'.zip' in intro
     assert release.android_filename(release.BUILD) in intro
     assert release.BUILD == '0.15.0-rc.33'
-    assert release.ANDROID_BUILD == '0.15.0-rc.36'
+    assert release.ANDROID_BUILD == '0.15.0-rc.37'
     assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.33'
     assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.33'
     with pytest.raises(TypeError):

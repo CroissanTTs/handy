@@ -31,11 +31,12 @@ def test_android_paste_payload_whitespace_and_envelope(java):
     ('windows','panel-files'), ('windows','panel-revoked'), ('macos','panel-hidden'),
     ('windows','panel-cancel'), ('windows','panel-malformed'),
     ('macos','auto-join'), ('macos','auto-only'), ('macos','auto-finished'),
+    ('macos','auto-ime'), ('macos','auto-ime-folded'),
     ('macos','auto-denied'), ('macos','auto-other-id'), ('macos','forget'),
     *(('macos','inline-'+case) for case in (
         'ok','denied','failed','unexpected','overlong','wrong','timeout','duplicate','blur','switch','close','cancel','forget',
         'exact','escaped','panel-write','panel-read','panel-styled','auto-join','auto-only','auto-finished',
-        'auto-denied','auto-other-id','auto-other-text','auto-blur','auto-split','auto-stale')),
+        'auto-denied','auto-other-id','auto-other-text','auto-blur','auto-split','auto-stale','auto-ime','auto-ime-folded')),
     *(('windows','inline-'+case) for case in (
         'ok','denied','exact','escaped','panel-write','panel-read','panel-styled','permission')),
 ])
@@ -58,8 +59,8 @@ def test_confirmed_paste_only_on_original_authorized_desktop(service, java, plat
     sheet = mode.startswith('panel-')
     sends_clipboard = mode not in ('permission', 'oversize', 'text', 'panel-old', 'panel-revoked')
     inline = offered and sends_clipboard and mode not in ('exact', 'escaped', 'panel-read', 'panel-styled')
-    pastes = mode in ('ok', 'exact', 'escaped', 'duplicate', 'auto-join', 'auto-finished')
-    count = 2 if mode == 'auto-finished' else 1
+    pastes = mode in ('ok', 'exact', 'escaped', 'duplicate', 'auto-join', 'auto-finished', 'auto-ime')
+    count = 1
     reads = []
     if sheet or auto:
         source = block
@@ -207,3 +208,87 @@ def test_confirmed_paste_only_on_original_authorized_desktop(service, java, plat
     assert len({uuid.UUID(r['id']) for _, r in writes}) == len(writes)
     for reader, r in writes:
         assert reader is proof[2][0] and r['text'].encode() == source.encode()
+
+
+@pytest.mark.parametrize('platform,inline,mode', [
+    (platform, inline, mode)
+    for platform in ('macos', 'windows') for inline in (False, True)
+    for mode in ('repeat-manual', 'repeat-auto', 'repeat-denied', 'repeat-stale')
+    if platform == 'macos' or mode != 'repeat-auto'])
+def test_mobile_reuses_only_current_confirmed_copy(service, java, platform, inline, mode, monkeypatch):
+    """Android short input writes and legacy clipboard-v1 both target a memory sink."""
+    receiver, _, _, _, inputs, _, directory = service
+    setup(receiver)
+    receiver._input_clipboard_enabled = inline
+    receiver._desktop_available = lambda: True
+    requests = record_requests(receiver, monkeypatch)
+    original = receiver._write
+    board, writes, reads = [], [], []
+
+    def memory(value=None, **_):
+        if value is None:
+            reads.append(True)
+            raise AssertionError('A paste must not read the target')
+        writes.append(value)
+        if mode == 'repeat-denied' and len(writes) == 1:
+            raise PermissionError('Synthetic denial')
+        board[:] = [value]
+
+    def keys():
+        return [(e['code'], e['down']) for device in inputs for e in device.events if e['type'] == 'key']
+
+    async def scripted(writer, lock, kind, value, *args, **kwargs):
+        if kind == b'J' and value.get('type') == 'ready':
+            value = dict(value, platform=platform)
+        await original(writer, lock, kind, value, *args, **kwargs)
+
+    monkeypatch.setattr(pc_clipboard, 'clipboard', memory)
+    monkeypatch.setattr(receiver, '_write', scripted)
+    command = [JDK/'java.exe', '-cp', java, 'com.limelight.control.PcConfirmedPasteTest',
+               directory, str(receiver.port), mode]
+    mod = 91 if platform == 'macos' else 17
+    chord = [(mod, True), (86, True), (86, False), (mod, False)]
+    expected = ['甲', '乙', '乙', '甲', '丙', '丙', '甲']
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as jvm:
+        with ThreadPoolExecutor(1) as pool:
+            def read():
+                return pool.submit(jvm.stdout.readline).result(timeout=12).strip()
+
+            def proceed():
+                jvm.stdin.write(b'+')
+                jvm.stdin.flush()
+
+            try:
+                wait_for(lambda: receiver.pc_pairs.reviews() or jvm.poll() is not None, seconds=9)
+                row, = receiver.pc_pairs.reviews()
+                assert receiver.pc_pairs.decide(row['id'], True, access=pc_pairing.Access(control=True, files=True, clipboard=True))
+                if mode in ('repeat-stale', 'repeat-denied'):
+                    assert read() == b'discarded'
+                    assert writes == ['甲'] and not keys()
+                    proceed()
+                    expected = ['甲']
+                    assert read() == b'finished'
+                    wait_for(lambda: len(keys()) >= 4)
+                    assert writes == ['甲', '甲']
+                else:
+                    for index, copied in enumerate(expected):
+                        assert read() == f'step {index}'.encode()
+                        count = [1, 1, 1, 2, 3, 3, 4][index]
+                        wait_for(lambda: len(keys()) >= 4 * (index + 1) or len(writes) > count)
+                        assert len(writes) == count and board == [copied]
+                        assert keys() == chord * (index + 1)
+                        if index == 0:
+                            board[:] = ['乙']  # Copy from the desktop application's menu.
+                        proceed()
+                    assert read() == b'finished'
+                    assert writes == ['甲', '甲', '丙', '甲']
+                jvm.stdin.write(b'!')
+                jvm.stdin.flush()
+                assert jvm.wait(timeout=4) == 0
+            finally:
+                if jvm.poll() is None:
+                    jvm.kill()
+                    jvm.wait(timeout=4)
+    assert keys() == chord * len(expected) and not reads
+    assert not [v for _, v in requests if v['type'] in ('get', 'get_text')]
+    assert [v['text'] for _, v in requests if v['type'] == ('clipboard_write' if inline else 'text')] == writes

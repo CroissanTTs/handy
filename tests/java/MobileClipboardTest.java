@@ -258,6 +258,33 @@ public final class MobileClipboardTest implements MobileClipboard.Listener {
         os.reading=null;allowed=true;
         check(bridge.start());os.notifyChange();check(texts.isEmpty());bridge.stop();
     }
+    private void repeatPaste() {
+        OfficeConnection office=new OfficeConnection();
+        int[] resets={0};
+        Runnable paste=()->LocalPaste.paste(phone,office,()->allowed,()->resets[0]++);
+        os.copy(plain("甲"));paste.run();
+        check(office.sent.remove(0).equals("甲")&&office.last==os.data.description.getTimestamp());
+        check(office.current.getAsBoolean());
+        office.confirmed=office.last;
+        int reads=os.reads;
+        paste.run();paste.run();
+        check(os.reads==reads&&office.reused==2&&resets[0]==3&&office.sent.isEmpty());
+        os.copy(plain("甲"));
+        check(!office.current.getAsBoolean()); // Previous reply is now obsolete.
+        paste.run();
+        check(os.reads==reads+1&&office.sent.remove(0).equals("甲")&&office.last!=office.confirmed);
+        os.denied=true;check(!office.current.getAsBoolean());os.denied=false;
+        office.confirmed=office.last;
+        LocalPaste.paste(phone,office,()->allowed,()->os.copy(plain("乙")));
+        check(office.reused==2&&office.sent.isEmpty());
+        // Changing the selection while the composer resets must also cancel a fresh write.
+        LocalPaste.paste(phone,office,()->allowed,()->os.copy(plain("丙")));
+        check(office.sent.isEmpty()&&office.reused==2);
+        os.data.description.stamp=0;
+        office.confirmed=0;
+        paste.run();paste.run();
+        check(office.sent.size()==2&&office.reused==2&&os.hook==null);
+    }
     private void explicitPaste() {
         OfficeConnection office=new OfficeConnection();
         int[] resets={0};
@@ -296,6 +323,7 @@ public final class MobileClipboardTest implements MobileClipboard.Listener {
     }
     public static void main(String[] args) {
         new MobileClipboardTest().explicitPaste();
+        new MobileClipboardTest().repeatPaste();
         new MobileClipboardTest().changes();
         new MobileClipboardTest().protection();
         new MobileClipboardTest().incoming();
@@ -312,10 +340,21 @@ final class OfficeConnection {
     boolean allowed=true;
     final List<String> sent=new ArrayList<>();
     java.util.function.BooleanSupplier current;
+    long confirmed,last;
+    int reused;
     boolean canPasteLocal(){return allowed;}
+    boolean pasteIfConfirmed(long revision,java.util.function.BooleanSupplier focused,Runnable reset,
+                             java.util.function.Consumer<String> error) {
+        if(revision<=0||revision!=confirmed)return false;
+        if(focused.getAsBoolean()) {
+            reset.run();
+            if(focused.getAsBoolean())reused++;
+        }
+        return true;
+    }
     void pasteLocal(String text,long revision,java.util.function.Consumer<Runnable> main,
                     java.util.function.BooleanSupplier focused,java.util.function.Consumer<String> error) {
         if(!allowed||!focused.getAsBoolean())throw new AssertionError("inactive paste");
-        sent.add(text);current=focused;
+        sent.add(text);current=focused;last=revision;
     }
 }

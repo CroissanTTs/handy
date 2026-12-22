@@ -152,20 +152,74 @@ public final class PcConfirmedPasteTest implements OfficeConnection.Listener {
         link.syncText(BLOCK,41,main::add,()->current[0],message->failures.incrementAndGet());
         Runnable first=null;
         if(mode.equals("auto-finished"))first=waitReceipt();
-        if(!mode.equals("auto-only")) {
+        if(mode.startsWith("auto-ime")) {
+            String document=mode.equals("auto-ime-folded")?BLOCK.replace("e\u0301","é"):BLOCK;
+            link.pasteLocal(document,main::add,()->focused,message->failures.incrementAndGet());
+        } else if(!mode.equals("auto-only")) {
             link.pasteLocal(mode.equals("auto-other-text")?"other":BLOCK,mode.equals("auto-other-id")?42:41,
                             main::add,()->focused,message->failures.incrementAndGet());
         }
-        if(mode.equals("auto-finished")) {first.run();first.run();}
+        if(mode.equals("auto-finished")) {
+            // ACK arrived before the gesture, but its UI callback is still queued.
+            first.run();first.run();
+            check(main.isEmpty()&&failures.get()==0);
+            return;
+        }
         if(mode.equals("auto-stale")) current[0]=false;
         if(mode.equals("auto-blur"))focused=false;
-        if(!mode.equals("auto-finished")){System.out.println("attached");System.out.flush();}
+        System.out.println("attached");System.out.flush();
         Runnable receipt=waitReceipt();
         if(mode.equals("auto-split")) {link.suspendInput(true);link.suspendInput(false);}
         receipt.run();receipt.run();
         check(failures.get()==(mode.equals("auto-other-id")||mode.equals("auto-other-text")||
-                mode.equals("auto-denied")?1:0));
+                mode.equals("auto-ime-folded")||mode.equals("auto-denied")?1:0));
     }
+    /** The parent changes only its in-memory pasteboard between key chords. */
+    void repeated(String mode) throws Exception {
+        boolean mirror=mode.equals("repeat-auto");
+        long[] current={41};
+        for(int i=0;i<7;i++) {
+            if(i==3)current[0]++; // New copy of identical text.
+            if(i==6){link.suspendInput(true);link.suspendInput(false);}
+            long revision=current[0];
+            java.util.function.BooleanSupplier valid=()->focused&&current[0]==revision;
+            java.util.function.Consumer<String> errorNote=m->failures.incrementAndGet();
+            if(i==0&&mirror) {
+                link.syncText("甲",revision,main::add,valid,errorNote);
+                waitReceipt().run();
+            }
+            if(i==4)link.pasteLocal("丙",main::add,valid,errorNote); // Explicit IME insertion
+            else link.pasteLocal("甲",revision,main::add,valid,errorNote);
+            if(i==0&&!mirror||i==3||i==4||i==6) {
+                Runnable receipt=waitReceipt();
+                receipt.run();receipt.run();
+            }
+            check(failures.get()==0&&error==null&&main.isEmpty());
+            System.out.println("step "+i);System.out.flush();
+            check(System.in.read()=='+');
+        }
+    }
+    void replaced(String mode) throws Exception {
+        long[] revision={68};
+        java.util.function.Consumer<String> failure=m->failures.incrementAndGet();
+        link.pasteLocal("甲",68,main::add,()->revision[0]==68,failure);
+        Runnable stale=waitReceipt();
+        if(mode.equals("repeat-denied")) {
+            stale.run();check(failures.get()==1);
+        } else {
+            revision[0]++;
+            stale.run();check(failures.get()==0);
+        }
+        System.out.println("discarded");System.out.flush();
+        check(System.in.read()=='+');
+        // A denied or obsolete receipt never authorizes a key-only retry.
+        long fresh=revision[0];
+        link.pasteLocal("甲",fresh,main::add,()->revision[0]==fresh,failure);
+        stale.run();
+        waitReceipt().run();
+        check(failures.get()==(mode.equals("repeat-denied")?1:0));
+    }
+
     /** Optional local timing probe. The parent samples both ends on one monotonic clock. */
     void timing() throws Exception {
         System.out.println("ready");System.out.flush();
@@ -188,7 +242,11 @@ public final class PcConfirmedPasteTest implements OfficeConnection.Listener {
             if(link.isVersion4())check(input.await(6,TimeUnit.SECONDS));
             check(error==null&&link.isInputChannelReady());
             if(mode.equals("timing")) {timing();return;}
-            if(mode.startsWith("auto-")) {
+            if(mode.equals("repeat-manual")||mode.equals("repeat-auto")) {
+                repeated(mode);
+            } else if(mode.startsWith("repeat-")) {
+                replaced(mode);
+            } else if(mode.startsWith("auto-")) {
                 automatic(mode);
             } else if(mode.startsWith("panel-")) {
                 boolean upload=mode.equals("panel-write")||mode.equals("panel-styled");

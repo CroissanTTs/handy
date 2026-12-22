@@ -77,6 +77,7 @@ docs/collaboration/windows-apple-android-rc33.md
 docs/collaboration/windows-apple-android-rc34.md
 docs/collaboration/windows-apple-android-rc35.md
 docs/collaboration/windows-apple-android-rc36.md
+docs/collaboration/windows-apple-android-rc37.md
 docs/collaboration/windows-apple-check-86.md
 docs/collaboration/windows-apple-check-87-android29.md
 docs/collaboration/windows-apple-check-87-android30.md
@@ -199,6 +200,7 @@ docs/release-android-0.15.0-rc.33.md
 docs/release-android-0.15.0-rc.34.md
 docs/release-android-0.15.0-rc.35.md
 docs/release-android-0.15.0-rc.36.md
+docs/release-android-0.15.0-rc.37.md
 docs/release-0.2.0.md
 docs/release-0.3.0.md
 docs/release-0.3.1.md

@@ -418,7 +418,7 @@ public final class OfficeActivityLifecycleTest {
         sources.put("com/limelight/control/OfficeVideoSurface.java","""
             package com.limelight.control;
             public class OfficeVideoSurface extends android.view.View {
-                public interface Callback{void onRendered(long s);void onFailure();default void onFailure(String phase){onFailure();}default void onSoftwareRetry(String phase){}default void onCancelled(){}default void onPresentationTime(long ms){}default void onPresentationDelayed(){}default void onSurfaceLost(){onCancelled();}}
+                public interface Callback{default boolean cancelledBeforeSubmit(){return false;}default long presentationDelayNs(){return 0;}void onRendered(long s);void onFailure();default void onFailure(String phase){onFailure();}default void onSoftwareRetry(String phase){}default void onCancelled(){}default void onPresentationTime(long ms){}default void onPresentationDelayed(){}default void onSurfaceLost(){onCancelled();}}
                 public Callback callback,queued;public long sequence,next,cursorSeq=-1;public boolean closed;
                 public String timing="H.264  2 帧";
                 String videoDetails(){return timing;}

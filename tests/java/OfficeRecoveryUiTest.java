@@ -399,6 +399,43 @@ public final class OfficeRecoveryUiTest {
             finish(app);
         }
     }
+    private static void videoBoundary(X509Certificate pin)throws Exception {
+        for(int hz:new int[]{0,60,30})for(boolean windows:new boolean[]{false,true})
+                for(boolean switching:new boolean[]{false,true}) {
+            OfficePicture p=new OfficePicture();p.refresh=hz;
+            OfficeActivity app=page(pin,p,false);
+            OfficeActivity.Session s=session(app);
+            OfficeConnection link=s.connection;link.pauseCapable=true;link.split=true;
+            hello(app,windows,true);
+            reader(()->s.onVideo(new OfficeVideoFrame(1)));Handler.drain();
+            check(link.localLimit==hz&&s.video.callback.presentationDelayNs()==0,"initial video waits for no local slot");
+            s.video.render();
+            RemoteInput old=actions(app);
+            reader(()->s.onVideo(new OfficeVideoFrame(2)));Handler.drain();
+            OfficeVideoSurface.Callback pending=s.video.callback;
+            check(!pending.cancelledBeforeSubmit(),"live ticket was refused");
+            if(switching)app.switchSession("");else app.onPause();
+            check(pending.cancelledBeforeSubmit()&&link.suspended&&s.slots.availablePermits()==2,
+                    "an old reset reaching submit after pause must be cancelled");
+            s.onDisplayPaused(true,link.epoch);Handler.drain();
+            if(switching) {
+                app.onDestroy();
+                app=new OfficeActivity();app.intent.putExtra(OfficeSessions.RESTORE,s.id);app.onCreate(null);
+            }
+            app.onResume();s.onDisplayPaused(false,link.epoch);Handler.drain();
+            reader(()->s.onVideo(new OfficeVideoFrame(3)));Handler.drain();
+            oldAction(old);oldAction(actions(app));pending.onRendered(2);pending.onFailure();Handler.drain();
+            check(pending.cancelledBeforeSubmit()&&!s.video.callback.cancelledBeforeSubmit()&&
+                    s.video.callback.presentationDelayNs()==0&&!app.tabletControl()&&link.inputs.isEmpty()&&
+                    link.acks.equals(List.of(1L))&&link.videoErrors==0,"old input or video crossed the resume boundary");
+            s.video.render();Handler.drain();
+            if(switching)oldAction(old);
+            actions(app).sendUtf8Text("new");
+            check(app.tabletControl()&&link.inputs.equals(List.of("text"))&&link.acks.equals(List.of(1L,3L))&&
+                    link.presented==2&&s.slots.availablePermits()==2,"only a fresh callback enables control");
+            finish(app);
+        }
+    }
     private static void composite(X509Certificate pin)throws Exception {
         OfficePicture p=new OfficePicture();p.refresh=30;
         OfficeActivity app=page(pin,p,false);hello(app,true,true);image(app,1);
@@ -417,8 +454,8 @@ public final class OfficeRecoveryUiTest {
         Handler.timers=true;
         try {
             profiles();clocks();permissions(pin);pause(pin);reconnect(pin);localOverride(pin);retiredCallbacks(pin);
-            appleSourceReplacement(pin);composite(pin);
-            System.out.println("OfficeRecoveryUiTest passed: local profiles, frame budget, 7 permission, 12 pause, 16 reconnect, 2 host override, 5 stale owner, 2 Mac source and composite cases");
+            appleSourceReplacement(pin);videoBoundary(pin);composite(pin);
+            System.out.println("OfficeRecoveryUiTest passed: local profiles, frame budget, 7 permission, 12 pause, 16 reconnect, 2 host override, 5 stale owner, 2 Mac source, 12 video pause/switch and composite cases");
         } finally {Handler.timers=false;OfficeSessions.clear();}
     }
 }

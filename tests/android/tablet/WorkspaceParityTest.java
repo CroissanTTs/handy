@@ -2108,4 +2108,97 @@ public class WorkspaceParityTest {
         assertEquals(View.GONE,((View)fileField("path").get(files)).getVisibility());
         assertEquals(View.GONE,((View)fileField("rail").get(files)).getVisibility());
     }
+
+    // Bind page results directly. No Activity lifecycle, provider, real URI or network.
+    private static void fileResult(FileTransferActivity files,FileTransfer session,FileTransfer.Page roots,
+                                   FileTransfer.Location target,FileTransfer.Page page,int start,String notice)throws Exception {
+        Runnable bind=(Runnable)fileCall(files,"display",new Class<?>[]{FileTransfer.class,FileTransfer.Page.class,
+                FileTransfer.Location.class,FileTransfer.Page.class,int.class,String.class},
+                session,roots,target,page,start,notice);
+        bind.run();
+        assertNull(fileField("active").get(files));
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void fileSelectionReviewAndNarrowerGrantsKeepTheCurrentFolderClear()throws Exception {
+        for(int[] size:new int[][]{{667,320},{393,785},{844,390},{1180,820},{820,1180}}) {
+            int w=size[0],h=size[1];
+            FileTransferActivity files=Robolectric.buildActivity(FileTransferActivity.class).get();
+            HandyUi.preferences(files).edit().putString("theme",w==844||w==820?"dark":"light").apply();
+            fileField("computer").set(files,"工作室主机");
+            fileField("host").set(files,"192.0.2.83");
+            fileCall(files,"buildUi",new Class<?>[]{});
+            ViewGroup root=files.findViewById(android.R.id.content);
+            FileTransfer session=new FileTransfer();
+            session.protocol=FileTransfer.Protocol.V2;
+            session.device=session.writable=true;
+            FileTransfer.Location transfer=new FileTransfer.Location("transfer","传输目录",true,List.of());
+            FileTransfer.Location volume=new FileTransfer.Location("disk","工作磁盘",true,List.of());
+            FileTransfer.Location dest=volume.child("收件箱");
+            FileTransfer.Page roots=new FileTransfer.Page();
+            roots.files.add(new FileTransfer.Entry(transfer.label,0,true,transfer));
+            roots.files.add(new FileTransfer.Entry(volume.label,0,true,volume));
+            fileResult(files,session,roots,null,roots,0,"");
+            fileSurface(root,w,h);
+            if(w==393)render(root,"transfer-roots-"+w);
+            FileTransfer.Page first=new FileTransfer.Page();
+            first.files.add(new FileTransfer.Entry("收件箱",0,true,null));
+            first.files.add(new FileTransfer.Entry("项目说明.txt",1252));
+            first.more=true;
+            fileResult(files,session,roots,volume,first,0,"");
+            fileSurface(root,w,h);
+            click(root,"多选");
+            click(root,"本页全选");
+            FileTransfer.Page second=new FileTransfer.Page();
+            second.files.add(new FileTransfer.Entry("会议记录.txt",3671));
+            fileResult(files,session,roots,volume,second,2,"");
+            fileSurface(root,w,h);
+            click(root,"本页全选");
+            fileResult(files,session,roots,volume,first,0,"");
+            fileSurface(root,w,h);
+            FileBrowser.Selection selected=(FileBrowser.Selection)fileField("selected").get(files);
+            assertTrue(selected.checked(volume,first.files.get(1)));
+            assertTrue(selected.checked(volume,second.files.get(0)));
+            assertTrue(button(root,"下载 (2)").isEnabled());
+            if(w==393||w==844||w==1180)render(root,"transfer-selected-"+w);
+            click(root,"取消多选");
+            assertEquals(0,selected.size());
+            if(w==393||w==844)continue;
+            ArrayList<android.net.Uri> uploads=new ArrayList<>(List.of(android.net.Uri.EMPTY,android.net.Uri.EMPTY));
+            fileField("uploads").set(files,uploads);
+            FileTransfer.Page inbox=new FileTransfer.Page();
+            inbox.files.add(new FileTransfer.Entry("项目说明.txt",1210));
+            fileResult(files,session,roots,dest,inbox,0,"");
+            fileSurface(root,w,h);
+            assertSame(uploads,fileField("uploads").get(files));
+            assertTrue(button(root,"上传到这里").isEnabled());
+            assertEquals(dest.breadcrumb(),((TextView)fileField("target").get(files)).getText().toString());
+            if(w==667||w==1180)render(root,"transfer-destination-"+w);
+            if(w==1180)continue;
+
+            // Inject just the post-upload list result, without starting an upload.
+            fileField("uploads").set(files,null);
+            fileField("receipts").set(files,"已上传 2 个");
+            inbox.files.add(new FileTransfer.Entry("项目说明 (1).txt",1252));
+            inbox.files.add(new FileTransfer.Entry("会议记录.txt",3671));
+            fileResult(files,session,roots,dest,inbox,0,"已上传 2 个");
+            fileSurface(root,w,h);
+            assertTrue(required(root,"上次传输结果").isEnabled());
+            render(root,"transfer-receipt-"+w);
+
+            // This destination disappeared. A different writable root is not a substitute.
+            fileField("uploads").set(files,uploads);
+            FileTransfer.Page limited=new FileTransfer.Page();
+            limited.files.add(roots.files.get(0));
+            session.device=false;
+            fileResult(files,session,limited,transfer,new FileTransfer.Page(),0,"");
+            fileSurface(root,w,h);
+            assertNull(fileField("uploads").get(files));
+            assertNull(fileField("receipts").get(files));
+            assertNull(find(root,"上传到这里"));
+            assertNull(find(root,"项目说明.txt"));
+            assertTrue(((TextView)fileField("status").get(files)).getText().toString().contains("目标权限已变"));
+            render(root,"transfer-revoked-"+w);
+        }
+    }
 }
