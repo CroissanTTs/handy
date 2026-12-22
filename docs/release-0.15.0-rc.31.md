@@ -29,3 +29,16 @@ python -B -m pytest tests/test_pc_frame_comparison.py -k repeated_scroll
 | 2560 × 1440 | 18.1104 | 7.2785 | 23.9517 | 9.755 |
 
 另用 RC 30 原始 Windows 模块对照。五种尺寸、办公与自动两种策略、两条通道、压缩字典开关共 40 种组合。计入首帧后共 760 个采样时刻、832 个数据包，类型、长度和内容摘要逐一相同。测试没有连接真实设备，数字不代表实际帧率、Apple 端的解码速度或端到端延迟。本项优化节省的是编码计算，测试中的传输字节数没有下降。
+
+## Apple 90 合成回放
+
+在 Mac 上复核 `1e5ff8e` 时，使用隔离的联调工作目录。Apple `aac4be1` 已经支持 RC 30。直接审阅 [RC 31 的独立校验增量](../patches/apple-90-windows-rc31-checks.patch)，无需再应用 Apple 89 时的脚本。它只涉及开发脚本、选项测试和实验室解码器入口。若已有相同参数，请保留现有实现并核对差异。
+
+```sh
+python3 -B scripts/check-apple-windows.py --rc15 --rc15-31 --sessions-only scroll
+python3 -B scripts/check-apple-windows.py --rc15 --rc15-31 --sessions-only repeat
+python3 -B scripts/check-apple-windows.py --rc15 --rc15-31 --low-load-interop
+python3 -B scripts/check-apple-windows.py --rc15-link --rc15-31 --low-load-interop
+```
+
+重复采集仍用原来的 10 组检查，滚动检查沿用 18 组 PNG 与 COPY 回放。选 RC 31 时再用 1366 × 768、1661 × 1080 和 1920 × 1080 三个合成桌面，分别生成 16 次 PC 图块更新。新增样例明确启用字典，旧样例缺少该字段时仍关闭。每次核对当前画面、保留的上一帧和最终返回的首帧。Windows 侧检查过数据包、字典引用和像素，Swift 编译与原生客户端仍由 Mac 侧复核。
