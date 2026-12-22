@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 93,
+  "revision": 94,
   "phase": "paused",
-  "tested_commit": "579d5586be7ea6917451044c98f620a10c6d615f",
+  "tested_commit": "030d5d4998870660b82ca9e98b62d4333f4249a9",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
@@ -145,7 +145,10 @@
     "cb26d0e07edeb2348dc35bf4aacb313901cfc242 在 Apple 87 fc868cb 基础上提供 RC 30、31 两个核对入口，补丁见 patches/apple-87-android-rc31-checks.patch。仅涉及检查脚本，无需叠加 RC 30 的核对补丁。Windows 继续使用 RC 29。Apple 88 候选的采集与 Mac 图层更新不更改传输协议。",
     "Android RC 32 4bcc2f92815c23789bbe141d51756a4462b2470e 对齐 Apple 88 的指针轮廓、尖端和单独刷新。稳定画面收到纯光标消息时独立更新浮层，其他画面及恢复路径照常处理。补丁 SHA-256 55520d0258ba3288ecdc3c4b3184a7f9ba573f34de425c58bc0cf516eb5a1790。",
     "Android RC 33 6fe5b4951da8de90f3c6a5ec02a5d2ea85b83cca 跟进 Apple 构建 88 后的 ecc9b84。切换修饰键组合时，即使仍处于修饰状态或重新选回原组合，旧的取消和发送控件也不能再执行。Android 补丁 SHA-256 4163cd7d286ede680465500dae8baa9c86488c6b60b98ce457488a3cc08784fd。对照 Apple 2e5073f，共 27 组 175 项，137 项交互对齐、38 项系统或协议差异，待核对 0 项。",
-    "579d5586be7ea6917451044c98f620a10c6d615f 提供适用 Apple 2e5073f 的 patches/apple-88-android-rc33-checks.patch，一次涵盖 RC 32、33。用法、36 组源码与测试位置见 docs/collaboration/windows-apple-android-rc33.md。既有移动端原稿和传输协议不变，Windows 继续使用 RC 29。"
+    "579d5586be7ea6917451044c98f620a10c6d615f 提供适用 Apple 2e5073f 的 patches/apple-88-android-rc33-checks.patch，一次涵盖 RC 32、33。用法、36 组源码与测试位置见 docs/collaboration/windows-apple-android-rc33.md。既有移动端原稿和传输协议不变，Windows 继续使用 RC 29。",
+    "Android RC 34 f52dcc6736032d6ce46645b8059945211459983d 优先对齐 Apple 88 的 KeyboardSettings.swift 与 pcprefs、bookprefs 原图。M18 同页使用平台分段、五键试按、配列或地区、特效、配色与适用的键帽设置。短屏可滚动，额外试按与操作开关收在 Android 扩展。M13 概览读数、行标题与图标已调整。Android 补丁 SHA-256 c6e5c2b70dba6de9f8ba8465e373642737780aadce896f7fe063e28092dd3089。",
+    "已核对 Apple eadf0cb 第 192 版。移动应用、V2 原稿和控件表与 2e5073f 相同。Mac 端重复采集优化没有线协议变更。27 组 175 项均核对，137 项按共用要求对齐，38 项保留系统、扩展或协议差异。Windows 继续使用 RC 29。",
+    "030d5d4998870660b82ca9e98b62d4333f4249a9 提供适用 Apple eadf0cb 的 patches/apple-88-android-rc34-checks.patch，一次覆盖 RC 32 到 RC 34。Mac 端可复核 --android-rc34 与 --rc34 --covers，已有相应检查时只合并缺少的条目。方法和每项源码、同页测试入口见 docs/collaboration/windows-apple-android-rc34.md。"
   ],
   "checks": [
     "Android 0.14.0-rc.2 已通过 1876 项 Python 测试、Java 与 JNI 检查。模拟器核对横竖屏、五种尺寸和大字体，验证长按回调先于拖拽、实际按键顺序及双指捏放不发鼠标消息。1080p 合成代码页在 60 Hz 回环上全屏每秒绘制 59.38 次。振动强度与真机体验待确认。见 docs/release-0.14.0-rc.2.md。",
@@ -310,10 +313,13 @@
     "核对补丁正反应用通过。Windows 复核 RC 22 至 RC 31 移动控件引用和参数选择，7 份错误控件表及 140 个传输类偏差均被拒绝。LockViewer 在 Windows 对 RC 31 源码编译通过，20 个传输类与 RC 30 相同。Apple 真机、Mac 原生回环和真实剪贴板操作未代测。",
     "RC 32 合成 UI 248 项、Windows 与 Android 全量 3677 项通过。纯光标序列、缓存路径、三档大小与不同画布的尖端位置均已验证。RC 33 合成 UI 250 项通过，同一组合内更换修饰键后的过期点击在修正前可复现，修正后 Windows、Mac 合成目标通过。",
     "RC 33 的 Java 和 JNI、控件及打包定向 49 项、Windows 与 Android 全量 3677 项通过。另跑 304 个状态的 7210 个操作样本，76 处键盘开合均有图标与名称。离线对照页核过 7 种视口、两套配色，84 张移动端原稿逐张与 Apple 提交核对。两版的 APK 签名沿用，权限未增加。",
-    "Apple 检查脚本补丁正反应用通过，已在 Windows 复核 RC 22 至 33 控件表和命令参数分派，7 组错误表及 180 个传输类偏差均正确拒绝。未将合成结果记作实机、Mac 原生回环或运行时性能验收。"
+    "Apple 检查脚本补丁正反应用通过，已在 Windows 复核 RC 22 至 33 控件表和命令参数分派，7 组错误表及 180 个传输类偏差均正确拒绝。未将合成结果记作实机、Mac 原生回环或运行时性能验收。",
+    "RC 34 Android 合成 UI 254 项通过。第二轮带控件采样同样通过，336 张图逐张一致。326 个状态共 7538 个可操作样本和 3918 个文字样本，最小触控宽高各 44 dp，76 处键盘开合同时有图形与读屏名。原 13 键主预览和二级入口在修改前可复现，已按实际 iOS 主页面验证五键顺序、配色和短屏布局。",
+    "Apple 84 张移动端原稿均核对 Git 原件，均有相同画布大小的 Android 合成对照。离线对照页共 213 组，核过七种视口、两套配色、缩放与切换对照。175 项均有源码与同页回归入口，涉及 39 个实现类和 104 个测试方法，多项可共用一个场景。Java 和 JNI、控件及打包定向 50 项、Windows 与 Android 全量 3678 项通过。APK 签名与权限沿用。",
+    "Apple 侧检查补丁正反应用通过，Windows 上通过 RC 22 至 34 的控件表、回环参数分派与 10 组传输差异核对，7 份异常表与 200 组非预期传输变更均按预期拒绝。未执行 Mac 原生回环或实机扫码、输入法、文件选择及真实串流验收。"
   ],
   "next": [
-    "Apple 88 与 ecc9b84 已对照，跟进 W-066 的 M18 原稿说明。A-042 在 Windows RC 22 已处理，A-063 已回复。A-056、A-059 仍待现场验收。",
+    "W-066 待 Mac 说明 M18 演示稿与实际入口的关系。Android RC 34 已先按当前 iOS 实现对齐。A-042 在 Windows RC 22 已处理，A-063 已回复，A-056、A-059 仍待现场验收。",
     "原定时任务仍暂停。实机验收等待机主在场。保持原先的配对、权限和隐私边界。"
   ],
   "requests": [
