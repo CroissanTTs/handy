@@ -347,6 +347,7 @@ def test_new_guest_uses_only_explicit_temporary_access_then_desktop_close_ends_e
         return contents[here]
 
     monkeypatch.setattr(pc_clipboard, 'clipboard', fake_clipboard)
+    monkeypatch.setattr(pc_clipboard, 'sequence', lambda: 10)
     server.start()
     try:
         guest = approved((server, *service[1:]))

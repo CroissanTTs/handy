@@ -209,8 +209,11 @@ def clipboard(value=None, *, text_guard=None):
                 if html:
                     formats.insert(0, (html, value.html))
             rich = _publish(u, k, formats, strict_check=incoming)
-            if isinstance(value, Paste):
-                return rich, u.GetClipboardSequenceNumber()
+            if isinstance(value, (Paste, str)):
+                # Capture the exact revision before releasing OpenClipboard.
+                # A different application can copy again before the UI polls.
+                number = u.GetClipboardSequenceNumber() & 0xffffffff
+                return (rich, number) if isinstance(value, Paste) else number
         finally:
             u.CloseClipboard()
     finally:
@@ -218,7 +221,7 @@ def clipboard(value=None, *, text_guard=None):
 
 
 def sequence():
-    return c.WinDLL('user32').GetClipboardSequenceNumber()
+    return c.WinDLL('user32').GetClipboardSequenceNumber() & 0xffffffff
 
 
 async def _write_authorized_text(value, authorize):
@@ -366,6 +369,7 @@ def exchange(peer, push, progress, copy=None, *, text_sequence=None):
     automatic = text_sequence is not None
     with peer.connect('clipboard-v1') as channel:
         if push:
+            revision = text_sequence if automatic else sequence()
             value = clipboard(text_guard=check) if automatic else clipboard()
             if peer.cancelled.is_set():
                 return
@@ -378,7 +382,7 @@ def exchange(peer, push, progress, copy=None, *, text_sequence=None):
                 receipt(channel)
                 if automatic:
                     check()
-                return
+                return revision
             else:
                 # File transfers have their own connections and may outlive the command timeout.
                 channel.send(dict(type='finish'))
@@ -400,9 +404,8 @@ def exchange(peer, push, progress, copy=None, *, text_sequence=None):
                 value = [peer.read_file(channel, name, folder, progress) for name in names_value(result['names'])]
             if not peer.cancelled.is_set():
                 if automatic:
-                    clipboard(value, text_guard=check)
-                else:
-                    clipboard(value)
+                    return clipboard(value, text_guard=check)
+                return clipboard(value)
             return
     names_value([p.name for p in value])
     names = [peer.upload(path, progress) for path in value]

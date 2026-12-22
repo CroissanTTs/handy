@@ -436,7 +436,10 @@ def test_windows_clipboard_layout_in_private_memory(monkeypatch, tmp_path):
     monkeypatch.setattr(c, 'WinDLL', private)
     try:
         for value in ('中文 😀\r\nCopy', [tmp_path/'测试文件.txt', tmp_path/'123.bin']):
-            pc_clipboard.clipboard(value)
+            user.GetClipboardSequenceNumber.return_value = -123
+            revision = pc_clipboard.clipboard(value)
+            if isinstance(value, str):
+                assert revision == pc_clipboard.sequence() == 2**32-123
             assert pc_clipboard.clipboard() == value
             user.GetClipboardData.reset_mock()
             guard = Mock()

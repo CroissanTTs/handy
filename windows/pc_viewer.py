@@ -194,7 +194,7 @@ class Viewer:
     _epoch = 0
     _surface_revision = 0
     _return_generation = None
-    _mac_copy_sequence = None
+    _clipboard_sequence = None
     ime_anchor = None
     _binding = _last_presented = _still = _recovery = None
     _next_preview_check = 0
@@ -1078,7 +1078,6 @@ class Viewer:
 
     def toggle_clipboard(self):
         self.cross_keys = self.clip_option.get()
-        self._mac_copy_sequence = None
         if not self.cross_keys:
             self.cancel_clip()
         self.canvas.focus_set()
@@ -1150,14 +1149,15 @@ class Viewer:
                 or not self.desktop.receiver.supports('clipboard-v1')):
             return
         revision = pc_clipboard.sequence()
-        if self.controls.platform == 'macos' and not self.desktop.receiver.supports('clipboard-copy-v1'):
-            # Mac 63 accepts text and get, but cannot confirm a new selection.
-            # Keep native Cmd+C/V intact until Windows has a newer clipboard.
-            if action == 67 or revision == self._mac_copy_sequence:
-                self._mac_copy_sequence = revision
-                self.chord((91, action))
-                return
-        self._mac_copy_sequence = None
+        native_copy = (action == 67 and self.controls.platform == 'macos'
+                       and not self.desktop.receiver.supports('clipboard-copy-v1'))
+        if not revision or native_copy or (action == 86 and revision == self._clipboard_sequence):
+            # An application menu may have updated the target clipboard since
+            # our last exchange. Repeating Paste must not replace that content.
+            if native_copy:
+                self._clipboard_sequence = revision
+            self.chord((self.controls.shortcut_modifier, action))
+            return
         self.exchange(action == 86, paste=action == 86, copy=action == 67, text_sequence=revision)
 
     def chord(self, codes):
@@ -1489,6 +1489,8 @@ class Viewer:
                 self.clip_job = None
                 cancelled = job.peer.cancelled.is_set()
                 note = job.error or ('已取消剪贴板传输' if cancelled else '剪贴板已同步')
+                if not job.error and not cancelled and type(job.result) is int and job.result:
+                    self._clipboard_sequence = job.result
                 if self.paste and not job.error and not cancelled:
                     # Only the same live input generation may paste a confirmed
                     # write. Queue all four edges together, never recurse through
@@ -1496,6 +1498,7 @@ class Viewer:
                     events = []
                     Controls(events.append).chord(self.controls.shortcut_modifier, 86)
                     if (not self.current() or self.window.focus_get() != self.canvas or self.resume_wait
+                            or (job.result and pc_clipboard.sequence() != job.result)
                             or not self.interactive or not self.desktop.receiver.supports('clipboard-v1')
                             or not self.desktop.send_actions(events, generation=self.clip_generation)):
                         note = '剪贴板已发送，目标已变化或忙，未粘贴'

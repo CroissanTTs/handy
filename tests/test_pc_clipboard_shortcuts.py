@@ -366,3 +366,122 @@ def test_menu_raw_command_is_preserved_when_mac_did_not_grant_access(tmp_path, m
     view.mac_shortcut((91, 86))
     assert [e['code'] for e in view.desktop._take_commands()] == [91, 86, 86, 91]
     assert view.clip_job is None
+
+
+@pytest.mark.parametrize('platform,modifier,extra', [
+    ('macos', 91, ('clipboard-copy-v1',)), ('macos', 91, ()), ('windows', 17, ())])
+def test_one_write_per_local_copy_preserves_remote_menu_copy(tmp_path, monkeypatch, platform, modifier, extra):
+    _, _, view = active(tmp_path, features(platform, *extra))
+    revision = [0x80000001]
+    writes, pasted = [], []
+    remote = ['']
+    channel = Mock()
+    channel.__enter__ = Mock(return_value=channel)
+    channel.__exit__ = Mock(return_value=False)
+    channel.receive.return_value = {'type': 'done'}
+
+    def sent(message):
+        assert message == {'type': 'text', 'text': '甲'}
+        writes.append(message['text'])
+        remote[0] = message['text']
+
+    def memory(*, text_guard=None):
+        if text_guard:
+            text_guard()
+        return '甲'
+
+    def finish():
+        if view.clip_job:
+            assert view.clip_job.done.wait(3) and not view.clip_job.error
+        view.poll()
+        assert [e['code'] for e in view.desktop._take_commands()] == [modifier, 86, 86, modifier]
+        pasted.append(remote[0])
+
+    channel.send.side_effect = sent
+    monkeypatch.setattr(pc_viewer.Peer, 'connect', lambda peer, codec: channel)
+    monkeypatch.setattr(pc_clipboard, 'sequence', lambda: revision[0])
+    monkeypatch.setattr(pc_clipboard, 'clipboard', memory)
+    view.clipboard_shortcut(86)
+    finish()
+    remote[0] = '乙'  # Copied on the remote using its own application menu.
+    view.clipboard_shortcut(86)
+    finish()
+    view.clip_option.set(False)
+    view.toggle_clipboard()
+    view.clip_option.set(True)
+    view.toggle_clipboard()
+    view.clipboard_shortcut(86)
+    finish()
+    assert pasted == ['甲', '乙', '乙'] and writes == ['甲']
+    revision[0] += 1  # A new copy may have the exact same bytes.
+    view.clipboard_shortcut(86)
+    finish()
+    assert writes == ['甲', '甲']
+    view.paste_local_text()  # Explicit menu command always sends.
+    finish()
+    assert writes == ['甲', '甲', '甲']
+
+
+@pytest.mark.parametrize('origin', ['shortcut', 'get', 'send'])
+@pytest.mark.parametrize('changed', [False, True])
+def test_exchange_tracks_exact_revision_and_does_not_consume_a_later_copy(
+        tmp_path, monkeypatch, origin, changed):
+    _, _, view = active(tmp_path, features('macos', 'clipboard-copy-v1'))
+    sequence = [70]
+    channel = Mock()
+    channel.__enter__ = Mock(return_value=channel)
+    channel.__exit__ = Mock(return_value=False)
+    channel.receive.side_effect = lambda kind, *_: (
+        {'type': 'text', 'text': '乙'} if kind == 'text' else {'type': kind})
+
+    def memory(value=None, *, text_guard=None):
+        if text_guard:
+            text_guard()
+        if value is None:
+            return '甲'
+        assert value == '乙'
+        sequence[0] += 5  # More than one clipboard format may have changed.
+        return sequence[0]
+
+    monkeypatch.setattr(pc_viewer.Peer, 'connect', lambda peer, codec: channel)
+    monkeypatch.setattr(pc_clipboard, 'sequence', lambda: sequence[0])
+    monkeypatch.setattr(pc_clipboard, 'clipboard', memory)
+    if origin == 'shortcut':
+        view.clipboard_shortcut(67)
+    else:
+        view.exchange(origin == 'send')
+    assert view.clip_job.done.wait(2) and not view.clip_job.error
+    if changed:
+        sequence[0] += 1  # Between the worker returning and the UI seeing its result.
+    view.poll()
+    view.desktop._take_commands()
+    view.exchange = Mock()
+    view.clipboard_shortcut(86)
+    assert view.exchange.called == changed
+    expected = [] if changed else [91, 86, 86, 91]
+    assert [e['code'] for e in view.desktop._take_commands()] == expected
+
+
+def test_changed_locally_after_receipt_never_delivers_a_late_paste(tmp_path, monkeypatch):
+    _, _, view = active(tmp_path, features('macos', 'clipboard-copy-v1'))
+    sequence = [23]
+    monkeypatch.setattr(pc_clipboard, 'sequence', lambda: sequence[0])
+    monkeypatch.setattr(pc_clipboard, 'exchange', lambda *a, **kw: kw['text_sequence'])
+    view.clipboard_shortcut(86)
+    assert view.clip_job.done.wait(2)
+    sequence[0] += 1
+    view.poll()
+    assert not view.desktop._take_commands()
+    view.exchange = Mock()
+    view.clipboard_shortcut(86)
+    assert view.exchange.called
+
+
+def test_unavailable_clipboard_counter_never_transfers_unversioned_text(tmp_path, monkeypatch):
+    _, _, view = active(tmp_path, features('macos', 'clipboard-copy-v1'))
+    monkeypatch.setattr(pc_clipboard, 'sequence', lambda: 0)
+    view.exchange = Mock()
+    view.clipboard_shortcut(67)
+    view.clipboard_shortcut(86)
+    assert not view.exchange.called
+    assert [e['code'] for e in view.desktop._take_commands()] == [91, 67, 67, 91, 91, 86, 86, 91]
