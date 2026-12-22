@@ -121,6 +121,36 @@ async function run() {
       for (const [target,count] of [['mac',9],['win',6]]) {
         await page.click('#'+target+'80');
         assert.equal(await page.locator('#finishes80 button').count(),count);
+        assert.match(await page.innerText('#keys80'),/配色演示/);
+        assert.doesNotMatch(await page.innerText('#keys80'),/查看完整配列/);
+        assert.deepEqual(await page.locator('#keys80 .tabs80 button').allTextContents(),['Windows','Mac']);
+        const keys=page.locator('#caps80 button');
+        assert.deepEqual(await keys.allTextContents(),target==='mac'?['⇧','A','C','V','↩']:['Shift','A','C','V','Enter']);
+        const boxes=await keys.evaluateAll(buttons=>buttons.map(b=>{
+          const {top,width,height}=b.getBoundingClientRect();return {top,width,height};
+        }));
+        assert.ok(boxes.every(b=>b.width>=44&&b.height>=52&&b.top===boxes[0].top),JSON.stringify(boxes));
+        assert.equal(await keys.first().getAttribute('aria-pressed'),'false');
+        await keys.first().click();
+        assert.equal(await keys.first().getAttribute('aria-pressed'),'true');
+        await keys.nth(2).click();
+        assert.equal(await keys.first().getAttribute('aria-pressed'),'false');
+        assert.equal(await page.getAttribute('#layout80','href'),target==='mac'?'#bookprefs':'#pcprefs');
+        assert.equal(await page.locator('#finishes80 button').first().innerText(),target==='mac'?'银色':'黑白');
+        assert.deepEqual(await page.locator('#finishes80 h3').allTextContents(),
+                         target==='mac'?['MacBook Neo','MacBook Air','MacBook Pro']:['键盘配色']);
+        assert.equal(await page.locator('#preview80').evaluate(e=>getComputedStyle(e).position),height>=480?'sticky':'static');
+        if(width===390&&target==='mac'){
+          for(const testHeight of [479,480]){
+            await page.setViewportSize({width,height:testHeight});
+            const y=await page.locator('#preview80').evaluate(e=>{
+              window.scrollTo(0,e.getBoundingClientRect().top+scrollY+40);
+              return e.getBoundingClientRect().top;
+            });
+            assert.ok(Math.abs(y-(testHeight===480?0:-40))<1,'preview position at '+testHeight+' was '+y);
+          }
+          await page.setViewportSize({width,height});
+        }
         await page.locator('#finishes80 button').last().click();
         if (await page.getAttribute('#depth80','aria-pressed')!=='true') await page.click('#depth80');
         const travel=await page.locator('#caps80').evaluate(e=>getComputedStyle(e).getPropertyValue('--travel'));
@@ -129,7 +159,7 @@ async function run() {
         await layout();
         if(width===390 || width===820)await shot('keys80-'+target+width);
       }
-      const paint=await page.locator('#caps80 button').first().evaluate(e=>getComputedStyle(e).backgroundColor);
+      const paint=await page.locator('#caps80 button').nth(1).evaluate(e=>getComputedStyle(e).backgroundColor);
       await page.click('#keys80 a[href="#v80-live"]');
       await page.waitForSelector('#keySample80 button');
       assert.equal(await page.locator('#keySample80 button').first().evaluate(e=>getComputedStyle(e).backgroundColor),paint);

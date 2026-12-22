@@ -1,8 +1,16 @@
 # Handy 交互设计 V2
 
-[**移动端逐控件表与原稿索引**](handy-design-v2-controls.md) · Apple 80–88 修订、入口、图形语义、热区、横竖屏与深浅主题。Android 共用本表，旧图中的状态和操作以新版控件表为准。
+[**移动端逐控件表与原稿索引**](handy-design-v2-controls.md) · Apple 80–89 修订、入口、图形语义、热区、横竖屏与深浅主题。Android 共用本表，旧图中的状态和操作以新版控件表为准。
 
-[**80 交互稿**](handy-design-v2.html#v80) · [接管](handy-design-v2.html#v80-busy) · [中断](handy-design-v2.html#v80-end) · [桌面动效](handy-design-v2.html#v80-live) · [键盘](handy-design-v2.html#v80-keys) · [协议与实施顺序](apple-windows-controls.md)
+[**80 交互稿**](handy-design-v2.html#v80) · [接管](handy-design-v2.html#v80-busy) · [中断](handy-design-v2.html#v80-end) · [桌面动效](handy-design-v2.html#v80-live) · [配色演示](handy-design-v2.html#v80-keys) · [协议与实施顺序](apple-windows-controls.md)
+
+## 89 键盘设置入口
+
+[Windows 正式原图](handy-design-v2.html#pcprefs) · [Mac 正式原图](handy-design-v2.html#bookprefs) · [M18 的层级、点击规则与尺寸](handy-design-v2-controls.md#m18)
+
+从设置的「输入与操作 → 虚拟键盘」或电脑键盘的「配列与配色」直达同一页。页面顶部先选平台，再用左 Shift、A、C、V、主回车五键试按。下方直接选择配列或地区，再依次设置按键特效和配色。可用高度达到 480 点时，平台与试按区固定，手机短横屏或平板小窗低于 480 点时整页滚动。Android 按相同的可用高度判断，单位为 dp。
+
+[80 配色演示](handy-design-v2.html#v80-keys)只演示配色和按键反馈。产品中没有「查看完整配列」中间步骤。两张正式原图未替换。保留 M18 的八个编号，更新第 1、2 行的说明与源码定位。
 
 ## 87 键盘标题与粘贴入口
 

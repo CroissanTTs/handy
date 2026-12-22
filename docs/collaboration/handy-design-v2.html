@@ -275,20 +275,33 @@ footer .footnote b:before{background:currentColor;border-radius:100%;content:"";
 #inputTray80 #keySample80{display:grid;grid-template-columns:repeat(6,1fr);padding:6px 0 4px;gap:5px}
 #v80 #keySample80 button{border-radius:6px}
 @media(prefers-reduced-motion:reduce){#desktop80 *:after{transition:none!important}}
-#v80 .keys80{max-width:830px;margin:auto}
+#v80 .keys80{max-width:652px;margin:auto;padding:16px;overflow:clip}
+#v80 .keys80 h2{font-size:19px}
+#v80 .keys80 h3{font-size:16px;margin:18px 0 8px}
+#preview80{background:var(--paper);padding:12px 0;z-index:1}
+@media(min-height:480px){#preview80{position:sticky;top:0}}
+#trial80{background:var(--plate);color:var(--onPlate);margin-top:12px;padding:10px 8px;border-radius:16px}
+#v80 #trial80 .bar80{font-size:14px;padding:0 6px 9px}
+#v80 #trial80 small{font-size:12px}
 #v80 .tabs80{display:flex;gap:4px;padding:4px;border-radius:13px;background:var(--muted)}
 #v80 .tabs80 button{font-size:14px;flex:1}
 #v80 .tabs80 [aria-pressed=true]{background:var(--paper);box-shadow:0 1px 4px #1112}
-#caps80{padding:clamp(8px,1.7vw,17px);margin:20px 0;display:grid;gap:clamp(4px,.75vw,8px);grid-template-columns:repeat(7,minmax(0,1fr));border:1px solid #89898938;border-radius:14px;background:var(--plate)}
-#v80 #caps80 button{font-size:clamp(12px,2vw,20px);min-height:clamp(44px,6vw,66px);border-radius:8px}
+#caps80{display:grid;gap:4px;grid-template-columns:minmax(44px,1.57fr) repeat(3,minmax(44px,1fr)) minmax(44px,1.57fr);max-width:532px;margin:auto}
+#v80 #caps80 button{font-size:clamp(13px,2.7vw,18px);min-height:52px;border-radius:6px}
 #v80 #caps80 button,#v80 #keySample80 button{color:var(--letter);padding:0;background:var(--cap);box-shadow:0 var(--travel,0) 0 #09090a5c;transition:transform .095s ease-out,box-shadow .095s ease-out}
-#v80 #caps80 button:last-child{grid-column:span 2;background:var(--special,var(--alt));color:var(--specialInk)}
+#v80 #caps80 button:first-child{background:var(--alt)}
+#v80 #caps80 button[aria-pressed=true]{background:var(--control);color:#351d06}
+#v80 #caps80 button:last-child{background:var(--special,var(--alt));color:var(--specialInk)}
 #v80 #caps80 button:active,#v80 #keySample80 button:active{transform:translateY(var(--travel,0));transition-duration:.045s;box-shadow:none;filter:brightness(.83)}
-#v80 #finishes80{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(136px,100%),1fr));gap:6px;margin:12px 0 15px}
-#v80 #finishes80 button{background:var(--page);padding:8px 9px;text-align:start;justify-content:flex-start;border:2px solid transparent;font-size:13px}
-#v80 #finishes80 button[aria-pressed=true]{border-color:var(--accent);background:var(--wash)}
-#finishes80 i{width:23px;height:23px;border-radius:50%;background:linear-gradient(120deg,#fff5,#fff0 55%,#0002),var(--color);border:1px solid #8885;flex:none}
-#v80 #depth80[aria-pressed=true]{background:var(--wash);color:var(--accent)}
+#v80 .samples80{display:grid;gap:4px;grid-template-columns:repeat(var(--columns),minmax(0,1fr))}
+#v80 #finishes80 button{background:none;padding:4px 0;flex-direction:column;gap:4px;font-size:13px;scroll-margin-top:192px}
+#v80 #finishes80 button[aria-pressed=true]{color:var(--accent);font-weight:660}
+#finishes80 i{width:34px;height:34px;margin:4px;border-radius:50%;background:repeating-linear-gradient(0deg,#fff1 0 .5px,transparent .5px 1.5px),linear-gradient(125deg,#0002,#fff3,#fff0,#0002),var(--color);box-shadow:inset 0 0 0 .5px #0002}
+#finishes80 [aria-pressed=true] i{outline:2px solid var(--accent);outline-offset:2px}
+#v80 #depth80{width:100%;justify-content:space-between;background:var(--muted);font-size:15px}
+#depth80::after{content:'';background:radial-gradient(circle at 12px 50%,#fff 9px,transparent 10px),#777b80;width:40px;height:24px;border-radius:15px}
+#depth80[aria-pressed=true]::after{background:radial-gradient(circle at 28px 50%,#fff 9px,transparent 10px),var(--accent)}
+#v80 .keys80>p{margin:16px 0 6px;font-size:13px}
 @keyframes present80{from{opacity:0;transform:scale(.97)}}
 @keyframes enter80{from{opacity:0;transform:translateY(8px)}}
 @keyframes fade80{from{opacity:0}}
@@ -303,8 +316,7 @@ footer .footnote b:before{background:currentColor;border-radius:100%;content:"";
  #v80 #computers80 #toList80{display:inline-flex;align-self:flex-start;margin:0;width:auto}
  #v80 .devices80 .bar80{margin:5px 0}
  #v80 .bar80{font-size:13px}
- #v80 #finishes80{grid-template-columns:1fr 1fr}
- #v80 #finishes80 button{padding:5px}
+ #v80 #finishes80 button{font-size:clamp(12px,3.5vw,14px)}
 }
 @media(prefers-color-scheme:dark){#v80{--green:#76cda5;--amber:#ffbd67;--gray:#a4a6af;--blue:#9abada}}
 @media(prefers-reduced-motion:reduce){#v80 *,#v80 dialog[open],#v80 dialog::backdrop{animation:none!important;transition:none!important;transform:none!important}}
@@ -394,11 +406,18 @@ footer .footnote b:before{background:currentColor;border-radius:100%;content:"";
     <div class="bar80"><button id="edit80"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c3 0-.8-5 3-5 4 0 6-1 6-5 0-5-4-8-9-8Z"/><circle cx="7" cy="12" r=".8"/><circle cx="10" cy="8" r=".8"/><circle cx="15" cy="8" r=".8"/></svg>配列与配色</button><a href="#v80">回到设备</a></div>
   </section>
   <section id="keys80" class="scene80 panel80 keys80" hidden>
-    <div class="bar80"><h2>配列与配色</h2><div class="tabs80"><button id="mac80">Mac</button><button id="win80">Windows</button></div></div>
-    <div id="caps80" aria-label="试按键帽，不发送输入"></div>
-    <div class="bar80"><strong id="choice80" aria-live="polite"></strong><button id="depth80" aria-pressed="false">按键特效</button></div>
+    <div class="bar80"><h2>配色演示</h2><a href="#v80-live">回到键盘</a></div>
+    <div id="preview80">
+      <div class="tabs80" aria-label="预览平台"><button id="win80">Windows</button><button id="mac80">Mac</button></div>
+      <div id="trial80">
+        <div class="bar80"><strong id="choice80" aria-live="polite"></strong><small>试按</small></div>
+        <div id="caps80" role="group" aria-label="试按键帽，不发送输入"></div>
+      </div>
+    </div>
+    <button id="depth80" aria-pressed="false">按键下沉特效</button>
     <div id="finishes80"></div>
-    <div class="bar80"><a id="layout80" href="#pcprefs">查看完整配列</a><a href="#v80-live">回到键盘</a></div>
+    <p>这里只演示配色与试按。正式设置页在试按区下方直接显示键盘配列或键盘地区。</p>
+    <a id="layout80" href="#pcprefs">对照 Windows 设置原图</a>
   </section>
   <p class="note80" id="scenario80" aria-live="polite"></p>
   <p class="note80">iPhone、iPad、Android、Mac 和 Windows 使用同一份交互稿。演示仅使用合成数据，不会访问任何电脑或修改设置。</p>
@@ -867,27 +886,55 @@ function palette80(platform){
   const mac=target80==='mac';
   toggle($('mac80'),mac);toggle($('win80'),!mac);
   $('layout80').href=mac?'#bookprefs':'#pcprefs';
+  set('layout80',mac?'对照 Mac 设置原图':'对照 Windows 设置原图');
+  const groupName=i=>!mac?'机械键盘':i===0?'MacBook Pro':i<=4?'MacBook Neo':'MacBook Air';
+  const label=i=>finishes80[target80][i][0].replace(/^(Neo|Air) /,'');
+  function colors(i){
+    let [,plate,cap='26262a',ink='f5f5f7',alt=cap,special=alt]=finishes80[target80][i];
+    if(!mac&&!i&&matchMedia('(prefers-color-scheme:dark)').matches){
+      [plate,cap,ink,alt,special]=['202327','36393e','f8f8f9','494e55','494e55'];
+    }
+    return {plate,cap,ink,alt,special};
+  }
   const caps=$('caps80');
   function paint(){
     const n=choices80[target80];
-    let [name,plate,cap='26262a',ink='f5f5f7',alt=cap,special=alt]=finishes80[target80][n];
-    if(!mac&&!n&&matchMedia('(prefers-color-scheme:dark)').matches){
-      [plate,cap,ink,special]=['202327','36393e','f8f8f9','494e55'];
-    }
-    set('choice80',name);
+    const {plate,cap,ink,alt,special}=colors(n);
+    const [r,g,b]=plate.match(/../g).map(c=>parseInt(c,16));
+    caps.parentNode.style.setProperty('--onPlate',299*r+587*g+114*b>118000?'#222526':'#fff');
+    set('choice80',groupName(n)+' · '+label(n));
     const travel=$('depth80').getAttribute('aria-pressed')==='true'&&!matchMedia('(prefers-reduced-motion: reduce)').matches;
     const shared=$('v80').style;
     shared.setProperty('--travel',travel?(mac?'1.5px':'3.5px'):'0px');
     const specialInk=(!mac&&n)?'ffffff':ink;
     for(const [prop,tone] of Object.entries({plate,cap,letter:ink,alt,special,specialInk}))shared.setProperty('--'+prop,'#'+tone);
-    [...$('finishes80').children].forEach((b,i)=>toggle(b,i===n));
+    for(const item of $('finishes80').querySelectorAll('button'))toggle(item,Number(item.dataset.finish)===n);
   }
-  const capsText=mac?['Q','W','E','R','T','Y','U','A','S','D','F','G','return']:['Q','W','E','R','T','Y','U','A','S','D','F','G','Enter'];
-  caps.replaceChildren(...capsText.map(v=>button(v,()=>{})));
-  $('finishes80').replaceChildren(...finishes80[target80].map(([name,tone],i)=>{
-    const b=button(name,()=>{choices80[target80]=i;paint()});
-    const chip=document.createElement('i');chip.style.setProperty('--color','#'+tone);b.prepend(chip);return b;
-  }));
+  const keys=(mac?['⇧','A','C','V','↩']:['Shift','A','C','V','Enter']).map((text,i)=>
+    button(text,()=>toggle(keys[0],i===0&&keys[0].getAttribute('aria-pressed')!=='true')));
+  toggle(keys[0],false);
+  keys[0].setAttribute('aria-label','左 Shift');
+  keys[4].setAttribute('aria-label',mac?'主回车 Return':'主回车 Enter');
+  caps.replaceChildren(...keys);
+  const finishes=$('finishes80');
+  finishes.replaceChildren();
+  for(const group of mac?[[1,2,3,4],[5,6,7,8],[0]]:[[0,1,2,3,4,5]]){
+    const title=document.createElement('h3'),grid=document.createElement('div');
+    title.textContent=mac?groupName(group[0]):'键盘配色';
+    grid.className='samples80';
+    grid.style.setProperty('--columns',mac?4:3);
+    for(const i of group){
+      const {plate,cap,alt,special}=colors(i);
+      const b=button(label(i),()=>{choices80[target80]=i;paint()});
+      b.setAttribute('aria-label',groupName(i)+' '+label(i));
+      b.dataset.finish=i;
+      const chip=document.createElement('i');
+      chip.style.setProperty('--color',mac?'#'+plate:
+        'linear-gradient(#'+plate+' 47%,#'+alt+' 47% 76%,#'+(i?special:cap)+' 76%)');
+      b.prepend(chip);grid.append(b);
+    }
+    finishes.append(title,grid);
+  }
   $('depth80').onclick=e=>{toggle(e.currentTarget,e.currentTarget.getAttribute('aria-pressed')!=='true');paint()};
   paint();
 }
@@ -920,7 +967,7 @@ function edition80(fragment) {
     'v80-busy':'只有通过身份核验并取得接管许可后才能断开原桌面。返回不影响原连接。',
     'v80-end':'自动恢复失败后保留具体原因。主动退出时不提示。其他设备接管后不自动抢回。',
     'v80-live':'上下拖动右侧把手，点按后从固定位置展开。试着切换画面、鼠标和输入，或点左上角查看连接状态。',
-    'v80-keys':'轻按色卡更换配色。开启按键特效后试按键帽。Mac 键程较短，Windows 较深。'
+    'v80-keys':'轻按色卡更换配色。试按左 Shift 会高亮，再点一次或试按其他键可清除。开启按键下沉特效后，Mac 键程较短，Windows 较深。'
   })[fragment]);
   if(busy||end)$(busy?'takeover80':'ended80').showModal();
   if(window.scrollY>60)window.scrollTo(0,0);
