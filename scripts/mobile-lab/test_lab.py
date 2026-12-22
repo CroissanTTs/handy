@@ -265,6 +265,43 @@ class Measurements(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare('scroll60', batches)
 
+    def test_capture_study_requires_native_input_and_never_disables_validation(self):
+        from build import CORE, with_capture_switch
+        original = (CORE / 'MacFrameEncoder.swift').read_text()
+        result = with_capture_switch(original)
+        self.assertEqual(result.replace('!LabVideo.requirePool, ', ''), original)
+        self.assertEqual(result.count('LabVideo.requirePool'), 1)
+        for invalid in ['', result, original + original, original.replace('Bitmap(borrowing:', 'Bitmap(drawing:')]:
+            with self.assertRaises(ValueError):
+                with_capture_switch(invalid)
+
+    def test_capture_study_counts_all_hardware_submissions_and_checks_pixels(self):
+        from write_result import compare
+        common = dict(source='full60', width=1920, height=1080, pitch=7680, stride=True, force_write=False,
+                      warmup=12, samples=120, decoded=132, scroll=0, video=120, unchanged=0, skipped_writes=0,
+                      stream='e' * 64, pixels='1' * 64, wire_bytes_including_warmup=9000,
+                      ordinary_tiles=False, fresh_offset=False, reused_offsets=0, performance_core_share=0.5,
+                      p95_ms=6.1, mJ=1, million_instructions=5, unmodified=True)
+        batches = [[dict(common, require_pool=c == 'a', captured=0 if c == 'a' else 120,
+                         pooled=120 if c == 'a' else 0, cpu_ms=2 if c == 'a' else 1)
+                    for c in order] for order in ('abba', 'baab')]
+        batches[0][1]['stream'] = '2' * 64
+        report = compare('capture-full60', batches)
+        self.assertEqual(report['cpu_ms'], dict(pool=2, capture=1, change_pct=-50, batch_change_pct=[-50, -50]))
+        self.assertFalse(report['same_stream'])
+        for key, wrong in [('pixels', 'b' * 64), ('unmodified', False), ('pooled', 1), ('captured', 119),
+                           ('require_pool', True), ('pitch', 8192), ('force_write', True), ('video', 119)]:
+            row = batches[1][3]
+            old, row[key] = row[key], wrong
+            with self.assertRaises(ValueError, msg=key):
+                compare('capture-full60', batches)
+            row[key] = old
+        for group in batches:
+            for row in group:
+                row['pitch'] = 8192
+        with self.assertRaises(ValueError):
+            compare('capture-full60', batches)
+
     def test_native_write_study_only_blocks_arming_and_counts_proven_duplicates(self):
         from build import CORE, with_write_switch
         source = (CORE / "MacFrameEncoder.swift").read_text()

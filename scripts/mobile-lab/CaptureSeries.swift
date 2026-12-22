@@ -7,7 +7,7 @@ import Foundation
 /// Both use the same 16 phases, traversed forwards then backwards at 60 Hz.
 @MainActor
 final class CaptureSeries {
-    enum Pattern { case motion, paired, edge, blink }
+    enum Pattern { case motion, paired, edge, blink, opaqueVideo }
     let frames: [MacDisplayRaster]
     let policy: String
     private var start: Double?
@@ -24,12 +24,13 @@ final class CaptureSeries {
                 // The offline repeat study needs distinct capture objects with identical pixels.
                 let phase: Int, dot: Int?
                 switch pattern {
-                case .motion: (phase, dot) = (tick, nil)
+                case .motion, .opaqueVideo: (phase, dot) = (tick, nil)
                 case .paired: (phase, dot) = (tick / 2, nil)
                 case .edge: (phase, dot) = (0, tick)
                 case .blink: (phase, dot) = (0, tick / 2)
                 }
-                return try Self.surface(pictures.render(phase), width: w, height: h, space: space, dot: dot)
+                return try Self.surface(pictures.render(phase), width: w, height: h, space: space, dot: dot,
+                                        certifyOpaque: pattern == .opaqueVideo)
             }
         }
     }
@@ -59,7 +60,7 @@ final class CaptureSeries {
     /// Use integral source pixels. The fixture never scales a page to fit
     /// the test width, which would change the scroll detector's workload.
     private static func surface(_ image: CGImage, width w: Int, height h: Int,
-                                space: CGColorSpace, dot: Int?) throws -> MacDisplayRaster {
+                                space: CGColorSpace, dot: Int?, certifyOpaque: Bool) throws -> MacDisplayRaster {
         let properties = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary
         var buffer: CVPixelBuffer?
         guard CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_32BGRA, properties, &buffer) == kCVReturnSuccess,
@@ -76,6 +77,15 @@ final class CaptureSeries {
             context.draw(image, in: CGRect(x: (w - image.width) / 2, y: (h - image.height) / 2,
                                            width: image.width, height: image.height))
             context.flush()
+            if certifyOpaque {
+                // Only this synthetic source can assert opacity after checking
+                // every pixel once. Never mark real captures from here.
+                for y in 0..<h {
+                    let bytes = (base + y * context.bytesPerRow).assumingMemoryBound(to: UInt8.self)
+                    for x in 0..<w where bytes[4 * x + 3] != 255 { throw LabError.invalid }
+                }
+                CVBufferSetAttachment(buffer, kCVImageBufferAlphaChannelIsOpaque, kCFBooleanTrue, .shouldPropagate)
+            }
             // Keep the rest of the page identical. Alternate the bottom-right
             // pixel every capture or every other phase, including direction changes.
             if let dot {

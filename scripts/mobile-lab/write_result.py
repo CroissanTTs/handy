@@ -9,15 +9,18 @@ from statistics import mean
 from column_result import read
 
 
-SCENES = ('write', 'blink', 'edge', 'scroll60', 'drag60', 'full60')
+SCENES = ('write', 'blink', 'edge', 'scroll60', 'drag60', 'full60', 'capture-full60', 'capture-drag60')
 
 
 def compare(scene, batches):
     if scene not in SCENES or len(batches) != 2 or any(len(b) != 4 for b in batches):
         raise ValueError('Expected a known scene and two sets of four runs')
     first = batches[0][0]
-    video = scene in ('drag60', 'full60')
-    source = scene if video else 'scroll60'
+    capture = scene.startswith('capture-')
+    source = scene.removeprefix('capture-')
+    video = source in ('drag60', 'full60')
+    if not video:
+        source = 'scroll60'
     for key in ('width', 'height', 'pitch', 'wire_bytes_including_warmup'):
         if type(first.get(key)) is not int or first[key] <= 0:
             raise ValueError('Invalid ' + key)
@@ -31,6 +34,10 @@ def compare(scene, batches):
     fixed.update(stride=True, warmup=12, samples=120, source=source, ordinary_tiles=False,
                  fresh_offset=False, decoded=132, unchanged=0, video=120 if video else 0,
                  scroll=0, reused_offsets=offsets)
+    if capture:
+        if first['pitch'] != first['width'] * 4 or first['width'] % 2 or first['height'] % 2:
+            raise ValueError('Expected an even, tightly packed video surface')
+        fixed.update(unmodified=True)
     if scene == 'scroll60':
         # Motion includes ordinary patches on sizes that miss the scroll threshold.
         scrolls = first.get('scroll')
@@ -60,6 +67,10 @@ def compare(scene, batches):
     for group, order in zip(batches, ('abba', 'baab')):
         for row, slot in zip(group, order):
             expected = dict(fixed, force_write=slot == 'a', skipped_writes=0 if slot == 'a' else skipped)
+            if capture:
+                owned = slot == 'a'
+                expected.update(force_write=False, require_pool=owned, captured=0 if owned else 120,
+                                pooled=120 if owned else 0)
             for key, value in expected.items():
                 if type(row.get(key)) is not type(value) or row[key] != value:
                     raise ValueError('Inconsistent ' + key)
@@ -77,8 +88,10 @@ def compare(scene, batches):
                     raise ValueError('Out-of-range counter ' + key)
 
     def pair(group, key):
-        a, b = [mean(r[key] for r in group if r['force_write'] is flag) for flag in (True, False)]
-        return dict(always_write=a, probe=b, change_pct=100 * (b / a - 1))
+        control = 'require_pool' if capture else 'force_write'
+        a, b = [mean(r[key] for r in group if r[control] is flag) for flag in (True, False)]
+        pair = dict(pool=a, capture=b) if capture else dict(always_write=a, probe=b)
+        return dict(pair, change_pct=100 * (b / a - 1))
 
     rows = batches[0] + batches[1]
     output = dict(scene=scene, width=first['width'], height=first['height'], skipped_writes=skipped,

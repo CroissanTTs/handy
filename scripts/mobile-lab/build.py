@@ -110,6 +110,16 @@ def with_scan_switch(body):
     return body.replace(original, original.replace(start, start + '\n            ' + gate) + old)
 
 
+def with_capture_switch(body):
+    # Only the temporary study copy can suppress a valid direct submission.
+    predicate = 'if fullVideo, acceptsCapturedVideo, videoEncoder?.hardware == true,'
+    source = 'let capture = Bitmap(borrowing: picture.raster)'
+    if ('LabVideo.requirePool' in body or body.count(predicate) != 1 or body.count(source) != 1
+            or body.split(predicate)[1].lstrip().split(' {', 1)[0] != source):
+        raise ValueError('MacFrameEncoder full video source changed')
+    return body.replace(source, '!LabVideo.requirePool, ' + source)
+
+
 def with_write_switch(body):
     # Never bypass a pixel check. The control only prevents the first
     # verified duplicate from arming the two-capture probe.
@@ -391,7 +401,8 @@ if __name__ == '__main__':
             encoder = CORE/'MacFrameEncoder.swift'
             alternate = folder/'SurfaceEncoder.swift'
             body = with_offset_switch(with_tile_switch(encoder.read_text()))
-            alternate.write_text(with_write_switch(with_scan_switch(with_repeat_switch(body))))
+            body = with_write_switch(with_scan_switch(with_repeat_switch(body)))
+            alternate.write_text(with_capture_switch(body))
             sources = sorted(CORE.glob('*.swift'))
             sources[sources.index(encoder)] = alternate
             instrument_canvas(sources, folder, 'LabVideo')
