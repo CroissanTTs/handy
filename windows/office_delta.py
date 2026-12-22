@@ -13,6 +13,7 @@ PATCH = struct.Struct('!HHHHII')
 MAX_FRAME = 1048576
 BATCH_TARGET = 65536
 TILE = 64
+_SCROLL_SAMPLE_WIDTH = 128
 
 
 def is_frozen(image):
@@ -137,7 +138,7 @@ def _scroll_column(old, new, hint):
 
 class FrameChange:
     """Reuse a pixel comparison only for the same pair of source objects."""
-    def __init__(self, old, new, *, hint=None, window=None):
+    def __init__(self, old, new, *, hint=None, window=None, pc_hint=None):
         self.old, self.new = old, new
         self._left = self._step = 0
         self._bands, self.box = [], None
@@ -150,11 +151,12 @@ class FrameChange:
             right, bands = self._left + width, [(top, top + height)]
         else:
             bands, right = _changed_bands(old, new), old.width
-            if hint and bands == [(0, old.height)]:
-                if self._repeated_scroll(hint):
+            if (hint or pc_hint) and bands == [(0, old.height)]:
+                if self._repeated_scroll(hint or pc_hint, not hint):
                     return
-                self._left, right = _scroll_column(old, new, hint)
-                self._step = hint[1] - hint[3]
+                if hint:
+                    self._left, right = _scroll_column(old, new, hint)
+                    self._step = hint[1] - hint[3]
         for top, end in bands:
             if top == 0 and end == old.height and not self._left and right == old.width:
                 delta = ImageChops.difference(old, new)
@@ -173,7 +175,7 @@ class FrameChange:
                 else:
                     self.box = x, top + y, r, top + b
 
-    def _repeated_scroll(self, hint):
+    def _repeated_scroll(self, hint, require_vote):
         # The old copy nominates a region, never authorizes one. Only an
         # exact current bounding box would reuse this shift in scroll().
         old, new = self.old, self.new
@@ -195,6 +197,10 @@ class FrameChange:
                     return False
         if not (_same_rgb(old, new, (x, sy, right, sy+h), y)
                 and unchanged_outside(old, new, (x, top, w, bottom-top))):
+            return False
+        # The PC wire path always chooses the longest sampled run. A
+        # verified shift alone could pick a different move on repeating rows.
+        if require_vote and TileEncoder._scroll_candidate(old, new, (x, top, right, bottom)) != hint:
             return False
         # Exact COPY covers the overlap. The tile writer only asks about
         # the newly exposed rows, but other callers can still request the
@@ -378,11 +384,11 @@ class TileEncoder:
         self.stats = {'frames': 0, 'bytes': 0, 'pngs': 0, 'references': 0, 'copies': 0}
 
     @staticmethod
-    def _scroll(old, new, box):
-        """Find candidates on narrow rows, then verify every pixel before copying."""
+    def _scroll_candidate(old, new, box):
+        """Find the longest matching run in the sampled rows. This is not proof."""
         left, top, right, bottom = box
         w, h = right - left, bottom - top
-        width = min(w, 128)
+        width = min(w, _SCROLL_SAMPLE_WIDTH)
         stride = width * 3
         a, b = (im.resize((width, h), Image.Resampling.NEAREST, box=box).tobytes()
                 for im in (old, new))
@@ -418,20 +424,28 @@ class TileEncoder:
                         best = (y - run + 1 + delta, y - run + 1, run)
                 else:
                     run = 0
-        if best[2] >= 64:
+        if best[2] >= TILE:
             sy, dy, height = best
-            if width != w:
-                # Row samples only locate a candidate. Compare every RGB byte
-                # in bounded strips, avoiding two full crops plus a diff image.
-                rows = min(128, 65536 // w)
-                for y in range(0, height, rows):
-                    end = min(y + rows, height)
-                    src = old.crop((left, top + sy + y, right, top + sy + end))
-                    dst = new.crop((left, top + dy + y, right, top + dy + end))
-                    if src.tobytes() != dst.tobytes():
-                        return None
-            return (left, top + sy, left, top + dy, w, height)
+            return left, top + sy, left, top + dy, w, height
         return None
+
+    @staticmethod
+    def _scroll(old, new, box):
+        move = TileEncoder._scroll_candidate(old, new, box)
+        if move is None:
+            return None
+        x, sy, _, dy, width, height = move
+        if width > _SCROLL_SAMPLE_WIDTH:
+            # Row samples only locate a candidate. Compare every RGB byte
+            # in bounded strips, avoiding two full crops plus a diff image.
+            rows = min(128, 65536 // width)
+            for y in range(0, height, rows):
+                end = min(y + rows, height)
+                src = old.crop((x, sy + y, x + width, sy + end))
+                dst = new.crop((x, dy + y, x + width, dy + end))
+                if src.tobytes() != dst.tobytes():
+                    return None
+        return move
 
     @staticmethod
     def validate(image, cursor):

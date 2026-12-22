@@ -255,13 +255,15 @@ def scrolling_pane(step):
 
 
 @pytest.mark.parametrize('step', [1, -1, 17, -17, 63, -63])
-def test_repeated_scroll_compares_only_exposed_strip_after_copy_proof(step):
+@pytest.mark.parametrize('pc', [False, True])
+def test_repeated_scroll_compares_only_exposed_strip_after_copy_proof(step, pc):
     old, new, hint = scrolling_pane(step)
     old._handy_frozen = new._handy_frozen = True
-    ordinary = FrameChange(old.copy(), new.copy(), hint=hint)
+    ordinary = FrameChange(old.copy(), new.copy(), hint=None if pc else hint)
     assert ordinary.scroll == hint
     with patch.object(ImageChops, 'difference', wraps=ImageChops.difference) as compare_pixels:
-        change = FrameChange(old, new, hint=hint)
+        options = dict(pc_hint=hint) if pc else dict(hint=hint)
+        change = FrameChange(old, new, **options)
         assert change.box == ordinary.box == (79, 41, 865, 660)
         assert change.scroll == hint
         strip = (64, 660-step, 896, 660) if step > 0 else (64, 41, 896, 41-step)
@@ -330,3 +332,49 @@ def test_repeated_scroll_with_an_exposed_edit_matches_original_packets(trim):
     assert packets == other.encode(after, change=reference, trim_tiles=trim)
     assert encoder.last_scroll == hint and change._deferred is not None
     assert viewer.apply(packets).tobytes() == new.tobytes()
+
+
+def test_repeated_scroll_on_pc_keeps_the_original_vote_even_if_a_copy_is_valid():
+    # Only the outermost two columns move. None of the 128 sampled
+    # columns changes, so the ordinary PC sender will not choose this copy.
+    old, new, hint = scrolling_pane(17)
+    for frame in (old, new):
+        frame.paste('white', (80, 41, 864, 660))
+        frame._handy_frozen = True
+    assert FrameChange(old, new, hint=hint).scroll == hint
+    normal = FrameChange(old, new)
+    change = FrameChange(old, new, pc_hint=hint)
+    assert not change._deferred and change.scroll == normal.scroll
+    assert TileEncoder._scroll_candidate(old, new, normal.box) is None
+    assert change.delta.tobytes() == normal.delta.tobytes()
+
+
+def test_repeated_scroll_on_pc_rejects_bad_pixels_between_samples():
+    old, new, hint = scrolling_pane(-13)
+    flip(new, 79, 320, channel=2)
+    old._handy_frozen = new._handy_frozen = True
+    change = FrameChange(old, new, pc_hint=hint)
+    assert TileEncoder._scroll_candidate(old, new, change.box) == hint
+    assert not change._deferred and change.scroll != hint
+    assert change.delta.tobytes() == ImageChops.difference(old, new).tobytes()
+
+
+@pytest.mark.parametrize('strategy', ['office', 'auto'])
+@pytest.mark.parametrize('pc, dictionary', [(False, False), (False, True), (True, False), (True, True)])
+def test_repeated_scroll_through_exact_mobile_and_pc_senders(strategy, pc, dictionary, monkeypatch):
+    from tests.pc_scroll_capture import play
+    verified = []
+    prove = FrameChange._repeated_scroll
+
+    def observed(change, move, require_vote):
+        if prove(change, move, require_vote):
+            verified.append(require_vote)
+            return True
+        return False
+
+    monkeypatch.setattr(FrameChange, '_repeated_scroll', observed)
+    packets, _ = play((1280, 720), strategy, pc=pc, dictionary=dictionary)
+    assert verified and set(verified) == {pc}
+    monkeypatch.setattr(FrameChange, '_repeated_scroll', lambda *_: False)
+    baseline, _ = play((1280, 720), strategy, pc=pc, dictionary=dictionary)
+    assert packets == baseline

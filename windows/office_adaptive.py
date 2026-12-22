@@ -1580,6 +1580,13 @@ class AdaptiveEncoder:
         self._scroll_still = wheel, first, now, count + 1
         return count >= 2 and now - first >= .20 and now - wheel >= .25
 
+    def _tile_change(self, image, window=None):
+        # A recovery preview is not an exact source for a scroll copy.
+        hint = self.tiles.last_scroll if not self.lossy else None
+        return FrameChange(self.previous, image, window=window,
+                           hint=hint if self.mobile_60 else None,
+                           pc_hint=hint if self.pc_tiles else None)
+
     def _encode_strategy(self, image, cursor, now, last_scroll=None, last_motion=None):
         """Office is exact; auto/video classify PNG cost before choosing output.
 
@@ -1603,8 +1610,8 @@ class AdaptiveEncoder:
             # Avoid another whole-screen difference and two extra RGB copies.
             self.tiles.sequence=self.sequence
             change = None
-            if self.mobile_60 and self.tiles.last_scroll and image.mode == 'RGB':
-                change = FrameChange(self.previous, image, hint=self.tiles.last_scroll)
+            if (self.mobile_60 or self.pc_tiles) and self.tiles.last_scroll and image.mode == 'RGB':
+                change = self._tile_change(image)
             pixels = self.tiles.encode(image, cursor, change=change, trim_tiles=self.pc_tiles or self.mobile_tiles)
             frames = [(b'F', body) for body in pixels]
             self.sequence=self.tiles.sequence
@@ -1621,7 +1628,6 @@ class AdaptiveEncoder:
             # A repeated capture between two moving pictures is normal when
             # the video frame rate is lower than the desktop polling rate.
             self._quiet_since = None
-        hint = self.tiles.last_scroll if self.mobile_60 and not self.lossy else None
         region = self._window if self.mobile_60 and self.video_encoder is not None else None
         change = None
         if not resized and not motion:
@@ -1634,7 +1640,7 @@ class AdaptiveEncoder:
                     and self._motion_probe is not None and now - self._motion_probe >= .60):
                 change = _VideoTileChange.detect(self.previous, image)
             if change is None:
-                change = FrameChange(self.previous, image, hint=hint, window=region)
+                change = self._tile_change(image, region)
         changed = resized or motion or change.box is not None
         if changed:
             self.last_change = now

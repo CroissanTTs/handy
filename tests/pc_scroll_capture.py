@@ -1,4 +1,4 @@
-"""Isolated mobile 60 Hz scroll fixture. No screen, input, or network access."""
+"""Isolated mobile 60 Hz and PC scroll fixtures. No screen, input, or network access."""
 import argparse
 from contextlib import nullcontext
 import hashlib
@@ -40,11 +40,14 @@ def captures(size):
         yield frame
 
 
-def play(size, strategy):
+def play(size, strategy, *, pc=False, dictionary=False):
     source = captures(size)
     first = next(source)
     encoder = AdaptiveEncoder(enable_video=True)
-    encoder.mobile_tiles = encoder.mobile_60 = True
+    encoder.mobile_tiles = encoder.mobile_60 = not pc
+    encoder.pc_tiles = pc
+    encoder.dict_tiles = dictionary
+    encoder.pc_cadence = pc and dictionary
     encoder.configure_strategy('office', 4096)
     try:
         encoder.encode(first, now=0)
@@ -61,19 +64,19 @@ def play(size, strategy):
         encoder.close()
 
 
-def compare(size, strategy):
+def compare(size, strategy, pc, dictionary):
     timings = {False: [], True: []}
     baseline = None
     for i in range(4):
         for optimized in ((False, True) if i % 2 == 0 else (True, False)):
             with nullcontext() if optimized else patch.object(FrameChange, '_repeated_scroll', lambda *_: False):
-                packets, elapsed = play(size, strategy)
+                packets, elapsed = play(size, strategy, pc=pc, dictionary=dictionary)
             if baseline is None:
                 baseline = packets
             if packets != baseline:
                 raise AssertionError('Payload or send tick changed')
             timings[optimized].append(elapsed)
-    decoder = Decoder()
+    decoder = Decoder(dict_tiles=dictionary)
     digest = hashlib.sha256()
     for group, frame in zip(baseline, captures(size), strict=True):
         for kind, body in group:
@@ -81,15 +84,18 @@ def compare(size, strategy):
             decoder.decode(kind, body)
         if decoder.snapshot is None or ImageChops.difference(decoder.snapshot, frame).getbbox():
             raise AssertionError('Decoded pixels differ from source')
-    print(*size, strategy, *(round(statistics.median(v), 4) for v in timings.values()),
+    channel = ('pc' if pc else 'mobile') + ('+dict' if dictionary else '')
+    print(*size, strategy, channel, *(round(statistics.median(v), 4) for v in timings.values()),
           digest.hexdigest(), flush=True)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--all', action='store_true')
+    parser.add_argument('--pc', action='store_true', help='use the PC tile path offered to Apple clients')
+    parser.add_argument('--dictionary', action='store_true', help='enable the negotiated tile dictionary')
     args = parser.parse_args()
     sizes = [(1280, 720), (1366, 768), (1661, 1080), (1920, 1080), (2560, 1440)]
     for resolution in sizes if args.all else [(1920, 1080)]:
         for mode in ('office', 'auto'):
-            compare(resolution, mode)
+            compare(resolution, mode, args.pc, args.dictionary)
