@@ -12,6 +12,7 @@ COPY = struct.Struct('!HHHHHH')
 PATCH = struct.Struct('!HHHHII')
 MAX_FRAME = 1048576
 BATCH_TARGET = 65536
+VIDEO_COST_LIMIT = 32768
 TILE = 64
 _SCROLL_SAMPLE_WIDTH = 128
 
@@ -619,7 +620,40 @@ class TileEncoder:
         key = (*tile.size, hashlib.sha256(raw).digest())
         return tile, raw, key, self.cache.get(key)
 
-    def _patch(self, image, tile_box, *, references_only=False, compact=False):
+    def video_tile_cost(self, image, change, limit=VIDEO_COST_LIMIT):
+        """Capped byte cost for a lossy PC analysis canvas, never wire data.
+
+        Match encode()'s full untrimmed tiles and batch headers up to the
+        decision threshold. Keep visiting the cache in raster order after it.
+        The caller commits the picture only once video encoding succeeds.
+        """
+        if (type(limit) is not int or not 0 < limit <= MAX_FRAME
+                or self.previous is None or self.previous is not change.old or image is not change.new
+                or change.box != (0, 0, *image.size) or change.scroll is not None):
+            raise ValueError('Expected a bounded full-frame video probe without a copy')
+        self.last_scroll = None
+        self.search_bytes = 0
+        cost = packet_size = HEADER.size
+        count = 0
+        w, h = image.size
+        for y in range(0, h, TILE):
+            for x in range(0, w, TILE):
+                box = x, y, min(w, x + TILE), min(h, y + TILE)
+                if not change.has_changes(box):
+                    continue
+                part = self._patch(image, box, cache_only=cost >= limit)
+                if part is None:
+                    continue
+                if count and (packet_size + len(part) > BATCH_TARGET or count == 4096):
+                    cost += HEADER.size
+                    packet_size = HEADER.size
+                    count = 0
+                cost += len(part)
+                packet_size += len(part)
+                count += 1
+        return min(limit, cost)
+
+    def _patch(self, image, tile_box, *, references_only=False, compact=False, cache_only=False):
         x, y = tile_box[:2]
         tile, raw, key, entry = self._lookup(image, tile_box)
         tw, th = tile.size
@@ -649,11 +683,16 @@ class TileEncoder:
             else:
                 if self.destinations:
                     self._compact(x, y, raw, cid, None)
+                if cache_only:
+                    self.cache[key] = (cid, raw)
+                    return None
                 stream = io.BytesIO()
                 tile.save(stream, format='PNG', compress_level=3)
                 png = stream.getvalue()
                 self.cache[key] = (cid, raw)
                 self.stats['pngs'] += 1
+        if cache_only:
+            return None
         return PATCH.pack(x, y, tw, th, cid, len(png)) + png
 
 

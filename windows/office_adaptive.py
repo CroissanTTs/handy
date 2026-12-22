@@ -12,7 +12,7 @@ import time
 
 from PIL import Image, ImageChops
 
-from windows.office_delta import (FrameChange, TileEncoder, TileRepair, MAX_FRAME, TILE,
+from windows.office_delta import (FrameChange, TileEncoder, TileRepair, MAX_FRAME, TILE, VIDEO_COST_LIMIT,
                                   PATCH, HEADER as PNG_HEADER, is_frozen, snapshot, unchanged_outside)
 from windows.office_budget import ALLOWED_RATES, DEFAULT_BURST_BYTES
 
@@ -1764,18 +1764,27 @@ class AdaptiveEncoder:
             # occupy the link with tile bursts throughout the motion timer.
             repeated = (broad and cooled and size >= 65536 and self._expensive_since is not None
                         and now - self._expensive_since >= .08)
-            if not (size >= threshold or repeated or (active_video and size >= 32768)):
-                # Measure ongoing edits apart from the one-time JPEG
-                # repair. TileRepair still sends complete aligned tiles.
-                cost_frames = self._cost_tiles.encode(image, cursor, change=change,
-                                                      trim_tiles=self.mobile_tiles or (self.pc_tiles and not self.lossy))
-                size = sum(map(len, cost_frames))
+            if not (size >= threshold or repeated or (active_video and size >= VIDEO_COST_LIMIT)):
+                # After a preview, or when a cached sample disqualifies the
+                # quick estimate during video, a full-screen cost pass can
+                # stall desktop capture. Only the private lossy canvas can
+                # discard bytes. Cheap edits still get an exact measurement.
+                if (self.lossy and (not active_video or not size) and self.pc_cadence and self.pc_tiles
+                        and not self.mobile_tiles and self.limit_kbps == 4096 and self._repair is None
+                        and not self._force_png and self._cost_tiles.previous is self.previous
+                        and change.box == (0, 0, *image.size) and change.scroll is None):
+                    limit = VIDEO_COST_LIMIT if active_video else threshold
+                    size = self._cost_tiles.video_tile_cost(image, change, limit)
+                else:
+                    cost_frames = self._cost_tiles.encode(
+                        image, cursor, change=change, trim_tiles=self.mobile_tiles or (self.pc_tiles and not self.lossy))
+                    size = sum(map(len, cost_frames))
             elapsed = None if self._cost_sample_time is None else max(.001, now - self._cost_sample_time)
             self._cost_sample_time = now
             # The byte floor protects small palette/text updates even at high
             # sampling rates. Video preference lowers cost/observation thresholds.
             floor = 8192 if self.strategy == 'video' else 16384
-            expensive = (size >= 32768 or (size >= floor and elapsed is not None and
+            expensive = (size >= VIDEO_COST_LIMIT or (size >= floor and elapsed is not None and
                          size / elapsed >= self.limit_kbps * 125 * .7))
             dense = (fast_switch and size >= max(24576, self.limit_kbps * 125 // 16)
                      and change.scroll is None and not self._force_png)

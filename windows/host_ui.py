@@ -22,7 +22,7 @@ from windows.visuals import (
     symbol as glyph,
 )
 
-BUILD = '0.15.0-rc.34'
+BUILD = '0.15.0-rc.35'
 VERSION = BUILD.replace('-rc.', ' RC ')
 FONT = 'Microsoft YaHei UI'
 

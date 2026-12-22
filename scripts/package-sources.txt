@@ -64,6 +64,7 @@ docs/collaboration/windows-apple-rc27.md
 docs/collaboration/windows-apple-rc28.md
 docs/collaboration/windows-apple-rc33.md
 docs/collaboration/windows-apple-rc34.md
+docs/collaboration/windows-apple-rc35.md
 docs/collaboration/windows-apple-android-rc22.md
 docs/collaboration/windows-apple-android-rc23.md
 docs/collaboration/windows-apple-android-rc24.md
@@ -187,6 +188,7 @@ docs/release-0.15.0-rc.31.md
 docs/release-0.15.0-rc.32.md
 docs/release-0.15.0-rc.33.md
 docs/release-0.15.0-rc.34.md
+docs/release-0.15.0-rc.35.md
 docs/release-android-0.15.0-rc.11.md
 docs/release-android-0.15.0-rc.22.md
 docs/release-android-0.15.0-rc.23.md
@@ -406,6 +408,7 @@ tests/pc_feedback.py
 tests/pc_marker_feedback.py
 tests/pc_wheel_controls.py
 tests/pc_region_probe.py
+tests/pc_sender_window.py
 tests/pc_sessions_window_smoke.py
 tests/pc_share_window_smoke.py
 tests/pc_source_cadence.py
@@ -551,6 +554,8 @@ tests/test_pc_remote.py
 tests/test_pc_render.py
 tests/test_pc_renewal.py
 tests/test_pc_scroll_strips.py
+tests/test_pc_sender_cost.py
+tests/test_pc_sender_window.py
 tests/test_pc_sessions.py
 tests/test_pc_share.py
 tests/test_pc_shared_input.py
