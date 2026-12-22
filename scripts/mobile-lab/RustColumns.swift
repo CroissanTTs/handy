@@ -22,14 +22,15 @@ enum LabColumns {
         }
     }
 
-    // Bitmap always owns or borrows tightly packed BGRA pixels. The caller
+    // The mapped BGRA buffers may have different row strides. The caller
     // keeps both owners alive until the synchronous C call has returned.
     static func scan(_ current: UnsafeRawPointer, _ previous: UnsafeRawPointer,
-                     _ w: Int, _ h: Int, _ rows: Range<Int>?) -> Range<Int> {
+                     _ w: Int, _ h: Int, _ pitch: Int, _ oldPitch: Int, _ rows: Range<Int>?) -> Range<Int> {
         precondition((1...4096).contains(w) && (1...4096).contains(h))
+        precondition((w * 4...16384).contains(pitch) && (w * 4...16384).contains(oldPitch))
         let range = rows ?? (0..<h)
         precondition(range.lowerBound >= 0 && range.upperBound <= h)
-        let result = rust_single(current, previous, w, range.lowerBound, range.upperBound)
+        let result = rust_single_rows(current, previous, w, pitch, oldPitch, range.lowerBound, range.upperBound)
         let start = Int(result >> 32)
         let end = Int(result & 0xffff_ffff)
         precondition(start <= end && end <= w)

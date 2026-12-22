@@ -1,4 +1,4 @@
-// Optional comparison only. All inputs belong to a Swift Scenario.
+// Optional comparison only. The Swift fixture owns both inputs.
 // No allocator, retained pointers, copies across the ABI, or product linkage.
 use std::ffi::{c_int, c_void};
 
@@ -13,14 +13,14 @@ unsafe fn equal(a: *const u8, b: *const u8, n: usize) -> bool {
 
 #[inline(always)]
 unsafe fn scan<const SKIP: bool>(
-    buf: *const u8, old: *const u8, w: usize, first: usize, end: usize,
+    buf: *const u8, old: *const u8, w: usize, pitch: usize, old_pitch: usize,
+    first: usize, end: usize,
 ) -> u64 {
-    let pitch = w * 4;
     let mut left = w;
     let mut right = 0;
     for row in first..end {
         let a = buf.add(row * pitch);
-        let b = old.add(row * pitch);
+        let b = old.add(row * old_pitch);
         if left > 0 && !equal(a, b, left * 4) {
             let mut x = 0;
             while x < left && equal(a.add(x * 4), b.add(x * 4), 4) {
@@ -51,7 +51,7 @@ unsafe fn scan<const SKIP: bool>(
 pub unsafe extern "C" fn rust_plain(
     buf: *const u8, old: *const u8, w: usize, first: usize, end: usize,
 ) -> u64 {
-    scan::<false>(buf, old, w, first, end)
+    scan::<false>(buf, old, w, w * 4, w * 4, first, end)
 }
 
 /// # Safety
@@ -60,5 +60,17 @@ pub unsafe extern "C" fn rust_plain(
 pub unsafe extern "C" fn rust_single(
     buf: *const u8, old: *const u8, w: usize, first: usize, end: usize,
 ) -> u64 {
-    scan::<true>(buf, old, w, first, end)
+    scan::<true>(buf, old, w, w * 4, w * 4, first, end)
+}
+
+/// # Safety
+/// Each source must remain readable for its own pitch times end bytes.
+/// The fixture guarantees first <= end <= 4096, 0 < w <= 4096 and
+/// w * 4 <= pitch, old_pitch <= 16384. Compare only the visible columns.
+#[no_mangle]
+pub unsafe extern "C" fn rust_single_rows(
+    buf: *const u8, old: *const u8, w: usize, pitch: usize, old_pitch: usize,
+    first: usize, end: usize,
+) -> u64 {
+    scan::<true>(buf, old, w, pitch, old_pitch, first, end)
 }

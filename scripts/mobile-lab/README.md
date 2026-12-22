@@ -600,9 +600,11 @@ nice -n 19 "$folder/surface-rust" "$folder" scroll60 "$w" "$h" --compare-languag
 nice -n 19 "$py" -B "$lab/column_result.py" "$out-reference" "$out-1" "$out-2" "$out-3" "$out-4"
 ```
 
-- A 使用现有 Swift 列扫描，B 同步借用两块位图调用 `rust_single`。默认顺序为 ABBA，另一个选项为 BAAB。两者都在每次扫描入口读取一次开关、记一次调用。原生画面、线程、偏移量判定、残余修复与编码不变。两端不会重新分配跨语言图像。
+- A 使用现有 Swift 列扫描，B 同步借用两块位图，按各自的行距调用 `rust_single_rows`。默认顺序为 ABBA，另一个选项为 BAAB。两者都在每次扫描入口读取一次开关、记一次调用。原生画面、线程、偏移量判定、残余修复与编码不变。两端不会重新分配跨语言图像。
 - `column_calls` 只计 120 次正式取样。部分画面需要按新边界再查一次。汇总前要求各轮调用数相同、路径没有混用、位移复核次数与参考相同。对照 132 帧的逐包内容和解码像素摘要，并检查输出总字节数。
 - 汇总的 `rust_change_pct` 使用各语言八轮均值计算，正数表示 Rust 数值更高。`batch_change_pct` 分四批列出变化。应检查顺序、性能核周期占比和方向是否一致。计时仅覆盖离线合成编码，不能替代实际会话的输入响应或整机功耗。
+
+Mac 91 的[复测](../../docs/collaboration/handy-frame-efficiency.md#mac-91-再测三种输出尺寸)采用上面的顺序，三组 `w h` 分别为 `1384 900`、`1661 1080`、`1920 1080`。列比较传入当前画面和参考画面的独立行距。比较时从每行起点读取有效像素，不把编码器补边或行尾填充当成画面。实验不会向产品链接 Rust 代码。
 
 ## 相同画面再次取样
 
@@ -646,6 +648,46 @@ nice -n 19 python3 -B scripts/mobile-lab/write_result.py write "$folder/write-ab
 ```
 
 首个参数用 `write`、`blink`、`edge` 或 `--compare-motion` 对应的 `scroll60`、`drag60`、`full60`。每次只比较同尺寸、同场景的两批。工具检查试验次序、行宽、计数、总字节与解码摘要。拖窗和全屏视频允许同字节数下的硬件码流差异。若字节数或解码画面有差异，应单独评估码率和画质。重复画面有 30 次有效变化，允许其中一部分用无损图块表示。例如 1440 × 900 使用 26 次滚动加 4 次无损更新。`change_pct` 表示 B 相对 A 的变化，`batch_change_pct` 保留两批各自的结果，包括变化方向相反的情况。
+
+## 比较 Mac 视频的两种输入
+
+用[行宽试验](#采集行宽与发送进程开销)准备的 `folder`、`surface` 和同一份素材。只用生成的图像，不访问桌面。需要 macOS 14 及硬件 H.264。以下命令串行执行。
+
+```sh
+nice -n 19 "$folder/surface" "$folder" full60 1920 1080 --compare-capture > "$folder/pixels-abba.jsonl"
+nice -n 19 "$folder/surface" "$folder" full60 1920 1080 --compare-capture --reverse > "$folder/pixels-baab.jsonl"
+nice -n 19 .venv/apple/bin/python -B scripts/mobile-lab/write_result.py capture-full60 "$folder/pixels-abba.jsonl" "$folder/pixels-baab.jsonl"
+```
+
+两边使用同样的 16 个不透明 sRGB 缓冲区和相同的硬件编码参数。A 在临时编译副本中只关闭直接提交，仍绘入编码池。B 按产品条件判断是否直接提交。只接受偶数尺寸、紧凑行宽和每轮 120 个计量视频帧。在 12 帧预热之后，A 的 `pooled` 和 B 的 `captured` 都必须为 120。分别核对源像素与附件未改变、132 张解码图摘要一致、总字节相同。硬件压缩字节的摘要允许不同。再倒序运行 BAAB、ABBA，汇总前跨四批核对尺寸、行宽、场景、解码摘要和字节数。
+
+把尺寸改为 1280 × 720 可测试像素下限。把场景和报告参数改成 `drag60` 和 `capture-drag60` 可测试自动档的拖动。普通无标记输入仍用上一节的 `--compare-motion`，不要把无标记组当成直接提交组。
+
+### 有行尾填充的画面
+
+保留原来的宽高、缓冲区行距和 H.264 可见矩形。下面的 A 先绘到单独画布再复制，B 直接写到编码池。两组都没有透明度标记。测试调用只在临时编译副本中切换，首帧和协议不变。
+
+```sh
+nice -n 19 "$folder/surface" "$folder" full60 1661 1080 --compare-pool > "$folder/pool-abba.jsonl"
+nice -n 19 "$folder/surface" "$folder" full60 1661 1080 --compare-pool --reverse > "$folder/pool-baab.jsonl"
+nice -n 19 .venv/apple/bin/python -B scripts/mobile-lab/write_result.py pool-full60 "$folder/pool-abba.jsonl" "$folder/pool-baab.jsonl"
+```
+
+计量阶段 `captured` 必须始终为 0。A 的 `force_copy` 为真、`pooled` 为 0，B 的 `force_copy` 为假、`pooled` 为 120。核对源图未变和全部解码图一致。拖动用 `drag60` 和 `pool-drag60`。正式尺寸还包含偶数宽但有行尾填充的 1384 × 900。另在 Swift 测试内验证奇数高度、最右列、最底行、恢复无损补丁和重新滚动。
+
+### Windows RC 31 确认的帧
+
+固定 [RC 31](https://github.com/CroissanTTs/handy/tree/1e5ff8edce846ca03b5e285751290f6798bc7ebb)，使用本机 TLS、独立的 60 Hz 时钟及最多四块循环使用的合成 BGRA 缓冲区。以下是两种输入各一轮的命令。两边都在采样时绘制同一图案。唯一的输入差别是 `opaque` 会为已填满的图像加上 Core Video 不透明标记。`pool` 缺少标记，必须走普通路径。
+
+```sh
+nice -n 19 env PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/apple/bin/python -B -m pytest -q -p no:cacheprovider scripts/test_apple_windows_releases.py scripts/test_apple_video_trace.py
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-31 --sessions-only video --release-motion --display-clock --source-age-ms 8 --synthetic-surface pool
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-31 --sessions-only video --release-motion --display-clock --source-age-ms 8 --synthetic-surface opaque
+```
+
+按 ABBA、BAAB 交替比较。去掉 `--synthetic-surface` 和参数值可复测原来的 CGImage。只统计 16 秒窗口中控制端实际取走并确认的序号。至少 800 个有效序号，预期路径占比至少 95%，普通组直接提交必须为零。这些是判断试验是否有效的条件。产品的流量、帧率和时延目标分别核对。观察 `direct_ack`、`pool_ack`、`other_ack` 及 `distinct`，同时记录 71 个输入、TLS 全会话滑动一秒峰值和进程计数。进程对照含人工绘图，取帧时间不含面板呈现。详见[数据与适用条件](../../docs/collaboration/handy-frame-efficiency.md#mac-91-直接提交不透明视频帧)。
+
+对比 1661 × 1080 时，将两条回环命令末尾的参数分别换成 `--synthetic-surface odd-copy` 与 `--synthetic-surface odd-pool`。两者用 1920 × 1080 图案中从左边起的 1661 列。首列和所有输入标记位置不变。控制组复制后提交，实验组直接写入编码池，均不借用采集帧。控制端每帧检查解码宽高。只有硬件 H.264 计入 `copy_ack`、`pool_ack` 或 `direct_ack`，其余计入 `other_ack`。可把预热偏移 8 ms 换成 3 或 13 ms，按组分开记录。[奇数宽度结果](../../docs/collaboration/handy-frame-efficiency.md#保留原尺寸的编码缓冲)。
 
 ## Windows RC 31 的字典图块与反向滚动
 

@@ -24,6 +24,7 @@ enum LabVideo {
         case blink = "--compare-blink"
         case motion = "--compare-motion"
         case direct = "--compare-capture"
+        case pool = "--compare-pool"
         #if COLUMN_STUDY
         case language = "--compare-language"
         #endif
@@ -38,12 +39,14 @@ enum LabVideo {
             }
         }
 
+        var checksVideo: Bool { self == .direct || self == .pool }
         var checksWrites: Bool { self == .write || self == .edge || self == .blink || self == .motion }
     }
 
     @TaskLocal static var baseline: Comparison?
     @TaskLocal static var forceWrite = false
     static var requirePool: Bool { baseline == .direct }
+    static var forceCopy: Bool { baseline == .pool }
     static var ordinaryTiles: Bool { baseline == .scroll }
     static var freshOffset: Bool { baseline == .offset }
     static var inPlace: Bool { baseline == .canvas }
@@ -94,9 +97,20 @@ private enum SurfaceStudy {
 
     // Before and after timing, verify that the actual capture pixels and
     // source colour attachments have not been replaced by the compressor.
-    private static func sourceDigest(_ frames: [MacDisplayRaster]) throws -> SHA256.Digest {
+    private static func sourceDigest(_ frames: [MacDisplayRaster], tagged: Bool) throws -> SHA256.Digest {
         var digest = SHA256()
         for frame in frames {
+            if !tagged {
+                let image = frame.image
+                guard frame.opaqueVideoBuffer == nil, frame.surfaceRowBytes == image.bytesPerRow,
+                      image.bytesPerRow >= image.width * 4, let data = image.dataProvider?.data,
+                      CFDataGetLength(data) == image.height * image.bytesPerRow,
+                      let bytes = CFDataGetBytePtr(data) else { throw LabError.invalid }
+                withExtendedLifetime(data) {
+                    digest.update(bufferPointer: UnsafeRawBufferPointer(start: bytes, count: CFDataGetLength(data)))
+                }
+                continue
+            }
             guard let source = frame.opaqueVideoBuffer,
                   CVPixelBufferLockBaseAddress(source, .readOnly) == kCVReturnSuccess else { throw LabError.invalid }
             defer { CVPixelBufferUnlockBaseAddress(source, .readOnly) }
@@ -116,7 +130,8 @@ private enum SurfaceStudy {
     private static func trial(_ frames: [MacDisplayRaster], useStride: Bool, scene: String,
                               comparison: LabVideo.Comparison?) async throws -> Evidence {
         let compareRepeat = comparison?.capture == .paired
-        let sourceBefore = comparison == .direct ? try sourceDigest(frames) : nil
+        let tagged = comparison == .direct
+        let sourceBefore = comparison?.checksVideo == true ? try sourceDigest(frames, tagged: tagged) : nil
         var captured = 0, pooled = 0
         #if COLUMN_STUDY
         let compareScan = comparison == .language
@@ -191,7 +206,7 @@ private enum SurfaceStudy {
             packets.append(result.wire)
             if i >= warmup {
                 if result.isVideo { videos += 1 }
-                if comparison == .direct {
+                if comparison?.checksVideo == true {
                     if result.usedCaptureSurface { captured += 1 }
                     if result.usedVideoSurface { pooled += 1 }
                 }
@@ -274,10 +289,12 @@ private enum SurfaceStudy {
         #if !COLUMN_STUDY
         if let sourceBefore {
             guard (scene == "full60" || scene == "drag60"), videos == count, packets.count == warmup + count,
-                  captured == (LabVideo.requirePool ? 0 : count), pooled == count - captured,
-                  try sourceDigest(frames) == sourceBefore, end.energy_nj > start.energy_nj,
+                  captured == (tagged && !LabVideo.requirePool ? count : 0),
+                  pooled == (LabVideo.forceCopy ? 0 : count - captured),
+                  try sourceDigest(frames, tagged: tagged) == sourceBefore, end.energy_nj > start.energy_nj,
                   end.instructions > start.instructions, end.pcycles >= start.pcycles else { throw LabError.mismatch }
-            row["require_pool"] = LabVideo.requirePool
+            if tagged { row["require_pool"] = LabVideo.requirePool }
+            else { row["force_copy"] = LabVideo.forceCopy }
             row["captured"] = captured
             row["pooled"] = pooled
             row["unmodified"] = true
@@ -342,9 +359,9 @@ private enum SurfaceStudy {
             #else
             let comparison = args.count >= 6 ? LabVideo.Comparison(rawValue: args[5]) : nil
             let reverse = args.count == 7
-            let allowed = comparison == .direct ? args[2] != "scroll60" : args[2] == "scroll60" || comparison == .motion
+            let allowed = comparison?.checksVideo == true ? args[2] != "scroll60" : args[2] == "scroll60" || comparison == .motion
             guard args.count == 5 || (comparison != nil && allowed),
-                  !reverse || (args[6] == "--reverse" && (comparison?.checksWrites == true || comparison == .direct))
+                  !reverse || (args[6] == "--reverse" && (comparison?.checksWrites == true || comparison?.checksVideo == true))
             else { throw LabError.invalid }
             #endif
             let pictures = try Pictures(URL(fileURLWithPath: args[1]), args[2])
@@ -361,7 +378,7 @@ private enum SurfaceStudy {
                 }
                 if let comparison, comparison != .scroll, let reference, reference != result {
                     // Hardware video may use different bitstreams with identical decoded frames.
-                    guard comparison == .motion || comparison == .direct, args[2] != "scroll60",
+                    guard comparison == .motion || comparison.checksVideo, args[2] != "scroll60",
                           reference.pixels == result.pixels,
                           reference.decoded == result.decoded, reference.scrolls == result.scrolls
                     else { throw LabError.mismatch }

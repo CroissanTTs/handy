@@ -6,6 +6,7 @@
 
 uint64_t rust_plain(const void *, const void *, size_t, size_t, size_t);
 uint64_t rust_single(const void *, const void *, size_t, size_t, size_t);
+uint64_t rust_single_rows(const void *, const void *, size_t, size_t, size_t, size_t, size_t);
 
 static inline uint64_t ownEnergyNJ(void) {
     struct rusage_info_v6 val = {0};

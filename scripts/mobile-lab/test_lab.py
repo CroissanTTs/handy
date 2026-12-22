@@ -169,7 +169,7 @@ class Measurements(unittest.TestCase):
         self.assertEqual(altered.count('LabColumns.chooseRust()'), 1)
         self.assertEqual(altered.count('LabColumns.scan('), 1)
         self.assertIn('withExtendedLifetime((self, base))', altered)
-        self.assertIn('pixels, base.pixels, width, height, rows', altered)
+        self.assertIn('pixels, base.pixels, width, height, rowBytes, base.rowBytes, rows', altered)
         for invalid in ['', altered, source + source, source.replace(start, ''),
                         source.replace(end, ''), source.replace('} else if right == 0 {', '} else {')]:
             with self.assertRaises(ValueError):
@@ -274,6 +274,36 @@ class Measurements(unittest.TestCase):
         for invalid in ['', result, original + original, original.replace('Bitmap(borrowing:', 'Bitmap(drawing:')]:
             with self.assertRaises(ValueError):
                 with_capture_switch(invalid)
+
+    def test_padded_pool_study_bypasses_only_the_temporary_pool_request(self):
+        from build import CORE, with_pool_switch
+        source = (CORE / 'MacFrameEncoder.swift').read_text()
+        alternate = with_pool_switch(source)
+        self.assertEqual(alternate.replace('!LabVideo.forceCopy, ', ''), source)
+        self.assertEqual(alternate.count('LabVideo.forceCopy'), 1)
+        for invalid in ['', alternate, source + source, source.replace('makeFullSurface()', 'other()')]:
+            with self.assertRaises(ValueError):
+                with_pool_switch(invalid)
+
+    def test_padded_pool_study_counts_owned_submissions_and_requires_consistent_decoded_edges(self):
+        from write_result import compare
+        common = dict(source='full60', width=1661, height=1080, pitch=6656, stride=True, force_write=False,
+                      warmup=12, samples=120, decoded=132, scroll=0, video=120, unchanged=0, skipped_writes=0,
+                      stream='a' * 64, pixels='e' * 64, wire_bytes_including_warmup=954321, captured=0,
+                      ordinary_tiles=False, fresh_offset=False, reused_offsets=0, performance_core_share=0.5,
+                      p95_ms=6.1, mJ=1, million_instructions=5, unmodified=True)
+        batches = [[dict(common, force_copy=c == 'a', pooled=0 if c == 'a' else 120, cpu_ms=2 if c == 'a' else 1)
+                    for c in order] for order in ('abba', 'baab')]
+        batches[1][2]['stream'] = 'b' * 64
+        report = compare('pool-full60', batches)
+        self.assertEqual(report['cpu_ms'], dict(copy=2, pool=1, change_pct=-50, batch_change_pct=[-50, -50]))
+        self.assertFalse(report['same_stream'])
+        for key, wrong in [('pixels', 'b' * 64), ('unmodified', False), ('pooled', 119), ('captured', 1),
+                           ('force_copy', True), ('pitch', 6644), ('force_write', True), ('wire_bytes_including_warmup', 100)]:
+            altered = [[dict(r) for r in group] for group in batches]
+            altered[0][1][key] = wrong
+            with self.assertRaises(ValueError, msg=key):
+                compare('pool-full60', altered)
 
     def test_capture_study_counts_all_hardware_submissions_and_checks_pixels(self):
         from write_result import compare

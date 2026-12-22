@@ -60,7 +60,7 @@ def with_column_switch(body):
             if LabColumns.chooseRust() {
                 precondition(width == base.width && height == base.height)
                 return withExtendedLifetime((self, base)) {
-                    LabColumns.scan(pixels, base.pixels, width, height, rows)
+                    LabColumns.scan(pixels, base.pixels, width, height, rowBytes, base.rowBytes, rows)
                 }
             }""")
 
@@ -108,6 +108,14 @@ def with_scan_switch(body):
         patch, 'if scroll.exposedRows != nil && inside && moved.contains(y) { continue }\n                    ' + patch)
     gate = 'if LabVideo.fullHeight { return fullHeightResiduals(from: base, after: scroll) }'
     return body.replace(original, original.replace(start, start + '\n            ' + gate) + old)
+
+
+def with_pool_switch(body):
+    # Untagged synthetic input must use the old copy into the encoder for A.
+    point = 'let surface = videoEncoder?.makeFullSurface(),'
+    if 'LabVideo.forceCopy' in body or body.count(point) != 1:
+        raise ValueError('MacFrameEncoder pool comparison point changed')
+    return body.replace(point, '!LabVideo.forceCopy, ' + point)
 
 
 def with_capture_switch(body):
@@ -402,7 +410,7 @@ if __name__ == '__main__':
             alternate = folder/'SurfaceEncoder.swift'
             body = with_offset_switch(with_tile_switch(encoder.read_text()))
             body = with_write_switch(with_scan_switch(with_repeat_switch(body)))
-            alternate.write_text(with_capture_switch(body))
+            alternate.write_text(with_pool_switch(with_capture_switch(body)))
             sources = sorted(CORE.glob('*.swift'))
             sources[sources.index(encoder)] = alternate
             instrument_canvas(sources, folder, 'LabVideo')

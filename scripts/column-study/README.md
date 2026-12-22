@@ -7,6 +7,8 @@
 - [独立函数测试和复测命令](../../docs/collaboration/handy-frame-efficiency.md#本地运行)使用 `compare.py`，按提交读取两版 Swift 方法，`--rust` 增加同算法的 Rust 对照。
 - [完整滚动编码](../mobile-lab/README.md#在同一滚动编码器内比较-swift-和-rust)只替换查找变化列的函数。先确认普通编码和两种语言的码流、解码像素和调用次数一致，再比较进程计数。
 
+Mac 91 在完整编码实验中按当前图和参考图各自的实际行距调用 `rust_single_rows`。独立测试沿用原来的紧密行接口，同时把同一批 1,568 个用例写入行距分别多 12 和 36 字节的两个缓冲区。两边的行尾标记不同，最终的变化列必须仍与逐像素参考相同。完整编码重新比较了 1384 × 900、1661 × 1080 和 1920 × 1080。[进程耗时、能量与限制](../../docs/collaboration/handy-frame-efficiency.md#mac-91-再测三种输出尺寸)。
+
 ## Windows RC 30 的行块核对
 
 [实验结果与范围](../../docs/collaboration/handy-frame-efficiency.md#在-mac-上复核-windows-的重复采集)。Windows 代码固定在 [d250413](https://github.com/CroissanTTs/handy/tree/d2504130e9c8cfab86119eefc816df1c72a6b23a)。脚本从本地 Git 对象读取 `windows` 的包入口、`office_budget`、`office_delta` 和 `office_adaptive`，保存在独立临时目录。不会跟随远端分支、自动下载工具或改写检出文件。
@@ -15,7 +17,7 @@
 
 在项目根目录使用单独的 Python 3.12 环境。示例中的 `python` 指这个解释器。已测依赖为 Pillow 12.3.0、nanoarrow 0.10.0、CFFI 2.1.1。保留固定版本便于两边复核，不需将这些依赖加入产品的打包清单。需有可用的 `clang`、`rustc` 和系统链接器。Mac 还会包含 [ControllerUsage.h](../mobile-lab/ControllerUsage.h)。没有读取到有效的能量计数时，结果里不生成平均能量。
 
-先人工审查脚本、两份原生函数和引用的固定 Windows 代码。Mac 已运行。Windows x64 的编译入口供另一端在有 Clang、Rust 及系统开发环境的机器上复核，尚无 Windows 实测。建议先做下列检查，成功后每次只测一项。macOS 在每条命令前加 `nice -n 19`。
+先人工审查脚本、两份原生函数和引用的固定 Windows 代码。Mac 已运行完整对照。Windows x64 的[独立复核](../../docs/collaboration/handy-frame-efficiency.md#windows-x64-上的复制对照)用 PyArrow 拆分复制开销，未编译这里的 Rust 代码。要复测四种路径，Windows 还需准备 Clang、Rust 和系统开发环境。建议先做下列检查，成功后每次只测一项。macOS 在每条命令前加 `nice -n 19`。
 
 ```sh
 python -B scripts/column-study/verify_pc_bands.py
