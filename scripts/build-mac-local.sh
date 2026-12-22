@@ -3,6 +3,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Keep experimental model preparation out of signed distribution builds.
+for speech_asset in ipad/Vendor/HandyWhisperRuntime.xcframework ipad/Sources/OfficeDisplayCore/VoiceAssets; do
+    if [[ -e "$speech_asset" || -L "$speech_asset" ]]; then
+        echo "请使用标准工程导出。离线识别开发副本仅作本机测试。" >&2
+        exit 1
+    fi
+done
+
 version="$(awk '$1 == "CURRENT_PROJECT_VERSION:" { print $2 }' AppleApp/project.yml)"
 [[ "$version" =~ ^[1-9][0-9]*$ ]] || { echo "无法读取构建号" >&2; exit 1; }
 destination="$(printf 'build/Apple-%03d' "$version")"
@@ -37,6 +45,10 @@ nice -n 15 xcodebuild -project AppleApp/Handy.xcodeproj -scheme HandyMac \
     SWIFT_USE_PARALLEL_WHOLE_MODULE_OPTIMIZATION=NO SWIFT_USE_PARALLEL_WMO_TARGETS=NO \
     SWIFT_COMPILATION_MODE=wholemodule 'OTHER_SWIFT_FLAGS=$(inherited) -j1 -num-threads 1' build
 app="$derived/Build/Products/Release/HandyMac.app"
+if [[ -n "$(find "$app/Contents/Resources" -name VoiceAssets -print -quit)" ]]; then
+    echo "标准包内不应包含独立语音资源。" >&2
+    exit 1
+fi
 [[ "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" == "$version" ]]
 [[ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" == org.lanremote.handy.mac ]]
 if [[ "$(plutil -extract CFBundleIconFile raw "$app/Contents/Info.plist")" != Handy.icns ]] ||

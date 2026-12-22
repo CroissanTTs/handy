@@ -387,7 +387,7 @@ struct RemoteActions: View {
                     }
                 }
             } else {
-                Text("轻量版未包含离线模型，可使用系统键盘听写或安装语音版。")
+                Text("可用系统听写或键盘填写草稿，核对后点「确认发送」。")
                     .font(.callout).foregroundStyle(.secondary)
             }
             TextEditor(text: $voice.draft).frame(minHeight: 120).privacySensitive()

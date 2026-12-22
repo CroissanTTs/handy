@@ -1,4 +1,4 @@
-"""Build HandyMobile for already registered devices. No account or device changes."""
+"""Export standard HandyMobile for a registered app identity. No account or device changes."""
 import argparse
 import datetime as dt
 import filecmp
@@ -133,7 +133,7 @@ def check_voice_objects(lines):
         raise ValueError("无法核对离线语音库的最低系统版本。")
 
 
-def verify_voice_preview(source, bundle):
+def verify_prepared_assets(source, bundle):
     exported = bundle / "OfficeDisplayCore_OfficeDisplayCore.bundle/VoiceAssets"
     required = {"base-encoder.int8.onnx", "base-decoder.int8.onnx", "base-tokens.txt", "base-tokens-utf8.txt",
                 "ONNXRuntime-LICENSE.txt", "ONNXRuntime-ThirdPartyNotices.txt",
@@ -142,7 +142,7 @@ def verify_voice_preview(source, bundle):
         a, b = source / name, exported / name
         if (not a.is_file() or not b.is_file() or a.resolve() != a or b.resolve() != b
                 or a.stat().st_size == 0 or not filecmp.cmp(a, b, shallow=False)):
-            raise ValueError("语音预览包的离线模型、词表或许可文件缺失或不匹配。")
+            raise ValueError("测试工程的离线模型、词表或许可文件缺失或不匹配。")
 
 
 def check_voice_runtime(runtime):
@@ -167,7 +167,10 @@ def check_target(version):
                         "SWIFT_USE_PARALLEL_WHOLE_MODULE_OPTIMIZATION=NO", "SWIFT_USE_PARALLEL_WMO_TARGETS=NO",
                         "SWIFT_COMPILATION_MODE=wholemodule",
                         "OTHER_SWIFT_FLAGS=$(inherited) -j1 -num-threads 1", "build"], check=True)
-        check_info(Path(directory) / "Build/Products/Release-iphoneos/HandyMobile.app", version)
+        app = Path(directory) / "Build/Products/Release-iphoneos/HandyMobile.app"
+        check_info(app, version)
+        if (ROOT / "ipad/Vendor/HandyWhisperRuntime.xcframework").is_dir():
+            verify_prepared_assets(ROOT / "ipad/Sources/OfficeDisplayCore/VoiceAssets", app)
 
 
 def build_args(team, profile, derived, *, preview_version=None):
@@ -193,6 +196,8 @@ def build_args(team, profile, derived, *, preview_version=None):
 
 
 def verify_export(app, version, identity, approved, identifier=APP):
+    if (app / "OfficeDisplayCore_OfficeDisplayCore.bundle/VoiceAssets").exists():
+        raise ValueError("标准包内不应包含独立语音资源。")
     check_info(app, version, identifier)
     if signer(app) != identity:
         raise ValueError("移动包开发签名与此版本 Mac 包不一致。")
@@ -274,9 +279,7 @@ def main():
                         help="build and check the unsigned iOS 15.0 device target without a Mac app or profiles")
     checks.add_argument("--preview", action="store_true",
                         help="export for an existing Handy preview installation without changing its app identifier")
-    checks.add_argument("--voice-preview", action="store_true",
-                        help="export the prepared offline voice build for an existing Handy preview installation")
-    checks.add_argument("--check-devices", choices=("standard", "voice", "preview", "voice-preview"),
+    checks.add_argument("--check-devices", choices=("standard", "preview"),
                         help="compare a signed export to visible Xcode devices, reporting counts only")
     parser.add_argument("--build", type=int, help="with --check-devices, inspect an existing export by build number")
     args = parser.parse_args()
@@ -295,27 +298,24 @@ def main():
     version = str(args.build) if args.build is not None else version[1]
     runtime = ROOT / "ipad/Vendor/HandyWhisperRuntime.xcframework"
     assets = ROOT / "ipad/Sources/OfficeDisplayCore/VoiceAssets"
-    if args.voice_preview and not (runtime.is_dir() and assets.is_dir()):
-        raise ValueError("请先准备离线语音运行库和模型。")
-    if not args.check and not args.check_devices and runtime.is_dir():
+    if args.check_target and runtime.is_dir():
         check_voice_runtime(runtime)
     if args.check_target:
         check_target(version)
         print("HandyMobile 未签名设备构建通过，已核对 iOS 15.0 和两个设备族。")
         return
-    # A prepared source tree has the same standard Mac export path. After
-    # validation the voice pair is stored separately beside the light build.
-    suffix = "-Voice" if args.check_devices in ("voice", "voice-preview") else ""
-    directory = ROOT / "build" / f"Apple-{int(version):03d}{suffix}"
+    # The historical preview identifier is needed for in-place updates.
+    # Both identifiers export the same contents and use the same build.
+    if not args.check_devices and any(path.exists() or path.is_symlink() for path in (runtime, assets)):
+        raise ValueError("请使用标准工程导出。含离线识别资源的开发副本可使用 --check-target 做无签名检查。")
+    directory = ROOT / "build" / f"Apple-{int(version):03d}"
     mac = directory / "HandyMac.app"
-    preview = args.preview or args.voice_preview or args.check_devices in ("preview", "voice-preview")
+    preview = args.preview or args.check_devices == "preview"
     identifier = PREVIEW if preview else APP
     if preview:
-        directory = directory.with_name(directory.name + ("-Voice-Preview" if args.voice_preview else "-Preview"))
+        directory = directory.with_name(directory.name + "-Preview")
         if directory.resolve() != directory or directory.is_symlink():
             raise ValueError("预览包导出目录不能指向其他位置。")
-        if args.preview and runtime.is_dir():
-            raise ValueError("请使用标准工程，或指定 --voice-preview 构建语音预览版。")
         if not args.check_devices and directory.exists():
             raise ValueError("请使用新的预览包目录。")
     target = directory / "HandyMobile.app"
@@ -333,8 +333,7 @@ def main():
     if args.check:
         return
     require_empty(target)
-    voice = runtime.is_dir()
-    derived = ROOT / ".tmp" / ("MobileVoice" if voice else "AppleMobileShared")
+    derived = ROOT / ".tmp/AppleMobileShared"
     if derived.resolve() != derived:
         raise ValueError("构建缓存目录不能指向其他位置。")
     subprocess.run(build_args(identity[0], profile, derived, preview_version=version if preview else None), check=True)
@@ -345,8 +344,6 @@ def main():
         bundle = Path(stage) / target.name
         subprocess.run(["/usr/bin/ditto", product, bundle], check=True)
         verify_export(bundle, version, identity, profile, identifier)
-        if args.voice_preview:
-            verify_voice_preview(assets, bundle)
         if preview:
             directory.mkdir()
         require_empty(target)

@@ -328,7 +328,7 @@ def test_invalid_export_or_failed_discovery_never_reports_ready(tmp_path, monkey
 
 
 @pytest.mark.parametrize(("variant", "suffix"), [
-    ("standard", ""), ("voice", "-Voice"), ("preview", "-Preview"), ("voice-preview", "-Voice-Preview"),
+    ("standard", ""), ("preview", "-Preview"),
 ])
 @pytest.mark.parametrize(("project", "pinned"), [(41, []), (42, ["--build", "41"])])
 def test_device_preflight_never_builds_or_registers(tmp_path, monkeypatch, variant, suffix, project, pinned):
@@ -368,15 +368,25 @@ def test_explicit_build_is_only_for_an_existing_device_export(monkeypatch, versi
     assert error.value.code == 2
 
 
-@pytest.mark.parametrize(("flag", "runtime", "assets", "exists", "message"), [
-    ("--voice-preview", False, False, False, "离线语音"),
-    ("--voice-preview", True, False, False, "离线语音"),
-    ("--preview", True, True, False, "标准工程"),
-    ("--voice-preview", True, True, True, "新的预览包目录"),
-    ("--voice-preview", True, True, False, "同版本 Mac"),
+@pytest.mark.parametrize("flags", [["--voice-preview"], ["--check-devices", "voice"],
+                                   ["--check-devices", "voice-preview"]])
+def test_retired_variants_are_rejected_before_building(monkeypatch, flags):
+    monkeypatch.setattr(mobile.sys, "argv", ["build-mobile-local.py", *flags])
+    monkeypatch.setattr(mobile.os, "chdir", lambda *args: pytest.fail("must fail before project access"))
+    with pytest.raises(SystemExit) as error:
+        mobile.main()
+    assert error.value.code == 2
+
+
+@pytest.mark.parametrize(("flags", "runtime", "assets", "exists", "message"), [
+    ([], True, False, False, "标准工程"),
+    ([], False, True, False, "标准工程"),
+    (["--preview"], True, True, False, "标准工程"),
+    (["--preview"], False, False, True, "新的预览包目录"),
+    (["--preview"], False, False, False, "同版本 Mac"),
 ])
-def test_preview_requires_the_requested_runtime_and_a_fresh_destination(
-        tmp_path, monkeypatch, flag, runtime, assets, exists, message):
+def test_signed_exports_use_standard_contents_with_either_install_id(
+        tmp_path, monkeypatch, flags, runtime, assets, exists, message):
     (tmp_path / "AppleApp").mkdir()
     (tmp_path / "AppleApp/project.yml").write_text("  CURRENT_PROJECT_VERSION: 41\n")
     if runtime:
@@ -384,10 +394,10 @@ def test_preview_requires_the_requested_runtime_and_a_fresh_destination(
     if assets:
         (tmp_path / "ipad/Sources/OfficeDisplayCore/VoiceAssets").mkdir(parents=True)
     if exists:
-        (tmp_path / "build/Apple-041-Voice-Preview").mkdir(parents=True)
+        (tmp_path / "build/Apple-041-Preview").mkdir(parents=True)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(mobile, "ROOT", tmp_path)
-    monkeypatch.setattr(mobile.sys, "argv", ["build-mobile-local.py", flag])
+    monkeypatch.setattr(mobile.sys, "argv", ["build-mobile-local.py", *flags])
     monkeypatch.setattr(mobile.sys, "platform", "darwin")
     monkeypatch.setattr(mobile.os, "nice", lambda n: None, raising=False)
     monkeypatch.setattr(mobile, "check_voice_runtime", lambda path: None)
@@ -397,7 +407,14 @@ def test_preview_requires_the_requested_runtime_and_a_fresh_destination(
         mobile.main()
 
 
-def test_voice_preview_checks_model_and_attribution_against_prepared_inputs(tmp_path):
+def test_signed_export_rejects_leftover_speech_assets(tmp_path):
+    bundle = tmp_path / "HandyMobile.app"
+    (bundle / "OfficeDisplayCore_OfficeDisplayCore.bundle/VoiceAssets").mkdir(parents=True)
+    with pytest.raises(ValueError, match="标准包"):
+        mobile.verify_export(bundle, "41", (TEAM, LEAF), fixture())
+
+
+def test_unsigned_development_check_preserves_model_and_attribution_validation(tmp_path):
     source = tmp_path / "prepared"
     bundle = tmp_path / "HandyMobile.app"
     assets = bundle / "OfficeDisplayCore_OfficeDisplayCore.bundle/VoiceAssets"
@@ -408,17 +425,17 @@ def test_voice_preview_checks_model_and_attribution_against_prepared_inputs(tmp_
                  "Whisper-LICENSE.txt", "sherpa-onnx-LICENSE.txt"):
         for folder in source, assets:
             (folder / name).write_bytes(b"synthetic")
-    mobile.verify_voice_preview(source, bundle)
+    mobile.verify_prepared_assets(source, bundle)
     for name in ("base-encoder.int8.onnx", "base-tokens-utf8.txt", "Whisper-LICENSE.txt"):
         path = assets / name
         path.write_bytes(b"different")
         with pytest.raises(ValueError):
-            mobile.verify_voice_preview(source, bundle)
+            mobile.verify_prepared_assets(source, bundle)
         path.unlink()
         with pytest.raises(ValueError):
-            mobile.verify_voice_preview(source, bundle)
+            mobile.verify_prepared_assets(source, bundle)
         path.symlink_to(source / name)
         with pytest.raises(ValueError):
-            mobile.verify_voice_preview(source, bundle)
+            mobile.verify_prepared_assets(source, bundle)
         path.unlink()
         path.write_bytes(b"synthetic")
