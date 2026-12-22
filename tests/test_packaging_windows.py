@@ -221,6 +221,7 @@ def test_reviewed_source_list_matches_product_inputs():
             'patches/apple-89-windows-rc30-checks.patch',
             'patches/apple-90-windows-rc31-checks.patch',
             'patches/apple-92-windows-rc32-checks.patch',
+            'patches/apple-214-windows-rc33-checks.patch',
             'patches/apple-92-device-check-compact.patch',
             'docs/handy-design/DESIGN.md',
             'docs/collaboration/mobile-keyboard-75.md',

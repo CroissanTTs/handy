@@ -1,0 +1,179 @@
+diff --git a/scripts/check-apple-windows.py b/scripts/check-apple-windows.py
+--- a/scripts/check-apple-windows.py
++++ b/scripts/check-apple-windows.py
+@@ -50,4 +50,5 @@
+ REVIEWED_015_RC31 = "1e5ff8edce846ca03b5e285751290f6798bc7ebb"
+ REVIEWED_015_RC32 = "902266685c4d2f60a4e44bcf4ec3dc3dcb72a10b"
++REVIEWED_015_RC33 = "900816fdde0c12744f075f17589cda57f5fb0265"
+ REVIEWED_MENU_FIX = "71364838631e0af13cfa1a422ba46152e693df16"
+ # Only explicitly reviewed pins can be selected, even if new RCs appear remotely.
+@@ -66,4 +67,5 @@
+     31: (REVIEWED_015_RC31, "with verified PC and mobile scroll updates"),
+     32: (REVIEWED_015_RC32, "with optional short clipboard writes on the input channel"),
++    33: (REVIEWED_015_RC33, "desktop clipboard v1 with --rc15 --sessions-only clipboard"),
+ }
+ REVIEWED_015_DISPLAY_PHASE = "cfbee367b9953d2fc1c2904776246363d657d993"
+@@ -235,9 +237,12 @@
+     args = parser.parse_args()
+     host_rc = args.host_rc or 0
++    product_clipboard = host_rc == 33
++    if product_clipboard and not (args.rc15 and args.sessions_only == "clipboard"):
++        parser.error("--rc15-33 needs --rc15 --sessions-only clipboard")
+     if args.preview_clipboard_sync and not (args.rc15 and host_rc == 32 and args.sessions_only == "clipboard"):
+         parser.error("--preview-clipboard-sync requires --rc15 --rc15-32 --sessions-only clipboard")
+-    if args.clipboard_menu_fix and not (args.rc15 and host_rc == 32 and args.sessions_only == "clipboard"
++    if args.clipboard_menu_fix and not (args.rc15 and host_rc in (32, 33) and args.sessions_only == "clipboard"
+                                         and not args.preview_clipboard_sync):
+-        parser.error("--clipboard-menu-fix requires --rc15 --rc15-32 --sessions-only clipboard without the preview")
++        parser.error("--clipboard-menu-fix requires --rc15 with --rc15-32 or --rc15-33 and --sessions-only clipboard without the preview")
+     host_selected = host_rc >= 28
+     native_end = host_rc >= 24
+@@ -277,5 +282,5 @@
+         parser.error("--sessions-only selected requires --rc15 and --rc15-27 through --rc15-32")
+     if args.sessions_only == "clipboard" and host_rc < 25:
+-        parser.error("--sessions-only clipboard requires --rc15 and --rc15-25 through --rc15-32")
++        parser.error("--sessions-only clipboard requires --rc15 and --rc15-25 through --rc15-33")
+     if args.sessions_only == "presence" and not handoff_peer:
+         parser.error("--sessions-only presence requires --rc15 and --rc15-20 through --rc15-32")
+@@ -385,5 +390,6 @@
+                     os.environ["HANDY_PC_RC19_FIXTURE"] = "1"
+                     if handoff_peer:
+-                        reviewed = REVIEWED_MENU_FIX if args.clipboard_menu_fix else REVIEWED_HOSTS[host_rc][0]
++                        reviewed = (REVIEWED_MENU_FIX if args.clipboard_menu_fix and not product_clipboard
++                                    else REVIEWED_HOSTS[host_rc][0])
+                         os.environ["HANDY_PC_RC20_FIXTURE"] = "1"
+                         if host_rc >= 24:
+@@ -405,5 +411,5 @@
+     os.environ.pop("PYTEST_ADDOPTS", None)
+     for key in ("HANDY_TEST_SIMULATOR", "HANDY_TEST_DISPLAY_SIMULATOR", "HANDY_SYNC_HOST",
+-                "HANDY_SYNC_PREVIEW", "HANDY_TEST_MENU_PASTE"):
++                "HANDY_SYNC_PREVIEW", "HANDY_TEST_MENU_PASTE", "HANDY_SYNC_RC33"):
+         os.environ.pop(key, None)
+     for key in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
+@@ -454,7 +460,11 @@
+         sys.path[:0] = [str(peer), str(ROOT)]
+         if args.clipboard_menu_fix:
+-            if reviewed != REVIEWED_MENU_FIX:
++            if reviewed != (REVIEWED_015_RC33 if product_clipboard else REVIEWED_MENU_FIX):
+                 raise ValueError("Unexpected clipboard shortcut peer")
+             os.environ["HANDY_TEST_MENU_PASTE"] = "1"
++        elif product_clipboard:
++            if reviewed != REVIEWED_015_RC33:
++                raise ValueError("Unexpected RC 33 clipboard peer")
++            os.environ["HANDY_SYNC_RC33"] = "1"
+         elif args.preview_clipboard_sync:
+             if reviewed != REVIEWED_015_RC32:
+@@ -638,5 +648,5 @@
+                 sessions = ["scripts/test_apple_clipboard_preview.py::" + name for name in (
+                     "test_windows_menu_copy_keeps_its_revision", "test_mac_preserves_the_windows_menu_copy")]
+-            elif args.preview_clipboard_sync:
++            elif args.preview_clipboard_sync or product_clipboard:
+                 sessions = ["scripts/test_apple_clipboard_preview.py::" + name for name in (
+                     "test_windows_controls_mac", "test_mac_controls_windows")]
+diff --git a/scripts/test_apple_windows_releases.py b/scripts/test_apple_windows_releases.py
+--- a/scripts/test_apple_windows_releases.py
++++ b/scripts/test_apple_windows_releases.py
+@@ -48,5 +48,5 @@
+                                       (31, 'scroll'), (31, 'repeat'), (31, 'selected'),
+                                       (32, 'scroll'), (32, 'repeat'), (32, 'clipboard'), (32, 'selected'),
+-                                      (31, 'onset'), (32, 'onset')])
++                                      (31, 'onset'), (32, 'onset'), (33, 'clipboard')])
+ def test_isolated_session_selects_correct_peer(monkeypatch, rc, mode):
+     assert select(monkeypatch, ['--rc15', f'--rc15-{rc}', '--sessions-only', mode]) == runner[f'REVIEWED_015_RC{rc}']
+@@ -73,4 +73,12 @@
+     assert select(monkeypatch, args, inherited={'HANDY_TEST_MENU_PASTE': '1'}) == runner['REVIEWED_015_RC32']
+     assert 'HANDY_TEST_MENU_PASTE' not in os.environ
++
++
++def test_rc33_sync_and_menu_use_the_same_unmodified_source(monkeypatch):
++    args = ['--rc15', '--rc15-33', '--sessions-only', 'clipboard']
++    for extra in ([], ['--clipboard-menu-fix']):
++        inherited = dict(HANDY_SYNC_RC33='1', HANDY_TEST_MENU_PASTE='1', HANDY_SYNC_PREVIEW='1')
++        assert select(monkeypatch, args + extra, inherited=inherited) == runner['REVIEWED_015_RC33']
++        assert not inherited.keys() & os.environ.keys()
+
+
+@@ -134,4 +142,10 @@
+     ['--rc15-31'],
+     ['--rc15-32'],
++    ['--rc15-33'],
++    ['--rc15', '--rc15-33'],
++    ['--rc15-link', '--rc15-33', '--sessions-only', 'clipboard'],
++    ['--rc15', '--rc15-33', '--sessions-only', 'onset'],
++    ['--rc15', '--rc15-33', '--sessions-only', 'clipboard', '--preview-clipboard-sync'],
++    ['--rc15', '--rc15-33', '--low-load-interop'],
+     ['--rc15', '--rc15-31', '--rc15-32'],
+     ['--rc15-link', '--rc15-31', '--paste-only', '--paste-input'],
+diff --git a/scripts/test_apple_clipboard_preview.py b/scripts/test_apple_clipboard_preview.py
+--- a/scripts/test_apple_clipboard_preview.py
++++ b/scripts/test_apple_clipboard_preview.py
+@@ -1,3 +1,3 @@
+-"""A-067 independent preview and unmodified post-RC 32 clipboard shortcut checks."""
++"""A-067 RC 32 preview, menu-copy checks and unmodified RC 33 clipboard sync."""
+ from concurrent.futures import ThreadPoolExecutor
+ from contextlib import ExitStack, contextmanager
+@@ -13,6 +13,6 @@
+
+
+-preview = pytest.mark.skipif(os.environ.get("HANDY_SYNC_PREVIEW") != "1",
+-                             reason="Use --rc15 --rc15-32 --sessions-only clipboard --preview-clipboard-sync")
++sync = pytest.mark.skipif(os.environ.get("HANDY_SYNC_PREVIEW") != "1" and os.environ.get("HANDY_SYNC_RC33") != "1",
++                          reason="Use --rc15 --rc15-33 --sessions-only clipboard or the RC 32 preview")
+ TEXT = "  A中\r\n\n\n\t🙂  "
+ SYNC = "clipboard-sync-v1"
+@@ -145,5 +145,5 @@
+
+
+-@preview
++@sync
+ def test_windows_controls_mac(tmp_path, monkeypatch):
+     from windows.pc_client import Peer
+@@ -174,9 +174,11 @@
+
+
+-@preview
++@sync
+ def test_mac_controls_windows(service, monkeypatch):
+     host, _, _, _, inputs, _, folder = service
++    assert host.host == "127.0.0.1"
++    if os.environ.get("HANDY_SYNC_RC33") == "1":
++        return _production_host(service, monkeypatch)
+     setup(host)
+-    assert host.host == "127.0.0.1"
+     decide = host.pc_pairs.decide
+     monkeypatch.setattr(host.pc_pairs, "decide", lambda token, allow: decide(token, allow, clipboard=True))
+@@ -207,2 +209,34 @@
+     run_swift_client(service, "PCSessionTests.testClipboardSyncHost", env)
+     assert len(replies) == 2 and inputs and all(not item.events for item in inputs)
++
++
++def _production_host(service, monkeypatch):
++    """Keep the actual PC authentication, frame ACK, sync and version code."""
++    from tests.test_pc_remote import wait_for
++    from tests.test_pc_sync_host import host_board
++
++    host, _, _, _, inputs, _, folder = service
++    board = host_board(host)
++    decide = host.pc_pairs.decide
++    monkeypatch.setattr(host.pc_pairs, "decide", lambda token, allow: decide(token, allow, clipboard=True))
++    write = host._write
++    receipts, menu = [], []
++
++    async def written(writer, lock, kind, value, *args, **kwargs):
++        result = await write(writer, lock, kind, value, *args, **kwargs)
++        if kind == b"J" and type(value) is dict and value.get("type") == "sync_result":
++            assert value["result"] == "ok" and UUID(value["id"]) not in receipts
++            receipts.append(UUID(value["id"]))
++            if len(receipts) == 1:
++                # A new local selection after the first genuine receipt.
++                assert board.writes == [TEXT]
++                menu.append(board.copy("menu B"))
++        return result
++
++    monkeypatch.setattr(host, "_write", written)
++    env = dict(os.environ, HANDY_TEST_PORT=str(host.port), HANDY_TEST_DIR=str(folder))
++    run_swift_client(service, "PCSessionTests.testClipboardSyncHost", env)
++    # The peer can finish reading before the server resumes after drain().
++    wait_for(lambda: len(receipts) >= 2)
++    assert len(receipts) == 2 and inputs and all(not item.events for item in inputs)
++    assert board.writes == [TEXT, TEXT] and board.reads == menu and len(menu) == 1
