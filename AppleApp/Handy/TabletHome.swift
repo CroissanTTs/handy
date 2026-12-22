@@ -163,14 +163,12 @@ enum TabletDeviceFilter: String, CaseIterable {
     case all = "全部设备"
     case paired = "已配对"
     case pinned = "已固定"
-    case nearby = "附近发现"
 
     func includes(_ row: ComputerRow) -> Bool {
         switch self {
         case .all: return true
         case .paired: return row.saved
         case .pinned: return row.preferred
-        case .nearby: return row.nearby
         }
     }
 }
@@ -205,11 +203,12 @@ struct TabletDirectory<Shared: View>: View {
     let selected: String?
     let portrait: Bool
     let height: CGFloat
-    @ObservedObject var search: NearbyComputerList
     @Binding var query: String
     @Binding var filter: TabletDeviceFilter
     let hasShared: Bool
-    let toggleSearch: () -> Void
+    let canRefresh: Bool
+    let refreshing: Bool
+    let refresh: () -> Void
     let choose: (String) -> Void
     let settings: () -> Void
     let add: () -> Void
@@ -256,21 +255,26 @@ struct TabletDirectory<Shared: View>: View {
                 .accessibilityLabel("筛选设备").accessibilityValue(Text(filter.rawValue))
                 .measuredForLayoutCheck("tabletFilter")
                 Spacer(minLength: 4)
-                Button(action: toggleSearch) {
-                    Image(systemName: search.searching ? "stop.circle" : "arrow.clockwise")
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                Button(action: refresh) {
+                    Group {
+                        if refreshing {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                    }
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
-                .accessibilityLabel(search.searching ? "停止搜索" : "刷新设备状态并搜索局域网")
-                .accessibilityIdentifier("connection.search")
+                .disabled(!canRefresh || refreshing)
+                .opacity(canRefresh || refreshing ? 1 : 0.45)
+                .accessibilityLabel(refreshing ? "正在刷新设备状态" : "刷新已知设备状态")
+                .accessibilityIdentifier("connection.refreshStatus")
                 .measuredForLayoutCheck("tabletRefresh")
             }
             .padding(.leading, 8).padding(.vertical, 4).foregroundStyle(palette.muted)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
-                    if !search.message.isEmpty {
-                        Text(search.message).font(.callout).foregroundStyle(palette.muted).padding(.horizontal, 8)
-                    }
                     ForEach(visible) { item in computer(item) }
                     if visible.isEmpty && !hasShared {
                         VStack(spacing: 10) {
@@ -487,6 +491,12 @@ struct TabletDestination<More: View, Status: View>: View {
                             }.font(.subheadline)
                         }
                         actions
+                        if item.row.saved, item.presence == .unsupported, desktopMode == nil {
+                            Text("这台电脑未提供状态查询，仍可尝试连接。请更新电脑上的 Handy 并使用常规接收。")
+                                .font(.callout).foregroundStyle(palette.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("connection.statusUnavailable")
+                        }
                         if let message = remote.tabletMessage {
                             Text(verbatim: message).font(.callout).foregroundStyle(palette.muted)
                                 .fixedSize(horizontal: false, vertical: true)

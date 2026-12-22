@@ -34,7 +34,7 @@ public struct PCDesktopNotice: Sendable, Equatable {
                 return PCDesktopPresence.safeName(label)
             }
             throw Failure.stale
-        } catch PCDesktopPresence.QueryError.unsupported { return nil }
+        } catch PCDesktopPresence.QueryError.unsupported, PCDesktopPresence.QueryError.noStatusChannel { return nil }
     }
 
     /// No optimistic reconnect. Only a complete acknowledgment from this

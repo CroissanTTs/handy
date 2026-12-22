@@ -5,6 +5,19 @@ import XCTest
 /// Isolated, independently approved desktop connections to the reviewed Windows peer.
 final class WindowsDesktopTests: XCTestCase {
     @MainActor
+    func testReadOnlyWindowsPresence() async throws {
+        guard ProcessInfo.processInfo.environment["HANDY_PC_RC20_FIXTURE"] == "1" else {
+            throw XCTSkip("Run --sessions-only presence with a reviewed Windows receiver")
+        }
+        let peer = try AppleLoopbackPeer.external(self)
+        let (port, key, pin) = try await peer.pair()
+        let supported = ProcessInfo.processInfo.environment["HANDY_PC_RC24_FIXTURE"] == "1"
+        let result = await PCDesktopPresence.check(host: "127.0.0.1", port: port, pin: pin,
+                                                    identity: key, preference: .system)
+        XCTAssertEqual(result, supported ? .idle : .unsupported)
+    }
+
+    @MainActor
     func testSwiftViewerHandsOffWindowsDesktop() async throws {
         guard ProcessInfo.processInfo.environment["HANDY_PC_RC20_FIXTURE"] == "1" else {
             throw XCTSkip("Use scripts/check-apple-windows.py --rc15 --rc15-20 --sessions-only handoff")

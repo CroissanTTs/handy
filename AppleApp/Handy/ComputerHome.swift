@@ -314,13 +314,30 @@ final class DirectoryPresence: ObservableObject {
         let revision: UInt
     }
     @Published private(set) var values: [String: PCDesktopPresence] = [:]
+    @Published private(set) var revision: UInt = 0
+    @Published private var completed: UInt = 0
+    var refreshing: Bool { revision != completed }
+
+    func requestRefresh() {
+        guard !refreshing else { return }
+        revision &+= 1
+    }
+
+    static func targets(in rows: [ComputerRow], connected: (String) -> Bool) -> [String] {
+        rows.filter { $0.saved && !connected($0.host) }.map(\.host)
+    }
+
+    static func shouldProbe(_ value: PCDesktopPresence?, age: TimeInterval, manual: Bool) -> Bool {
+        manual || value != .unsupported || age >= 120
+    }
+
     private var updated: [String: TimeInterval] = [:]
     private var last: Plan?
     private static var probing = false
 
     private func expire(_ plan: Plan) {
         let cutoff = ProcessInfo.processInfo.systemUptime - 45
-        let stale = updated.keys.filter { !plan.targets.contains($0) || (values[$0] != .unknown && (updated[$0] ?? 0) < cutoff) }
+        let stale = updated.keys.filter { !plan.targets.contains($0) || (values[$0] != .unsupported && (updated[$0] ?? 0) < cutoff) }
         for host in stale {
             updated[host] = nil
             values[host] = nil
@@ -329,7 +346,10 @@ final class DirectoryPresence: ObservableObject {
 
     func refresh(_ plan: Plan, remote: Remote) async {
         guard !Task.isCancelled else { return }
-        var manual = last?.revision != plan.revision
+        var manual = plan.revision != completed
+        defer {
+            if manual, plan == last, revision == plan.revision { completed = plan.revision }
+        }
         if last?.page != plan.page || last?.direct != plan.direct || plan.targets.isEmpty {
             if !values.isEmpty { values.removeAll() }
             updated.removeAll()
@@ -343,8 +363,9 @@ final class DirectoryPresence: ObservableObject {
             while !Task.isCancelled {
                 for host in plan.targets {
                     // Unsupported hosts should not see a failed ALPN exchange every cycle.
-                    if !manual, values[host] == .unknown, let previous = updated[host],
-                       ProcessInfo.processInfo.systemUptime - previous < 120 { continue }
+                    if let previous = updated[host],
+                       !Self.shouldProbe(values[host], age: ProcessInfo.processInfo.systemUptime - previous,
+                                         manual: manual) { continue }
                     while Self.probing { try await Task.sleep(nanoseconds: 200_000_000) }
                     try Task.checkCancellation()
                     Self.probing = true
@@ -357,6 +378,7 @@ final class DirectoryPresence: ObservableObject {
                     expire(plan)
                     try await Task.sleep(nanoseconds: 120_000_000)
                 }
+                if manual, plan == last, revision == plan.revision { completed = plan.revision }
                 manual = false
                 try await Task.sleep(nanoseconds: 20_000_000_000)
             }
@@ -381,6 +403,7 @@ struct DeviceStatusBadge: View {
         case .busy: return "忙碌"
         case .offline: return "离线"
         case .unknown: return "状态未知"
+        case .unsupported: return "不支持查询"
         case .locked: return "访问受限"
         case .restricted: return "权限受限"
         case .unpaired: return "需核对配对"
@@ -590,9 +613,10 @@ struct ComputerHome<Status: View>: View {
     var open: () -> Void
     @ViewBuilder var status: () -> Status
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    #if os(macOS)
     @StateObject private var search = NearbyComputerList()
+    #endif
     @StateObject private var directory = DirectoryPresence()
-    @State private var scanRevision: UInt = 0
     @Environment(\.scenePhase) private var scenePhase
 
     private var presencePlan: DirectoryPresence.Plan {
@@ -602,10 +626,10 @@ struct ComputerHome<Status: View>: View {
         let visible = scenePhase == .active && !browsingFiles && !remote.busy && !remote.isParked &&
             remote.invitation == nil && remote.fileTarget == nil && !remote.devices.isEmpty &&
             panel == nil && remote.occupancy == nil && remote.certificateChange == nil
-        let hosts = visible ? rows.filter { $0.saved && workspace?.savedDisplay($0.host) == nil }.map(\.host) : []
+        let hosts = visible ? DirectoryPresence.targets(in: rows) { workspace?.savedDisplay($0) != nil } : []
         #endif
         return .init(page: ObjectIdentifier(remote), targets: hosts,
-                     direct: remote.preferDirect ? selected : nil, revision: scanRevision)
+                     direct: remote.preferDirect ? selected : nil, revision: directory.revision)
     }
     @ObservedObject private var book = DeviceNameBook.shared
     @State private var nameEditor: DeviceNameSelection?
@@ -637,7 +661,12 @@ struct ComputerHome<Status: View>: View {
     private var primaryTitle: String { connectTitle(selected) }
     #endif
     private var rows: [ComputerRow] {
-        ComputerRow.list(preferred: remote.preferredHost, saved: remote.devices, nearby: search.addresses)
+        #if os(macOS)
+        let nearby = search.addresses
+        #else
+        let nearby: [String] = []
+        #endif
+        return ComputerRow.list(preferred: remote.preferredHost, saved: remote.devices, nearby: nearby)
     }
 
     var body: some View {
@@ -685,9 +714,9 @@ struct ComputerHome<Status: View>: View {
         .task(id: presencePlan, priority: .utility) { [presencePlan] in
             await directory.refresh(presencePlan, remote: remote)
         }
+        #if os(macOS)
         .onDisappear { search.stop() }
         .onChange(of: browsingFiles) { if $0 { search.stop() } }
-        #if os(macOS)
         .onChange(of: addressFocused) { if !$0 { editingAddress = false } }
         .confirmationDialog("移除本地配对？", isPresented: Binding(
             get: { removal != nil }, set: { if !$0 { removal = nil } }
@@ -771,9 +800,10 @@ struct ComputerHome<Status: View>: View {
         HStack(spacing: 0) {
             if !layout.portrait || !detail {
                 TabletDirectory(palette: palette, computers: computers, selected: selected, portrait: layout.portrait,
-                                height: layout.window.height, search: search, query: $query, filter: $tabletFilter,
-                                hasShared: !shared.isEmpty,
-                                toggleSearch: toggleSearch, choose: remote.selectComputer,
+                                height: layout.window.height, query: $query, filter: $tabletFilter,
+                                hasShared: !shared.isEmpty, canRefresh: !presencePlan.targets.isEmpty,
+                                refreshing: directory.refreshing, refresh: directory.requestRefresh,
+                                choose: remote.selectComputer,
                                 settings: { panel = .settings }, add: add, activity: { host in
                     workspace?.savedDisplay(host)?.grantedMode
                 }) {
@@ -810,7 +840,7 @@ struct ComputerHome<Status: View>: View {
                     DeviceIllustration(look: nil, width: layout.pictureWidth)
                     Text(computers.isEmpty ? "添加第一台电脑" : "选择一台电脑")
                         .font(.title2.bold())
-                    Text(computers.isEmpty ? "从左下角添加，或搜索附近的 Handy 电脑。" : "在左侧点选电脑，查看可用操作。")
+                    Text(computers.isEmpty ? "点「添加电脑」输入地址、扫码或查找附近电脑。" : "在左侧点选电脑，查看可用操作。")
                         .font(.callout).foregroundStyle(palette.muted)
                 }
                 .multilineTextAlignment(.center).padding(20)
@@ -1158,10 +1188,12 @@ struct ComputerHome<Status: View>: View {
         }
     }
 
+    #if os(macOS)
     private func toggleSearch() {
         if search.searching { search.stop() } else {
-            scanRevision &+= 1
+            directory.requestRefresh()
             search.start()
         }
     }
+    #endif
 }

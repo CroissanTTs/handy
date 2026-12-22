@@ -4,7 +4,7 @@ import Network
 
 /// A fresh, read-only observation. None of these values grants desktop access.
 public enum PCDesktopPresence: Equatable, Sendable {
-    case idle, controlled, busy, offline, unknown, locked, restricted, unpaired, identityChanged
+    case idle, controlled, busy, offline, unknown, unsupported, locked, restricted, unpaired, identityChanged
     static let alpn = "handy-desktop-status-v1"
 
     static func decode(_ reply: [String: String]) -> Self {
@@ -58,10 +58,11 @@ public enum PCDesktopPresence: Equatable, Sendable {
         } catch is PCFingerprintChange { return .identityChanged }
         catch QueryError.unreachable { return .offline }
         catch QueryError.restricted { return .restricted }
+        catch QueryError.noStatusChannel { return .unsupported }
         catch { return .unknown }
     }
 
-    enum QueryError: Error { case unreachable, restricted, unsupported }
+    enum QueryError: Error { case unreachable, restricted, unsupported, noStatusChannel }
 
     /// ALPN is exclusive. Old peers never receive a probe framed as a desktop request.
     /// A total deadline also covers partial messages, rather than resetting per read.
@@ -82,8 +83,12 @@ public enum PCDesktopPresence: Equatable, Sendable {
         do {
             return try await withTaskCancellationHandler {
                 let hello = try await stream.json(timeout: 3)
-                guard trust.verified, PCTransport.selected(link) == alpn else { throw QueryError.unsupported }
+                guard trust.verified else { throw QueryError.unsupported }
                 let nonce = try OfficeWire.validatedHello(hello, fingerprint: pin)
+                // Only a pinned Handy hello without a negotiated status channel
+                // proves this receiver doesn't offer queries. A TLS failure alone
+                // can also be a transient network error. Send no proof in either case.
+                guard PCTransport.selected(link) == alpn else { throw QueryError.noStatusChannel }
                 guard !Task.isCancelled, current(), nonce != offer else { throw CancellationError() }
                 let proof = try PCProof(identity: identity, host: pin, nonce: nonce,
                                         channel: offer == nil ? .desktopStatus : .desktopOwner,

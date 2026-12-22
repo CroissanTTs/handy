@@ -195,7 +195,7 @@ def main():
                                help=f"check Windows 0.15 RC {number} {description}")
     candidate.add_argument("--pc-phase", choices=("off", "on"),
                            help="W-031, fixed experimental peer and prepared mobile video only")
-    parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "caret", "handoff", "clipboard", "selected", "motion", "video", "scroll", "repeat", "both"), const="both",
+    parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "caret", "handoff", "presence", "clipboard", "selected", "motion", "video", "scroll", "repeat", "both"), const="both",
                         help="test isolated TLS desktops with RC 12 or RC 14–31, or replay reviewed scroll and capture fixtures")
     parser.add_argument("--display-clock", action="store_true",
                         help="publish synthetic video surfaces at 60 Hz independently of desktop sampling")
@@ -257,6 +257,8 @@ def main():
         parser.error("--sessions-only selected requires --rc15 and --rc15-27 through --rc15-31")
     if args.sessions_only == "clipboard" and host_rc < 25:
         parser.error("--sessions-only clipboard requires --rc15 and --rc15-25 through --rc15-31")
+    if args.sessions_only == "presence" and not handoff_peer:
+        parser.error("--sessions-only presence requires --rc15 and --rc15-20 through --rc15-31")
     if args.sessions_only == "handoff" and not handoff_peer:
         parser.error("--sessions-only handoff requires --rc15 and --rc15-20 through --rc15-31")
     if args.sessions_only == "caret" and not caret_peer:
@@ -593,6 +595,8 @@ def main():
                     "test_stages_and_temporary_identity[success]",
                     "test_guest_entry[view]", "test_guest_entry[control]",
                     "test_guest_entry[clipboard]", "test_guest_saved_host_isolation")]
+            elif args.sessions_only == "presence":
+                sessions = ["scripts/test_apple_multisession.py::test_swift_presence_windows"]
             elif args.sessions_only == "handoff":
                 sessions += ["-k", "handoff"]
             cases = sessions if args.sessions_only else cases + sessions

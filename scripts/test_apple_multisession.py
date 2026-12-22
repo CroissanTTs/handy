@@ -51,6 +51,27 @@ def verified_child(case, **environment):
                 child.terminate()
 
 
+@pytest.mark.skipif(os.environ.get("HANDY_PC_RC20_FIXTURE") != "1", reason="Requires a reviewed RC 20+ host")
+def test_swift_presence_windows(tmp_path):
+    """An old host sends a valid hello but must never receive a desktop proof."""
+    from windows.pc_pairing import Access
+
+    folder = tmp_path / "presence"
+    with endpoint(folder) as (receiver, captures, inputs, trace):
+        receiver._desktop_available = lambda: True
+        with verified_child("WindowsDesktopTests.testReadOnlyWindowsPresence",
+                            HANDY_TEST_DIR=str(folder), HANDY_TEST_PORT=str(receiver.port)) as wait:
+            proof = folder / "synthetic-check"
+            wait("synthetic pairing", lambda: receiver.pc_pairs.reviews() and proof.exists())
+            item, = receiver.pc_pairs.reviews()
+            assert item["address"] == "127.0.0.1" and item["check"] == proof.read_text()
+            assert receiver.pc_pairs.decide(item["id"], True, access=Access(control=True))
+        assert trace.auth == (["pair", "desktop-status-v1"] if NATIVE_END else ["pair"])
+        assert not captures and not inputs and not receiver.pc_pairs.reviews()
+        assert receiver._viewer is None and receiver._release_desktop is None
+        assert not receiver._collaborators
+
+
 @pytest.mark.skipif(os.environ.get("HANDY_PC_RC20_FIXTURE") != "1", reason="Requires desktop-release-v1")
 def test_swift_handoff_windows(service):
     run_swift_handoff(service, opted_in=NATIVE_END)
