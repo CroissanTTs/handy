@@ -507,6 +507,37 @@ A 用 SwiftUI 重新建立图像与指针。B 从当前工作区复制帧发布�
 
 `bodies` 是此次窗口内 SwiftUI 桌面视图主体的执行次数。B 收到的图层更新独立于该计数。`missed` 表示提交和布局返回时已超过当前发布周期末端的次数，非零时单列该轮。`cpu_ms`、`instructions_k`、`energy_mJ` 是本进程每次投递的 CPU 毫秒、千条指令与能量计数毫焦。`p_cycles` 是性能核周期占比。能量计数不可用时应略去该列。隐藏窗口不能测出实际面板刷新率、系统合成开销或整机能耗。
 
+## 解码后转色与首次绘制
+
+使用 [Apple 88 对照记录](../../docs/collaboration/handy-frame-efficiency.md#转色和首次绘制分别计时)的两种 1080p 合成画面。需要 macOS 14 或更高版本、Xcode、可用的硬件 H.264 编解码器及项目的 Python 环境。所有画面和压缩字节都在临时目录生成。每种画面只生成一次，后续调用复用同一份数据。命令会显示压缩文件的 SHA-256 摘要，确保在同一批数据上比较。重新生成时码流可能改变。遇到温度过高、缺失硬件或格式不符合预期会退出。
+
+```sh
+py=.venv/apple/bin/python
+build=scripts/mobile-lab/build.py
+folder="$(nice -n 19 "$py" -B "$build" new)"
+nice -n 19 "$py" -B "$build" portable "$folder"
+nice -n 19 "$py" -B "$build" color "$folder"
+nice -n 19 "$folder/color" full60 prepare
+nice -n 19 "$folder/color" full60 check serial
+nice -n 19 "$folder/color" full60 quality reference
+nice -n 19 "$folder/color" full60 quality native
+nice -n 19 "$folder/color" full60 image reference
+nice -n 19 "$folder/color" full60 image native
+nice -n 19 "$folder/color" full60 draw reference
+nice -n 19 "$folder/color" full60 draw native
+```
+
+| 参数 | 用途 |
+| --- | --- |
+| `full60` / `drag60` | 全屏视频或拖动窗口。每个场景先执行一次 `prepare`。文件已存在时拒绝覆盖。 |
+| `check serial` | 逐像素核对 252 张图与当前转色的 RGB 是否一致，不比较填充字节。 |
+| `quality` | 单独比较前 240 张图和原图。输出采样 RGB 摘要、整体与高反差区域的 PSNR，以及任一通道误差超过 14 的样本数。 |
+| `image` / `draw` | 解码到图像返回或再绘入同尺寸 BGRA 位图。预热 12 帧，后续 240 帧以 60 Hz 顺序送入，保留最后两张。 |
+| `reference` / `serial` | 现有 vImage 处理或仅关闭 vImage 转色内部分块。 |
+| `native` / `transfer` / `direct` | 解码器输出 BGRA、从 NV12 转到 BGRA 池、直接从 NV12 创建图像。 |
+
+每轮只运行一个进程。正式比较先正序再倒序，换场景时对调首轮顺序。关闭分块单独使用 reference、serial、serial、reference 的顺序复核。计时排除合成画面、准备压缩数据、解析与质量检查。只在退出码为零且相同场景的输入摘要一致时比较数据。`late` 计入调度迟到，表示晚于预定 16.67 ms 周期末端的次数。`conversion_ms` 仅记录解码返回后到取得图像的耗时，申请 BGRA 时有些工作已发生在解码器内。进程能耗和 CPU 时间按解码帧数归一。首次位图绘制无法覆盖 Core Animation、面板或整机能耗。
+
 ## 按需转色与接收进程开销
 
 在 Mac 项目根目录运行。仅使用合成视频、内存中的临时身份和回环，不启动模拟器。在同一份临时二进制里控制变量，按 A、B、B、A 顺序逐条执行，持续高负载时先停止。A 只关闭延后转色，不改变刷新上限或编码器。参数 `--eager-rgb` 只在本实验的 30 帧控制端路径生效，不进入发布包。

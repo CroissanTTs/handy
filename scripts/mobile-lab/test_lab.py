@@ -5,6 +5,28 @@ from measures import LinkClock, percentile, report, validate, packet_window, liv
 
 
 class Measurements(unittest.TestCase):
+    def test_color_study_does_not_change_the_shipping_decoder_or_its_raster_pool(self):
+        from build import CORE, with_color_study
+        path = CORE / 'PCVideo.swift'
+        original = path.read_text()
+        altered = with_color_study(original)
+        self.assertEqual(path.read_text(), original)
+        self.assertNotIn('StudyOutput', original)
+        before = lambda body: body.split('final class PCVideoDecoder {', 1)[0]
+        self.assertEqual(before(altered), before(original))
+        self.assertIn('output: StudyOutput = StudyOutput(.reference)', altered)
+        self.assertEqual(altered.count('output.format'), 2)
+        self.assertEqual(altered.count('output.planes'), 1)
+        self.assertEqual(altered.count('self.output.flags'), 1)
+        self.assertEqual(altered.count('output.image(surface.pixels, fallback: rgb)'), 1)
+        # A changed decoder must fail at generation, before an alternate
+        # can accidentally be timed as the production path.
+        for line in set(original.splitlines()) - set(altered.splitlines()):
+            with self.subTest(line=line):
+                for broken in (original.replace(line, ''), original + '\n' + line):
+                    with self.assertRaises(ValueError):
+                        with_color_study(broken)
+
     def test_video_peaks_include_setup_separately_and_ignore_the_tail(self):
         from measures import video_peaks
         # The burst straddles two aligned buckets. Exactly one second

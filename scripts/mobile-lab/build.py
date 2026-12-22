@@ -179,6 +179,39 @@ def catalyst(*, link):
         yield binary
 
 
+def with_color_study(body):
+    """Inject the local output choices only into a private lab copy."""
+    nv12 = 'kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange'
+    initializer = 'init(unit: AVCAccessUnit, width: Int, height: Int) throws {'
+    substitutions = [
+        (initializer, 'private let output: StudyOutput\n\n    ' +
+         initializer.replace('height: Int)', 'height: Int, output: StudyOutput = StudyOutput(.reference))') +
+         '\n        self.output = output'),
+        ('kCVPixelBufferPixelFormatTypeKey: ' + nv12, 'kCVPixelBufferPixelFormatTypeKey: output.format'),
+        ('CVPixelBufferGetPixelFormatType(pixels) == ' + nv12,
+         'CVPixelBufferGetPixelFormatType(pixels) == output.format'),
+        ('CVPixelBufferGetPlaneCount(pixels) == 2', 'CVPixelBufferGetPlaneCount(pixels) == output.planes'),
+        ('try rgb(surface.pixels)', 'try output.image(surface.pixels, fallback: rgb)'),
+        ('[3, 2, 1, 0], 255, vImage_Flags(kvImageNoFlags)', '[3, 2, 1, 0], 255, self.output.flags'),
+    ]
+    for old, new in substitutions:
+        if body.count(old) != 1:
+            raise ValueError('PCVideoDecoder color study boundary changed: ' + old)
+        body = body.replace(old, new)
+    return body
+
+
+def color(path):
+    decoder = CORE/'PCVideo.swift'
+    alternate = path/'ColorDecoder.swift'
+    alternate.write_text(with_color_study(decoder.read_text()))
+    sources = sorted(CORE.glob('*.swift'))
+    sources[sources.index(decoder)] = alternate
+    subprocess.run([*compiler('macosx', 'macos14.0'), *sources,
+                    '-import-objc-header', LAB/'ControllerUsage.h', LAB/'Pictures.swift',
+                    LAB/'ColorStudy.swift', '-o', path/'color'], check=True)
+
+
 def viewer(path):
     # Extract the two real Mac view types. Keep the frame setter fileprivate by
     # compiling the benchmark in the same source file as the copy.
@@ -249,7 +282,7 @@ def mobile(path, core=True):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('part', choices=['new', 'mac', 'trial60', 'mobile', 'ui', 'assets', 'portable',
-                                         'sink', 'region-host', 'region-sink', 'quality', 'surface', 'viewer'])
+                                         'sink', 'region-host', 'region-sink', 'quality', 'surface', 'viewer', 'color'])
     parser.add_argument('path', type=Path, nargs='?')
     args = parser.parse_args()
     if args.part == 'new':
@@ -261,6 +294,8 @@ if __name__ == '__main__':
             mac(folder, trial60=args.part == 'trial60', regions=args.part == 'region-host')
         elif args.part in ('sink', 'region-sink'):
             sink(folder, regions=args.part == 'region-sink')
+        elif args.part == 'color':
+            color(folder)
         elif args.part == 'viewer':
             viewer(folder)
         elif args.part == 'surface':

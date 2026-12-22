@@ -431,7 +431,7 @@ Mac 上并用 Swift 发送端和 [RC 28 的查看端代码](https://github.com/C
 
 ## 转色和首次绘制分别计时
 
-本机隔离试验，Apple 88 的 [解码器](https://github.com/CroissanTTs/handy/blob/198bfcd0eb8786b224b1ee90ef231dca4499b8df/ipad/Sources/OfficeDisplayCore/PCVideo.swift)作为基准。全屏视频和拖窗各生成一份固定的 1920 × 1080 H.264 码流，各有 252 帧。发送使用 4096 kbps、60 Hz、Baseline、视频范围 BT.601。所有接收方案复用相同压缩字节，先解析好访问单元。每轮预热 12 帧，以 60 Hz 解码后续 240 帧，保留最近两张图。各组正反序各一次，第二个场景对调顺序。表内是每种方案两轮的均值，P95 按每轮分别计算再取均值。
+[按同一批码流复测](../../scripts/mobile-lab/README.md#解码后转色与首次绘制)。本机隔离试验采用 Apple 88 的 [解码器](https://github.com/CroissanTTs/handy/blob/198bfcd0eb8786b224b1ee90ef231dca4499b8df/ipad/Sources/OfficeDisplayCore/PCVideo.swift)作为基准。全屏视频和拖窗各生成一份固定的 1920 × 1080 H.264 码流，各有 252 帧。发送使用 4096 kbps、60 Hz、Baseline、视频范围 BT.601。所有接收方案复用相同压缩字节，先解析好访问单元。每轮预热 12 帧，以 60 Hz 解码后续 240 帧，保留最近两张图。各组正反序各一次，第二个场景对调顺序。表内是每种方案两轮的均值，P95 按每轮分别计算再取均值。
 
 - 现有路径以 NV12 解码，再由 vImage 按 BT.601 转 BGRA，用缓冲池生成图像。
 - 转移路径保留 NV12 解码，指定 BT.601 后使用 [VTPixelTransferSession](https://developer.apple.com/documentation/videotoolbox/vtpixeltransfersessiontransferimage(_:from:to:)) 转到同尺寸 BGRA 池。
