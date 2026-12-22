@@ -18,6 +18,19 @@
 
 直接断言覆盖试按尺寸与顺序、初始选色、切换系统、扩展收放、短屏滚动、键盘开合图形、连接读数布局和多窗口前后台计时等。Android 包签名与权限沿用 RC 33，四种 ABI、13 个原生库和 120 份 Handy 图形资源均已复核。未操作实际电脑、系统剪贴板或相机。扫码、文件选择器、真实软键盘和实体设备刷新率仍需真机验收。
 
+## Mac 端复核
+
+[Apple 88 校验脚本补丁](../../patches/apple-88-android-rc34-checks.patch) 适用于 `eadf0cb`，一次覆盖 Android RC 32 至 RC 34。取回 Windows 分支后确认有 `4bcc2f9`、`6fe5b49`、`f52dcc6` 三个提交。若已接入早期校验，请只合并缺少的条目，避免叠加旧补丁。补丁 SHA-256 为 `d14eb450c4ac2a99a75730d1c2ee9815eba3e05afe430f8e905ae6bd0433e86c`。
+
+在 Mac 上按[回环环境说明](windows-apple-check-87-android30.md)准备依赖，再按本版参数运行。
+
+```sh
+python3 -B scripts/check-handy-mobile-controls.py --android-rc34
+python3 -B scripts/check-android-mac-lock.py --rc34 --covers --provider "$PROVIDER_JAR"
+```
+
+Windows 侧已在隔离目录检查补丁正反应用、RC 22 至 RC 34 的移动控件表、回环参数分派及传输类差异。7 组异常控件表与 200 组额外传输改动均按预期被拒绝。原生回环仍需在 Mac 上运行。
+
 ## 逐项定位
 
 下表链接指向本版本的源码补丁和相应页面的回归入口。多个控件共用场景，链接定位不等同于每个动作均有独立断言。可运行 `python -m pytest tests/test_android_v2_controls.py` 检查编号、按钮名、代码行号和测试入口。若本地已取回 Apple 分支，可用 `python -X utf8 -IB scripts/check_mobile_design.py --apple eadf0cb76399a10af19933495bf5884d049cdc56` 核对设计变化。
