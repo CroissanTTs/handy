@@ -1,7 +1,7 @@
 """Run a pinned Android desktop transport against a disposable, loopback-only Mac receiver.
 
 No emulator, phone, screen capture, system input, downloads or persistent identities.
-The JDK supplies TLS and image decoding. FFmpeg checks optional AVC keyframes.
+The JDK supplies TLS and image decoding. FFmpeg checks optional AVC keyframes or a short synthetic desktop stream.
 The adapters below provide the Android framework and Moonlight types on the JVM.
 """
 import argparse
@@ -120,7 +120,7 @@ def reviewed_sources(rc):
     return latest
 
 
-def run(temporary, provider, idle, policy, rc, covers=False):
+def run(temporary, provider, idle, policy, rc, covers=False, video_rows=False):
     latest = reviewed_sources(rc)
     jar = temporary / "provider.jar"
     data = provider.read_bytes()
@@ -147,6 +147,8 @@ def run(temporary, provider, idle, policy, rc, covers=False):
     session = temporary / "session"
     session.mkdir(mode=0o700)
     env = dict(os.environ, HANDY_ANDROID_LOCK_HOST=str(session))
+    if video_rows:
+        (session / "video-rows").write_text(policy, encoding="ascii")
     references = covers and rc >= 14
     if references:
         env["HANDY_ANDROID_REFERENCE_COVERS"] = "1"
@@ -156,6 +158,11 @@ def run(temporary, provider, idle, policy, rc, covers=False):
     cmd = ["swift", "test", "-j", "1", "--no-parallel", "-Xswiftc", "-j1", "--package-path", "ipad", "--filter", test]
     if covers:
         cmd = ["bash", "scripts/check-mac-entry.sh", "--android-covers"]
+    mode = "idle" if idle else "quick"
+    if covers:
+        mode = "covers14" if references else "covers"
+    elif video_rows:
+        mode = "rows"
     with subprocess.Popen(cmd, cwd=ROOT, env=env) as host:
         try:
             deadline = time.monotonic() + 180
@@ -165,8 +172,7 @@ def run(temporary, provider, idle, policy, rc, covers=False):
                 time.sleep(0.08)
             subprocess.run([jdk / "java", *limits, "-Djava.awt.headless=true", "-Duser.home=" + str(temporary),
                             "-cp", os.pathsep.join([str(temporary), str(jar)]),
-                            "com.limelight.control.LockViewer", session,
-                            "covers14" if references else "covers" if covers else "idle" if idle else "quick", policy],
+                            "com.limelight.control.LockViewer", session, mode, policy],
                            cwd=temporary, env=java_env, check=True, timeout=65)
             if host.wait(timeout=15) != 0:
                 raise RuntimeError("Mac receiver assertions failed")
@@ -195,14 +201,18 @@ def main():
     parser.add_argument("--idle", action="store_true", help="hold the synthetic lock beyond the Android media timeout")
     parser.add_argument("--policy", choices=("office", "auto", "video"), default="office")
     parser.add_argument("--covers", action="store_true", help="Mac protection transitions and two local returns")
+    parser.add_argument("--video-rows", action="store_true",
+                        help="decode an odd-width Mac 91 AVC sequence on the reviewed RC 34 transport")
     args = parser.parse_args()
+    if args.video_rows and (args.rc != 34 or args.policy == "office" or args.idle or args.covers):
+        parser.error("--video-rows needs --rc34 and --policy auto or video without --idle or --covers")
     if args.covers and (args.rc < 13 or args.policy != "office" or args.idle):
         parser.error("--covers needs a reviewed RC 13 or later and the office test without --idle")
     if sys.platform != "darwin":
         parser.error("Requires a Mac, Xcode and JDK 21")
     os.nice(15)
     with tempfile.TemporaryDirectory(prefix="handy-android-lock-") as temporary:
-        run(Path(temporary), args.provider, args.idle, args.policy, args.rc, args.covers)
+        run(Path(temporary), args.provider, args.idle, args.policy, args.rc, args.covers, args.video_rows)
 
 
 if __name__ == "__main__":

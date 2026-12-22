@@ -3,6 +3,7 @@ package com.limelight.control;
 import android.content.Context;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,6 +24,9 @@ public final class LockViewer implements OfficeConnection.Listener {
     private volatile int batches, videoFrames;
     private final String policy;
     private int color = -1;
+    private static final int ROW_FRAMES = 8;
+    private ByteArrayOutputStream rowStream;
+    private int dependent, previewFrames;
 
     private LockViewer(Path session, Context context, int port, PcIdentity.Entry peer, String policy) {
         this.policy = policy;
@@ -59,6 +63,22 @@ public final class LockViewer implements OfficeConnection.Listener {
     @Override public void onVideo(OfficeVideoFrame frame) {
         try {
             order.acceptVideo(frame.sequence, frame.width, frame.height, frame.reset);
+            if (rowStream != null) {
+                require(previewFrames == ("auto".equals(policy) ? 2 : 0) && videoFrames < ROW_FRAMES &&
+                        frame.sequence == previewFrames + videoFrames + 1 &&
+                        frame.width == 1661 && frame.height == 1080 && frame.regionWidth == 0 &&
+                        frame.cursorVisible && frame.cursorX == 1660 && frame.cursorY == 1079,
+                        "wrong desktop sequence, extent or pointer");
+                require((frame.reset || videoFrames > 0) && frame.data.length <= 262144 - rowStream.size(),
+                        "unexpected initial picture or unbounded stream");
+                if (!frame.reset) dependent++;
+                rowStream.write(frame.data);
+                // This ACK tracks transport acceptance. Decode the whole GOP
+                // independently below. It is not a presentation timestamp.
+                link.acknowledgeFrame(frame.sequence);
+                videoFrames++;
+                return;
+            }
             require(frame.reset && frame.regionWidth == 0, "non-independent video picture");
             Process sink = new ProcessBuilder(System.getenv("HANDY_TEST_FFMPEG"), "-loglevel", "error",
                     "-threads", "1", "-filter_threads", "1", "-f", "h264", "-i", "pipe:0",
@@ -85,8 +105,9 @@ public final class LockViewer implements OfficeConnection.Listener {
     }
 
     @Override public void onReady(int width, int height) {
-        require(link.isMacPeer() && link.isVersion4() && width == 960 && height == 540,
-                "expected a Mac with split input and a waiting card");
+        require(link.isMacPeer() && link.isVersion4() && (rowStream == null
+                ? width == 960 && height == 540 : width == 1661 && height == 1080),
+                "unexpected Mac desktop geometry or transport");
         require(link.pcVideoNegotiated() == canDecodePcVideo(), "unexpected video policy");
         order.enablePcVisuals();
         if (link.pcVideoNegotiated()) order.enablePcVideoPatches(true);
@@ -217,6 +238,20 @@ public final class LockViewer implements OfficeConnection.Listener {
 
     @Override public void onFrame(OfficeFrame frame) {
         try {
+            if (rowStream != null) {
+                order.accept(frame);
+                if (videoFrames != ROW_FRAMES) {
+                    require(videoFrames == 0 && "auto".equals(policy) && previewFrames < 2 &&
+                            frame.sequence == previewFrames + 1 && frame.width == 1661 && frame.height == 1080 &&
+                            frame.last && frame.reset && frame.jpeg && frame.patches.size() == 1,
+                            "unexpected auto preview");
+                    int gray = sample(frame.patches.get(0)) & 255;
+                    require(Math.abs(gray - (previewFrames == 0 ? 32 : 220)) <= 15, "stale auto preview");
+                    previewFrames++;
+                }
+                if (frame.last) link.acknowledgeFrame(frame.sequence);
+                return;
+            }
             if (covers) { receiveCover(frame); return; }
             if (order.accept(frame)) color = -1;
             for (OfficeFrame.Patch patch : frame.patches) {
@@ -258,6 +293,48 @@ public final class LockViewer implements OfficeConnection.Listener {
         link.positionForAction(40, 30);
         link.sendMouseButtonDown((byte) 1);
         link.sendMouseButtonUp((byte) 1);
+    }
+
+    // Only the bottom-right 16 x 8 luma samples are needed. The configured
+    // decoder emits 1024 bytes in total, small enough for a single pipe.
+    private void verifyVideoRows() throws Exception {
+        rowStream = new ByteArrayOutputStream();
+        waitFor("rows-ready");
+        link.start();
+        try {
+            await("video rows", () -> videoFrames == ROW_FRAMES);
+            Process sink = new ProcessBuilder(System.getenv("HANDY_TEST_FFMPEG"), "-loglevel", "error", "-xerror",
+                    "-threads", "1", "-filter_threads", "1", "-f", "h264", "-i", "pipe:0",
+                    "-vf", "crop=w='if(eq(iw,1662)*eq(ih,1080),16,iw+1)':h=8:x=1646:y=1072:exact=1",
+                    "-fps_mode", "passthrough", "-pix_fmt", "gray", "-threads", "1", "-f", "rawvideo", "pipe:1")
+                    .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            try {
+                try (var out = sink.getOutputStream()) { rowStream.writeTo(out); }
+                require(sink.waitFor(6, TimeUnit.SECONDS) && sink.exitValue() == 0, "AVC stream decode failed");
+                try (var in = sink.getInputStream()) {
+                    byte[] values = in.readNBytes(ROW_FRAMES * 128 + 1);
+                    require(values.length == ROW_FRAMES * 128, "unexpected AVC frame count");
+                    for (int i = 0; i < ROW_FRAMES; i++) {
+                        for (int y = 0; y < 8; y++) for (int x = 0; x < 16; x++) {
+                            int edge = (i % 2 == 0) ? 235 : 20;
+                            // Columns 14 and 15 are the final visible sample and its coded replica.
+                            int expected = x >= 14 ? edge : y == 7 ? 255 - edge : 28 + 28 * i;
+                            int actual = values[i * 128 + y * 16 + x] & 255;
+                            require(Math.abs(actual - expected) <= 22,
+                                    "AVC edge at " + i + "/" + x + "/" + y + " received " + actual);
+                        }
+                    }
+                }
+            } finally {
+                if (sink.isAlive()) sink.destroyForcibly();
+            }
+            waitFor("rows-ok");
+            require(failure == null && dependent > 0, "expected an uninterrupted predictive stream");
+            System.out.println("Android JVM: " + previewFrames + " previews, 8 AVC frames, " + dependent +
+                    " dependent, 1661 visible columns, 1662 coded columns, pointer and decoded edges verified");
+        } finally {
+            link.close();
+        }
     }
 
     private void verify(boolean idle) throws Exception {
@@ -317,7 +394,8 @@ public final class LockViewer implements OfficeConnection.Listener {
         var peers = PcIdentity.saved(context);
         require(peers.size() == 1, "expected one disposable peer");
         LockViewer viewer = new LockViewer(session, context, port, peers.get(0), args[2]);
-        if (args[1].equals("covers14")) {
+        if (args[1].equals("rows")) viewer.verifyVideoRows();
+        else if (args[1].equals("covers14")) {
             viewer.verifyCovers();
             for (boolean displayOnly : new boolean[]{true, false}) {
                 new LockViewer(session, context, port, peers.get(0), args[2]).verifyReferences(displayOnly);

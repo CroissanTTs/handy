@@ -198,6 +198,7 @@ final class MacPairingTests: XCTestCase {
         }
         #endif
         var firstDisplayAcknowledged = false
+        var lastDisplayMetrics: MacHostMetrics?
         var loginInputs = [(UUID, PCInput)]()
         var wakes = 0
         var splitParent: String?
@@ -245,6 +246,7 @@ final class MacPairingTests: XCTestCase {
                     case .authorized: self?.approvals += 1
                     case .metrics(let stats) where stats.firstAckMS != nil:
                         self?.firstDisplayAcknowledged = true
+                        self?.lastDisplayMetrics = stats
                     case .resizing(let value): self?.changing = value
                     case .fileSessions(let count): self?.fileSessions = count
                     case .disconnected: self?.unlinked += 1
@@ -472,8 +474,10 @@ final class MacPairingTests: XCTestCase {
             throw XCTSkip("Use scripts/check-android-mac-lock.py with the pinned Android provider")
         }
         let folder = URL(fileURLWithPath: path)
+        let mode = folder.appendingPathComponent("video-rows")
+        let videoRows = FileManager.default.fileExists(atPath: mode.path)
         let host = try Host()
-        try await host.listen(clipboard: true)
+        try await host.listen(clipboard: true, cadence: videoRows ? .smooth : .standard)
         defer { host.receiver.stop() }
         func mark(_ name: String, _ text: String = "") throws {
             try text.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8)
@@ -499,6 +503,42 @@ final class MacPairingTests: XCTestCase {
         host.pending = nil
         try host.receiver.remember(ticket)
         try await wait { host.unlinked == 1 }
+        if videoRows {
+            // Auto sends two inexpensive previews before the video group.
+            // Both strategies must then submit seven frames via the pool.
+            let policy = try String(contentsOf: mode, encoding: .ascii)
+            guard ["auto", "video"].contains(policy) else { return XCTFail("Unknown video fixture") }
+            var index = policy == "auto" ? -2 : 0
+            var last: HostPicture?
+            host.nextPicture = {
+                if index == 8 { return try XCTUnwrap(last) }
+                let edge = index.isMultiple(of: 2) ? 235 : 20
+                let picture = try MacTestPicture.draw(1661, 1080, cursor: CGPoint(x: 1660, y: 1079)) { canvas in
+                    let level = index == -2 ? 32 : index == -1 ? 220 : 28 + index * 28
+                    canvas.setFillColor(gray: CGFloat(level) / 255, alpha: 1)
+                    canvas.fill(CGRect(x: 0, y: 0, width: 1661, height: 1080))
+                    canvas.setFillColor(gray: CGFloat(255 - edge) / 255, alpha: 1)
+                    canvas.fill(CGRect(x: 0, y: 1079, width: 1661, height: 1))
+                    canvas.setFillColor(gray: CGFloat(edge) / 255, alpha: 1)
+                    canvas.fill(CGRect(x: 1660, y: 0, width: 1, height: 1080))
+                }
+                index += 1
+                last = picture
+                return picture
+            }
+            try mark("rows-ready")
+            try await wait { (host.lastDisplayMetrics?.videoFrames ?? 0) >= 8 || host.unlinked > 1 }
+            let stats = try XCTUnwrap(host.lastDisplayMetrics)
+            XCTAssertEqual(stats.videoFrames, 8)
+            XCTAssertEqual(stats.pooledVideoFrames, 7)
+            XCTAssertEqual(stats.directVideoFrames, 0)
+            XCTAssertEqual(stats.hardwareVideo, true)
+            XCTAssertFalse(stats.videoFallback)
+            XCTAssertTrue(host.incoming.isEmpty && host.loginInputs.isEmpty)
+            try mark("rows-ok")
+            try await wait { host.unlinked == 2 }
+            return
+        }
         let id = UUID()
         var picture = HostPicture(waitingScreen: try solid(960, 540, 1, 0, 0))
         XCTAssertTrue(host.receiver.protectDesktop { picture })
