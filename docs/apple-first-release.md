@@ -1,6 +1,17 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。本轮对照为 Mac 74 和移动 75，Windows 为 0.15 RC 22，Android 默认为 0.15 RC 13，另可选择 0.15 RC 12。验收页旧链接保留 Windows RC 21 和 Android RC 10、RC 11。保留 Android 0.15 RC 2 至 RC 9 和 Windows 0.15 RC 20、0.15 RC 19、0.15 RC 18、0.15 RC 17、0.15 RC 16、0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。当前 Apple 构建 89 对照 Windows 0.15 RC 29、Android 0.15 RC 33。按实际连接的两个版本记录。旧版链接保留各自的验收结果。代码和核对方向见 [Apple 使用说明](apple-prototype.md#apple-89-的连续滚动和键盘粘贴)，跨端进度见[双方交接](collaboration/apple-status.json)。
+
+## Apple 89 实机检查
+
+[Windows 控制 Mac](collaboration/handy-device-check.html#apple89-pcmac-rc29a33) · [Android 控制 Mac](collaboration/handy-device-check.html#apple89-androidmac-rc29a33) · [Mac 控制 Windows](collaboration/handy-device-check.html#apple89-macpc-rc29a33) · [iPad 控制 Mac](collaboration/handy-device-check.html#apple89-pad-rc29a33) · [iPad 控制 Windows](collaboration/handy-device-check.html#apple89-padpc-rc29a33) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple89-phone-rc29a33) · [iPhone 控制 Windows](collaboration/handy-device-check.html#apple89-phonepc-rc29a33) · [Android 控制 Windows](collaboration/handy-device-check.html#apple89-androidpc-rc29a33)
+
+1. **保持现场条件一致。** 由机主选择设备并批准真实会话。沿用已配对身份，不为测试清除权限。使用[同一组合成素材](../scripts/mobile-lab/README.md#在-mac-与-windows-上播放相同画面)，核对版本、分辨率、缩放、策略和网络。先测静止，再测整页滚动、固定栏内滚动和切换桌面。记录起滚、反向、停止后清晰度、光标落点和最长停顿。
+2. **检查键盘与剪贴板。** 仅使用无敏感信息的测试文本和空白文档。选择修饰键后再改变组合，旧的取消、单独发送和粘贴都应失效。测试收起键盘、切机、撤权后的迟到操作。确认正常粘贴只出现一次，保留首尾空格、连续空行和表情。核对[共用 M18](collaboration/handy-design-v2-controls.md#m18)的五键试按和短横屏滚动。试按不能发往远端。
+3. **独立验收全屏视频。** 同一时段记录总下载滑动一秒峰值、每秒实际显示的不同画面、物理输入至屏幕可见反馈 P95。分别要求低于 700 KB/s、60 帧/秒和低于 30 ms。取帧、图层更新及网络往返各自单列。无法测到实显或回显时保留待测。[同机回环结果](collaboration/apple-windows-controls.md#apple-89-与-windows-rc-29android-rc-32-和-33)不计作实机验收。
+4. **比较能耗。** 固定机型、供电、亮度、热状态及清晰度。两版本交替按 A、B、B、A 测同一段内容。主机与控制端分别记录，明确仪器、测量范围和持续时间。可用整机能量时算平均功率和每张实际显示新画面的能量。静止时只比同一时长的平均功率。只有进程计数或相对等级时按原单位列出，不换算成续航。[算法、语言和功耗证据](collaboration/handy-frame-efficiency.md)。
+
+锁屏、睡眠、权限提示、实际输入和系统剪贴板仅在机主在场并同意时验证。记录匿名数值与现象，勿在公共仓库提交地址、凭据、登录界面或剪贴板内容。
 
 ## Windows RC 22 和 Android RC 13
 

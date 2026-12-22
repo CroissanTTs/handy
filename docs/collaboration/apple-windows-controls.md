@@ -1,5 +1,20 @@
 # Windows 与 Mac 双向控制
 
+## Apple 89 与 Windows RC 29、Android RC 32 和 33
+
+[Apple 构建源码](https://github.com/CroissanTTs/handy/tree/562490c0e7151e33bf8dfef0e24b20d0c1982567)与 [Windows RC 29](https://github.com/CroissanTTs/handy/tree/316efbab7b292edae51b9c39990ef721b96fc05f) 在同一台 Mac 通过合成图像和临时身份互通。双向功能回环 93 项通过。运动回环另跑 6 项，[Windows 控制 Mac](handy-device-check.html#apple89-pcmac-rc29a33) 的三段合成画面均收到 24 个不同阶段。没有控制真实电脑、切换实际空间或访问系统剪贴板。
+
+| 动作 | 首张可辨认变化 ms | 后续最长相邻取帧间隔 ms | 到达第 24 阶段 ms |
+| --- | ---: | ---: | ---: |
+| 切换空间 | 22.41 | 22.59 | 405.68 |
+| 整页滚动 | 19.64 | 18.96 | 392.77 |
+| 只滚动正文 | 21.09 | 17.15 | 394.74 |
+
+同机全屏视频采用按需生成的 1920 × 1080 画面，模拟往返 4 ms、下行 10 Mbps。16 秒确认 959 帧，平均每秒取帧 59.94 次。TLS 下行平均 439.33 KB/s，滑动一秒峰值 450.235 KB/s。相邻取帧间隔 P95 为 25.15 ms，最长 27.56 ms。71 个输入标记全部匹配，输入到取帧中位数 33.12 ms、P95 为 39.73 ms，未达到低于 30 ms 的目标。第 10 个标记分段为输入 3.23、等待采样 11.61、合成绘制 0.80、编码至提交 10.95、传输 8.19、查看端 4.96 ms，显示器输出未计入。不能用取帧数验收面板实显。
+
+- [Android RC 32](https://github.com/CroissanTTs/handy/tree/4bcc2f92815c23789bbe141d51756a4462b2470e) 在[实机记录页](handy-device-check.html#apple89-androidmac-rc29a32)检查光标热点、独立刷新与缩放。对照 [RC 33](https://github.com/CroissanTTs/handy/blob/579d5586be7ea6917451044c98f620a10c6d615f/docs/collaboration/windows-apple-android-rc33.md) 再核对修饰组合变更后旧按钮失效。两版和 RC 31 的 20 个传输类内容相同。RC 33 JVM 控制和仅显示都确认 9 帧，含 7 次保护画面、2 次恢复。这项验证只覆盖合成主机和 JVM。
+- W-066 采用[共用 M18](handy-design-v2-controls.md#m18)。[Android 控制 Windows](handy-device-check.html#apple89-androidpc-rc29a33)和 [Android 控制 Mac](handy-device-check.html#apple89-androidmac-rc29a33)保留独立的版本记录。RC 32 和 33 引用的 Apple 88 快照各有 175 条控件记录，137 条对齐、38 条平台差异。当前设计稿仅修改 M18.1 和 M18.2 的入口与试按说明，正式原图内容不变。旧快照的对齐项不能用来确认新设置入口已经在 Android 上线。
+
 ## Apple 88 与 Windows RC 29、Android RC 30 和 31
 
 Apple 代码 [198bfcd](https://github.com/CroissanTTs/handy/tree/198bfcd0eb8786b224b1ee90ef231dca4499b8df)。Windows 控制端仍按 [316efba](https://github.com/CroissanTTs/handy/tree/316efbab7b292edae51b9c39990ef721b96fc05f) 复测。本机的合成视频、按键与剪贴板样本不接触真实桌面。双向 93 项功能回环通过。独立运动回环两轮各 6 项通过，每次都重新建立隔离会话。

@@ -4,9 +4,9 @@
 
 ## Apple 89 的连续滚动和键盘粘贴
 
-[iPad 控制 Windows](collaboration/handy-device-check.html#apple89-padpc-rc29a31) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple89-phone-rc29a31) · [Windows 控制 Mac](collaboration/handy-device-check.html#apple89-pcmac-rc29a31) · [Android 控制 Mac](collaboration/handy-device-check.html#apple89-androidmac-rc29a31) · [Mac 控制 Windows](collaboration/handy-device-check.html#apple89-macpc-rc29a31)
+[iPad 控制 Windows](collaboration/handy-device-check.html#apple89-padpc-rc29a33) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple89-phone-rc29a33) · [Windows 控制 Mac](collaboration/handy-device-check.html#apple89-pcmac-rc29a33) · [Android 控制 Mac](collaboration/handy-device-check.html#apple89-androidmac-rc29a33) · [Mac 控制 Windows](collaboration/handy-device-check.html#apple89-macpc-rc29a33) · [iPhone 控制 Windows](collaboration/handy-device-check.html#apple89-phonepc-rc29a33) · [iPad 控制 Mac](collaboration/handy-device-check.html#apple89-pad-rc29a33) · [Android 控制 Windows](collaboration/handy-device-check.html#apple89-androidpc-rc29a33)
 
-- 对照 Windows 0.15 RC 29、Android 0.15 RC 31。最低支持 iOS 和 iPadOS 15.0。覆盖时选取与原应用相同的标准版或预览版。可先核对[移动 75 与 Mac 89](collaboration/handy-device-check.html#apple75mac89-pad-rc29a31)或[移动 89 与 Mac 79](collaboration/handy-device-check.html#apple89mac79-pad-rc29a31)。各方向按实际参加连接的设备版本独立保存现场记录。
+- 对照 Windows 0.15 RC 29、Android 0.15 RC 33。最低支持 iOS 和 iPadOS 15.0。覆盖时选取与原应用相同的标准版或预览版。可先核对[移动 75 与 Mac 89](collaboration/handy-device-check.html#apple75mac89-pad-rc29a33)或[移动 89 与 Mac 79](collaboration/handy-device-check.html#apple89mac79-pad-rc29a33)。各方向按实际参加连接的设备版本独立保存现场记录。
 - 在手机或平板的电脑键盘标题栏中粘贴自造的测试文本。切换目标、关闭键盘、选中修饰键或撤销权限后，之前的粘贴回调不再生效。恢复权限或取消选择后需重新操作，避免把旧内容送到不期望的位置。沿用系统的剪贴板访问提示和[共用键盘设计](collaboration/handy-design-v2.md#87-键盘标题与粘贴入口)。
 - Mac 作为被控端，重复获取[已经逐字节核对过的同一张图](collaboration/handy-frame-efficiency.md#相同画面再次取样)可以复用原位图。连续滚动在验证位移后[缩小残余图块的扫描范围](collaboration/handy-frame-efficiency.md#连续滚动时只复查新露出的行)。保留原来的速率限制、确认机制和文字修复。不要求对端升级协议。
 - 进程 CPU 和能量计数来自固定输入的合成对照。实机仍需分别测量总下载速率、实际显示帧率和输入到可见变化的延迟。回环取帧时间不能替代屏幕呈现时间。
