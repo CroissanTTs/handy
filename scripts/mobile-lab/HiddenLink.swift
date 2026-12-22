@@ -91,10 +91,12 @@ final class HiddenLink {
     private func paste(_ remote: Remote, folder: URL, copyOutside: () -> Void) async throws {
         step = "clipboard grant"
         guard remote.canExchangeClipboard, remote.testClipboardWrite == nil else { throw LabError.invalid }
+        let mirrors = remote.testClipboardIsTablet && remote.features?.macOS == true
+        let alreadyMirrored = mirrors && LabPaste.short
         var reads = 0
         remote.testClipboardRead = {
             reads += 1
-            return reads == 1 && !LabPaste.join ? (LabPaste.short ? LabPaste.sentence : LabPaste.button) : "not committed"
+            return reads == 1 && !alreadyMirrored ? (LabPaste.short ? LabPaste.sentence : LabPaste.button) : "not committed"
         }
         let explicitRead = remote.testClipboardRead
         var mirrored = 0
@@ -122,7 +124,7 @@ final class HiddenLink {
         }
         oldPaste()
         guard reads == 0, remote.pasteNotice == nil, remote.pausedPicture == nil else { throw LabError.invalid }
-        if remote.testClipboardRevision != nil {
+        if mirrors {
             if LabPaste.join {
                 try await wait("shortcut overlaps foreground sync") { mirrored == 1 && remote.testSyncPending }
             } else {
@@ -138,6 +140,9 @@ final class HiddenLink {
         // sources and the host's output sinks are synthetic.
         let first = folder.appendingPathComponent("first")
         let second = folder.appendingPathComponent("pasted")
+        // The large-text case uses a different copy after the initial mirror.
+        // The short case reuses that exact revision, before or after its receipt.
+        if !LabPaste.short { copyOutside() }
         let start = labClock()
         remote.routedPaste()
         try await wait("first clipboard receipt") { FileManager.default.fileExists(atPath: first.path) }
@@ -148,7 +153,7 @@ final class HiddenLink {
             try output(["command_to_release_ms": (released - start) * 1000],
                        to: folder.appendingPathComponent("paste-time.json"))
         }
-        let explicitReads = LabPaste.join ? 0 : 1
+        let explicitReads = alreadyMirrored ? 0 : 1
         guard reads == explicitReads, remote.pasteNotice == nil,
               remote.beginDirectTyping(generation: remote.inputGeneration) else { throw LabError.invalid }
         let keyboard = remote.inputGeneration
@@ -162,6 +167,7 @@ final class HiddenLink {
         field.insertText(LabPaste.provider)
         try await wait("second clipboard receipt") { FileManager.default.fileExists(atPath: second.path) }
         guard reads == explicitReads, remote.pasteNotice == nil else { throw LabError.invalid }
+        copyOutside()
         field.paste(nil)
         try await wait("clipboard error") { remote.pasteNotice != nil }
         step = "keyboard and permission after rejection"
@@ -209,7 +215,8 @@ final class HiddenLink {
         }
         let remote = model()
         var revision = 10
-        if env["LAB_PASTE"] == "1", env["LAB_WINDOWS"] != "1", name == "pad" {
+        if env["LAB_PASTE"] == "1" {
+            remote.testClipboardIsTablet = name == "pad"
             remote.testClipboardRevision = { revision }
         }
         defer { clear(); remote.disconnect() }

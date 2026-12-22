@@ -99,8 +99,8 @@ private final class HostProbe {
                 self.mirrored += 1
                 let marker = self.path.appendingPathComponent(self.nonce).appendingPathComponent("mirrored")
                 try Data().write(to: marker, options: .atomic)
-                // A shortcut pressed before the receipt must reuse this write.
-                if !LabPaste.join { return }
+                // The short-text case must reuse this write even after the receipt.
+                if !LabPaste.short { return }
             }
             let samples = [LabPaste.short ? LabPaste.sentence : LabPaste.button, LabPaste.provider, "not committed"]
             guard self.writes < samples.count, value.text.utf8.elementsEqual(samples[self.writes].utf8),

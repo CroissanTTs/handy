@@ -78,7 +78,7 @@ async def measure(folder, binary, case, shape, rtt, kbps, *, paste=False, bound=
                         pauses=1, resumes=1, paused_samples=0)
         # One pair and the display/input sockets. Only large texts add
         # another socket once the bound clipboard capability is available.
-        expected_links = (3 if sentence else 4) if bound else 6 + mirrored - int(join)
+        expected_links = (3 if sentence else 4) if bound else 6 + (0 if sentence else mirrored)
         if sentence:
             timing = load(case/nonce/'paste-time.json')['command_to_release_ms']
             print(f'Paste trace {shape} rtt={rtt}ms bound={bound} joined={join} links={bridge.count} '

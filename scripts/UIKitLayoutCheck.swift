@@ -1264,6 +1264,59 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         guard writes == 1, output.edits == PCKeys.chord(RemoteEditingKey.paste.codes(mac: true)) else {
             throw Failure(detail: "System paste during sync did not produce exactly one shortcut")
         }
+        var replayReads = 0
+        peer.testClipboardRead = { replayReads += 1; return sample }
+        peer.testClipboardWrite = { _ in writes += 1 }
+        output.edits = []
+        guard peer.pasteLocal(generation: generation), replayReads == 0, writes == 1,
+              output.edits == PCKeys.chord(RemoteEditingKey.paste.codes(mac: true)) else {
+            throw Failure(detail: "A confirmed mirror must not overwrite a newer Mac menu copy")
+        }
+        peer.disconnect()
+
+        for platform in ["macos", "windows"] {
+            let controller = Remote(preferences: defaults), sink = LayoutInput()
+            sink.edits = []
+            defer { controller.disconnect() }
+            var counter = 101, reads = 0, writes = 0
+            controller.testClipboardRevision = { counter }
+            controller.testClipboardRead = { reads += 1; return sample }
+            controller.testClipboardWrite = { _ in writes += 1 }
+            controller.attachFixture(sink)
+            controller.fixtureEvent(.features(try PCFeatures(platform: platform,
+                capabilities: ["input", "input-v1", "clipboard-v1"], splitMode: .desktop)))
+            controller.fixtureEvent(.frame(PCFrame(sequence: 1, image: cg, x: 1, y: 2, visible: true)))
+            let shortcut = PCKeys.chord(RemoteEditingKey.paste.codes(mac: platform == "macos"))
+            for i in 0..<4 {
+                if i == 3 { counter += 1 }
+                sink.edits = []
+                guard controller.pasteLocal(generation: controller.inputGeneration) else {
+                    throw Failure(detail: "Missing explicit shortcut on " + platform)
+                }
+                waitFor { sink.edits?.isEmpty == false }
+                let expected = i == 3 ? 2 : 1
+                guard sink.edits == shortcut, reads == expected, writes == expected else {
+                    throw Failure(detail: "Replayed a confirmed revision on " + platform)
+                }
+            }
+            // A newer system copy during the read or receipt invalidates this shortcut.
+            sink.edits = []
+            counter += 1
+            controller.testClipboardRead = { counter += 1; return sample }
+            guard !controller.pasteLocal(generation: controller.inputGeneration), writes == 2 else {
+                throw Failure(detail: "Accepted changing clipboard data on " + platform)
+            }
+            controller.testClipboardRead = { sample }
+            controller.testClipboardWrite = { _ in writes += 1; counter += 1 }
+            guard controller.pasteLocal(generation: controller.inputGeneration) else {
+                throw Failure(detail: "Failed to start receipt check on " + platform)
+            }
+            waitFor { writes == 3 }
+            guard writes == 3, sink.edits == [] else {
+                throw Failure(detail: "A stale receipt injected a key on " + platform)
+            }
+        }
+        print("Mobile shortcuts preserved newer Mac and Windows menu copies, stale receipts cancelled")
         print("Explicit local paste, concurrent sync, confirmation, keyboard pointer, revocation and delayed replies passed")
     }
 

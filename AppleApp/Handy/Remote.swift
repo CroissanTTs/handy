@@ -2009,6 +2009,9 @@ final class Remote: ObservableObject {
     private var pasteID = UUID()
     private static weak var mirroringDesktop: Remote?
     private var clipboardRevision: Int?
+    // The last successful write, scoped to one desktop and permission grant.
+    // No contents, hashes or history survive the operation.
+    private var confirmedCopy: (connection: UUID, grant: UInt, revision: Int)?
     private var queuedChange: Task<Void, Never>?
     // Reuse the redacted value already owned by the in-flight write. Clear
     // it on every completion, cancellation and foreground change.
@@ -2016,6 +2019,7 @@ final class Remote: ObservableObject {
     private var pasteAfterSync = false
     #if HANDY_ENTRY_CHECK
     var testSyncPending: Bool { writingMirror != nil }
+    var testClipboardIsTablet = true
     var testClipboardRevision: (() -> Int)?
     var testClipboardRead: (() -> String?)?
     var testClipboardWrite: ((PCClipboardValue) async throws -> Void)?
@@ -2030,13 +2034,17 @@ final class Remote: ObservableObject {
         // A test must supply its own board. Never consult the developer's.
         return testClipboardRevision?()
         #else
-        guard UIDevice.current.userInterfaceIdiom == .pad else { return nil }
         return UIPasteboard.general.changeCount
         #endif
     }
 
     private var mayMirror: Bool {
-        busy && savesBinding && activePin != nil && features?.macOS == true &&
+        #if HANDY_ENTRY_CHECK
+        guard testClipboardIsTablet else { return false }
+        #else
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return false }
+        #endif
+        return busy && savesBinding && activePin != nil && features?.macOS == true &&
             features?.clipboard == true && clipboardEnabled && pasteAllowed(inputGeneration)
     }
 
@@ -2084,7 +2092,7 @@ final class Remote: ObservableObject {
             #endif
             guard let text, !text.isEmpty, let value = try? PCClipboardValue(text: text),
                   self.mayMirror, self.localRevision == revision else { return }
-            self.submitPaste(value, generation: self.inputGeneration, revision: revision)
+            self.submitPaste(value, generation: self.inputGeneration, revision: revision, mirror: true)
         }
     }
 
@@ -2139,6 +2147,16 @@ final class Remote: ObservableObject {
             pasteStatus("未获准共享剪贴板，请在被控电脑开启")
             return false
         }
+        // A shortcut refers to the live clipboard. UIKit may instead supply
+        // literal text, which is an explicit insertion with no revision proof.
+        let revision = read == nil ? localRevision : nil
+        if let revision, let confirmedCopy, confirmedCopy.connection == connectionID,
+           confirmedCopy.grant == keyboardGrantRevision, confirmedCopy.revision == revision,
+           let session {
+            pasteStatus(nil)
+            PCKeys.chord(RemoteEditingKey.paste.codes(mac: features?.macOS == true)).forEach(session.input)
+            return true
+        }
         #if HANDY_ENTRY_CHECK
         let source = read ?? testClipboardRead
         #else
@@ -2149,27 +2167,27 @@ final class Remote: ObservableObject {
             return false
         }
         guard pasteAllowed(generation), savesBinding, features?.clipboard == true else { return false }
+        if let revision, localRevision != revision { return false }
         let value: PCClipboardValue
         do { value = try PCClipboardValue(text: text) }
         catch { pasteStatus(PCClipboardError.content.localizedDescription); return false }
-        if Self.mirroringDesktop === self && read == nil { clipboardRevision = localRevision }
-        submitPaste(value, generation: generation, revision: nil)
+        if Self.mirroringDesktop === self, let revision { clipboardRevision = revision }
+        submitPaste(value, generation: generation, revision: revision, mirror: false)
         return true
     }
 
-    private func submitPaste(_ value: PCClipboardValue, generation: UUID, revision: Int?) {
-        let operation = UUID(), connection = connectionID
-        writingMirror = revision.map { ($0, value) }
-        pasteAfterSync = revision == nil
+    private func submitPaste(_ value: PCClipboardValue, generation: UUID, revision: Int?, mirror: Bool) {
+        let operation = UUID(), connection = connectionID, grant = keyboardGrantRevision
+        writingMirror = mirror ? revision.map { ($0, value) } : nil
+        pasteAfterSync = !mirror
         let mac = features?.macOS == true
         pasteID = operation
         let current: @MainActor () -> Bool = { [weak self] in
             guard let self else { return false }
-            if let revision {
-                guard Self.mirroringDesktop === self, self.mayMirror, self.localRevision == revision else { return false }
-            }
+            if mirror && (Self.mirroringDesktop !== self || !self.mayMirror) { return false }
+            if let revision, self.localRevision != revision { return false }
             return self.connectionID == connection && self.pasteID == operation &&
-                self.pasteAllowed(generation) && self.savesBinding &&
+                self.keyboardGrantRevision == grant && self.pasteAllowed(generation) && self.savesBinding &&
                 self.features?.clipboard == true && self.features?.macOS == mac
         }
         pasteStatus(nil)
@@ -2192,6 +2210,7 @@ final class Remote: ObservableObject {
                 try await self.writePaste(value, current: current)
                 #endif
                 guard !Task.isCancelled, current(), let session = self.session else { return }
+                if let revision { self.confirmedCopy = (connection, grant, revision) }
                 self.pasteStatus(nil)
                 if self.pasteAfterSync {
                     PCKeys.chord(RemoteEditingKey.paste.codes(mac: mac)).forEach(session.input)
