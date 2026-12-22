@@ -15,11 +15,11 @@ class Selected(Exception):
     pass
 
 
-def select(monkeypatch, arguments):
+def select(monkeypatch, arguments, *, inherited=None):
     for key in list(os.environ):
         if key.startswith('HANDY_'):
             monkeypatch.delenv(key)
-    monkeypatch.setattr(os, 'environ', dict(os.environ))
+    monkeypatch.setattr(os, 'environ', {**os.environ, **(inherited or {})})
     monkeypatch.setattr(sys, 'platform', 'darwin')
     monkeypatch.setattr(sys, 'argv', ['check-apple-windows.py', *arguments])
     monkeypatch.setattr(sys, 'dont_write_bytecode', True)
@@ -50,7 +50,26 @@ def test_isolated_session_selects_correct_peer(monkeypatch, rc, mode):
     assert select(monkeypatch, ['--rc15', f'--rc15-{rc}', '--sessions-only', mode]) == runner[f'REVIEWED_015_RC{rc}']
 
 
+@pytest.mark.parametrize('source', [None, 'pool', 'opaque'])
+def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, source):
+    args = ['--rc15', '--rc15-31', '--sessions-only', 'video', '--release-motion', '--display-clock']
+    if source:
+        args.extend(['--synthetic-surface', source])
+    flag = 'HANDY_PC_SYNTHETIC_SURFACE'
+    assert select(monkeypatch, args, inherited={flag: 'opaque'}) == runner['REVIEWED_015_RC31']
+    # The runner clears inherited fixture flags before loading any peer code.
+    assert flag not in os.environ
+
+
 @pytest.mark.parametrize('arguments', [
+    ['--rc15', '--rc15-31', '--sessions-only', 'video', '--release-motion', '--synthetic-surface', 'pool'],
+    ['--rc15', '--rc15-30', '--sessions-only', 'video', '--release-motion', '--display-clock',
+     '--synthetic-surface', 'opaque'],
+    ['--rc15', '--rc15-31', '--sessions-only', 'video', '--release-motion', '--display-clock',
+     '--synthetic-surface', 'live'],
+    ['--rc15', '--rc15-31', '--sessions-only', 'video', '--display-clock', '--synthetic-surface', 'pool'],
+    ['--rc15', '--rc15-31', '--sessions-only', 'motion', '--release-motion', '--display-clock',
+     '--synthetic-surface', 'opaque'],
     ['--rc15', '--rc15-29', '--sessions-only', 'repeat'],
     ['--rc15', '--rc15-28', '--sessions-only', 'scroll'],
     ['--rc15', '--rc15-26', '--sessions-only', 'selected'],

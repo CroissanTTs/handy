@@ -1979,7 +1979,7 @@ private final class MacPeer {
         coverBlocksInput = picture.blocksInput
         waitingScreenSent = protectedSource != nil || picture.isWaitingScreen
         #if HANDY_VIDEO_TIMING
-        picture.submitted?(number, encoded.wire.count)
+        picture.submitted?(number, encoded)
         #endif
         try write(encoded, to: current, number: number, started: started, now: now,
                   report: report || (encoded.early == .edit && metrics.earlyEditFrames == 1))

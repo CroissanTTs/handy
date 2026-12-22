@@ -201,6 +201,8 @@ def main():
                         help="publish synthetic video surfaces at 60 Hz independently of desktop sampling")
     parser.add_argument("--source-age-ms", type=int, choices=(3, 8, 13),
                         help="shift the artificial display once during warm-up for matched phase comparisons")
+    parser.add_argument("--synthetic-surface", choices=("pool", "opaque"),
+                        help="draw the RC 31 synthetic gradient in a bounded BGRA pool, with optional opaque tag")
     parser.add_argument("--timer-only", action="store_true",
                         help="keep the synthetic 60 Hz offers but disable source phase tracking in the fixture")
     parser.add_argument("--release-motion", action="store_true",
@@ -233,6 +235,8 @@ def main():
     pause_peer = args.rc15_12 or args.rc15_14 or args.rc15_15 or args.rc15_16 or caret_peer
     if args.sessions_only and (not args.rc15 or not pause_peer or args.input_only):
         parser.error("--sessions-only requires --rc15 and --rc15-12 or --rc15-14 through --rc15-31 without --input-only")
+    if args.synthetic_surface and (not args.display_clock or host_rc != 31):
+        parser.error("--synthetic-surface requires --display-clock and --rc15-31")
     if args.source_age_ms is not None and not args.display_clock:
         parser.error("--source-age-ms requires --display-clock")
     if args.timer_only and not args.display_clock:
@@ -301,7 +305,7 @@ def main():
                  "HANDY_PC_RC19_FIXTURE", "HANDY_PC_RC20_FIXTURE", "HANDY_PC_RC22_FIXTURE",
                  "HANDY_PC_RC24_FIXTURE", "HANDY_PC_RC26_FIXTURE", "HANDY_PC_RC27_FIXTURE", "HANDY_PC_RC28_FIXTURE", "HANDY_PC_MOTION_FIXTURE", "HANDY_RELEASE_MOTION",
                  "HANDY_MOTION_HOST", "HANDY_MOTION_GESTURE", "HANDY_PC_VIDEO16_FIXTURE", "HANDY_PC_VIDEO_CLOCK",
-                 "HANDY_PC_TIMER_ONLY", "HANDY_PC_SOURCE_AGE_MS",
+                 "HANDY_PC_TIMER_ONLY", "HANDY_PC_SOURCE_AGE_MS", "HANDY_PC_SYNTHETIC_SURFACE",
                  "HANDY_TABS_HOST", "HANDY_TABS_VIEWER", "HANDY_LOCK_HOST", "HANDY_CARET_HOST", "HANDY_CARET_MODE"):
         os.environ.pop(flag, None)
     if host_selected:
@@ -404,6 +408,8 @@ def main():
                         os.environ["HANDY_PC_VIDEO16_FIXTURE"] = "1"
                         if args.display_clock:
                             os.environ["HANDY_PC_VIDEO_CLOCK"] = "1"
+                            if args.synthetic_surface:
+                                os.environ["HANDY_PC_SYNTHETIC_SURFACE"] = args.synthetic_surface
                             if args.source_age_ms is not None:
                                 os.environ["HANDY_PC_SOURCE_AGE_MS"] = str(args.source_age_ms)
                             if args.timer_only:

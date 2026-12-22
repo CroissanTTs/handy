@@ -9,7 +9,7 @@ import pytest
 
 from scripts.apple_pause_trace import PauseTrace
 from scripts.apple_video_trace import (Receipt, SurfaceClock, feedback_rows, motion_trace,
-                                       scheduling_bounds, summarize, video_due)
+                                       scheduling_bounds, summarize, surface_report, video_due)
 from scripts.test_apple_loopback import ROOT, mac_test_command
 from tests.test_office_server import service
 from tests.test_office_session_v3 import setup
@@ -472,6 +472,9 @@ def test_windows_motion_mac(tmp_path, monkeypatch, gesture):
                     print(f"video16 target_ms={target} warm_age_ms={initial:.2f}", flush=True)
                 print(f"video16 pacing={mode}", flush=True)
                 print(clock.report(submitted, observed, snapshots), flush=True)
+                if source := os.environ.get("HANDY_PC_SYNTHETIC_SURFACE"):
+                    paths = json.loads((tmp_path / "surfaces.json").read_text())
+                    print(surface_report(source, paths, observed), flush=True)
             rows = feedback_rows(submitted, receipts, clock=clock)
             print(summarize(rows), flush=True)
             print(scheduling_bounds(rows), flush=True)

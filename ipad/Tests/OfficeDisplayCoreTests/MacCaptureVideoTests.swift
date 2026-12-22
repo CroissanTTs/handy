@@ -58,6 +58,23 @@ final class MacCaptureVideoTests: XCTestCase {
     }
 
     @MainActor
+    func testSyntheticPoolMatchesTheWindowsGradientWithAndWithoutAnOpaqueTag() throws {
+        guard #available(macOS 14, *) else { throw XCTSkip("Requires the streaming capture API") }
+        for mode in ["pool", "opaque"] {
+            let source = try MacTestPicture.VideoSurfaces(mode: mode)
+            for step in [1, 3, 239, 240, 405, 1283] {
+                try autoreleasepool {
+                    let result = try source.picture(step, inputs: 69)
+                    let original = try MacTestPicture.videoPlane(step, inputs: 69)
+                    XCTAssertEqual(try MacTestPicture.rgba(result.image), try MacTestPicture.rgba(original.image))
+                    XCTAssertEqual(result.raster.opaqueVideoBuffer != nil, mode == "opaque")
+                }
+            }
+        }
+        XCTAssertThrowsError(try MacTestPicture.VideoSurfaces(mode: "unsupported"))
+    }
+
+    @MainActor
     func testOnlyTaggedOpaqueNativeVideoCanReuseTheCapturedPixels() async throws {
         guard #available(macOS 14, *) else { throw XCTSkip("Requires the streaming capture API") }
         let calls = Submissions()

@@ -1,4 +1,5 @@
 #if os(macOS)
+import CoreVideo
 import XCTest
 @testable import OfficeDisplayCore
 
@@ -105,6 +106,12 @@ enum MacTestPicture {
         let canvas = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                             bytesPerRow: width * 4, space: space, bitmapInfo: bits))
         let pixels = try XCTUnwrap(canvas.data).assumingMemoryBound(to: UInt32.self)
+        fillVideoPlane(pixels, step: step, inputs: inputs)
+        return HostPicture(image: try XCTUnwrap(canvas.makeImage()), cursor: nil)
+    }
+
+    private static func fillVideoPlane(_ pixels: UnsafeMutablePointer<UInt32>, step: Int, inputs: Int) {
+        let width = 1920
         for y in 0..<135 {
             let row = pixels + y * width * 8
             let sy = (y + 135 - step / 3 % 135) % 135
@@ -119,7 +126,50 @@ enum MacTestPicture {
             }
             for i in 1..<8 { (row + i * width).update(from: row, count: width) }
         }
-        return HostPicture(image: try XCTUnwrap(canvas.makeImage()), cursor: nil)
+    }
+
+    /// A bounded synthetic producer. Both variants fill identical sRGB BGRA
+    /// pixels, without a display, system events or a screen recording prompt.
+    @MainActor
+    final class VideoSurfaces {
+        private let pool: CVPixelBufferPool
+        private let limit = [kCVPixelBufferPoolAllocationThresholdKey: 4] as CFDictionary
+        private let color: CGColorSpace
+        private let opaque: Bool
+
+        init(mode: String) throws {
+            guard mode == "pool" || mode == "opaque" else { throw PCDecoder.Failure.header }
+            opaque = mode == "opaque"
+            color = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+            let settings: [CFString: Any] = [
+                kCVPixelBufferWidthKey: 1920, kCVPixelBufferHeightKey: 1080,
+                kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary
+            ]
+            var result: CVPixelBufferPool?
+            guard CVPixelBufferPoolCreate(nil, nil, settings as CFDictionary, &result) == kCVReturnSuccess,
+                  let result else { throw PCDecoder.Failure.image }
+            pool = result
+        }
+
+        func picture(_ step: Int, inputs: Int) throws -> HostPicture {
+            guard #available(macOS 14, *) else { throw XCTSkip("Requires the streaming capture API") }
+            var value: CVPixelBuffer?
+            guard CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nil, pool, limit, &value) == kCVReturnSuccess,
+                  let value, CVPixelBufferGetBytesPerRow(value) == 1920 * 4 else { throw PCDecoder.Failure.image }
+            CVBufferRemoveAllAttachments(value)
+            CVBufferSetAttachment(value, kCVImageBufferCGColorSpaceKey, color, .shouldPropagate)
+            if opaque {
+                CVBufferSetAttachment(value, kCVImageBufferAlphaChannelIsOpaque, kCFBooleanTrue, .shouldPropagate)
+            }
+            guard CVPixelBufferLockBaseAddress(value, []) == kCVReturnSuccess else { throw PCDecoder.Failure.image }
+            do {
+                defer { CVPixelBufferUnlockBaseAddress(value, []) }
+                guard let start = CVPixelBufferGetBaseAddress(value) else { throw PCDecoder.Failure.image }
+                fillVideoPlane(start.assumingMemoryBound(to: UInt32.self), step: step, inputs: inputs)
+            }
+            return try HostPicture(raster: MacDisplayRaster(buffer: value, width: 1920, height: 1080), cursor: nil)
+        }
     }
 
     /// A fixed 24-step, 1080p source. Render only the currently due image,

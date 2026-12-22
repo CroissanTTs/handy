@@ -82,6 +82,7 @@ final class MacPairingTests: XCTestCase {
         private var picture: HostPicture?
         private(set) var offers = [[UInt64]]()
         private(set) var costs = [[UInt64]]()
+        var surfaces: MacTestPicture.VideoSurfaces?
 
         private func usage() -> [UInt64] {
             var r = rusage_info_v6()
@@ -138,7 +139,10 @@ final class MacPairingTests: XCTestCase {
             if (marker == 1 && costs.isEmpty) || (marker == 71 && costs.count == 1) {
                 costs.append([UInt64(tick), start] + usage())
             }
-            if picture == nil { picture = try MacTestPicture.videoPlane(tick, inputs: marker) }
+            if picture == nil {
+                if let surfaces { picture = try surfaces.picture(tick, inputs: marker) }
+                else { picture = try MacTestPicture.videoPlane(tick, inputs: marker) }
+            }
             let drawn = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
             let arrival = marker > 0 ? host.injected[marker - 1] : 0
             return try host.traced(XCTUnwrap(picture), marker: marker, injected: arrival, start: start, drawn: drawn)
@@ -173,15 +177,17 @@ final class MacPairingTests: XCTestCase {
         #if HANDY_VIDEO_TIMING
         var injected = [UInt64]()
         var submissions = [[UInt64]]()
+        var surfacePaths = [[UInt32]]()
         var motionSamples = [[UInt64]]()
 
         func traced(_ source: HostPicture, marker: Int, injected: UInt64,
                     start: UInt64, drawn: UInt64) -> HostPicture {
             var picture = source
-            picture.submitted = { [weak self] sequence, bytes in
+            picture.submitted = { [weak self] sequence, encoded in
                 let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
                 self?.submissions.append([UInt64(marker), UInt64(sequence), injected,
-                                          start, drawn, now, UInt64(bytes)])
+                                          start, drawn, now, UInt64(encoded.wire.count)])
+                self?.surfacePaths.append([sequence, encoded.usedCaptureSurface ? 2 : encoded.usedVideoSurface ? 1 : 0])
             }
             return picture
         }
@@ -2034,6 +2040,9 @@ final class MacPairingTests: XCTestCase {
         let video = kind == "video16"
         #if HANDY_VIDEO_TIMING
         let videoClock = video && env["HANDY_PC_VIDEO_CLOCK"] == "1" ? VideoClock() : nil
+        if let mode = env["HANDY_PC_SYNTHETIC_SURFACE"] {
+            try XCTUnwrap(videoClock).surfaces = MacTestPicture.VideoSurfaces(mode: mode)
+        }
         defer { videoClock?.stop() }
         #endif
         let expected: [PCInput]
@@ -2129,6 +2138,10 @@ final class MacPairingTests: XCTestCase {
         #if HANDY_VIDEO_TIMING
         if let videoClock {
             videoClock.stop()
+            if videoClock.surfaces != nil {
+                try JSONEncoder().encode(host.surfacePaths).write(
+                    to: root.appendingPathComponent("surfaces.json"), options: .atomic)
+            }
             try JSONEncoder().encode(videoClock.anchor).write(
                 to: root.appendingPathComponent("anchor.json"), options: .atomic)
             try JSONEncoder().encode(videoClock.costs).write(

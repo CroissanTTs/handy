@@ -6,6 +6,40 @@ from scripts.apple_video_trace import Receipt, feedback_rows, motion_trace, sche
 MS = 1_000_000
 
 
+@pytest.mark.parametrize("source, value", [("pool", 1), ("opaque", 2)])
+def test_source_counts_join_accepted_frames_only(source, value):
+    from scripts.apple_video_trace import surface_report
+    presented = list(range(10, 970))
+    sources = [[n, value if n >= 12 else 1] for n in range(9, 972)]
+    report = surface_report(source, sources, presented)
+    assert f"synthetic={source}" in report
+    assert ("direct_ack=958 pool_ack=2" if source == "opaque" else "direct_ack=0 pool_ack=960") in report
+
+
+@pytest.mark.parametrize("source, problem", [
+    ("opaque", "wrong"), ("pool", "wrong"), ("opaque", "low"), ("pool", "missing"),
+    ("pool", "duplicate"), ("opaque", "bool"), ("pool", "other"), ("unsafe", "mode")
+])
+def test_source_counts_reject_unverified_results(source, problem):
+    from scripts.apple_video_trace import surface_report
+    presented = list(range(1, 961))
+    kinds = [[n, 1 if source == "pool" else 2] for n in presented]
+    if problem == "wrong":
+        kinds = [[n, 3 - code] for n, code in kinds]
+    if problem == "low":
+        presented = presented[:288]
+    if problem == "missing":
+        kinds.pop()
+    if problem == "duplicate":
+        kinds.append(kinds[-1])
+    if problem == "bool":
+        kinds[-1][1] = True
+    if problem == "other":
+        kinds[10][1] = 3
+    with pytest.raises(ValueError):
+        surface_report(source, kinds, presented)
+
+
 def host(marker=1, sequence=8):
     # Fixture is intentionally far from zero like a monotonic clock.
     return [marker, sequence, *(n * MS for n in [1002, 1010, 1012, 1015]), 4096]

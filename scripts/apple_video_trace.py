@@ -22,6 +22,29 @@ def video_due(n, clocked):
     return n * .225 + (n % 31) / (31 * 60) if clocked else n * .225
 
 
+def surface_report(source, records, observed):
+    """Check which encoder path actually produced the frames accepted during the 16 s window."""
+    if source not in ("pool", "opaque") or len(observed) < 800:
+        raise ValueError("Invalid synthetic surface comparison")
+    by_sequence = {}
+    for row in records:
+        if (not isinstance(row, list) or len(row) != 2 or any(type(x) is not int for x in row)
+                or row[0] <= 0 or row[0] in by_sequence or row[1] not in (0, 1, 2)):
+            raise ValueError("Invalid surface submission")
+        by_sequence[row[0]] = row[1]
+    if (any(type(seq) is not int or seq not in by_sequence for seq in observed)
+            or any(a >= b for a, b in zip(observed, observed[1:]))):
+        raise ValueError("Missing or reordered surface sample")
+    kinds = [by_sequence[seq] for seq in observed]
+    direct, pool = kinds.count(2), kinds.count(1)
+    # Ignore the initial independent picture, never silently count an
+    # untagged source, software fallback or partial stream as a direct run.
+    if ((source == "pool" and (direct or pool < .95 * len(kinds))) or
+            (source == "opaque" and direct < .95 * len(kinds))):
+        raise ValueError("Expected video surface path was not exercised")
+    return f"video16 synthetic={source} direct_ack={direct} pool_ack={pool} other_ack={kinds.count(0)}"
+
+
 def host_cost(snapshots, measured):
     """Two snapshots just before drawing, normalized by distinct delivered source ticks."""
     if len(snapshots) != 2 or any(len(row) != 7 or any(type(x) is not int or x < 0 for x in row)

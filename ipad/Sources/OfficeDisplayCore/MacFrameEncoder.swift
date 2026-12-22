@@ -18,7 +18,7 @@ public struct HostPicture: Sendable {
     let loginSession: UUID?
     #if HANDY_VIDEO_TIMING
     // Only synthetic video and motion fixtures enable this. No hook in an app build.
-    var submitted: (@MainActor @Sendable (UInt32, Int) -> Void)?
+    var submitted: (@MainActor @Sendable (UInt32, MacFrameEncoder.Encoded) -> Void)?
     #endif
 
     /// A local waiting card is immutable until the listener refreshes its
