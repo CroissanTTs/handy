@@ -172,6 +172,10 @@ ANDROID_REFERENCES = {
          '9a3c2ae91a1537c72cc3163ee3141e2fbcdd89d5e8d313bed8e249fb11a63746'),
     31: ('0c58822ff230f7abf88cf43321f309b584fca410', 'fc868cbeb76e58c1590709485a71428c83f2935c', 87,
          '79ad8df2b20a212bd5abed608b1fb8bc417ddef02be3b666e81b4273f87dae29'),
+    32: ('4bcc2f92815c23789bbe141d51756a4462b2470e', '2e5073f9446e2788639027db27d7e8a7a90e64de', 88,
+         '79ad8df2b20a212bd5abed608b1fb8bc417ddef02be3b666e81b4273f87dae29'),
+    33: ('6fe5b4951da8de90f3c6a5ec02a5d2ea85b83cca', '2e5073f9446e2788639027db27d7e8a7a90e64de', 88,
+         '79ad8df2b20a212bd5abed608b1fb8bc417ddef02be3b666e81b4273f87dae29'),
 }
 
 
@@ -237,7 +241,7 @@ def android_comparison(pages, rc, html):
     states = Counter(r['state'] for r in rows)
     check(all(r['evidence'].strip() for r in rows) and states == Counter(audit['summary']),
           'Missing Android evidence or inconsistent totals')
-    if 25 <= rc <= 31:
+    if 25 <= rc <= 33:
         # RC 29 adds zoom controls. RC 30 adds the switcher, compact toolbar and session tabs.
         # Compare exact row sets. RC 27 resolved the four A-062 differences.
         design = (DOCS / 'handy-design-v2.md').read_text(encoding='utf-8')
@@ -253,8 +257,7 @@ def android_comparison(pages, rc, html):
         if resolved:
             aligned = {f"{r['page']}.{r['row']}" for r in rows if r['state'] == 'aligned'}
             check(set(resolved) <= aligned, 'Android A-062 alignment incomplete')
-            totals = {29: (122, 35), 30: (137, 38), 31: (137, 38)}
-            matched, platform = totals.get(rc, (115, 35))
+            matched, platform = (137, 38) if rc >= 30 else (122, 35) if rc == 29 else (115, 35)
             check(states == Counter(aligned=matched, platform=platform),
                   'Unexpected Android alignment totals')
             if rc >= 29:
