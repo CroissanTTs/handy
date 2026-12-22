@@ -11,6 +11,26 @@ import UIKit
 @MainActor
 enum DeviceClipboard {
     #if os(macOS)
+    static let syncPreference = "desktop.syncNewText"
+    private static let imported = NSPasteboard.PasteboardType("org.lanremote.handy.imported-text")
+
+    /// Public change counts are cheap. Inspect the actual item only after a new copy.
+    /// The marker also protects a Mac that is controlling and sharing different desktops.
+    static func syncSource(board: @escaping @autoclosure () -> NSPasteboard,
+                           permitted: @escaping () -> Bool = { true }) -> MacClipboardSource {
+        MacClipboardSource(revision: { board().changeCount }, read: {
+            guard permitted(), let items = board().pasteboardItems, items.count == 1,
+                  let item = items.first, allowsSelection(item.types),
+                  Set(item.types).isDisjoint(with: [imported, .png, .tiff, .init("public.jpeg"),
+                    .init("com.agilebits.onepassword"), .init("com.apple.pasteboard.promised-file-url")])
+            else { return nil }
+            return item.string(forType: .string)
+        }, write: { value, expected in
+            guard permitted() else { throw PCClipboardError.denied }
+            return try importText(value, to: board(), expected: expected)
+        }, permitted: permitted)
+    }
+
     static func read() throws -> String {
         guard let value = NSPasteboard.general.string(forType: .string) else { throw PCClipboardError.local }
         return try PCClipboardValue(text: value).text
@@ -87,16 +107,23 @@ enum DeviceClipboard {
     /// Keep a received copy on its intended Mac. Announcing it through
     /// Handoff again can make the iPad import the same text it just sent.
     static func receive(_ value: PCClipboardValue) throws {
+        _ = try importText(value, to: .general, expected: nil)
+    }
+
+    private static func importText(_ value: PCClipboardValue, to board: NSPasteboard, expected: Int?) throws -> Int {
         let object = try item(value)
-        let board = NSPasteboard.general
-        board.prepareForNewContents(with: .currentHostOnly)
-        guard board.writeObjects([object]) else { throw PCClipboardError.local }
+        guard object.setString("1", forType: imported) else { throw PCClipboardError.local }
+        guard expected == nil || board.changeCount == expected else { throw PCClipboardError.denied }
+        let reserved = board.prepareForNewContents(with: .currentHostOnly)
+        guard board.changeCount == reserved, board.writeObjects([object]) else { throw PCClipboardError.local }
+        return board.changeCount
     }
     #endif
 
     static func write(_ value: PCClipboardValue) throws {
         #if os(macOS)
         let object = try item(value)
+        guard object.setString("1", forType: imported) else { throw PCClipboardError.local }
         let board = NSPasteboard.general
         board.clearContents()
         guard board.writeObjects([object]) else { throw PCClipboardError.local }

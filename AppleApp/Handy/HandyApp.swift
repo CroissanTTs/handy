@@ -1978,6 +1978,7 @@ struct Desktop: View {
                                    inputHint: { if generation == remote.inputGeneration { inputHint = $0 } },
                                    rightTiming: { if generation == remote.inputGeneration { rightTiming = $0 } },
                                    focus: { if generation == remote.inputGeneration { typing = $0 } },
+                                   desktopPaste: { remote.prepareDesktopPaste(generation: generation, completion: $0) },
                                    send: remote.routedInput)
                         .id(remote.inputGeneration)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)

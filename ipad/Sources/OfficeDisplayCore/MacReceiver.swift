@@ -83,6 +83,12 @@ public final class MacReceiver {
     private var shared: MacFileShare?
     private var clipboard: MacClipboardAccess?
     private var clipboardLink: NWConnection?
+    private var clipboardSync: MacClipboardChannel?
+
+    private func stopClipboardSync() {
+        clipboardSync?.close()
+        clipboardSync = nil
+    }
     private var fileSessions = 0
     private struct ReleaseOffer {
         let token: String
@@ -100,10 +106,10 @@ public final class MacReceiver {
     private let onDisplayWake: () -> Void
     private let onLoginInput: (UUID, PCInput) -> Void
     private let onDesktopConflict: (PCDesktopConflict) -> Void
-    private func pairedClipboard() -> MacClipboardAccess? {
+    private func pairedClipboard(requireIdle: Bool = true) -> MacClipboardAccess? {
         guard primaryHasPairedControl, let key = allowed,
               admission?.clipboard == true, pairings?.peer(key)?.clipboard == true,
-              clipboardLink == nil, reviewName == nil, companion?.review == nil,
+              (!requireIdle || clipboardLink == nil), reviewName == nil, companion?.review == nil,
               primary.protectedSource == nil else { return nil }
         return clipboard
     }
@@ -121,6 +127,7 @@ public final class MacReceiver {
         pauseChanged: { [weak self] paused in
             guard let self else { return }
             if paused {
+                self.stopClipboardSync()
                 self.clipboardLink?.cancel()
                 self.clipboardLink = nil
                 for up in self.ownership.release(.primary) { self.input(up) }
@@ -415,6 +422,25 @@ public final class MacReceiver {
                     }
                     throw TransferError.permission
                 }
+                if proof.codec == .clipboardSync {
+                    guard PCTransport.isSplit(link), !PCProof.isVisitor(proof.name), let parent = proof.session,
+                          parent != nonce, primary.clipboardParent == parent,
+                          let display, primary.clipboardDisplay === display, clipboardSync == nil,
+                          let source = pairedClipboard(requireIdle: false)?.sync, source.permitted() else {
+                        return try await channel.message(["type": "error", "code": -8])
+                    }
+                    let worker = MacClipboardChannel(stream: channel, sync: MacClipboardSync(host: source),
+                        current: { [weak self, weak display] in
+                            guard let self, let display else { return false }
+                            return self.primary.clipboardDisplay === display && self.primary.clipboardParent == parent &&
+                                self.allowed == proof.key && self.pairedClipboard(requireIdle: false)?.sync != nil &&
+                                source.permitted()
+                        })
+                    clipboardSync = worker
+                    await worker.serve()
+                    if clipboardSync === worker { clipboardSync = nil }
+                    return
+                }
                 if proof.codec == .clipboard {
                     // This peer is already authenticated. A missing clipboard grant must
                     // not look like a lost pairing or invalidate the desktop session.
@@ -593,6 +619,7 @@ public final class MacReceiver {
     }
 
     private func clearAdmission() {
+        stopClipboardSync()
         primaryUnderstandsRelease = false
         releases.removeAll()
         temporaryExpiry?.cancel()
@@ -763,6 +790,7 @@ public final class MacReceiver {
 
     private func primaryEvent(_ update: MacHostEvent) {
         if case .disconnected = update {
+            stopClipboardSync()
             primaryUnderstandsRelease = false
             releases.removeAll()
         }
@@ -770,6 +798,7 @@ public final class MacReceiver {
         // one-session desktop grant after the actual desktop was opened.
         if case .disconnected = update, temporaryDesktopStarted { clearAdmission() }
         if case .resizing(true) = update {
+            stopClipboardSync()
             for up in ownership.release() { input(up) }
             // The display ACK cannot order input still in flight on a separate TCP link.
             // Keep its approved key but require a fresh channel with the new dimensions.
@@ -814,6 +843,7 @@ public final class MacReceiver {
                 input(accepted)
             }
         } else if owner == .primary {
+            stopClipboardSync()
             clipboardLink?.cancel()
             clipboardLink = nil
             revokeController()
@@ -827,6 +857,7 @@ public final class MacReceiver {
     }
 
     public func revokeClipboard() {
+        stopClipboardSync()
         clipboard = nil
         primary.clipboard = false
         clipboardLink?.cancel()
@@ -885,6 +916,7 @@ public final class MacReceiver {
     }
 
     private func cancelSecondaryAccess() {
+        stopClipboardSync()
         reviewName = nil
         revokeController()
         clipboardLink?.cancel()
@@ -1054,6 +1086,8 @@ private final class MacPeer {
         nameSession?.close()
         nameSession = nil
     }
+
+    var clipboardParent: String? { split.boundParent }
 
     var clipboardDisplay: NWConnection? {
         guard clipboard, !coverBlocksInput, protectedSource == nil, !displayPaused, !needsResumeAck, allowInput, displayedSize != nil,
@@ -1626,7 +1660,10 @@ private final class MacPeer {
             if stage == .stream && clipboard {
                 result.append(contentsOf: ["clipboard-v1", "clipboard-runs-v1"])
                 if clipboardCopy { result.append("clipboard-copy-v1") }
-                if split.control && inputClipboard() != nil { result.append(PCInputClipboard.capability) }
+                if split.control, let access = inputClipboard() {
+                    result.append(PCInputClipboard.capability)
+                    if access.sync != nil { result.append(PCChannel.clipboardSync.rawValue) }
+                }
             }
         }
         if files { result.append("files-v1") }

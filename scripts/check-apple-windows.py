@@ -225,8 +225,12 @@ def main():
                         help="use the Windows PC video comparison with 180 ms RTT and 1800 kbps downstream")
     parser.add_argument("--prepared-motion", action="store_true",
                         help="use the 16-frame ping-pong source from Windows video_path_probe")
+    parser.add_argument("--preview-clipboard-sync", action="store_true",
+                        help="use only the reviewed RC 32 private copy with the proposed A-067 text extension")
     args = parser.parse_args()
     host_rc = args.host_rc or 0
+    if args.preview_clipboard_sync and not (args.rc15 and host_rc == 32 and args.sessions_only == "clipboard"):
+        parser.error("--preview-clipboard-sync requires --rc15 --rc15-32 --sessions-only clipboard")
     host_selected = host_rc >= 28
     native_end = host_rc >= 24
     recovery_peer = host_rc >= 21
@@ -384,7 +388,7 @@ def main():
     os.nice(15)
     os.environ["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
     os.environ.pop("PYTEST_ADDOPTS", None)
-    for key in ("HANDY_TEST_SIMULATOR", "HANDY_TEST_DISPLAY_SIMULATOR"):
+    for key in ("HANDY_TEST_SIMULATOR", "HANDY_TEST_DISPLAY_SIMULATOR", "HANDY_SYNC_HOST", "HANDY_SYNC_PREVIEW"):
         os.environ.pop(key, None)
     for key in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
         os.environ[key] = "1"
@@ -424,6 +428,12 @@ def main():
                                 os.environ["HANDY_PC_TIMER_ONLY"] = "1"
         (peer / "tests/__init__.py").touch()
         sys.path[:0] = [str(peer), str(ROOT)]
+        if args.preview_clipboard_sync:
+            if reviewed != REVIEWED_015_RC32:
+                raise ValueError("Unexpected clipboard preview peer")
+            from scripts.apple_clipboard_preview import adapt
+            adapt(peer)
+            os.environ["HANDY_SYNC_PREVIEW"] = "1"
         if args.sessions_only == "repeat":
             if reviewed not in (REVIEWED_015_RC30, REVIEWED_015_RC31, REVIEWED_015_RC32):
                 raise ValueError("Unreviewed duplicate capture fixture")
@@ -596,6 +606,8 @@ def main():
                 sessions += ["-k", "test_windows_caret"]
             elif args.sessions_only == "selected":
                 sessions = [selection]
+            elif args.preview_clipboard_sync:
+                sessions = ["scripts/test_apple_clipboard_preview.py"]
             elif args.sessions_only == "clipboard":
                 sessions = ["scripts/test_apple_diagnostics.py::" + name for name in (
                     "test_stages_and_temporary_identity[permanent]",

@@ -171,7 +171,7 @@ final class TransferPermissionTests: XCTestCase {
                                dictionary: Bool = false, hints: Bool = false,
                                check: ((String) -> Void)? = nil) async throws -> (PCStream, String) {
         let queue = DispatchQueue(label: "test.macos.channel")
-        let split = offer ?? (codec == .splitDesktop || codec == .splitInput)
+        let split = offer ?? (codec == .splitDesktop || codec == .splitInput || codec == .clipboardSync)
         let link = PCTransport.client(host: "127.0.0.1", port: try XCTUnwrap(NWEndpoint.Port(rawValue: port)),
                                       pin: pin, split: split, offerDictionary: dictionary, offerHints: hints, queue: queue) { XCTAssertEqual($0.fingerprint, pin) }
         let transport = PCStream(link)
@@ -585,6 +585,193 @@ final class TransferPermissionTests: XCTestCase {
             }
             XCTAssertEqual(reads, end == .changedDuringRead ? 1 : 0, "\(end)")
         }
+    }
+
+    func testClipboardSyncRequiresTheBoundParentAckAndOneLink() async throws {
+        let picture = try SyntheticDesktop(compact: true).capture()
+        let board = MacClipboardSyncTests.Board()
+        let access = MacClipboardAccess(read: { throw PCClipboardError.local }, write: { _ in }, sync: board.source)
+        var confirmed = false
+        let (receiver, _, key, port, pin) = try await fixture(
+            folder: nil, display: true, clipboard: access, remember: true,
+            capture: { picture }, input: { _ in },
+            observe: { if case .metrics(let metrics) = $0 { confirmed = metrics.firstAckMS != nil } })
+        defer { receiver.stop() }
+        func denied(_ parent: String, _ identity: Curve25519.Signing.PrivateKey, split: Bool = true) async throws {
+            let (link, _) = try await authenticated(.clipboardSync, key: identity, port: port, pin: pin,
+                                                    session: parent, offer: split)
+            defer { link.link.cancel() }
+            _ = try await controllerReply(link, "error")
+        }
+        let (display, parent) = try await authenticated(.splitDesktop, key: key, port: port, pin: pin)
+        defer { display.link.cancel() }
+        try await display.send(PCMode.desktop.configuration(split: true))
+        let offer = try await controllerReply(display, "ready")
+        XCTAssertTrue((offer["capabilities"] as? [String])?.contains("clipboard-sync-v1") == true)
+        try await denied(parent, key)
+        let (side, _) = try await authenticated(.splitInput, key: key, port: port, pin: pin, session: parent)
+        defer { side.link.cancel() }
+        _ = try await controllerReply(side, "input_ready")
+        _ = try await controllerReply(display, "state")
+        let header = try OfficeWire.header(await display.read(5, timeout: 3))
+        _ = try await display.read(header.payloadBytes, timeout: 3)
+        try await denied(parent, key)
+        try await display.message(["type": "ack", "sequence": 1])
+        try await waitForHost { confirmed }
+        try await denied(String(repeating: "z", count: 43), key)
+        try await denied(parent, .init())
+        try await denied(parent, key, split: false)
+        let (sync, _) = try await authenticated(.clipboardSync, key: key, port: port, pin: pin, session: parent)
+        defer { sync.link.cancel() }
+        _ = try await controllerReply(sync, "sync_ready")
+        try await denied(parent, key)
+        XCTAssertEqual(board.reads + board.writes, 0)
+        try await sync.message(["type": "clipboard_write", "text": "wrong channel"])
+        do { _ = try await sync.json(timeout: 2); XCTFail("Unexpected response on malformed channel") }
+        catch TransferError.transport {}
+        XCTAssertEqual(board.reads + board.writes, 0)
+    }
+
+    func testClipboardSyncResumesOnlyAfterAReplacementDisplayIsAcknowledged() async throws {
+        var picture = try MacTestPicture.draw(128, 64)
+        let mac = MacClipboardSyncTests.Board(), other = MacClipboardSyncTests.Board()
+        let access = MacClipboardAccess(read: { throw PCClipboardError.local }, write: { _ in }, sync: mac.source)
+        var transitions = [Bool]()
+        let (host, _, key, port, pin) = try await fixture(
+            folder: nil, display: true, clipboard: access, remember: true, capture: { picture }, input: { _ in },
+            observe: { if case .resizing(let paused) = $0 { transitions.append(paused) } })
+        defer { host.stop() }
+        let desktop = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+                                   mode: .desktop, pair: false, validateBinding: { true }) { _ in }
+        desktop.clipboardSource = other.source
+        defer { desktop.stop() }
+        desktop.start()
+        try await waitForHost { desktop.synchronizingClipboard }
+        picture = try MacTestPicture.draw(64, 128)
+        try await waitForHost { transitions == [true, false] && desktop.synchronizingClipboard }
+        mac.copy("replacement")
+        try await waitForHost { other.text == "replacement" }
+        let book = try XCTUnwrap(host.pairings)
+        let protected = HostPicture(waitingScreen: picture.image, blocksInput: true)
+        XCTAssertTrue(host.protectDesktop { protected })
+        try await waitForHost { transitions.count == 4 && !desktop.synchronizingClipboard }
+        other.copy("while protected")
+        mac.copy("not shared")
+        try host.restoreDesktop(pairings: book)
+        try await waitForHost { transitions.count == 6 && desktop.synchronizingClipboard }
+        XCTAssertEqual(mac.text, "not shared")
+        XCTAssertEqual(other.text, "while protected")
+        mac.copy("restored")
+        try await waitForHost { other.text == "restored" }
+        XCTAssertEqual(other.writes, 2)
+        XCTAssertEqual(mac.writes, 0)
+    }
+
+    func testClipboardSyncTracksCopiesOnOneAuthorizedDesktopOnly() async throws {
+        let picture = try SyntheticDesktop(compact: true).capture()
+        let mac = MacClipboardSyncTests.Board(), other = MacClipboardSyncTests.Board()
+        let access = MacClipboardAccess(read: { throw PCClipboardError.local },
+                                        write: { _ in XCTFail("Unexpected fallback") }, sync: mac.source)
+        var input = [PCInput]()
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true, clipboard: access,
+            remember: true, capture: { picture }, input: { if let value = $0 { input.append(value) } })
+        defer { receiver.stop() }
+        var checks = 0
+        let desktop = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+                                   mode: .desktop, pair: false, validateBinding: { checks += 1; return true }) { _ in }
+        defer { desktop.stop() }
+        desktop.clipboardSource = other.source
+        desktop.start()
+        try await waitForHost { desktop.synchronizingClipboard }
+        XCTAssertEqual(mac.reads + other.reads, 0)
+        other.copy("  a\n\n\n \t ")
+        var results = [Bool]()
+        XCTAssertTrue(desktop.prepareClipboardPaste { results.append($0) })
+        try await waitForHost { results.count == 1 }
+        XCTAssertEqual(mac.text, "  a\n\n\n \t ")
+        mac.copy("copied by menu")
+        try await waitForHost { other.text == "copied by menu" }
+        let atCopy = checks
+        XCTAssertGreaterThan(atCopy, 0)
+        for _ in 0..<4 { XCTAssertTrue(desktop.prepareClipboardPaste { results.append($0) }) }
+        XCTAssertEqual(results, Array(repeating: true, count: 5))
+        try await Task.sleep(for: .milliseconds(260))
+        XCTAssertEqual(checks, atCopy, "Idle and ordinary paste should not re-read the keychain")
+        XCTAssertEqual(mac.writes, 1)
+        XCTAssertEqual(other.writes, 1)
+        XCTAssertEqual(mac.reads + other.reads, 2)
+        XCTAssertTrue(input.isEmpty)
+        desktop.enterBackground()
+        XCTAssertFalse(desktop.synchronizingClipboard)
+        try await Task.sleep(for: .milliseconds(220))
+        mac.copy("while paused")
+        other.copy("also paused")
+        desktop.enterForeground()
+        try await waitForHost { desktop.synchronizingClipboard }
+        try await Task.sleep(for: .milliseconds(220))
+        XCTAssertEqual(mac.text, "while paused")
+        XCTAssertEqual(other.text, "also paused")
+        // Copying in a different app while the canvas is inactive needs an explicit paste.
+        XCTAssertTrue(desktop.prepareClipboardPaste { results.append($0) })
+        try await waitForHost { results.count == 6 && mac.text == "also paused" }
+        XCTAssertEqual(results.last, true)
+        XCTAssertTrue(desktop.prepareClipboardPaste { results.append($0) })
+        XCTAssertEqual(mac.writes, 2)
+        other.copy("a new copy")
+        try await waitForHost { mac.text == "a new copy" }
+        receiver.revokeClipboard()
+        try await waitForHost { !desktop.synchronizingClipboard }
+        mac.copy("after revocation")
+        other.copy("private")
+        try await Task.sleep(for: .milliseconds(240))
+        XCTAssertEqual(mac.text, "after revocation")
+        XCTAssertEqual(other.text, "private")
+        XCTAssertEqual(mac.writes, 3)
+        XCTAssertEqual(other.writes, 1)
+        desktop.input(.relative(3, 4))
+        try await waitForHost { input == [.relative(3, 4)] }
+    }
+
+    func testLegacyPasteOnlyWritesANewLocalRevisionAndNeverPollsTheHost() async throws {
+        let picture = try SyntheticDesktop(compact: true).capture()
+        let other = MacClipboardSyncTests.Board()
+        var writes = [String](), confirmed = false
+        let access = MacClipboardAccess(read: { XCTFail("No legacy polling"); return "never" },
+                                        write: { writes.append($0.text) })
+        let (host, _, key, port, pin) = try await fixture(
+            folder: nil, display: true, clipboard: access, remember: true, capture: { picture }, input: { _ in },
+            observe: { if case .metrics(let metrics) = $0 { confirmed = metrics.firstAckMS != nil } })
+        defer { host.stop() }
+        let desktop = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+                                   mode: .desktop, pair: false, validateBinding: { true }) { _ in }
+        desktop.clipboardSource = other.source
+        defer { desktop.stop() }
+        desktop.start()
+        try await waitForHost { confirmed }
+        XCTAssertFalse(desktop.synchronizingClipboard)
+        var pastes = [Bool]()
+        XCTAssertTrue(desktop.prepareClipboardPaste { pastes.append($0) })
+        XCTAssertEqual(pastes, [true])
+        XCTAssertTrue(writes.isEmpty)
+        other.copy("first")
+        XCTAssertTrue(desktop.prepareClipboardPaste { pastes.append($0) })
+        try await waitForHost { pastes.count == 2 }
+        for _ in 0..<3 { XCTAssertTrue(desktop.prepareClipboardPaste { pastes.append($0) }) }
+        XCTAssertEqual(pastes, Array(repeating: true, count: 5))
+        XCTAssertEqual(writes, ["first"])
+        other.copy("first")
+        XCTAssertTrue(desktop.prepareClipboardPaste { pastes.append($0) })
+        try await waitForHost { pastes.count == 6 }
+        XCTAssertEqual(writes, ["first", "first"])
+        other.copy(String(repeating: "x", count: 4097))
+        XCTAssertTrue(desktop.prepareClipboardPaste { pastes.append($0) })
+        try await waitForHost { pastes.count == 7 }
+        XCTAssertEqual(writes.last?.count, 4097)
+        XCTAssertEqual(other.reads, 3)
+        other.copy(nil)
+        for _ in 0..<2 { XCTAssertTrue(desktop.prepareClipboardPaste { pastes.append($0) }) }
+        XCTAssertEqual(pastes.suffix(2), [false, false])
+        XCTAssertEqual(writes.count, 3)
     }
 
     func testBoundClipboardChecksIdentityRevocationAndNeverInjectsKeys() async throws {

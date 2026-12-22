@@ -12,6 +12,7 @@ struct MacSplitState: Equatable {
         case bound
     }
     private(set) var phase: Phase
+    private(set) var boundParent: String?
     private(set) var reportsDesktopEnd = false
     init(parent: String? = nil) {
         phase = parent.map(Phase.configuring) ?? .legacy
@@ -38,6 +39,7 @@ struct MacSplitState: Equatable {
     }
     mutating func bind(parent: String) -> Bool {
         guard case .announced(let expected) = phase, parent == expected else { return false }
+        boundParent = expected
         phase = .bound
         return true
     }

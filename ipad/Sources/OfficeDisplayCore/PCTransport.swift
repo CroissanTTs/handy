@@ -278,10 +278,10 @@ final class PCStream: @unchecked Sendable {
         try await send(OfficeWire.message(fields))
     }
 
-    func read(_ count: Int, timeout: Int = 30) async throws -> Data {
+    func read(_ count: Int, timeout: Int? = 30) async throws -> Data {
         try Task.checkCancellation()
         guard (1...65536).contains(count) else { throw TransferError.size }
-        timer.schedule(deadline: .now() + .seconds(timeout))
+        if let timeout { timer.schedule(deadline: .now() + .seconds(timeout)) }
         defer { timer.schedule(deadline: .distantFuture) }
         return try await withCheckedThrowingContinuation { continuation in
             link.receive(minimumIncompleteLength: count, maximumLength: count) { [self] data, _, _, error in

@@ -628,6 +628,7 @@ struct PointerSurface: NSViewRepresentable {
     let oneKeyRequest: UInt
     let inputHint, rightTiming: (String) -> Void
     let focus: (Bool) -> Void
+    let desktopPaste: (@escaping (Bool) -> Void) -> Bool
     let send: (PCInput) -> Void
 
     func makeNSView(context: Context) -> MacPointerCanvas {
@@ -639,6 +640,8 @@ struct PointerSurface: NSViewRepresentable {
     func updateNSView(_ view: MacPointerCanvas, context: Context) {
         view.configure(width: width, height: height, send: send)
         view.inputHint = inputHint
+        view.desktopPaste = desktopPaste
+        view.desktopIsMac = macTarget
         view.quickRight = quickRight
         view.fineScrolling = scrollMode.usesFineDeltas(macOS: macTarget)
         view.rightTiming = rightTiming
@@ -648,6 +651,7 @@ struct PointerSurface: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ view: MacPointerCanvas, coordinator: ()) {
+        view.desktopPaste = nil
         view.cancel()
         view.configureKeyboard(command: .control, physical: false, enabled: false, focus: { _ in })
     }

@@ -23,6 +23,7 @@ struct ComputerPanelContent: View {
     @AppStorage(PCScrollMode.preferenceKey) private var scrollMode = PCScrollMode.automatic
     #if os(macOS)
     @State private var editingShortcuts = false
+    @AppStorage(DeviceClipboard.syncPreference) private var syncDesktopText = true
     #endif
     @Environment(\.colorScheme) private var scheme
     private var palette: HandyPalette { HandyPalette(scheme: scheme) }
@@ -248,6 +249,10 @@ struct ComputerPanelContent: View {
         Form {
             Section("设备与连接") {
                 MacLoginToggle()
+                Toggle("控制电脑时同步新复制的文字", isOn: $syncDesktopText)
+                    .accessibilityIdentifier("settings.desktopClipboard")
+                    .handyHelp("仅同步当前已配对桌面的新文字。旧版电脑仅在粘贴时接收新文字。")
+                    .onChange(of: syncDesktopText) { _ in remote.updateDesktopClipboard() }
                 DeviceNameButton(target: .local, title: "本机名称")
                 MacAction(title: "快捷操作", symbol: "command", id: "settings.shortcuts") {
                     editingShortcuts = true

@@ -57,6 +57,15 @@ def test_rc32_isolated_paste_selects_reviewed_source(monkeypatch, flags):
     assert select(monkeypatch, args) == runner['REVIEWED_015_RC32']
 
 
+def test_clipboard_preview_is_explicit_and_only_in_the_private_archive(monkeypatch):
+    args = ['--rc15', '--rc15-32', '--sessions-only', 'clipboard']
+    for flags in [[], ['--preview-clipboard-sync']]:
+        assert select(monkeypatch, args + flags, inherited={'HANDY_SYNC_PREVIEW': '1', 'HANDY_SYNC_HOST': '1'}) == (
+            runner['REVIEWED_015_RC32'])
+        assert 'HANDY_SYNC_PREVIEW' not in os.environ
+        assert 'HANDY_SYNC_HOST' not in os.environ
+
+
 @pytest.mark.parametrize('source', [None, 'pool', 'opaque', 'odd-copy', 'odd-pool'])
 def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, source):
     args = ['--rc15', '--rc15-31', '--sessions-only', 'video', '--release-motion', '--display-clock']
@@ -81,6 +90,9 @@ def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, source):
     ['--rc15', '--rc15-28', '--sessions-only', 'scroll'],
     ['--rc15', '--rc15-26', '--sessions-only', 'selected'],
     ['--rc15', '--rc15-24', '--sessions-only', 'clipboard'],
+    ['--rc15', '--rc15-31', '--sessions-only', 'clipboard', '--preview-clipboard-sync'],
+    ['--rc15', '--rc15-32', '--sessions-only', 'selected', '--preview-clipboard-sync'],
+    ['--rc15', '--rc15-32', '--low-load-interop', '--preview-clipboard-sync'],
     ['--rc15', '--rc15-22', '--sessions-only', 'motion'],
     ['--rc15', '--rc15-19', '--low-load-interop'],
     ['--rc15', '--rc15-29', '--rc15-30'],

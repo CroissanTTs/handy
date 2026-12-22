@@ -444,6 +444,10 @@ final class Remote: ObservableObject {
         } else if pending != nil {
             finishApproval()
         } else {
+            #if os(macOS)
+            // Settings may have changed while a different desktop was selected.
+            updateDesktopClipboard()
+            #endif
             session?.enterForeground()
             resumeVerifiedSession()
             #if os(iOS)
@@ -463,6 +467,42 @@ final class Remote: ObservableObject {
         inactiveWindow = !active
         updateDisplayActivity()
         if active { refreshSavedHosts() }
+    }
+
+    private var desktopTextEnabled: Bool {
+        preferences.object(forKey: DeviceClipboard.syncPreference) as? Bool ?? true
+    }
+
+    func updateDesktopClipboard() {
+        #if !HANDY_ENTRY_CHECK
+        guard let connection = session as? PCConnection else { return }
+        guard savesBinding, !fileIntent, mode == .desktop, activePin != nil, desktopTextEnabled else {
+            connection.clipboardSource = nil
+            return
+        }
+        guard connection.clipboardSource == nil else { return }
+        let id = connectionID
+        connection.clipboardSource = DeviceClipboard.syncSource(board: .general) { [weak self] in
+            guard let self else { return false }
+            return self.connectionID == id && self.savesBinding && self.desktopTextEnabled &&
+                !self.backgrounded && self.target == self.address && self.fileTarget == nil &&
+                self.mode == .desktop && self.features?.clipboard == true
+        }
+        #endif
+    }
+
+    func prepareDesktopPaste(generation: UUID, completion: @escaping (Bool) -> Void) -> Bool {
+        guard canFocusDesktop(generation: generation), let link = session as? PCConnection else {
+            completion(false)
+            return true
+        }
+        guard desktopTextEnabled else { completion(true); return true }
+        return link.prepareClipboardPaste { [weak self, weak link] success in
+            guard let self, let link, self.session === link, self.canFocusDesktop(generation: generation) else {
+                return completion(false)
+            }
+            completion(success)
+        }
     }
     #endif
 
@@ -1501,6 +1541,9 @@ final class Remote: ObservableObject {
         }
         #endif
         session = link
+        #if os(macOS)
+        if !pair { updateDesktopClipboard() }
+        #endif
         link.start()
         if backgrounded { link.enterBackground() }
     }

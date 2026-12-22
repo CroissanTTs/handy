@@ -1,5 +1,8 @@
 import CryptoKit
 import Foundation
+#if os(macOS)
+import Network
+#endif
 
 /// One user-initiated connection, including a temporary stay in the background. Each retry creates a new PCSession
 /// with its own TLS verification, signed challenge, decoder, input state and ACK sequence.
@@ -26,6 +29,118 @@ public final class PCConnection {
     private var rate: PCDisplayRate
     private var supportsRateChanges = false
     private var inputClipboard = false
+    #if os(macOS)
+    public var clipboardSource: MacClipboardSource? {
+        didSet {
+            closeClipboard()
+            revisionBeforePause = nil
+            legacyRevision = nil
+            startClipboardIfReady()
+        }
+    }
+    private var revisionBeforePause: Int?
+    private var clipboardGranted = false
+    private var legacyRevision: Int?
+    private var legacyWrite: Task<Void, Never>?
+    private var clipboardParent: String?
+    private var clipboardNegotiated = false
+    private var waitingForInput = false
+    private var clipboardChannel: MacClipboardChannel?
+    private var clipboardWorker: Task<Void, Never>?
+    public var synchronizingClipboard: Bool { clipboardChannel?.ready == true }
+
+    /// A true result hands the request to the synchronized desktop. An unavailable
+    /// negotiated link cannot silently retry the same paste over a legacy channel.
+    public func prepareClipboardPaste(_ completion: @escaping (Bool) -> Void) -> Bool {
+        guard let source = clipboardSource, clipboardGranted else { return false }
+        guard clipboardActive else { completion(false); return true }
+        if !clipboardNegotiated {
+            prepareLegacyPaste(source, completion)
+            return true
+        }
+        guard let channel = clipboardChannel else { completion(false); return true }
+        channel.paste(completion)
+        return true
+    }
+
+    /// Legacy hosts cannot report menu copies. Once a local revision is confirmed,
+    /// later shortcuts go straight to the host without reading or replacing its clipboard.
+    private func prepareLegacyPaste(_ source: MacClipboardSource, _ completion: @escaping (Bool) -> Void) {
+        guard legacyWrite == nil, let pin else { return completion(false) }
+        let count = source.revision()
+        if legacyRevision == count { return completion(true) }
+        guard validateBinding?() == true, let text = source.read(), let value = try? PCClipboardValue(text: text),
+              source.revision() == count else { return completion(false) }
+        let token = generation
+        let current: @MainActor () -> Bool = { [weak self] in
+            guard let self else { return false }
+            return !Task.isCancelled && self.generation == token && self.clipboardActive &&
+                !self.clipboardNegotiated && source.revision() == count
+        }
+        legacyWrite = Task { [weak self] in
+            guard let self else { completion(false); return }
+            defer { if !Task.isCancelled { self.legacyWrite = nil } }
+            guard current() else { return completion(false) }
+            do {
+                if try await !self.writeShortClipboard(value) {
+                    guard current(), self.validateBinding?() == true else { return completion(false) }
+                    let channel = PCClipboard(host: self.host, pin: pin, identity: self.identity,
+                                              port: self.port, preference: self.preference, current: current)
+                    try await channel.send(value)
+                }
+                guard current() else { return completion(false) }
+                self.legacyRevision = count
+                completion(true)
+            } catch { completion(false) }
+        }
+    }
+
+    private var clipboardActive: Bool {
+        clipboardGranted && ready && !stopped && !pair && !inputPaused && !waitingForInput &&
+            backgroundSince == nil && mode == .desktop && visit == .regular && clipboardSource?.permitted() == true
+    }
+
+    private func closeClipboard() {
+        legacyWrite?.cancel()
+        legacyWrite = nil
+        clipboardChannel?.close()
+        clipboardChannel = nil
+        clipboardWorker?.cancel()
+        clipboardWorker = nil
+    }
+
+    private func startClipboardIfReady() {
+        guard clipboardActive, let clipboardSource else { return }
+        guard clipboardNegotiated else {
+            if legacyRevision == nil { legacyRevision = clipboardSource.revision() }
+            return
+        }
+        guard clipboardChannel == nil, let parent = clipboardParent,
+              let pin, let port = NWEndpoint.Port(rawValue: port), let validateBinding, validateBinding() else { return }
+        let queue = DispatchQueue(label: "handy.clipboard.sync", qos: .utility)
+        let trust = PCLeafCheck()
+        let link = PCTransport.client(host: host, port: port, pin: pin, split: true,
+                                      preference: preference, queue: queue) {
+            trust.verify($0)
+        }
+        let token = generation
+        let state = MacClipboardSync(controller: clipboardSource, lastActive: revisionBeforePause)
+        revisionBeforePause = nil
+        let channel = MacClipboardChannel(stream: PCStream(link), sync: state,
+            current: { [weak self] in
+                guard let self else { return false }
+                return self.generation == token && self.clipboardActive && self.clipboardNegotiated &&
+                    self.clipboardParent == parent
+            }, validate: validateBinding)
+        clipboardChannel = channel
+        link.start(queue: queue)
+        clipboardWorker = Task { [identity] in
+            await withTaskCancellationHandler {
+                await channel.connect(pin: pin, parent: parent, key: identity, trust: trust)
+            } onCancel: { link.cancel() }
+        }
+    }
+    #endif
     private var supportsDisplayPause = false
     private var supportsStrategyChanges = false
     private var supportsResolutionChanges = false
@@ -158,6 +273,9 @@ public final class PCConnection {
     public func resumeInput() {
         guard backgroundSince == nil, ready else { return }
         inputPaused = false
+        #if os(macOS)
+        startClipboardIfReady()
+        #endif
     }
 
     /// Changes only the current desktop's requested media budget. A later
@@ -198,6 +316,10 @@ public final class PCConnection {
     public func enterBackground() {
         guard started, !stopped, backgroundSince == nil else { return }
         backgroundSince = now
+        #if os(macOS)
+        revisionBeforePause = clipboardChannel?.observedRevision
+        closeClipboard()
+        #endif
         cancelPicture()
         if !ready && plan.expires == nil { interruptedOpening = true }
         session?.releaseInputs()
@@ -236,6 +358,9 @@ public final class PCConnection {
             accept(.controlsReady, token: token)
         }
         drain(token)
+        #if os(macOS)
+        startClipboardIfReady()
+        #endif
     }
 
     /// Invalidate callbacks before releasing the socket on an explicit stop.
@@ -251,6 +376,10 @@ public final class PCConnection {
     }
 
     deinit {
+        #if os(macOS)
+        legacyWrite?.cancel()
+        clipboardWorker?.cancel()
+        #endif
         nextPicture?.cancel()
         display?.close()
         retryTask?.cancel()
@@ -265,6 +394,15 @@ public final class PCConnection {
     }
 
     private func clearAttempt() {
+        #if os(macOS)
+        revisionBeforePause = nil
+        legacyRevision = nil
+        clipboardGranted = false
+        clipboardNegotiated = false
+        clipboardParent = nil
+        waitingForInput = false
+        closeClipboard()
+        #endif
         cancelPicture()
         generation = UUID()
         pendingControls = false
@@ -317,6 +455,16 @@ public final class PCConnection {
             link.names = DeviceNameClient(book: deviceNames, host: host, port: port, pin: pin,
                                           identity: identity, preference: preference)
         }
+        #if os(macOS)
+        link.clipboardDidBind = { [weak self] parent in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.generation == token else { return }
+                self.clipboardParent = parent
+                if parent == nil { self.closeClipboard(); return }
+                self.startClipboardIfReady()
+            }
+        }
+        #endif
         session = link
         link.start(host: host, pin: pin, port: port, preference: preference)
     }
@@ -354,6 +502,11 @@ public final class PCConnection {
         switch value {
         case .features(let features):
             inputClipboard = features.inputClipboard
+            #if os(macOS)
+            clipboardGranted = features.clipboard
+            clipboardNegotiated = features.clipboardSync
+            if !clipboardNegotiated { closeClipboard() }
+            #endif
             supportsDisplayPause = mode.displays && features.canPauseDisplay
             if supportsDisplayPause, backgroundSince != nil { display?.suspend(true) }
             supportsRateChanges = features.canReconfigure == true
@@ -365,12 +518,25 @@ public final class PCConnection {
             event(value)
         case .displayPending:
             ready = false
+            #if os(macOS)
+            closeClipboard()
+            #endif
             event(value)
+        #if os(macOS)
+        case .waitingForInput(let waiting):
+            waitingForInput = waiting
+            if waiting { closeClipboard() }
+            else { startClipboardIfReady() }
+            event(value)
+        #endif
         case .frame, .controlsReady:
             if backgroundSince != nil { pendingControls = true; return }
             interruptedOpening = false
             if let expires = plan.expires, now >= expires { return timedOut() }
             let report = plan.becameReady(at: now)
+            #if os(macOS)
+            let newlyReady = !ready
+            #endif
             if report != nil { inputPaused = true }
             ready = true
             wasUsable = true
@@ -384,6 +550,9 @@ public final class PCConnection {
                                    convertAt: frame.isVideoPicture ? presentation.videoConversionDeadline : nil)
             }
             if let report { event(.restored(report)) }
+            #if os(macOS)
+            if newlyReady { startClipboardIfReady() }
+            #endif
         default: event(value)
         }
     }

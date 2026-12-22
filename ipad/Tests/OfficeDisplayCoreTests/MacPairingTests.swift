@@ -210,13 +210,13 @@ final class MacPairingTests: XCTestCase {
 
         func listen(input: Bool = true, display: Bool = true, files: URL? = nil,
                     device: Bool = false, writable: Bool = false, clipboard: Bool = false,
-                    pause: Bool = true, caret: MacCaretSource? = nil,
+                    sync: MacClipboardSource? = nil, pause: Bool = true, caret: MacCaretSource? = nil,
                     cadence: MacStreamCadence = .standard) async throws {
             receiver?.stop()
             port = nil
             pending = nil
             let book = try ledger.open(identity.fingerprint)
-            let board = clipboard ? MacClipboardAccess(read: { "sample" }, write: { _ in }) : nil
+            let board = clipboard ? MacClipboardAccess(read: { "sample" }, write: { _ in }, sync: sync) : nil
             receiver = try MacReceiver(identity: identity, loopback: true, sharedFolder: files,
                 deviceFiles: device, fileWrite: writable, allowDisplay: display, allowInput: input,
                 clipboard: board, controllerSize: { (128, 64) }, caretSource: caret,
@@ -380,6 +380,36 @@ final class MacPairingTests: XCTestCase {
             link.cancel()
             try await waitUntil { self.unlinked > before }
         }
+    }
+
+    @MainActor
+    func testClipboardSyncPeer() async throws {
+        guard let path = ProcessInfo.processInfo.environment["HANDY_SYNC_HOST"] else {
+            throw XCTSkip("Run the isolated clipboard sync preview")
+        }
+        let root = URL(fileURLWithPath: path)
+        let h = try Host(), board = MacClipboardSyncTests.Board()
+        try await h.listen(clipboard: true, sync: board.source)
+        defer { h.receiver.stop() }
+        let port = try XCTUnwrap(h.port)
+        try String(port.rawValue).write(to: root.appendingPathComponent("port"), atomically: true, encoding: .utf8)
+        let check = root.appendingPathComponent("check")
+        try await h.waitUntil(seconds: 8) { h.pending != nil && FileManager.default.fileExists(atPath: check.path) }
+        let pending = try XCTUnwrap(h.pending)
+        guard try String(contentsOf: check, encoding: .utf8) == pending.1 else { return XCTFail("Pair mismatch") }
+        try h.receiver.remember(pending.0)
+        try await h.waitUntil(seconds: 8) { h.firstDisplayAcknowledged }
+        try Data().write(to: root.appendingPathComponent("ack"))
+        try await h.waitUntil(seconds: 8) { board.writes == 1 }
+        let sample = "  A中\r\n\n\n\t🙂  "
+        XCTAssertTrue(board.text?.utf8.elementsEqual(sample.utf8) == true)
+        board.copy("menu B")
+        try await h.waitUntil(seconds: 8) { board.writes == 2 }
+        XCTAssertEqual(board.reads, 1)
+        XCTAssertEqual(board.text, sample)
+        try await h.waitUntil(seconds: 8) { FileManager.default.fileExists(atPath: root.appendingPathComponent("done").path) }
+        XCTAssertTrue(h.incoming.isEmpty)
+        XCTAssertEqual(h.reviews, 1)
     }
 
     @MainActor

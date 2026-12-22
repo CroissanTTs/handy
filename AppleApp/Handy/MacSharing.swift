@@ -400,6 +400,19 @@ final class MacSharingSession: ObservableObject {
     private var displayID: CGDirectDisplayID?
     private var controllerOnly = false
     private var keys = MacKeyState()
+    private var sharedText: MacClipboardSource? {
+        #if HANDY_ENTRY_CHECK
+        return nil
+        #else
+        guard !synthetic else { return nil }
+        return DeviceClipboard.syncSource(board: .general) { [weak self] in
+            guard let self else { return false }
+            return self.clipboard && self.approved && self.streaming && self.canReceiveInput &&
+                !self.synthetic && !self.protected && !self.console.protected && !self.displayPaused &&
+                self.review == nil && self.temporaryAccess == nil && self.companion == .closed
+        }
+        #endif
+    }
     private lazy var selectionCopy = MacClipboardCopy(canRead: {
         DeviceClipboard.allowsSelection(NSPasteboard.general.types ?? [])
     }) { [weak self] in
@@ -1152,7 +1165,7 @@ final class MacSharingSession: ObservableObject {
                                      allowInput: synthetic || control,
                                      clipboard: clipboard ? MacClipboardAccess(read: DeviceClipboard.read,
                                                                               write: DeviceClipboard.receive,
-                                                                              copy: selectionCopy) : nil,
+                                                                              copy: selectionCopy, sync: sharedText) : nil,
                                      controllerSize: { [weak self] in self?.controllerSize() },
                                      readCursor: { [weak self] in self?.readCursor() },
                                      caretSource: synthetic ? nil : MacCaretReader.source { [weak self] mapping in
@@ -2542,10 +2555,10 @@ struct HostPermissions: View {
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if sharing.display && sharing.control {
-                    Toggle("允许主设备手动交换剪贴板文字", isOn: $sharing.clipboard)
+                    Toggle("允许主设备共享剪贴板文字", isOn: $sharing.clipboard)
                         .accessibilityIdentifier("share.clipboard")
                     if sharing.clipboard {
-                        Text("主设备可在共享桌面期间读取当前剪贴板文字，或用文字及基础格式替换它。请先移除敏感内容。")
+                        Text("已配对的主设备可同步新复制的文字，也可手动读取或替换剪贴板文字。请避免复制敏感内容。")
                             .font(.caption).fixedSize(horizontal: false, vertical: true)
                     }
                 }

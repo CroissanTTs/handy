@@ -500,6 +500,43 @@ final class PCSessionTests: XCTestCase {
         try await AppleLoopbackPeer.external(self).controller()
     }
 
+    #if os(macOS)
+    @MainActor
+    func testClipboardSyncHost() async throws {
+        guard ProcessInfo.processInfo.environment["HANDY_SYNC_PREVIEW"] == "1" else {
+            throw XCTSkip("Run the isolated clipboard sync preview")
+        }
+        let (port, key, pin) = try pairForPython()
+        let board = MacClipboardSyncTests.Board()
+        var offered = false
+        let client = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+            mode: .desktop, pair: false, validateBinding: { true }, autoReconnect: false) { event in
+                if case .features(let features) = event { offered = features.clipboardSync && !features.macOS }
+            }
+        client.clipboardSource = board.source
+        defer { client.stop() }
+        func waitUntil(_ condition: () -> Bool) async throws {
+            let end = ContinuousClock.now + .seconds(6)
+            while !condition() && ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(15)) }
+            guard condition() else { throw PCClipboardError.unconfirmed }
+        }
+        client.start()
+        try await waitUntil { offered && client.synchronizingClipboard }
+        XCTAssertEqual(board.writes + board.reads, 0)
+        let sample = "  A中\r\n\n\n\t🙂  "
+        board.copy(sample)
+        try await waitUntil { board.text == "menu B" }
+        var taps = [Bool]()
+        for _ in 0..<4 { XCTAssertTrue(client.prepareClipboardPaste { taps.append($0) }) }
+        board.copy(sample)
+        XCTAssertTrue(client.prepareClipboardPaste { taps.append($0) })
+        try await waitUntil { taps.count == 5 }
+        XCTAssertEqual(taps, [true, true, true, true, true])
+        XCTAssertEqual(board.writes, 1)
+        XCTAssertEqual(board.reads, 2)
+    }
+    #endif
+
     @MainActor
     func testPythonLiveRates() async throws {
         let (port, key, pin) = try pairForPython()

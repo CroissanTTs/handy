@@ -268,6 +268,9 @@ class MacCanvasInput: NSView, NSTextInputClient {
     private var hint = ""
     private var lastRequest: UInt?
     var inputHint: (String) -> Void = { _ in }
+    var desktopPaste: ((@escaping (Bool) -> Void) -> Bool)?
+    var desktopIsMac: Bool?
+    private var pendingPaste: UUID?
     var pasteSource: () -> String? = {
         let board = NSPasteboard.general
         guard let types = board.types, !types.contains(.fileURL), types.contains(.string) else { return nil }
@@ -365,6 +368,7 @@ class MacCanvasInput: NSView, NSTextInputClient {
     }
 
     func releaseTyping() {
+        pendingPaste = nil
         heldModifiers.removeAll()
         commandTap = nil
         routing.reset()
@@ -480,11 +484,30 @@ class MacCanvasInput: NSView, NSTextInputClient {
         updateHint()
     }
 
-    // Read only on an explicit paste inside this focused, authorized canvas.
-    // Never poll either clipboard. Never use stale host data on an empty paste.
+    // A synchronized desktop already holds the text. An outstanding write owns
+    // precisely one shortcut, scoped to this focus and input generation.
+    private func prepareNativePaste() -> Bool {
+        guard let desktopPaste, let desktopIsMac else { return false }
+        guard pendingPaste == nil else { return true }
+        let id = UUID()
+        pendingPaste = id
+        let handled = desktopPaste { [weak self] ready in
+            guard let self, self.pendingPaste == id else { return }
+            self.pendingPaste = nil
+            guard self.focused, !self.physical, !self.hasMarkedText(), self.desktopIsMac == desktopIsMac else { return }
+            guard ready else { return self.updateHint("未确认剪贴板内容，已停止粘贴") }
+            self.syncModifiers([])
+            PCKeys.chord(RemoteEditingKey.paste.codes(mac: desktopIsMac)).forEach(self.send)
+            self.updateHint()
+        }
+        if !handled { pendingPaste = nil }
+        return handled
+    }
+
     private func pasteLocalText() {
         guard focused, !physical else { return }
         guard !hasMarkedText() else { return updateHint("请先完成本地选词") }
+        if prepareNativePaste() { return }
         guard let text = pasteSource(), !text.isEmpty else {
             return updateHint("Mac 剪贴板没有可粘贴的文字")
         }
@@ -495,6 +518,15 @@ class MacCanvasInput: NSView, NSTextInputClient {
         guard focused, belongsHere(event), event.type == .keyDown,
               event.modifierFlags.contains(.command) else { return false }
         commandTap = nil
+        if !physical, !routing.nextKey, !hasMarkedText(), desktopIsMac == false,
+           MacKeyboardButton.routingFlags(event) == [.command], event.keyCode == 8 || event.keyCode == 7 {
+            if !event.isARepeat {
+                syncModifiers([])
+                let key: RemoteEditingKey = event.keyCode == 8 ? .copy : .cut
+                PCKeys.chord(key.codes(mac: false)).forEach(send)
+            }
+            return true
+        }
         switch route(event) {
         case .exit:
             endTyping()
@@ -526,6 +558,9 @@ class MacCanvasInput: NSView, NSTextInputClient {
             if !performKeyEquivalent(with: event) { super.keyDown(with: event) }
             return
         }
+        if !physical, !routing.nextKey, !hasMarkedText(), desktopIsMac == false,
+           event.keyCode == 9, MacKeyboardButton.routingFlags(event) == [.control],
+           event.isARepeat || prepareNativePaste() { return }
         switch route(event) {
         case .raw:
             passKey(event)

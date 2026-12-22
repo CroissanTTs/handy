@@ -227,12 +227,14 @@ public struct MacClipboardAccess {
     private let write: (PCClipboardValue) throws -> Void
     private let copy: MacClipboardCopy?
     var supportsCopy: Bool { copy != nil }
+    let sync: MacClipboardSource?
 
     public init(read: @escaping () throws -> String, write: @escaping (PCClipboardValue) throws -> Void,
-                copy: MacClipboardCopy? = nil) {
+                copy: MacClipboardCopy? = nil, sync: MacClipboardSource? = nil) {
         self.read = read
         self.write = write
         self.copy = copy
+        self.sync = sync
     }
 
     func writePlainText(_ value: PCClipboardValue) throws {
