@@ -315,16 +315,18 @@ struct MacFrameWindow {
         waitingForMotionSurface = false
     }
 
-    private var responsive: Bool {
+    private var clearMotionWindow: Bool {
         pipelineVideo && cadence == .smooth && bytesPerSecond >= 4096 * 125 &&
-            lastPresentationDelay < 2.0 / 60 && pending.isEmpty && canSample
+            pending.isEmpty && canSample
     }
 
-    /// A short hint can change the encoding of an already due picture.
-    /// It cannot initiate a write, consume an early edit or skip payment.
+    private var responsive: Bool { lastPresentationDelay < 2.0 / 60 && clearMotionWindow }
+
+    /// Choosing an independent video picture in place of a large JPEG is
+    /// useful even on a long link. Only a fast link may shorten a wait.
     func expectsMotion(at now: TimeInterval) -> Bool {
         guard pcTiles, let lastMotion, (0..<0.15).contains(now - lastMotion) else { return false }
-        return responsive && remaining(at: now) == 0
+        return clearMotionWindow && remaining(at: now) == 0
     }
 
     /// Try a small lossless update only on a clear, fully acknowledged
@@ -419,6 +421,7 @@ struct MacFrameWindow {
         } else if let deltaLimit, !delta || bytes > deltaLimit { throw MacHostIdentity.Failure.protocolError }
         waitingForMotionSurface = false
         let pipelined = video && pipelineVideo
+        let firstMotion = pipelined && videoPaidThrough == nil && responsive && expectsMotion(at: start)
         draining = early != nil || retired == 0 ||
             (pipelined ? bytes > byteLimit : !delta || bytes > min(Self.maxDelta, byteLimit))
         videoPending = video
@@ -449,10 +452,15 @@ struct MacFrameWindow {
         let charge = Double(bytes) / Double(bytesPerSecond)
         let period = 1 / Double(cadence.rawValue)
         // The prior write can travel while the next video frame is being encoded.
-        // Credit at most one capture interval, retaining all unpaid byte charges.
         let paid: TimeInterval
         if pipelined {
-            let anchor = max(start, now - period)
+            // On a clear, confirmed motion start the first independent frame
+            // can cost more than a tick to draw and encode. Count that work
+            // (at most half an extra tick), never time spent idle or stalled.
+            // Keep at least 1/8 tick of the original charge after submission.
+            let overlap = firstMotion && now - start < 2 * period && charge <= 2 * period
+                ? min(1.5 * period, max(period, charge - period / 8)) : period
+            let anchor = max(start, now - overlap)
             // Variable-size P-pictures can earn up to 120 ms (at most 64 KiB)
             // for the next burst. No credit from a stall or a different stream.
             if let prior = videoPaidThrough, anchor - prior <= 0.25 {

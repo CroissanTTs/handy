@@ -222,7 +222,7 @@ def main():
     parser.add_argument("--pc-names", action="store_true",
                         help="verify one post-ACK name exchange with an approved mobile PC video session")
     parser.add_argument("--weak-link", action="store_true",
-                        help="use the Windows PC video comparison with 180 ms RTT and 1800 kbps downstream")
+                        help="use 180 ms RTT and 1800 kbps downstream for PC video or RC 32 release motion")
     parser.add_argument("--prepared-motion", action="store_true",
                         help="use the 16-frame ping-pong source from Windows video_path_probe")
     parser.add_argument("--preview-clipboard-sync", action="store_true",
@@ -287,8 +287,10 @@ def main():
     if args.pc_phase is not None and (not args.rc15_video_mobile or not args.prepared_motion
                                       or film[1] not in ("auto", "view")):
         parser.error("--pc-phase requires --rc15-video-mobile LAB auto|view --prepared-motion")
-    if args.weak_link and not film:
-        parser.error("--weak-link requires a PC video check")
+    weak_motion = (args.weak_link and args.rc15 and host_rc == 32 and args.sessions_only == "motion"
+                   and args.release_motion)
+    if args.weak_link and not (film or weak_motion):
+        parser.error("--weak-link requires PC video or --rc15 --rc15-32 --sessions-only motion --release-motion")
     if args.prepared_motion and not film:
         parser.error("--prepared-motion is only available for the 0.15 PC video probe")
     if film and film[1] not in ("office", "auto", "video") and not (args.rc15_video_mobile and film[1] == "view"):
@@ -324,7 +326,7 @@ def main():
                  "HANDY_PC_RC24_FIXTURE", "HANDY_PC_RC26_FIXTURE", "HANDY_PC_RC27_FIXTURE", "HANDY_PC_RC28_FIXTURE", "HANDY_PC_MOTION_FIXTURE", "HANDY_RELEASE_MOTION",
                  "HANDY_MOTION_HOST", "HANDY_MOTION_GESTURE", "HANDY_PC_VIDEO16_FIXTURE", "HANDY_PC_VIDEO_CLOCK",
                  "HANDY_PC_TIMER_ONLY", "HANDY_PC_SOURCE_AGE_MS", "HANDY_PC_SYNTHETIC_SURFACE", "HANDY_PC_ONSET",
-                 "HANDY_PC_PRELOAD_AV",
+                 "HANDY_PC_PRELOAD_AV", "HANDY_PC_MOTION_WEAK",
                  "HANDY_TABS_HOST", "HANDY_TABS_VIEWER", "HANDY_LOCK_HOST", "HANDY_CARET_HOST", "HANDY_CARET_MODE"):
         os.environ.pop(flag, None)
     if host_selected:
@@ -417,7 +419,9 @@ def main():
                 if not entry.isfile() or not (entry.name.endswith(".py") or entry.name in design):
                     raise ValueError("Unexpected receiver archive entry")
                 archive.extract(entry, peer, filter="data")
-        if args.low_load_interop or args.sessions_only in ("motion", "onset", "video", "clipboard", "selected"):
+        if host_rc == 32 and args.sessions_only in ("swift", "windows", "lock"):
+            limit_interop_codecs(peer, reviewed)
+        elif args.low_load_interop or args.sessions_only in ("motion", "onset", "video", "clipboard", "selected"):
             limit_interop_codecs(peer, reviewed)
             if host_rc >= 23:
                 os.environ["HANDY_PC_MOTION_FIXTURE"] = "1"
@@ -427,6 +431,8 @@ def main():
                         os.environ["HANDY_PC_PRELOAD_AV"] = "1"
                 if args.release_motion:
                     os.environ["HANDY_RELEASE_MOTION"] = "1"
+                    if weak_motion:
+                        os.environ["HANDY_PC_MOTION_WEAK"] = "1"
                     if args.sessions_only == "video":
                         os.environ["HANDY_PC_VIDEO16_FIXTURE"] = "1"
                         if args.display_clock:
@@ -604,7 +610,7 @@ def main():
             cases.append(selection)
         if pause_peer and mobile is None and not args.input_only:
             sessions = ["scripts/test_apple_multisession.py"]
-            if args.sessions_only in ("video", "onset"):
+            if args.sessions_only in ("video", "onset") or weak_motion:
                 sessions = ["scripts/test_apple_multisession.py::test_windows_motion_mac"]
             elif args.sessions_only == "motion":
                 sessions = ["scripts/test_apple_multisession.py::test_windows_motion_mac",

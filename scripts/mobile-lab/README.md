@@ -697,12 +697,14 @@ nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc
 
 ```sh
 nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-32 --sessions-only motion --release-motion
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-32 --sessions-only motion --release-motion --weak-link
 nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-32 --sessions-only onset --release-motion
 nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-32 --sessions-only onset --release-motion --preload-decoder
 nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-32 --sessions-only video --release-motion --display-clock --source-age-ms 8 --synthetic-surface opaque
 ```
 
 - `motion` 在首次确认后立即操作，另测有明确时间线的 24 个变化阶段。各项打印未采样、未提交、未取走的阶段，终点必须到达。完成测试不保证看见所有中间画面。
+- `motion --weak-link` 单独跑空间切换、整页和正文滚动。使用 RC 32 的往返 180 毫秒、下行 1800 kbps 模拟链路。主机仍协商自动档，接收端逐张确认。每段须到达第 24 阶段、看到至少 3 次不同变化，动作期间媒体增量小于 225,000 字节。这个上限用于捕捉连续发送两张全屏静态图的退化。它只适用于这三段合成动作，不代表真实总下载或交互时延达标。
 - `onset` 从 JPEG 首屏确认后等待 400 毫秒。每轮用新进程生成 Mac 端，在两次相反滚轮输入或切换空间的第二个按键后先取一次旧图，让新图在约 4、8、12 毫秒后到达。按交错顺序测冷启动（cold）、仅等待计时器（timer）和新画面通知（offer）。校验 H.264 首图内的白条实际从 x=32 移至 x=48。每种时机以实际耗时为准。生产版不含选择冷启动的测试入口。
 - `video_index` 为首次发送的硬件编码帧在当前编码会话中的序号。0 表示没有提前准备，1 表示私有准备帧已丢弃，首张真实画面独立编码。低电量模式、热状态、硬件能力或慢确认可让准备跳过。报告时区分实际序号。未加 `--release-motion` 的 `onset` 仅核对 321 × 181 两条计时路径，不输出序号。
 - `feedback_ms` 计第二次滚轮或第一个按键发出至 Python 取走首张变化画面。`pickup_ms` 计新画面到下一次采样，`to_receiver_ms` 计采样到接收端收齐数据。`decode_ms` 包含 H.264 初始化、解码和转色。使用同一台 Mac 的时钟，不含原生窗口绘制。首轮的 `av_loaded=0` 表示尚未载入 PyAV。加 `--preload-decoder` 只在原有空闲时间内先导入一次库，单列 `preload_ms`。不能把首次加载和后续会话直接比较。

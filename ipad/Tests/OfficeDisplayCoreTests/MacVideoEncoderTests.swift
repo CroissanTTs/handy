@@ -112,6 +112,28 @@ final class MacVideoEncoderTests: XCTestCase {
         XCTAssertEqual(try decoder.decode(.h264, fresh.wire.dropFirst(5))?.sequence, sequence)
     }
 
+    @MainActor
+    func testAcknowledgementDuringCompressionRetainsTheVideoChain() async throws {
+        let encoder = MacFrameEncoder(strategy: .video, dictionary: true, cadence: .smooth)
+        let decoder = PCDecoder(dictionary: true)
+        var checks = 0
+        for step in 0..<5 {
+            let sequence = UInt32(step + 1)
+            let frame = try MacTestPicture.motion(step, width: 1280, height: 720)
+            let value = try await encoder.encode(frame, sequence: sequence, at: Double(step) / 60,
+                                                  deltaLimit: step >= 3 ? 24_576 : nil,
+                                                  videoLimit: step == 3 ? 24 : (step == 4 ? 60_000 : nil)) {
+                checks += 1
+                return 60_000
+            }
+            let packet = try XCTUnwrap(value)
+            if step >= 3 { XCTAssertTrue(packet.isVideo) }
+            let decoded = try decoder.decode(packet.isVideo ? .h264 : .visual, packet.wire.dropFirst(5))
+            XCTAssertEqual(decoded?.sequence, sequence)
+        }
+        XCTAssertEqual(checks, 1, "Only reconsider a packet that exceeded its original room")
+    }
+
     func testRejectedVideoBudgetDoesNotReplaceSubmittedSurface() async throws {
         let encoder = MacFrameEncoder(strategy: .video, dictionary: true, cadence: .smooth)
         func frame(_ step: Int) throws -> HostPicture {
@@ -123,7 +145,7 @@ final class MacVideoEncoderTests: XCTestCase {
         }
         do {
             _ = try await encoder.encode(frame(3), sequence: 4, at: 0.05,
-                                         deltaLimit: 24_576, videoLimit: 24)
+                                         deltaLimit: 24_576, videoLimit: 24, refreshedVideoLimit: { 25 })
             XCTFail("Never commit a P frame larger than the unacknowledged budget")
         } catch is MacFrameEncoder.NeedsDrain {}
         let duplicate = try await encoder.encode(frame(2), sequence: 4, at: 0.06)

@@ -75,6 +75,13 @@ def test_decoder_preload_requires_release_onset(monkeypatch):
     assert 'HANDY_PC_PRELOAD_AV' not in os.environ
 
 
+def test_weak_motion_is_an_explicit_release_check(monkeypatch):
+    args = ['--rc15', '--rc15-32', '--sessions-only', 'motion', '--release-motion', '--weak-link']
+    assert select(monkeypatch, args) == runner['REVIEWED_015_RC32']
+    assert select(monkeypatch, args[:-1], inherited={'HANDY_PC_MOTION_WEAK': '1'}) == runner['REVIEWED_015_RC32']
+    assert 'HANDY_PC_MOTION_WEAK' not in os.environ
+
+
 @pytest.mark.parametrize('rc', [31, 32])
 @pytest.mark.parametrize('source', [None, 'pool', 'opaque', 'odd-copy', 'odd-pool'])
 def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, rc, source):
@@ -108,6 +115,9 @@ def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, rc, sour
     ['--rc15', '--rc15-32', '--sessions-only', 'onset', '--display-clock'],
     ['--rc15', '--rc15-32', '--sessions-only', 'onset', '--preload-decoder'],
     ['--rc15', '--rc15-32', '--sessions-only', 'motion', '--release-motion', '--preload-decoder'],
+    ['--rc15', '--rc15-32', '--sessions-only', 'motion', '--weak-link'],
+    ['--rc15', '--rc15-31', '--sessions-only', 'motion', '--release-motion', '--weak-link'],
+    ['--rc15', '--rc15-32', '--sessions-only', 'onset', '--release-motion', '--weak-link'],
     ['--rc15', '--rc15-19', '--low-load-interop'],
     ['--rc15', '--rc15-29', '--rc15-30'],
     ['--rc15-30'],

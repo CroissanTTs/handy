@@ -323,14 +323,14 @@ def sustained_response(viewer, gesture, start, before):
     return receipts
 
 
-def video_link(stack, monkeypatch, port):
+def video_link(stack, monkeypatch, port, *, weak=False):
     """Run the RC 24 test link on the viewer side of both loopback sockets."""
     import socket
     from types import SimpleNamespace
     from tests.office_emulator_benchmark import SyntheticLink
     from windows import pc_client
 
-    link = SyntheticLink(4, 10_000)
+    link = SyntheticLink(180, 1800) if weak else SyntheticLink(4, 10_000)
     # The Swift host is a different process. At the viewer end of the link
     # raw -> pair is downlink, so swap the two directional queues once.
     link.up, link.down = link.down, link.up
@@ -445,6 +445,8 @@ def video16_response(viewer, downlink):
 def motion_cases():
     if os.environ.get("HANDY_PC_VIDEO16_FIXTURE") == "1":
         return ["video16"]
+    if os.environ.get("HANDY_PC_MOTION_WEAK") == "1":
+        return ["space24", "wheel24", "wheelBody24"]
     if os.environ.get("HANDY_PC_ONSET") == "1":
         paths = ["cold", "timer", "offer"] if os.environ.get("HANDY_RELEASE_MOTION") == "1" else ["timer", "offer"]
         # Rotate which path comes first. Each case starts its own isolated Mac receiver.
@@ -479,14 +481,15 @@ def test_windows_motion_mac(tmp_path, monkeypatch, gesture):
 
         peer.prepare(approve)
         assert not peer.temporary
-        downlink = video_link(stack, monkeypatch, port) if gesture == "video16" else None
+        weak = os.environ.get("HANDY_PC_MOTION_WEAK") == "1"
+        downlink = video_link(stack, monkeypatch, port, weak=weak) if gesture == "video16" or weak else None
         viewer = Desktop(peer, ack_on_paint=True)
         pool = stack.enter_context(ThreadPoolExecutor(max_workers=1))
         stack.callback(viewer.cancel)
         task = pool.submit(viewer.run, configuration("auto"))
         first = viewer.frames.get(timeout=5)
         assert viewer.presented(first[0]) and viewer.split_input and viewer.dict_tiles
-        if downlink is not None:
+        if gesture == "video16":
             import json
             receipts, observed = video16_response(viewer, downlink)
             (tmp_path / "end").touch()
@@ -559,6 +562,13 @@ def test_windows_motion_mac(tmp_path, monkeypatch, gesture):
             viewer.send(dict(type="pointer_wheel", x=22, y=13, vertical=-120, horizontal=0))
         if sustained:
             receipts = sustained_response(viewer, gesture, start, before)
+            if weak:
+                assert downlink is not None and receipts
+                print(f"weak24 {gesture} rtt_ms=180 cap_kbps=1800 final_phase={receipts[-1][0]}", flush=True)
+                # A pair of ~390 KiB full refreshes takes seconds on this link.
+                # Bound the bytes for this exact scene, not wall time on a busy test machine.
+                total = viewer.traffic.snapshot()["media_bytes"] - before["media_bytes"]
+                assert total < 225_000 and len({phase for phase, _ in receipts}) >= 3
         else:
             moved = viewer.frames.get(timeout=5)
             ready = time.perf_counter()

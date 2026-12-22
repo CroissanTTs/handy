@@ -1361,7 +1361,8 @@ actor MacFrameEncoder {
     func encode(_ picture: HostPicture, sequence: UInt32, at now: TimeInterval = ProcessInfo.processInfo.systemUptime,
                 lastInput: TimeInterval? = nil, afterScroll: Bool = false, motionHint: Bool = false,
                 deltaLimit: Int? = nil, videoLimit: Int? = nil,
-                earlyEdit: Bool = false) async throws -> Encoded? {
+                earlyEdit: Bool = false,
+                refreshedVideoLimit: (@MainActor @Sendable () -> Int?)? = nil) async throws -> Encoded? {
         try Task.checkCancellation()
         let w = picture.image.width, h = picture.image.height
         guard (1...4096).contains(w), (1...4096).contains(h), w * h <= 8_847_360
@@ -1567,7 +1568,14 @@ actor MacFrameEncoder {
             do {
                 let area = localArea()
                 let picture = try bitmap.compress(encoder, area: area, reused: reused)
-                guard picture.body.count + (area == nil ? 24 : 32) <= videoLimit else { throw NeedsDrain() }
+                let bytes = picture.body.count + (area == nil ? 24 : 32)
+                if bytes > videoLimit {
+                    // An ACK can retire older pictures while VideoToolbox is busy.
+                    // Recheck once before discarding the predictor. Never wait
+                    // for a future ACK or hold this frame for retransmission.
+                    guard let room = await refreshedVideoLimit?(), !Task.isCancelled,
+                          bytes <= room else { throw NeedsDrain() }
+                }
                 return packet(.h264, body: picture.body, idr: picture.idr, area: area)
             } catch let drop as MacVideoEncoder.Dropped {
                 if !reused { scratch = bitmap.reusable }

@@ -2016,7 +2016,13 @@ private final class MacPeer {
                                              lastInput: lastRepairInterruption, afterScroll: afterScroll,
                                              motionHint: motion,
                                              deltaLimit: editLimit ?? frames.deltaLimit,
-                                             videoLimit: frames.videoLimit, earlyEdit: editLimit != nil)
+                                             videoLimit: frames.videoLimit, earlyEdit: editLimit != nil) { [weak self] in
+                guard let self, !Task.isCancelled, self.active === current, self.stage == .stream,
+                      !self.displayPaused, self.encoder === owner, self.frames.sequence &+ 1 == number,
+                      self.frames.canSample else { return nil }
+                // A fully retired group has no videoLimit. Still enforce the byte cap.
+                return self.frames.videoLimit ?? (self.frames.count == 0 ? self.frames.byteLimit : nil)
+            }
         } catch is MacVideoEncoder.Dropped {
             guard owner === encoder, !Task.isCancelled, active === current, stage == .stream else { return }
             let now = ProcessInfo.processInfo.systemUptime

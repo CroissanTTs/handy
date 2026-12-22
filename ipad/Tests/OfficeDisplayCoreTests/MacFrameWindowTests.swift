@@ -1155,6 +1155,70 @@ final class MacFrameWindowTests: XCTestCase {
         }
     }
 
+    func testFirstAnimatedRefreshPaysDuringRealCaptureWithoutBankingIdleTime() throws {
+        let period = 1.0 / 60, firstBytes = 12855
+        let charge = Double(firstBytes) / 512_000
+        // Measured startup after a confirmed shortcut on a 1080p desktop.
+        for start in [1.0, 200.0] {
+            var w = try paidMotionWindow()
+            w.noteInput(.key(0x1cd, true), at: start - 0.001, animated: true)
+            let finished = start + 0.02339
+            try w.sent(start: start, now: finished, bytes: firstBytes, delta: false, video: true)
+            XCTAssertTrue(w.written(2))
+            _ = try w.acknowledge(2, at: finished + 0.001)
+            let due = finished + w.remaining(at: finished)
+            XCTAssertLessThan(due, start + 0.027)
+            XCTAssertGreaterThanOrEqual(due + 1e-9, finished + period / 8)
+            XCTAssertGreaterThanOrEqual(due + 1e-9, start + charge)
+            XCTAssertFalse(w.changeBudget(.kbps512, at: start + charge - 0.0001))
+            // A second expensive frame must pay its entire charge on top of the first.
+            try w.sent(start: due, now: due + 0.02339, bytes: firstBytes, delta: false, video: true)
+            XCTAssertEqual(w.remaining(at: due), charge, accuracy: 0.000001)
+        }
+    }
+
+    func testFirstMotionOverlapDoesNotApplyToSlowLegacyOrUnpromptedFrames() throws {
+        for (rate, tiles, ack, hint, bytes, work) in [
+            (4096, true, 0.010, false, 12855, 0.023), (2048, true, 0.010, true, 6430, 0.023),
+            (4096, false, 0.010, true, 12855, 0.023), (4096, true, 0.055, true, 12855, 0.023),
+            (4096, true, 0.010, true, 25000, 0.023), (4096, true, 0.010, true, 12855, 0.110)
+        ] {
+            var w = try paidMotionWindow(rate: rate, pcTiles: tiles, ack: ack)
+            if hint { w.noteInput(.key(0x1cd, true), at: 0.999, animated: true) }
+            try w.sent(start: 1, now: 1 + work, bytes: bytes, delta: false, video: true)
+            XCTAssertEqual(w.remaining(at: 1), work - 1.0 / 60 + Double(bytes) / Double(rate * 125),
+                           accuracy: 0.000001)
+        }
+    }
+
+    func testHighRoundTripMayChooseACompactVideoStartButCannotAccelerateSamplingOrSpendUnpaidBytes() throws {
+        for delay in [0.040, 0.180, 0.800] {
+            for scrolling in [false, true] {
+                var w = try paidMotionWindow(ack: delay)
+                _ = try w.skipped(start: 1, now: 1.001)
+                if scrolling {
+                    w.noteInput(.scroll(120, 0), at: 1.02)
+                    XCTAssertFalse(w.expectsMotion(at: 1.021))
+                    w.noteInput(.scroll(-120, 0), at: 1.06)
+                } else {
+                    w.noteInput(.key(0x1cd, true), at: 1.06, animated: true)
+                }
+                XCTAssertTrue(w.expectsMotion(at: 1.061))
+                XCTAssertFalse(w.expectsMotion(at: 1.211))
+                var stale = w
+                _ = try stale.skipped(start: 1.061, now: 1.062)
+                XCTAssertFalse(stale.waitingForMotionSurface)
+                try w.sent(start: 1.061, now: 1.084, bytes: 12855, delta: false, video: true)
+                let cost = 0.023 - 1.0 / 60 + 12855.0 / 512000
+                XCTAssertEqual(w.remaining(at: 1.061), max(cost, delay / 6), accuracy: 0.000001)
+                _ = w.written(2)
+                XCTAssertFalse(w.expectsMotion(at: 1.10), "The in-flight frame still owns the window")
+                _ = try w.acknowledge(2, at: 1.084 + delay)
+                XCTAssertFalse(w.expectsMotion(at: 1.211 + delay))
+            }
+        }
+    }
+
     func testFreshSurfaceAfterStaleWheelOrSpaceSampleSpendsOnePaidSlot() throws {
         let period = 1.0 / 60
         for animation in [false, true] {
