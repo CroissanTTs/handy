@@ -62,6 +62,13 @@ final class MacVideoEncoderTests: XCTestCase {
                                                            at: (Double(step) + 0.25) / 60,
                                                            deltaLimit: 24_576, videoLimit: 60_000)
                 XCTAssertNil(repeatFrame)
+                let reusable = await encoder.canReusePixels(of: duplicate)
+                XCTAssertTrue(reusable, "Do not remap and scan the same duplicate while waiting for ACK")
+                let again = try await encoder.encode(duplicate, sequence: UInt32(step + 2),
+                                                     at: (Double(step) + 0.5) / 60,
+                                                     deltaLimit: 24_576, videoLimit: 60_000)
+                XCTAssertNil(again)
+                if let original { XCTAssertEqual(try snapshot(), original) }
             }
         }
         XCTAssertGreaterThanOrEqual(ready, 7)

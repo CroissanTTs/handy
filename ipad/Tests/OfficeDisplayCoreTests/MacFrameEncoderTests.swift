@@ -105,6 +105,48 @@ final class MacFrameEncoderTests: XCTestCase {
         XCTAssertNil(blended)
     }
 
+    func testIdenticalReplacementIsReusedButARejectedEdgePixelIsNot() async throws {
+        let encoder = MacFrameEncoder(), decoder = PCDecoder()
+        let first = try MacTestPicture.draw()
+        let duplicate = try MacTestPicture.draw()
+        let speculative = try MacTestPicture.draw()
+        let changed = try MacTestPicture.draw { canvas in
+            canvas.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+            canvas.fill(CGRect(x: 258, y: 130, width: 1, height: 1))
+        }
+        XCTAssertFalse(first.image === duplicate.image)
+        XCTAssertFalse(speculative.image === duplicate.image)
+        let initial = try await encoder.encode(first, sequence: 1, at: 1)
+        try decode(XCTUnwrap(initial), decoder, .visual, 1)
+        for (i, sample) in [duplicate, speculative].enumerated() {
+            let before = await encoder.canReusePixels(of: sample)
+            XCTAssertFalse(before)
+            let packet = try await encoder.encode(sample, sequence: 2, at: 1.01 + Double(i) * 0.01,
+                                                   deltaLimit: i == 1 ? 24 : nil, earlyEdit: i == 1)
+            XCTAssertNil(packet)
+            let after = await encoder.canReusePixels(of: sample)
+            XCTAssertTrue(after, "The most recent verified identical surface should skip the next full scan")
+        }
+        do {
+            _ = try await encoder.encode(changed, sequence: 2, at: 1.03, deltaLimit: 24, earlyEdit: true)
+            XCTFail("A single pixel still requires payload bytes")
+        } catch is MacFrameEncoder.NeedsDrain {}
+        let rejected = await encoder.canReusePixels(of: changed)
+        XCTAssertFalse(rejected)
+        let retained = await encoder.canReusePixels(of: speculative)
+        XCTAssertTrue(retained)
+        let moved = HostPicture(image: speculative.image, cursor: CGPoint(x: 8, y: 9))
+        let pointer = try await encoder.encode(moved, sequence: 2, at: 1.04)
+        XCTAssertTrue(pointer?.cursorOnly == true)
+        try decode(XCTUnwrap(pointer), decoder, .tiles, 2)
+        let edit = try await encoder.encode(changed, sequence: 3, at: 1.05)
+        XCTAssertEqual(edit?.patches, 1)
+        let frame = try decode(XCTUnwrap(edit), decoder, .tiles, 3)
+        XCTAssertEqual(try rgb(frame.image), try rgb(changed.image))
+        let stale = await encoder.canReusePixels(of: speculative)
+        XCTAssertFalse(stale)
+    }
+
     func testRetainedSurfaceAllowsPointerAndRepairWithoutCorruptingTheNextDelta() async throws {
         let encoder = MacFrameEncoder(cadence: .smooth), decoder = PCDecoder()
         let still = try MacTestPicture.sample(1)

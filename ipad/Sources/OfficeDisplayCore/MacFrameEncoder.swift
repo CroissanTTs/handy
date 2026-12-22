@@ -1171,6 +1171,8 @@ actor MacFrameEncoder {
                        hardwareVideo: nil, videoFailed: false, jpegCharge: nil, softened: false, early: .cursor, usedVideoSurface: false)
     }
 
+    func canReusePixels(of picture: HostPicture) -> Bool { previousImage === picture.image }
+
     func encode(_ picture: HostPicture, sequence: UInt32, at now: TimeInterval = ProcessInfo.processInfo.systemUptime,
                 lastInput: TimeInterval? = nil, afterScroll: Bool = false, motionHint: Bool = false,
                 deltaLimit: Int? = nil, videoLimit: Int? = nil,
@@ -1199,7 +1201,7 @@ actor MacFrameEncoder {
         }
         // Do not draw over, or ever put into scratch, the committed reference
         // when the sampler supplies that very same surface for pointer or repair work.
-        let reused = previousImage === picture.image
+        let reused = canReusePixels(of: picture)
         var bitmap: Bitmap
         // Only an established, full-screen hardware session can borrow its
         // pool. Never stage rectangles, padded edges or an unapproved size.
@@ -1218,6 +1220,16 @@ actor MacFrameEncoder {
         }
         // Pointer comparisons borrow the mapped storage until this sample is complete.
         defer { withExtendedLifetime(bitmap.mapping) {} }
+        // A newer capture can contain exactly the committed pixels. After a
+        // full comparison the feed may keep returning that immutable image.
+        // Keep the committed bitmap and predictor. Only the weak image
+        // identity changes. Recycle the comparison buffer as before.
+        func rememberIdenticalSurface() {
+            guard !reused else { return }
+            previousImage = picture.image
+            scratch = bitmap.reusable
+        }
+
         let point = Cursor(picture.cursor, width: w, height: h)
         // A dragged window can briefly look like COPY or a strip of tiles.
         // Hold briefly before switching back to sustained COPY. Small
@@ -1314,7 +1326,7 @@ actor MacFrameEncoder {
                 // Two captures can straddle a delayed source refresh. Suppress
                 // the duplicate without advancing the predictor or its repair plan.
                 if changes.isEmpty, point == cursor {
-                    if !reused { scratch = bitmap.reusable }
+                    rememberIdenticalSurface()
                     return nil
                 }
                 guard changes.count > 4 && keepPredictor() else { throw NeedsDrain() }
@@ -1390,7 +1402,7 @@ actor MacFrameEncoder {
             // only the remainder of this tick with the pending lossless scan.
             let pointerRepair = cadence.permitsPointerRepair(rateKbps: rateKbps)
             if regions.isEmpty {
-                if !reused { scratch = bitmap.reusable }
+                rememberIdenticalSurface()
                 // A speculative capture cannot start repairs or replace a cursor packet.
                 if earlyEdit { return nil }
                 if point != cursor {

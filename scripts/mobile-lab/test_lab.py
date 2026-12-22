@@ -125,6 +125,18 @@ class Measurements(unittest.TestCase):
             with self.assertRaises(ValueError):
                 with_offset_switch(invalid)
 
+    def test_repeat_control_only_omits_verified_equivalence(self):
+        from build import CORE, with_repeat_switch
+        source = (CORE / "MacFrameEncoder.swift").read_text()
+        label = "if !LabVideo.rescan { previousImage = picture.image }"
+        result = with_repeat_switch(source)
+        self.assertEqual(result.count(label), 1)
+        self.assertEqual(result.replace(label, "previousImage = picture.image"), source)
+        self.assertIn(label, result.split("func rememberIdenticalSurface()", 1)[1].split("scratch =", 1)[0])
+        for invalid in ["", result, source + source]:
+            with self.assertRaises(ValueError):
+                with_repeat_switch(invalid)
+
     def test_canvas_comparison_does_not_change_offsets_or_region_checks(self):
         from build import with_canvas_switch
         token = 'if !changed, sx == dx, let next = scrolled('

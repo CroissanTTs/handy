@@ -11,7 +11,7 @@ final class CaptureSeries {
     let policy: String
     private var start: Double?
 
-    init(_ pictures: Pictures, width w: Int, height h: Int, policy: String = "native") throws {
+    init(_ pictures: Pictures, width w: Int, height h: Int, policy: String = "native", paired: Bool = false) throws {
         guard (1280...1920).contains(w), (720...1080).contains(h),
               ["native", "ordinary", "composite", "fresh"].contains(policy),
               let space = CGColorSpace(name: CGColorSpace.sRGB)
@@ -19,7 +19,8 @@ final class CaptureSeries {
         self.policy = policy
         frames = try (0...15).map { tick in
             try autoreleasepool {
-                try Self.surface(pictures.render(tick), width: w, height: h, space: space)
+                // The offline repeat study needs distinct capture objects with identical pixels.
+                try Self.surface(pictures.render(paired ? tick / 2 : tick), width: w, height: h, space: space)
             }
         }
     }

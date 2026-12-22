@@ -46,6 +46,15 @@ def with_offset_switch(body):
     return body.replace(hint, 'let hint = (LabVideo.freshOffset ? nil : committedScroll).flatMap')
 
 
+def with_repeat_switch(body):
+    # Leave committed pictures, cursor state, prediction and scratch reuse alone.
+    assignment = 'previousImage = picture.image'
+    token = assignment + '\n            scratch = bitmap.reusable'
+    if body.count(token) != 1:
+        raise ValueError('MacFrameEncoder identical surface check changed')
+    return body.replace(token, 'if !LabVideo.rescan { ' + assignment + ' }\n            scratch = bitmap.reusable')
+
+
 def with_canvas_switch(body, owner):
     branch = 'if !changed, sx == dx, let next = scrolled('
     if body.count(branch) != 1:
@@ -301,7 +310,7 @@ if __name__ == '__main__':
         elif args.part == 'surface':
             encoder = CORE/'MacFrameEncoder.swift'
             alternate = folder/'SurfaceEncoder.swift'
-            alternate.write_text(with_offset_switch(with_tile_switch(encoder.read_text())))
+            alternate.write_text(with_repeat_switch(with_offset_switch(with_tile_switch(encoder.read_text()))))
             sources = sorted(CORE.glob('*.swift'))
             sources[sources.index(encoder)] = alternate
             instrument_canvas(sources, folder, 'LabVideo')
