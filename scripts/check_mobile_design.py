@@ -17,6 +17,12 @@ FIELDS = ("文案", "图标", "布局", "显示条件", "操作", "依据")
 HEADER = "| 顺序与可见文案 | 图标语义 | 布局与热区 | 选中、可用与隐藏 | 动作、收起与恢复 | 证据 |"
 
 
+SOURCE = re.compile(
+    r"\(https://github\.com/CroissanTTs/handy/blob/[0-9a-f]{40}/"
+    r"((?:AppleApp/|ipad/Sources/)(?:[\w-]+/)*[\w-]+\.swift)(?:#L\d+(?:-L\d+)?)?\)"
+)
+
+
 def matrix(text):
     pages, rows = [], {}
     sections = re.split(r"^### (M\d\d)\s*$", text, flags=re.M)
@@ -73,11 +79,26 @@ def changes(before, after):
     return result
 
 
-def review(before, after, paths):
+def references(*tables):
+    """Use both versions so moving or dropping a source link cannot hide the old file."""
+    sources = {}
+    for text in tables:
+        for key, cells in matrix(text)[1].items():
+            for path in SOURCE.findall(cells[-1]):
+                sources.setdefault(path, set()).add(key)
+    return {path: [f"{page}.{row}" for page, row in sorted(keys)] for path, keys in sources.items()}
+
+
+def review(before, after, paths, *, sources=None):
+    if sources is None:
+        sources = references(before, after)
     result = changes(before, after)
     if before != after and not result:
         result.append("逐项内容相同，另核对公共说明和原稿索引")
-    return result + [f"复核  {path}" for path in paths]
+    for path in paths:
+        note = "  关联 " + "、".join(sources[path]) if path in sources else ""
+        result.append(f"复核  {path}{note}")
+    return result
 
 
 def artwork(before, after, paths, html_pair=None):
@@ -146,9 +167,14 @@ def check(candidate):
     # A changed implementation is a review hint. It is not proof the UI has changed.
     core = "ipad/Sources/OfficeDisplayCore/"
     drawing = ("DesktopViewport.swift", "OfficeDisplaySurface.swift", "PCMobile*.swift", "PCMotionPointer.swift",
-               "PCHardware*.swift", "PCKey*.swift", "PCTouchGesture.swift")
+               "PCHardware*.swift", "PCKey*.swift", "PCTouchGesture.swift", "PCFullScreenPad.swift",
+               "PCDeviceKind.swift", "PCDownloadSelection.swift", "ActionRecipe.swift", "PCDesktopNotice.swift")
+    sources = references(before, after)
+    # Watch explicit Swift evidence even when the author hasn't changed the table.
+    # Keep the broader drawing/asset checks for indirect or newly added UI.
+    extra = sorted(path for path in sources if not path.startswith("AppleApp/Handy/"))
     paths = git("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", base, target, "--",
-                *(core + name for name in drawing),
+                *(core + name for name in drawing), *extra,
                 "AppleApp/Handy/", "AppleApp/Mobile.xcassets/", "AppleApp/DeviceArt/", "AppleApp/Brand/",
                 DOCS + "handy-design-v2.md", DOCS + "handy-design-v2.html", DOCS + "handy-mobile-parity.md",
                 DOCS + "handy-design-v2/", DOCS + "handy-77/").splitlines()
@@ -159,7 +185,7 @@ def check(candidate):
             html_pair = tuple(git("cat-file", "blob", f"{rev}:{original}") for rev in (base, target))
         except ValueError as exc:
             raise ValueError("本地缺少对应的交互原稿，请向 Mac 端核对") from exc
-    report = review(before, after, paths)
+    report = review(before, after, paths, sources=sources)
     report.extend(artwork(before, after, paths, html_pair))
     print(f"候选 {target[:7]} · 待复核 {len(report)}")
     if paths and before == after:

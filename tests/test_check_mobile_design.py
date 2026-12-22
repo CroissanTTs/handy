@@ -96,6 +96,8 @@ def test_local_git_review_reports_missing_and_changed_candidate(tmp_path, monkey
         assert "ipad/Sources/OfficeDisplayCore/OfficeDisplaySurface.swift" in args
         assert "ipad/Sources/OfficeDisplayCore/DesktopViewport.swift" in args
         assert "ipad/Sources/OfficeDisplayCore/PCMobile*.swift" in args
+        for name in ("PCFullScreenPad", "PCDeviceKind", "PCDownloadSelection", "ActionRecipe", "PCDesktopNotice"):
+            assert f"ipad/Sources/OfficeDisplayCore/{name}.swift" in args
         return touched
 
     monkeypatch.setattr(design, "git", git)
@@ -144,3 +146,59 @@ def test_keyboard_notes_and_hotspots_are_reviewed_without_counting_a_new_control
     assert design.artwork(table, table, [path], (original, missing)) == ["M17  移除原稿 mini"]
     with pytest.raises(ValueError, match="原稿"):
         design.artwork(table, table, [], (original, "<script></script>"))
+
+
+def source_link(path):
+    return "https://github.com/CroissanTTs/handy/blob/" + "c" * 40 + "/" + path + "#L2-L7"
+
+
+def test_map_repeated_evidence_and_renamed_swift_sources_to_controls():
+    path = "ipad/Sources/OfficeDisplayCore/PCSession.swift"
+    moved = "ipad/Sources/OfficeDisplayCore/New/PCSettings.swift"
+    before = TABLE.replace("#1", source_link(path))
+    before += "| 画质 | 设置 | 44 | 已连接 | 切换 | [甲](%s) · [乙](%s) |\n" % (source_link(path), source_link(path))
+    after = before.replace(source_link(path), source_link(moved), 1)
+    assert design.references(before, after) == {path: ["M01.1", "M01.2"], moved: ["M01.1"]}
+    result = design.review(before, after, [path, moved, "AppleApp/Handy/Other.swift"])
+    assert result == ["M01.1  依据", f"复核  {path}  关联 M01.1、M01.2",
+                      f"复核  {moved}  关联 M01.1", "复核  AppleApp/Handy/Other.swift"]
+
+
+@pytest.mark.parametrize("url", [
+    source_link("../README.swift"),
+    source_link("ipad/Sources/OfficeDisplayCore/../Other.swift"),
+    source_link("ipad/Sources/OfficeDisplayCore/PC*.swift"),
+    source_link(":(exclude)AppleApp/Handy/Other.swift"),
+    source_link("AppleApp/Handy/Example.swift").replace("CroissanTTs/handy", "other/handy"),
+    source_link("AppleApp/Handy/Example.swift").replace("c" * 40, "HEAD"),
+])
+def test_only_fixed_local_apple_sources_are_collected(url):
+    assert design.references(TABLE.replace("#1", url)) == {}
+
+
+@pytest.mark.parametrize("filename", [
+    "PCSession.swift", "PCPicturePreferences.swift", "PCClipboard.swift", "NewInput.swift",
+])
+def test_unedited_table_still_detects_a_referenced_implementation(tmp_path, monkeypatch, capsys, filename):
+    swift = "ipad/Sources/OfficeDisplayCore/" + filename
+    table = TABLE.replace("#1", source_link(swift))
+    reference = dict(AUDIT["reference"], revision="a" * 40, path=design.TABLE,
+                     sha256=sha256(table.replace("\n", "\r\n").encode()).hexdigest())
+    path = tmp_path / design.AUDIT
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(dict(AUDIT, reference=reference, android="test")), "utf-8")
+    monkeypatch.setattr(design, "ROOT", tmp_path)
+
+    def git(*args):
+        if args[0] == "cat-file":
+            return table
+        if args[0] == "rev-parse":
+            return "b" * 40
+        assert args[0] == "diff"
+        return swift if swift in args[args.index("--")+1:] else ""
+
+    monkeypatch.setattr(design, "git", git)
+    assert design.check("local") == 1
+    report = capsys.readouterr().out
+    assert "待复核 1" in report and f"复核  {swift}  关联 M01.1" in report
+    assert "索取补充设计表和原稿" in report
