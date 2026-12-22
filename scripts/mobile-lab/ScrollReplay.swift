@@ -66,13 +66,56 @@ private enum ScrollReplay {
         else { throw Failure.mismatch(0, "oldest") }
     }
 
+    private struct Repeated: Decodable {
+        let size: [Int]
+        let groups: [[Data]]
+        let pixels: [String]
+    }
+
+    private static func verifyRepeated(_ input: Repeated) throws {
+        guard input.groups.count == 26, input.pixels.count == 2,
+              input.pixels.first != input.pixels.last else { throw Failure.invalid }
+        let decoder = PCDecoder()
+        var first: PCFrame?
+        for (i, packets) in input.groups.enumerated() {
+            try autoreleasepool {
+                guard ProcessInfo.processInfo.thermalState.rawValue < 2 else { throw Failure.thermal }
+                let tick = i - 1
+                if (0..<24).contains(tick), !tick.isMultiple(of: 3) {
+                    guard packets.isEmpty else { throw Failure.mismatch(i, "idle") }
+                    return
+                }
+                for packet in packets.dropLast() {
+                    guard try decoder.decode(.tiles, packet) == nil else { throw Failure.invalid }
+                }
+                guard let packet = packets.last, let frame = try decoder.decode(.tiles, packet),
+                      frame.includesPixels == (i == 0 || i == 25),
+                      try digest(frame.image, size: input.size) == input.pixels[i == 25 ? 1 : 0]
+                else { throw Failure.mismatch(i, "pixels") }
+                if i == 0 {
+                    guard !frame.visible else { throw Failure.mismatch(i, "hidden pointer") }
+                    first = frame
+                } else {
+                    let pointer = min(tick / 3, 7)
+                    guard let first, frame.visible, frame.x == 32 + pointer, frame.y == 7,
+                          frame.sequence == first.sequence &+ UInt32(i == 25 ? 9 : pointer + 1)
+                    else { throw Failure.mismatch(i, "cursor") }
+                }
+            }
+        }
+        guard let first, try digest(first.image, size: input.size) == input.pixels[0]
+        else { throw Failure.mismatch(0, "retained") }
+    }
+
     static func main() {
         do {
-            guard CommandLine.arguments.count == 2 else { throw Failure.invalid }
-            let input = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
-            try verify(JSONDecoder().decode(Fixture.self, from: input))
+            let args = CommandLine.arguments
+            guard args.count == 2 || (args.count == 3 && args[2] == "--repeat") else { throw Failure.invalid }
+            let input = try Data(contentsOf: URL(fileURLWithPath: args[1]))
+            if args.count == 3 { try verifyRepeated(JSONDecoder().decode(Repeated.self, from: input)) }
+            else { try verify(JSONDecoder().decode(Fixture.self, from: input)) }
         } catch {
-            fputs("Scroll replay failed: \(error)\n", stderr)
+            fputs("Desktop replay failed: \(error)\n", stderr)
             exit(1)
         }
     }

@@ -39,13 +39,28 @@ REVIEWED_015_RC19 = "e598d9a0f55c96cad1556f6dc8801dc7ef55b08e"
 REVIEWED_015_RC20 = "f8b390f8ac9bb8c1e79a0ddda11753b5cf0d9de2"
 REVIEWED_015_RC21 = "99c65b4a2a214eabb31aeab21d8fceafb2528fb5"
 REVIEWED_015_RC22 = "b5f19948093b7fdc3822f2ac9132e3263938573f"
+REVIEWED_015_RC23 = "ef5f752d43bf745ff950a82cdfa7a6252e62c572"
 REVIEWED_015_RC24 = "f1f61eec037daefb19b677ef24e36e950107991c"
 REVIEWED_015_RC25 = "58759630387dbbf4e7481a8314850c8ac1781264"
 REVIEWED_015_RC26 = "474fceb5552dab220a55b21da5732c1fe049df09"
 REVIEWED_015_RC27 = "7c6b4068b441bd0a94939c9a1edeee53ce788141"
 REVIEWED_015_RC28 = "ac743af50371ebc77309192acd7fcf355cb800b8"
 REVIEWED_015_RC29 = "316efbab7b292edae51b9c39990ef721b96fc05f"
-REVIEWED_015_RC23 = "ef5f752d43bf745ff950a82cdfa7a6252e62c572"
+REVIEWED_015_RC30 = "d2504130e9c8cfab86119eefc816df1c72a6b23a"
+# Only explicitly reviewed pins can be selected, even if new RCs appear remotely.
+REVIEWED_HOSTS = {
+    20: (REVIEWED_015_RC20, "with desktop handoff and confirmed paste"),
+    21: (REVIEWED_015_RC21, "including controller profiles and desktop recovery"),
+    22: (REVIEWED_015_RC22, "with same-size replacement and paste limits"),
+    23: (REVIEWED_015_RC23, "with device file scopes and Mac regional keys"),
+    24: (REVIEWED_015_RC24, "with native desktop-end negotiation"),
+    25: (REVIEWED_015_RC25, "with sidebar and video timing updates"),
+    26: (REVIEWED_015_RC26, "with explicit text clipboard reads"),
+    27: (REVIEWED_015_RC27, "with scoped invitation support"),
+    28: (REVIEWED_015_RC28, "with host-selected visit support"),
+    29: (REVIEWED_015_RC29, "with large scroll updates"),
+    30: (REVIEWED_015_RC30, "with verified duplicate captures"),
+}
 REVIEWED_015_DISPLAY_PHASE = "cfbee367b9953d2fc1c2904776246363d657d993"
 ROOT = Path(__file__).resolve().parents[1]
 CASES = (
@@ -85,8 +100,8 @@ def mobile_peer(folder):
 
 def limit_interop_codecs(peer, reviewed):
     """Only the reviewed private functional fixture can use the one-worker codecs."""
-    if reviewed not in (REVIEWED_015_RC20, REVIEWED_015_RC21, REVIEWED_015_RC22, REVIEWED_015_RC23, REVIEWED_015_RC24, REVIEWED_015_RC25, REVIEWED_015_RC26, REVIEWED_015_RC27, REVIEWED_015_RC28, REVIEWED_015_RC29):
-        raise ValueError("A single codec worker requires a reviewed RC 20–29 fixture")
+    if not any(reviewed == sha for sha, _ in REVIEWED_HOSTS.values()):
+        raise ValueError("A single codec worker requires a reviewed RC 20–30 fixture")
     for filename, old, new, expected in (
         ("office_video.py", "self.workers = 4 if width * height >= 1280 * 720 and (os.cpu_count() or 1) >= 8 else 2",
          "self.workers = 1", 1),
@@ -173,30 +188,13 @@ def main():
                            help="check Windows 0.15 RC 18 with an optional Mac IME position")
     candidate.add_argument("--rc15-19", action="store_true",
                            help="check Windows 0.15 RC 19 with 104 physical keys")
-    candidate.add_argument("--rc15-29", action="store_true",
-                           help="check Windows 0.15 RC 29 with large scroll updates")
-    candidate.add_argument("--rc15-28", action="store_true",
-                           help="check Windows 0.15 RC 28 with host-selected visit support")
-    candidate.add_argument("--rc15-27", action="store_true",
-                           help="check Windows 0.15 RC 27 with scoped invitation support")
-    candidate.add_argument("--rc15-26", action="store_true",
-                           help="check Windows 0.15 RC 26 with explicit text clipboard reads")
-    candidate.add_argument("--rc15-25", action="store_true",
-                           help="check Windows 0.15 RC 25 with sidebar and video timing updates")
-    candidate.add_argument("--rc15-24", action="store_true",
-                           help="check Windows 0.15 RC 24 with native desktop-end negotiation")
-    candidate.add_argument("--rc15-23", action="store_true",
-                           help="check Windows 0.15 RC 23 with device file scopes and Mac regional keys")
-    candidate.add_argument("--rc15-22", action="store_true",
-                           help="check Windows 0.15 RC 22 with same-size replacement and paste limits")
-    candidate.add_argument("--rc15-21", action="store_true",
-                           help="check Windows 0.15 RC 21 including controller profiles and desktop recovery")
-    candidate.add_argument("--rc15-20", action="store_true",
-                           help="check Windows 0.15 RC 20 with desktop handoff and confirmed paste")
+    for number, (_, description) in reversed(REVIEWED_HOSTS.items()):
+        candidate.add_argument(f"--rc15-{number}", dest="host_rc", action="store_const", const=number,
+                               help=f"check Windows 0.15 RC {number} {description}")
     candidate.add_argument("--pc-phase", choices=("off", "on"),
                            help="W-031, fixed experimental peer and prepared mobile video only")
-    parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "caret", "handoff", "clipboard", "selected", "motion", "video", "scroll", "both"), const="both",
-                        help="test isolated TLS desktops with RC 12 or RC 14–29, or replay the RC 29 scroll fixture")
+    parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "caret", "handoff", "clipboard", "selected", "motion", "video", "scroll", "repeat", "both"), const="both",
+                        help="test isolated TLS desktops with RC 12 or RC 14–30, or replay reviewed scroll and capture fixtures")
     parser.add_argument("--display-clock", action="store_true",
                         help="publish synthetic video surfaces at 60 Hz independently of desktop sampling")
     parser.add_argument("--source-age-ms", type=int, choices=(3, 8, 13),
@@ -220,18 +218,19 @@ def main():
     parser.add_argument("--prepared-motion", action="store_true",
                         help="use the 16-frame ping-pong source from Windows video_path_probe")
     args = parser.parse_args()
-    host_selected = args.rc15_28 or args.rc15_29
-    native_end = args.rc15_24 or args.rc15_25 or args.rc15_26 or args.rc15_27 or host_selected
-    recovery_peer = args.rc15_21 or args.rc15_22 or args.rc15_23 or native_end
-    handoff_peer = args.rc15_20 or recovery_peer
+    host_rc = args.host_rc or 0
+    host_selected = host_rc >= 28
+    native_end = host_rc >= 24
+    recovery_peer = host_rc >= 21
+    handoff_peer = host_rc in REVIEWED_HOSTS
     if args.low_load_interop and (not (args.rc15 or args.rc15_link) or not handoff_peer
                                  or args.input_only or args.sessions_only):
-        parser.error("--low-load-interop requires full --rc15 or --rc15-link checks with --rc15-20 through --rc15-29")
+        parser.error("--low-load-interop requires full --rc15 or --rc15-link checks with --rc15-20 through --rc15-30")
     full_keys = args.rc15_19 or handoff_peer
     caret_peer = args.rc15_17 or args.rc15_18 or full_keys
     pause_peer = args.rc15_12 or args.rc15_14 or args.rc15_15 or args.rc15_16 or caret_peer
     if args.sessions_only and (not args.rc15 or not pause_peer or args.input_only):
-        parser.error("--sessions-only requires --rc15 and --rc15-12 or --rc15-14 through --rc15-29 without --input-only")
+        parser.error("--sessions-only requires --rc15 and --rc15-12 or --rc15-14 through --rc15-30 without --input-only")
     if args.source_age_ms is not None and not args.display_clock:
         parser.error("--source-age-ms requires --display-clock")
     if args.timer_only and not args.display_clock:
@@ -240,22 +239,24 @@ def main():
         parser.error("--display-clock requires --sessions-only video")
     if args.release_motion and args.sessions_only not in ("motion", "video"):
         parser.error("--release-motion requires --sessions-only motion or video")
-    if args.sessions_only == "scroll" and not args.rc15_29:
-        parser.error("--sessions-only scroll requires --rc15 --rc15-29")
+    if args.sessions_only == "repeat" and host_rc != 30:
+        parser.error("--sessions-only repeat requires --rc15 --rc15-30")
+    if args.sessions_only == "scroll" and host_rc < 29:
+        parser.error("--sessions-only scroll requires --rc15 and --rc15-29 or --rc15-30")
     if args.sessions_only == "video" and not (args.release_motion and native_end):
-        parser.error("--sessions-only video requires --rc15 --release-motion and --rc15-24 through --rc15-29")
-    if args.sessions_only == "motion" and not (args.rc15_23 or native_end):
-        parser.error("--sessions-only motion requires --rc15 and --rc15-23 through --rc15-29")
-    if args.sessions_only == "selected" and not (args.rc15_27 or host_selected):
-        parser.error("--sessions-only selected requires --rc15 and --rc15-27 through --rc15-29")
-    if args.sessions_only == "clipboard" and not (args.rc15_25 or args.rc15_26 or args.rc15_27 or host_selected):
-        parser.error("--sessions-only clipboard requires --rc15 and --rc15-25 through --rc15-29")
+        parser.error("--sessions-only video requires --rc15 --release-motion and --rc15-24 through --rc15-30")
+    if args.sessions_only == "motion" and host_rc < 23:
+        parser.error("--sessions-only motion requires --rc15 and --rc15-23 through --rc15-30")
+    if args.sessions_only == "selected" and host_rc < 27:
+        parser.error("--sessions-only selected requires --rc15 and --rc15-27 through --rc15-30")
+    if args.sessions_only == "clipboard" and host_rc < 25:
+        parser.error("--sessions-only clipboard requires --rc15 and --rc15-25 through --rc15-30")
     if args.sessions_only == "handoff" and not handoff_peer:
-        parser.error("--sessions-only handoff requires --rc15 and --rc15-20 through --rc15-29")
+        parser.error("--sessions-only handoff requires --rc15 and --rc15-20 through --rc15-30")
     if args.sessions_only == "caret" and not caret_peer:
-        parser.error("--sessions-only caret requires --rc15 and --rc15-17 through --rc15-29")
+        parser.error("--sessions-only caret requires --rc15 and --rc15-17 through --rc15-30")
     if args.paste_only and not (args.rc15_link and full_keys):
-        parser.error("--paste-only requires --rc15-link and --rc15-19 through --rc15-29")
+        parser.error("--paste-only requires --rc15-link and --rc15-19 through --rc15-30")
     if args.input_only and not args.rc15:
         parser.error("--input-only requires --rc15")
     film = args.rc15_video or args.rc15_video_mobile
@@ -278,7 +279,7 @@ def main():
     names = args.rc15_6 or guests
     if args.pc_names and (not names or not args.rc15_video_mobile or not args.prepared_motion
                           or film[1] not in ("auto", "view")):
-        parser.error("--pc-names requires a reviewed RC 6–9, 12, 14–21 and --rc15-video-mobile LAB auto|view --prepared-motion")
+        parser.error("--pc-names requires a reviewed RC 6–9, 12, 14–30 and --rc15-video-mobile LAB auto|view --prepared-motion")
     if args.source_cadence and (not args.rc15_8 or not args.rc15_video_mobile or not args.prepared_motion
                                 or film[1] not in ("auto", "view")):
         parser.error("--source-cadence requires --rc15-8 --rc15-video-mobile LAB auto|view --prepared-motion")
@@ -303,9 +304,9 @@ def main():
         os.environ.pop(flag, None)
     if host_selected:
         os.environ["HANDY_PC_RC28_FIXTURE"] = "1"
-    if args.rc15_27 or host_selected:
+    if host_rc >= 27:
         os.environ["HANDY_PC_RC27_FIXTURE"] = "1"
-    if args.rc15_26 or args.rc15_27 or host_selected:
+    if host_rc >= 26:
         os.environ["HANDY_PC_RC26_FIXTURE"] = "1"
     if styled:
         reviewed = REVIEWED_013_RC2 if args.rc2 else REVIEWED_013
@@ -350,19 +351,11 @@ def main():
                     reviewed = REVIEWED_015_RC19
                     os.environ["HANDY_PC_RC19_FIXTURE"] = "1"
                     if handoff_peer:
-                        reviewed = (REVIEWED_015_RC29 if args.rc15_29 else
-                                    REVIEWED_015_RC28 if args.rc15_28 else
-                                    REVIEWED_015_RC27 if args.rc15_27 else
-                                    REVIEWED_015_RC26 if args.rc15_26 else
-                                    REVIEWED_015_RC25 if args.rc15_25 else
-                                    REVIEWED_015_RC24 if args.rc15_24 else
-                                    REVIEWED_015_RC23 if args.rc15_23 else
-                                    REVIEWED_015_RC22 if args.rc15_22 else
-                                    REVIEWED_015_RC21 if args.rc15_21 else REVIEWED_015_RC20)
+                        reviewed = REVIEWED_HOSTS[host_rc][0]
                         os.environ["HANDY_PC_RC20_FIXTURE"] = "1"
-                        if reviewed in (REVIEWED_015_RC24, REVIEWED_015_RC25, REVIEWED_015_RC26, REVIEWED_015_RC27, REVIEWED_015_RC28, REVIEWED_015_RC29):
+                        if host_rc >= 24:
                             os.environ["HANDY_PC_RC24_FIXTURE"] = "1"
-                        if reviewed in (REVIEWED_015_RC22, REVIEWED_015_RC23, REVIEWED_015_RC24, REVIEWED_015_RC25, REVIEWED_015_RC26, REVIEWED_015_RC27, REVIEWED_015_RC28, REVIEWED_015_RC29):
+                        if host_rc >= 22:
                             os.environ["HANDY_PC_RC22_FIXTURE"] = "1"
                 os.environ["HANDY_PC_CARET_FIXTURE"] = "1"
             os.environ["HANDY_PC_RC12_FIXTURE"] = "1"
@@ -401,7 +394,7 @@ def main():
                 archive.extract(entry, peer, filter="data")
         if args.low_load_interop or args.sessions_only in ("motion", "video", "clipboard", "selected"):
             limit_interop_codecs(peer, reviewed)
-            if args.rc15_23 or native_end:
+            if host_rc >= 23:
                 os.environ["HANDY_PC_MOTION_FIXTURE"] = "1"
                 if args.release_motion:
                     os.environ["HANDY_RELEASE_MOTION"] = "1"
@@ -415,8 +408,15 @@ def main():
                                 os.environ["HANDY_PC_TIMER_ONLY"] = "1"
         (peer / "tests/__init__.py").touch()
         sys.path[:0] = [str(peer), str(ROOT)]
+        if args.sessions_only == "repeat":
+            if reviewed != REVIEWED_015_RC30:
+                raise ValueError("Unreviewed duplicate capture fixture")
+            limit_interop_codecs(peer, reviewed)
+            sys.path.insert(0, str(ROOT / "scripts/mobile-lab"))
+            from scroll_replay import verify_repeat
+            return verify_repeat(peer)
         if args.sessions_only == "scroll":
-            if reviewed != REVIEWED_015_RC29:
+            if reviewed not in (REVIEWED_015_RC29, REVIEWED_015_RC30):
                 raise ValueError("Unreviewed scroll fixture")
             sys.path.insert(0, str(ROOT / "scripts/mobile-lab"))
             from scroll_replay import verify
@@ -561,7 +561,7 @@ def main():
                               "scripts/test_apple_diagnostics.py::test_guest_saved_host_isolation",
                               "scripts/test_apple_diagnostics.py::test_guest_entry[clipboard]"])
         selection = ("scripts/test_apple_diagnostics.py::test_selected_host_visit" if host_selected else
-                     "scripts/test_apple_diagnostics.py::test_selected_visit_legacy" if args.rc15_27 else None)
+                     "scripts/test_apple_diagnostics.py::test_selected_visit_legacy" if host_rc == 27 else None)
         if selection and modern and mobile is None and not args.input_only:
             cases.append(selection)
         if pause_peer and mobile is None and not args.input_only:

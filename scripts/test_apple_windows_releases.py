@@ -1,0 +1,65 @@
+"""Stop before git archive. No peer code, socket, compiler or system prompt."""
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+
+import pytest
+
+
+runner = runpy.run_path(str(Path(__file__).with_name('check-apple-windows.py')))
+
+
+class Selected(Exception):
+    pass
+
+
+def select(monkeypatch, arguments):
+    for key in list(os.environ):
+        if key.startswith('HANDY_'):
+            monkeypatch.delenv(key)
+    monkeypatch.setattr(os, 'environ', dict(os.environ))
+    monkeypatch.setattr(sys, 'platform', 'darwin')
+    monkeypatch.setattr(sys, 'argv', ['check-apple-windows.py', *arguments])
+    monkeypatch.setattr(sys, 'dont_write_bytecode', True)
+    monkeypatch.setattr(os, 'nice', lambda _: None, raising=False)
+    monkeypatch.setattr(os, 'chdir', lambda _: None)
+
+    def archive(cmd):
+        assert cmd[:4] == ['git', '--no-replace-objects', 'archive', '--format=tar']
+        raise Selected(cmd[4])
+    monkeypatch.setattr(subprocess, 'check_output', archive)
+    with pytest.raises(Selected) as selected:
+        runner['main']()
+    return selected.value.args[0]
+
+
+@pytest.mark.parametrize('rc', range(20, 31))
+def test_reviewed_host_keeps_its_release_and_capabilities(monkeypatch, rc):
+    chosen = select(monkeypatch, ['--rc15', f'--rc15-{rc}', '--low-load-interop'])
+    assert chosen == runner[f'REVIEWED_015_RC{rc}']
+    for feature in (20, 22, 24, 26, 27, 28):
+        assert (os.environ.get(f'HANDY_PC_RC{feature}_FIXTURE') == '1') == (rc >= feature)
+
+
+@pytest.mark.parametrize('rc, mode', [(29, 'scroll'), (30, 'scroll'), (30, 'repeat'),
+                                      (30, 'clipboard'), (30, 'motion'), (30, 'selected')])
+def test_isolated_session_selects_correct_peer(monkeypatch, rc, mode):
+    assert select(monkeypatch, ['--rc15', f'--rc15-{rc}', '--sessions-only', mode]) == runner[f'REVIEWED_015_RC{rc}']
+
+
+@pytest.mark.parametrize('arguments', [
+    ['--rc15', '--rc15-29', '--sessions-only', 'repeat'],
+    ['--rc15', '--rc15-28', '--sessions-only', 'scroll'],
+    ['--rc15', '--rc15-26', '--sessions-only', 'selected'],
+    ['--rc15', '--rc15-24', '--sessions-only', 'clipboard'],
+    ['--rc15', '--rc15-22', '--sessions-only', 'motion'],
+    ['--rc15', '--rc15-19', '--low-load-interop'],
+    ['--rc15', '--rc15-29', '--rc15-30'],
+    ['--rc15-30'],
+])
+def test_incompatible_selection_never_loads_sources(monkeypatch, arguments):
+    with pytest.raises(SystemExit) as error:
+        select(monkeypatch, arguments)
+    assert error.value.code == 2
