@@ -47,7 +47,7 @@ def test_reviewed_host_keeps_its_release_and_capabilities(monkeypatch, rc):
                                       (30, 'clipboard'), (30, 'motion'), (30, 'selected'),
                                       (31, 'scroll'), (31, 'repeat'), (31, 'selected'),
                                       (32, 'scroll'), (32, 'repeat'), (32, 'clipboard'), (32, 'selected'),
-                                      (31, 'onset'), (32, 'onset'), (33, 'clipboard')])
+                                      (31, 'onset'), (32, 'onset'), (33, 'clipboard'), (33, 'motion'), (33, 'onset')])
 def test_isolated_session_selects_correct_peer(monkeypatch, rc, mode):
     assert select(monkeypatch, ['--rc15', f'--rc15-{rc}', '--sessions-only', mode]) == runner[f'REVIEWED_015_RC{rc}']
 
@@ -91,14 +91,17 @@ def test_decoder_preload_requires_release_onset(monkeypatch):
     assert 'HANDY_PC_PRELOAD_AV' not in os.environ
 
 
-def test_weak_motion_is_an_explicit_release_check(monkeypatch):
-    args = ['--rc15', '--rc15-32', '--sessions-only', 'motion', '--release-motion', '--weak-link']
-    assert select(monkeypatch, args) == runner['REVIEWED_015_RC32']
-    assert select(monkeypatch, args[:-1], inherited={'HANDY_PC_MOTION_WEAK': '1'}) == runner['REVIEWED_015_RC32']
+@pytest.mark.parametrize('rc', [32, 33])
+def test_weak_motion_is_an_explicit_release_check(monkeypatch, rc):
+    args = ['--rc15', f'--rc15-{rc}', '--sessions-only', 'motion', '--release-motion', '--weak-link']
+    assert select(monkeypatch, args) == runner[f'REVIEWED_015_RC{rc}']
+    assert select(monkeypatch, args[:-1], inherited={'HANDY_PC_MOTION_WEAK': '1', 'HANDY_SYNC_RC33': '1'}) == (
+        runner[f'REVIEWED_015_RC{rc}'])
     assert 'HANDY_PC_MOTION_WEAK' not in os.environ
+    assert 'HANDY_SYNC_RC33' not in os.environ
 
 
-@pytest.mark.parametrize('rc', [31, 32])
+@pytest.mark.parametrize('rc', [31, 32, 33])
 @pytest.mark.parametrize('source', [None, 'pool', 'opaque', 'odd-copy', 'odd-pool', 'opaque-900', 'opaque-720'])
 def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, rc, source):
     args = ['--rc15', f'--rc15-{rc}', '--sessions-only', 'video', '--release-motion', '--display-clock']
@@ -145,7 +148,9 @@ def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, rc, sour
     ['--rc15-33'],
     ['--rc15', '--rc15-33'],
     ['--rc15-link', '--rc15-33', '--sessions-only', 'clipboard'],
-    ['--rc15', '--rc15-33', '--sessions-only', 'onset'],
+    ['--rc15', '--rc15-33', '--sessions-only', 'repeat'],
+    ['--rc15', '--rc15-33', '--sessions-only', 'motion', '--weak-link'],
+    ['--rc15', '--rc15-33', '--sessions-only', 'video', '--release-motion', '--clipboard-menu-fix'],
     ['--rc15', '--rc15-33', '--sessions-only', 'clipboard', '--preview-clipboard-sync'],
     ['--rc15', '--rc15-33', '--low-load-interop'],
     ['--rc15', '--rc15-31', '--rc15-32'],

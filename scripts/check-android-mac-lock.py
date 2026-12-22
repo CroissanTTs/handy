@@ -48,16 +48,18 @@ RC32_RC33 = (RC31_RC32[-1], ("6fe5b4951da8de90f3c6a5ec02a5d2ea85b83cca", "4163cd
 RC33_RC34 = (RC32_RC33[-1], ("f52dcc6736032d6ce46645b8059945211459983d", "c6e5c2b70dba6de9f8ba8465e373642737780aadce896f7fe063e28092dd3089"))
 RC34_RC35 = (RC33_RC34[-1], ("b2a567828ae8d4a9b1401ffe72991a63e16eda7a", "a70c6b73ef0857c535f9fd96b39bf6d84f0c95be18b2b2126361b4432b68681d"))
 RC35_RC36 = (RC34_RC35[-1], ("902266685c4d2f60a4e44bcf4ec3dc3dcb72a10b", "bd37b77c327b7dfabfefad6f0deccfcdfa436c1a6ddf105c3d0ee553df2c7ab4"))
+RC36_RC37 = (RC35_RC36[-1], ("d973ce0932cdb8285e71389cba7d80ce987bda21", "6b448947c60c6f595772202509aaff890777dac539ca0c35c1d4f1b14df62257"))
 REVIEWED = {
     11: PATCHES, 13: RC12_RC13, 14: RC14, 16: RC15_RC16, 17: RC16_RC17,
     20: RC19_RC20, 21: RC21, 22: RC21_RC22, 23: RC22_RC23, 24: RC23_RC24,
     25: RC24_RC25, 26: RC25_RC26, 27: RC26_RC27, 28: RC27_RC28, 29: RC28_RC29,
     30: RC29_RC30, 31: RC30_RC31,
-    32: RC31_RC32, 33: RC32_RC33, 34: RC33_RC34, 35: RC34_RC35, 36: RC35_RC36,
+    32: RC31_RC32, 33: RC32_RC33, 34: RC33_RC34, 35: RC34_RC35, 36: RC35_RC36, 37: RC36_RC37,
 }
 EXPECTED_CHANGES = {23: {"PcPairing"}, 27: {"OfficeConnection", "PcPairing"},
                     35: {"DesktopPresence", "OfficeChannel"},
-                    36: {"ConfirmedPaste", "OfficeAuth", "OfficeConnection", "PcIdentity"}}
+                    36: {"ConfirmedPaste", "OfficeAuth", "OfficeConnection", "PcIdentity"},
+                    37: {"ConfirmedPaste", "OfficeConnection"}}
 PROVIDER = "986b0fb92ec10e0c66b43e036ce0077e6150cfaecd1db9fb92b56672e157afe5"
 SOURCES = """ChineseUi ConfirmedPaste DesktopRelease FileTransfer HostAddress MobileSyncLink
 OfficeAuth OfficeChannel OfficeConnection OfficeFrame OfficeFrameOrder OfficeInputQueue
@@ -124,7 +126,7 @@ def reviewed_sources(rc):
     return latest
 
 
-def run(temporary, provider, idle, policy, rc, covers=False, video_rows=False):
+def run(temporary, provider, idle, policy, rc, covers=False, video_rows=False, clipboard=False):
     latest = reviewed_sources(rc)
     jar = temporary / "provider.jar"
     data = provider.read_bytes()
@@ -141,24 +143,29 @@ def run(temporary, provider, idle, policy, rc, covers=False, video_rows=False):
         if not decoder:
             raise RuntimeError("Video negotiation needs a local ffmpeg for the headless sink")
         java_env["HANDY_TEST_FFMPEG"] = str(Path(decoder).resolve())
+    viewers = [ROOT / "scripts/android-lock/LockViewer.java"]
+    if clipboard:
+        viewers.append(ROOT / "scripts/android-lock/ClipboardViewer.java")
     subprocess.run([jdk / "javac", *("-J" + option for option in limits), "-proc:none", "-encoding", "UTF-8",
-                    "-cp", jar, "-d", temporary, *sorted(temporary.glob("*.java")),
-                    ROOT / "scripts/android-lock/LockViewer.java"], env=java_env, cwd=temporary, check=True, timeout=45)
+                    "-cp", jar, "-d", temporary, *sorted(temporary.glob("*.java")), *viewers],
+                   env=java_env, cwd=temporary, check=True, timeout=45)
     print(f"Verified RC {rc} sources for {len(latest)} transport classes", flush=True)
     if len(REVIEWED[rc]) == 2:
         changes = ", ".join(sorted(EXPECTED_CHANGES.get(rc, set()))) or "none"
         print(f"Changes since RC {rc - 1}: {changes}", flush=True)
     session = temporary / "session"
     session.mkdir(mode=0o700)
-    env = dict(os.environ, HANDY_ANDROID_LOCK_HOST=str(session))
+    env = {key: value for key, value in os.environ.items() if not key.startswith("HANDY_")}
+    if clipboard:
+        env.update(HANDY_SYNC_HOST=str(session), HANDY_TEST_MENU_PASTE="1")
+    else:
+        env["HANDY_ANDROID_LOCK_HOST"] = str(session)
     if video_rows:
         (session / "video-rows").write_text(policy, encoding="ascii")
     references = covers and rc >= 14
     if references:
         env["HANDY_ANDROID_REFERENCE_COVERS"] = "1"
-    else:
-        env.pop("HANDY_ANDROID_REFERENCE_COVERS", None)
-    test = "MacPairingTests/testAndroidViewerUsesFreshLockFrames"
+    test = "MacPairingTests/" + ("testClipboardSyncPeer" if clipboard else "testAndroidViewerUsesFreshLockFrames")
     cmd = ["swift", "test", "-j", "1", "--no-parallel", "-Xswiftc", "-j1", "--package-path", "ipad", "--filter", test]
     if covers:
         cmd = ["bash", "scripts/check-mac-entry.sh", "--android-covers"]
@@ -176,7 +183,7 @@ def run(temporary, provider, idle, policy, rc, covers=False, video_rows=False):
                 time.sleep(0.08)
             subprocess.run([jdk / "java", *limits, "-Djava.awt.headless=true", "-Duser.home=" + str(temporary),
                             "-cp", os.pathsep.join([str(temporary), str(jar)]),
-                            "com.limelight.control.LockViewer", session, mode, policy],
+                            "com.limelight.control." + viewers[-1].stem, session, mode, policy],
                            cwd=temporary, env=java_env, check=True, timeout=65)
             if host.wait(timeout=15) != 0:
                 raise RuntimeError("Mac receiver assertions failed")
@@ -205,18 +212,23 @@ def main():
     parser.add_argument("--idle", action="store_true", help="hold the synthetic lock beyond the Android media timeout")
     parser.add_argument("--policy", choices=("office", "auto", "video"), default="office")
     parser.add_argument("--covers", action="store_true", help="Mac protection transitions and two local returns")
+    parser.add_argument("--clipboard", action="store_true",
+                        help="verify Android paste revisions against a private Mac clipboard")
     parser.add_argument("--video-rows", action="store_true",
-                        help="decode an odd-width Mac 91 AVC sequence on the reviewed RC 34, 35 or 36 transport")
+                        help="decode an odd-width Mac AVC sequence on a reviewed RC 34 or later transport")
     args = parser.parse_args()
-    if args.video_rows and (args.rc not in (34, 35, 36) or args.policy == "office" or args.idle or args.covers):
-        parser.error("--video-rows needs --rc34, --rc35 or --rc36 and --policy auto or video without --idle or --covers")
+    if args.clipboard and (args.rc != 37 or args.policy != "office" or args.idle or args.covers or args.video_rows):
+        parser.error("--clipboard needs --rc37 and the isolated office test")
+    if args.video_rows and (args.rc < 34 or args.policy == "office" or args.idle or args.covers):
+        parser.error("--video-rows needs a reviewed RC 34 or later and --policy auto or video without --idle or --covers")
     if args.covers and (args.rc < 13 or args.policy != "office" or args.idle):
         parser.error("--covers needs a reviewed RC 13 or later and the office test without --idle")
     if sys.platform != "darwin":
         parser.error("Requires a Mac, Xcode and JDK 21")
     os.nice(15)
     with tempfile.TemporaryDirectory(prefix="handy-android-lock-") as temporary:
-        run(Path(temporary), args.provider, args.idle, args.policy, args.rc, args.covers, args.video_rows)
+        run(Path(temporary), args.provider, args.idle, args.policy, args.rc, args.covers, args.video_rows,
+            args.clipboard)
 
 
 if __name__ == "__main__":

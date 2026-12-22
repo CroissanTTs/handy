@@ -379,11 +379,7 @@ public final class LockViewer implements OfficeConnection.Listener {
         }
     }
 
-    public static void main(String[] args) throws Exception {
-        ImageIO.setUseCache(false);
-        Path session = Path.of(args[0]);
-        Context context = new Context(session.toFile());
-        int port = Integer.parseInt(Files.readString(session.resolve("port")));
+    static PcIdentity.Entry pair(Path session, Context context, int port) throws Exception {
         require(port > 1024 && port <= 65535 && PcIdentity.saved(context).isEmpty(), "isolated test host required");
         PcPairing pairing = new PcPairing(context, LOOPBACK, port);
         pairing.run(code -> {
@@ -393,12 +389,21 @@ public final class LockViewer implements OfficeConnection.Listener {
         });
         var peers = PcIdentity.saved(context);
         require(peers.size() == 1, "expected one disposable peer");
-        LockViewer viewer = new LockViewer(session, context, port, peers.get(0), args[2]);
+        return peers.get(0);
+    }
+
+    public static void main(String[] args) throws Exception {
+        ImageIO.setUseCache(false);
+        Path session = Path.of(args[0]);
+        Context context = new Context(session.toFile());
+        int port = Integer.parseInt(Files.readString(session.resolve("port")));
+        PcIdentity.Entry peer = pair(session, context, port);
+        LockViewer viewer = new LockViewer(session, context, port, peer, args[2]);
         if (args[1].equals("rows")) viewer.verifyVideoRows();
         else if (args[1].equals("covers14")) {
             viewer.verifyCovers();
             for (boolean displayOnly : new boolean[]{true, false}) {
-                new LockViewer(session, context, port, peers.get(0), args[2]).verifyReferences(displayOnly);
+                new LockViewer(session, context, port, peer, args[2]).verifyReferences(displayOnly);
             }
         } else if (args[1].equals("covers")) viewer.verifyCovers();
         else viewer.verify(args[1].equals("idle"));
