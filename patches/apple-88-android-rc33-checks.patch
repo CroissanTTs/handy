@@ -1,0 +1,33 @@
+diff --git a/scripts/check-android-mac-lock.py b/scripts/check-android-mac-lock.py
+--- a/scripts/check-android-mac-lock.py
++++ b/scripts/check-android-mac-lock.py
+@@ -45,2 +45,4 @@
+ RC30_RC31 = (RC29_RC30[-1], ("0c58822ff230f7abf88cf43321f309b584fca410", "dad9da1779851826b86365d9c02eec014c44a87a4cf650734efa588156d306ba"))
++RC31_RC32 = (RC30_RC31[-1], ("4bcc2f92815c23789bbe141d51756a4462b2470e", "55520d0258ba3288ecdc3c4b3184a7f9ba573f34de425c58bc0cf516eb5a1790"))
++RC32_RC33 = (RC31_RC32[-1], ("6fe5b4951da8de90f3c6a5ec02a5d2ea85b83cca", "4163cd7d286ede680465500dae8baa9c86488c6b60b98ce457488a3cc08784fd"))
+ REVIEWED = {
+@@ -50,2 +52,3 @@
+     30: RC29_RC30, 31: RC30_RC31,
++    32: RC31_RC32, 33: RC32_RC33,
+ }
+diff --git a/scripts/check-handy-mobile-controls.py b/scripts/check-handy-mobile-controls.py
+--- a/scripts/check-handy-mobile-controls.py
++++ b/scripts/check-handy-mobile-controls.py
+@@ -174,2 +174,6 @@
+          '79ad8df2b20a212bd5abed608b1fb8bc417ddef02be3b666e81b4273f87dae29'),
++    32: ('4bcc2f92815c23789bbe141d51756a4462b2470e', '2e5073f9446e2788639027db27d7e8a7a90e64de', 88,
++         '79ad8df2b20a212bd5abed608b1fb8bc417ddef02be3b666e81b4273f87dae29'),
++    33: ('6fe5b4951da8de90f3c6a5ec02a5d2ea85b83cca', '2e5073f9446e2788639027db27d7e8a7a90e64de', 88,
++         '79ad8df2b20a212bd5abed608b1fb8bc417ddef02be3b666e81b4273f87dae29'),
+ }
+@@ -239,3 +243,3 @@
+           'Missing Android evidence or inconsistent totals')
+-    if 25 <= rc <= 31:
++    if 25 <= rc <= 33:
+         # RC 29 adds zoom controls. RC 30 adds the switcher, compact toolbar and session tabs.
+@@ -255,4 +259,3 @@
+             check(set(resolved) <= aligned, 'Android A-062 alignment incomplete')
+-            totals = {29: (122, 35), 30: (137, 38), 31: (137, 38)}
+-            matched, platform = totals.get(rc, (115, 35))
++            matched, platform = (137, 38) if rc >= 30 else (122, 35) if rc == 29 else (115, 35)
+             check(states == Counter(aligned=matched, platform=platform),

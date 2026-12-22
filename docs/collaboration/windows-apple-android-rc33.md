@@ -66,3 +66,13 @@
 ## 复核
 
 从包含 Apple 分支的 Windows 源码目录运行 `python -X utf8 -IB scripts/check_mobile_design.py --apple 2e5073f9446e2788639027db27d7e8a7a90e64de`。测试方法见 [Android 验证说明](../../tests/android/README.md)。
+### Apple 端复核
+
+[核对脚本补丁](../../patches/apple-88-android-rc33-checks.patch) 适用于 Apple `2e5073f`，一次添加 RC 32 和 RC 33。先在 Mac 端取回 Windows 分支，确认本地包含 `4bcc2f9`、`6fe5b49` 两个提交。若已有相同检查项，无需重复应用。补丁 SHA-256 为 `0d1f892f7f5134b3c225f2403bae1478e0ceda31e71b274b0896f0729fc491b9`。
+
+```sh
+python3 -B scripts/check-handy-mobile-controls.py --android-rc33
+python3 -B scripts/check-android-mac-lock.py --rc33 --covers --provider "$PROVIDER_JAR"
+```
+
+第二条的环境准备见[回环说明](windows-apple-check-87-android30.md)。本轮传输协议不变。Windows 已复核脚本的参数分派和传输类差异，Mac 原生回环与实机输入仍需在对应设备上验证。
