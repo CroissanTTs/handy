@@ -1,0 +1,112 @@
+diff --git a/scripts/check-apple-windows.py b/scripts/check-apple-windows.py
+--- a/scripts/check-apple-windows.py
++++ b/scripts/check-apple-windows.py
+@@ -51,4 +51,5 @@
+ REVIEWED_015_RC32 = "902266685c4d2f60a4e44bcf4ec3dc3dcb72a10b"
+ REVIEWED_015_RC33 = "900816fdde0c12744f075f17589cda57f5fb0265"
++REVIEWED_015_RC34 = "755333819fa8755ede3f0ba1e78c05866cf631b5"
+ REVIEWED_MENU_FIX = "71364838631e0af13cfa1a422ba46152e693df16"
+ # Only explicitly reviewed pins can be selected, even if new RCs appear remotely.
+@@ -68,4 +69,5 @@
+     32: (REVIEWED_015_RC32, "with optional short clipboard writes on the input channel"),
+     33: (REVIEWED_015_RC33, "desktop clipboard v1 with --rc15 --sessions-only clipboard"),
++    34: (REVIEWED_015_RC34, "desktop clipboard v1 with one recovery attempt, --rc15 --sessions-only clipboard"),
+ }
+ REVIEWED_015_DISPLAY_PHASE = "cfbee367b9953d2fc1c2904776246363d657d993"
+@@ -109,5 +111,5 @@
+     """Only the reviewed private functional fixture can use the one-worker codecs."""
+     if reviewed != REVIEWED_MENU_FIX and not any(reviewed == sha for sha, _ in REVIEWED_HOSTS.values()):
+-        raise ValueError("A single codec worker requires a reviewed RC 20–33 fixture")
++        raise ValueError("A single codec worker requires a reviewed RC 20–34 fixture")
+     for filename, old, new, expected in (
+         ("office_video.py", "self.workers = 4 if width * height >= 1280 * 720 and (os.cpu_count() or 1) >= 8 else 2",
+@@ -202,5 +204,5 @@
+                            help="W-031, fixed experimental peer and prepared mobile video only")
+     parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "caret", "handoff", "presence", "clipboard", "selected", "motion", "onset", "video", "scroll", "repeat", "both"), const="both",
+-                        help="test isolated TLS desktops with RC 12 or RC 14–32, RC 33 clipboard, or reviewed scroll and capture fixtures")
++                        help="test isolated TLS desktops with RC 12 or RC 14–32, RC 33–34 clipboard, or reviewed scroll and capture fixtures")
+     parser.add_argument("--display-clock", action="store_true",
+                         help="publish synthetic video surfaces at 60 Hz independently of desktop sampling")
+@@ -232,17 +234,18 @@
+                         help="use only the reviewed RC 32 private copy with the proposed A-067 text extension")
+     parser.add_argument("--clipboard-menu-fix", action="store_true",
+-                        help="test legacy paste with the post-RC 32 fix or RC 33 when a host lacks independent sync")
++                        help="test legacy paste with the post-RC 32 fix or RC 33–34 when a host lacks independent sync")
+     parser.add_argument("--preload-decoder", action="store_true",
+                         help="measure a single PyAV import during the release onset idle interval")
+     args = parser.parse_args()
+     host_rc = args.host_rc or 0
+-    product_clipboard = host_rc == 33
++    product_clipboard = host_rc in (33, 34)
++    clipboard_ref = {33: REVIEWED_015_RC33, 34: REVIEWED_015_RC34}.get(host_rc, REVIEWED_MENU_FIX)
+     if product_clipboard and not (args.rc15 and args.sessions_only == "clipboard"):
+-        parser.error("--rc15-33 needs --rc15 --sessions-only clipboard")
++        parser.error(f"--rc15-{host_rc} needs --rc15 --sessions-only clipboard")
+     if args.preview_clipboard_sync and not (args.rc15 and host_rc == 32 and args.sessions_only == "clipboard"):
+         parser.error("--preview-clipboard-sync requires --rc15 --rc15-32 --sessions-only clipboard")
+-    if args.clipboard_menu_fix and not (args.rc15 and host_rc in (32, 33) and args.sessions_only == "clipboard"
++    if args.clipboard_menu_fix and not (args.rc15 and host_rc in (32, 33, 34) and args.sessions_only == "clipboard"
+                                         and not args.preview_clipboard_sync):
+-        parser.error("--clipboard-menu-fix requires --rc15 with --rc15-32 or --rc15-33 "
++        parser.error("--clipboard-menu-fix requires --rc15 with --rc15-32 through --rc15-34 "
+                      "and --sessions-only clipboard without the preview")
+     host_selected = host_rc >= 28
+@@ -283,5 +286,5 @@
+         parser.error("--sessions-only selected requires --rc15 and --rc15-27 through --rc15-32")
+     if args.sessions_only == "clipboard" and host_rc < 25:
+-        parser.error("--sessions-only clipboard requires --rc15 and --rc15-25 through --rc15-33")
++        parser.error("--sessions-only clipboard requires --rc15 and --rc15-25 through --rc15-34")
+     if args.sessions_only == "presence" and not handoff_peer:
+         parser.error("--sessions-only presence requires --rc15 and --rc15-20 through --rc15-32")
+@@ -461,10 +464,11 @@
+         sys.path[:0] = [str(peer), str(ROOT)]
+         if args.clipboard_menu_fix:
+-            if reviewed != (REVIEWED_015_RC33 if product_clipboard else REVIEWED_MENU_FIX):
++            if reviewed != clipboard_ref:
+                 raise ValueError("Unexpected clipboard shortcut peer")
+             os.environ["HANDY_TEST_MENU_PASTE"] = "1"
+         elif product_clipboard:
+-            if reviewed != REVIEWED_015_RC33:
+-                raise ValueError("Unexpected RC 33 clipboard peer")
++            if reviewed != clipboard_ref:
++                raise ValueError("Unexpected desktop clipboard peer")
++            # Both shipped versions use the same Swift and Python sync fixture.
+             os.environ["HANDY_SYNC_RC33"] = "1"
+         elif args.preview_clipboard_sync:
+diff --git a/scripts/test_apple_windows_releases.py b/scripts/test_apple_windows_releases.py
+--- a/scripts/test_apple_windows_releases.py
++++ b/scripts/test_apple_windows_releases.py
+@@ -48,5 +48,5 @@
+                                       (31, 'scroll'), (31, 'repeat'), (31, 'selected'),
+                                       (32, 'scroll'), (32, 'repeat'), (32, 'clipboard'), (32, 'selected'),
+-                                      (31, 'onset'), (32, 'onset'), (33, 'clipboard')])
++                                      (31, 'onset'), (32, 'onset'), (33, 'clipboard'), (34, 'clipboard')])
+ def test_isolated_session_selects_correct_peer(monkeypatch, rc, mode):
+     assert select(monkeypatch, ['--rc15', f'--rc15-{rc}', '--sessions-only', mode]) == runner[f'REVIEWED_015_RC{rc}']
+@@ -75,10 +75,11 @@
+
+
+-def test_rc33_sync_and_menu_use_the_same_unmodified_source(monkeypatch):
+-    args = ['--rc15', '--rc15-33', '--sessions-only', 'clipboard']
++@pytest.mark.parametrize('rc', (33, 34))
++def test_sync_and_menu_use_the_same_unmodified_source(monkeypatch, rc):
++    args = ['--rc15', f'--rc15-{rc}', '--sessions-only', 'clipboard']
+     for extra in ([], ['--clipboard-menu-fix']):
+         inherited = dict(HANDY_SYNC_RC33='1', HANDY_TEST_MENU_PASTE='1', HANDY_SYNC_PREVIEW='1',
+                          HANDY_TEST_SYNC_VIEWER='1')
+-        assert select(monkeypatch, args + extra, inherited=inherited) == runner['REVIEWED_015_RC33']
++        assert select(monkeypatch, args + extra, inherited=inherited) == runner[f'REVIEWED_015_RC{rc}']
+         assert not inherited.keys() & os.environ.keys()
+
+@@ -149,4 +150,11 @@
+     ['--rc15', '--rc15-33', '--sessions-only', 'clipboard', '--preview-clipboard-sync'],
+     ['--rc15', '--rc15-33', '--low-load-interop'],
++    ['--rc15-34'],
++    ['--rc15', '--rc15-34'],
++    ['--rc15-link', '--rc15-34', '--sessions-only', 'clipboard'],
++    ['--rc15', '--rc15-34', '--sessions-only', 'onset'],
++    ['--rc15', '--rc15-34', '--sessions-only', 'clipboard', '--preview-clipboard-sync'],
++    ['--rc15', '--rc15-34', '--low-load-interop'],
++    ['--rc15', '--rc15-33', '--rc15-34', '--sessions-only', 'clipboard'],
+     ['--rc15', '--rc15-31', '--rc15-32'],
+     ['--rc15-link', '--rc15-31', '--paste-only', '--paste-input'],
