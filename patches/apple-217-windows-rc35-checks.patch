@@ -1,0 +1,218 @@
+diff --git a/scripts/check-apple-windows.py b/scripts/check-apple-windows.py
+--- a/scripts/check-apple-windows.py
++++ b/scripts/check-apple-windows.py
+@@ -51,4 +51,6 @@
+ REVIEWED_015_RC32 = "902266685c4d2f60a4e44bcf4ec3dc3dcb72a10b"
+ REVIEWED_015_RC33 = "900816fdde0c12744f075f17589cda57f5fb0265"
++REVIEWED_015_RC34 = "755333819fa8755ede3f0ba1e78c05866cf631b5"
++REVIEWED_015_RC35 = "e7193f5177af67b210ca00050ad8438272b1f190"
+ REVIEWED_MENU_FIX = "71364838631e0af13cfa1a422ba46152e693df16"
+ # Only explicitly reviewed pins can be selected, even if new RCs appear remotely.
+@@ -68,4 +70,6 @@
+     32: (REVIEWED_015_RC32, "with optional short clipboard writes on the input channel"),
+     33: (REVIEWED_015_RC33, "desktop clipboard v1 and motion, onset or video with --rc15 --sessions-only"),
++    34: (REVIEWED_015_RC34, "clipboard recovery or prepared Windows sender"),
++    35: (REVIEWED_015_RC35, "bounded estimate, prepared Windows sender, clipboard recovery"),
+ }
+ REVIEWED_015_DISPLAY_PHASE = "cfbee367b9953d2fc1c2904776246363d657d993"
+@@ -109,5 +113,5 @@
+     """Only the reviewed private functional fixture can use the one-worker codecs."""
+     if reviewed != REVIEWED_MENU_FIX and not any(reviewed == sha for sha, _ in REVIEWED_HOSTS.values()):
+-        raise ValueError("A single codec worker requires a reviewed RC 20–33 fixture")
++        raise ValueError("A single codec worker requires a reviewed RC 20–35 fixture")
+     for filename, old, new, expected in (
+         ("office_video.py", "self.workers = 4 if width * height >= 1280 * 720 and (os.cpu_count() or 1) >= 8 else 2",
+@@ -202,5 +206,5 @@
+                            help="W-031, fixed experimental peer and prepared mobile video only")
+     parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "caret", "handoff", "presence", "clipboard", "selected", "motion", "onset", "video", "scroll", "repeat", "both"), const="both",
+-                        help="test isolated TLS desktops with RC 12 or RC 14–32, RC 33 clipboard and motion, or reviewed scroll and capture fixtures")
++                        help="test isolated TLS desktops with RC 12 or RC 14–32, RC 33–35 clipboard and RC 33/35 motion, or reviewed scroll and capture fixtures")
+     parser.add_argument("--display-clock", action="store_true",
+                         help="publish synthetic video surfaces at 60 Hz independently of desktop sampling")
+@@ -208,5 +212,5 @@
+                         help="shift the artificial display once during warm-up for matched phase comparisons")
+     parser.add_argument("--synthetic-surface", choices=("pool", "opaque", "odd-copy", "odd-pool", "opaque-900", "opaque-720"),
+-                        help="compare 1080p, 900p, 720p or padded 1661 pixel inputs against Windows RC 31–33")
++                        help="compare 1080p, 900p, 720p or padded 1661 pixel inputs against Windows RC 31–33 or 35")
+     parser.add_argument("--timer-only", action="store_true",
+                         help="keep the synthetic 60 Hz offers but disable source phase tracking in the fixture")
+@@ -226,5 +230,5 @@
+                         help="verify one post-ACK name exchange with an approved mobile PC video session")
+     parser.add_argument("--weak-link", action="store_true",
+-                        help="use 180 ms RTT and 1800 kbps downstream for PC video or RC 32/33 release motion")
++                        help="use 180 ms RTT and 1800 kbps downstream for PC video or RC 32/33/35 release motion")
+     parser.add_argument("--prepared-motion", action="store_true",
+                         help="use the 16-frame ping-pong source from Windows video_path_probe")
+@@ -232,17 +236,26 @@
+                         help="use only the reviewed RC 32 private copy with the proposed A-067 text extension")
+     parser.add_argument("--clipboard-menu-fix", action="store_true",
+-                        help="test legacy paste with the post-RC 32 fix or RC 33 when a host lacks independent sync")
++                        help="test legacy paste with the post-RC 32 fix or RC 33–35 when a host lacks independent sync")
+     parser.add_argument("--preload-decoder", action="store_true",
+                         help="measure a single PyAV import during the release onset idle interval")
+     args = parser.parse_args()
+     host_rc = args.host_rc or 0
+-    product_clipboard = host_rc == 33 and args.sessions_only == "clipboard"
+-    if host_rc == 33 and not (args.rc15 and args.sessions_only in ("clipboard", "motion", "onset", "video")):
+-        parser.error("--rc15-33 needs --rc15 --sessions-only clipboard, motion, onset or video")
++    product_clipboard = host_rc in (33, 34, 35) and args.sessions_only == "clipboard"
++    film = args.rc15_video or args.rc15_video_mobile
++    # A-069 changes the Windows sender. The sessions-only motion checks
++    # exercise the opposite direction with a synthetic Mac host.
++    prepared_sender = (host_rc in (34, 35) and film and args.prepared_motion and not args.sessions_only
++                       and not args.pc_names and args.pc_phase is None
++                       and (film[1] == "auto" or (args.rc15_video_mobile and film[1] == "view")))
++    if host_rc == 34 and not (prepared_sender or (args.rc15 and product_clipboard)):
++        parser.error("--rc15-34 needs --rc15 --sessions-only clipboard or prepared automatic video")
++    if host_rc in (33, 35) and not prepared_sender and not (
++            args.rc15 and args.sessions_only in ("clipboard", "motion", "onset", "video")):
++        parser.error(f"--rc15-{host_rc} needs clipboard, motion, onset, video or RC 35 prepared automatic video")
+     if args.preview_clipboard_sync and not (args.rc15 and host_rc == 32 and args.sessions_only == "clipboard"):
+         parser.error("--preview-clipboard-sync requires --rc15 --rc15-32 --sessions-only clipboard")
+-    if args.clipboard_menu_fix and not (args.rc15 and host_rc in (32, 33) and args.sessions_only == "clipboard"
++    if args.clipboard_menu_fix and not (args.rc15 and host_rc in (32, 33, 34, 35) and args.sessions_only == "clipboard"
+                                         and not args.preview_clipboard_sync):
+-        parser.error("--clipboard-menu-fix requires --rc15 with --rc15-32 or --rc15-33 "
++        parser.error("--clipboard-menu-fix requires --rc15 with --rc15-32 through --rc15-35 "
+                      "and --sessions-only clipboard without the preview")
+     host_selected = host_rc >= 28
+@@ -258,6 +271,6 @@
+     if args.sessions_only and (not args.rc15 or not pause_peer or args.input_only):
+         parser.error("--sessions-only requires --rc15 and --rc15-12 or --rc15-14 through --rc15-32 without --input-only")
+-    if args.synthetic_surface and (not args.display_clock or host_rc not in (31, 32, 33)):
+-        parser.error("--synthetic-surface requires --display-clock and --rc15-31 through --rc15-33")
++    if args.synthetic_surface and (not args.display_clock or host_rc not in (31, 32, 33, 35)):
++        parser.error("--synthetic-surface requires --display-clock and --rc15-31 through --rc15-33 or --rc15-35")
+     if args.source_age_ms is not None and not args.display_clock:
+         parser.error("--source-age-ms requires --display-clock")
+@@ -268,6 +281,6 @@
+     if args.release_motion and args.sessions_only not in ("motion", "onset", "video"):
+         parser.error("--release-motion requires --sessions-only motion, onset or video")
+-    if args.sessions_only == "onset" and host_rc not in (31, 32, 33):
+-        parser.error("--sessions-only onset requires --rc15 with --rc15-31 through --rc15-33")
++    if args.sessions_only == "onset" and host_rc not in (31, 32, 33, 35):
++        parser.error("--sessions-only onset requires --rc15 with --rc15-31 through --rc15-33 or --rc15-35")
+     if args.preload_decoder and not (args.release_motion and args.sessions_only == "onset"):
+         parser.error("--preload-decoder requires --sessions-only onset --release-motion")
+@@ -277,11 +290,11 @@
+         parser.error("--sessions-only scroll requires --rc15 with --rc15-29 through --rc15-32")
+     if args.sessions_only == "video" and not (args.release_motion and native_end):
+-        parser.error("--sessions-only video requires --rc15 --release-motion and --rc15-24 through --rc15-33")
++        parser.error("--sessions-only video requires --rc15 --release-motion and --rc15-24 through --rc15-33 or --rc15-35")
+     if args.sessions_only == "motion" and host_rc < 23:
+-        parser.error("--sessions-only motion requires --rc15 and --rc15-23 through --rc15-33")
++        parser.error("--sessions-only motion requires --rc15 and --rc15-23 through --rc15-33 or --rc15-35")
+     if args.sessions_only == "selected" and host_rc < 27:
+         parser.error("--sessions-only selected requires --rc15 and --rc15-27 through --rc15-32")
+     if args.sessions_only == "clipboard" and host_rc < 25:
+-        parser.error("--sessions-only clipboard requires --rc15 and --rc15-25 through --rc15-33")
++        parser.error("--sessions-only clipboard requires --rc15 and --rc15-25 through --rc15-35")
+     if args.sessions_only == "presence" and not handoff_peer:
+         parser.error("--sessions-only presence requires --rc15 and --rc15-20 through --rc15-32")
+@@ -296,12 +309,11 @@
+     if args.input_only and not args.rc15:
+         parser.error("--input-only requires --rc15")
+-    film = args.rc15_video or args.rc15_video_mobile
+     if args.pc_phase is not None and (not args.rc15_video_mobile or not args.prepared_motion
+                                       or film[1] not in ("auto", "view")):
+         parser.error("--pc-phase requires --rc15-video-mobile LAB auto|view --prepared-motion")
+-    weak_motion = (args.weak_link and args.rc15 and host_rc in (32, 33) and args.sessions_only == "motion"
++    weak_motion = (args.weak_link and args.rc15 and host_rc in (32, 33, 35) and args.sessions_only == "motion"
+                    and args.release_motion)
+     if args.weak_link and not (film or weak_motion):
+-        parser.error("--weak-link requires PC video or RC 32/33 --rc15 --sessions-only motion --release-motion")
++        parser.error("--weak-link requires PC video or RC 32/33/35 --rc15 --sessions-only motion --release-motion")
+     if args.prepared_motion and not film:
+         parser.error("--prepared-motion is only available for the 0.15 PC video probe")
+@@ -461,10 +473,10 @@
+         sys.path[:0] = [str(peer), str(ROOT)]
+         if args.clipboard_menu_fix:
+-            if reviewed != (REVIEWED_015_RC33 if product_clipboard else REVIEWED_MENU_FIX):
++            if reviewed != (REVIEWED_HOSTS[host_rc][0] if product_clipboard else REVIEWED_MENU_FIX):
+                 raise ValueError("Unexpected clipboard shortcut peer")
+             os.environ["HANDY_TEST_MENU_PASTE"] = "1"
+         elif product_clipboard:
+-            if reviewed != REVIEWED_015_RC33:
+-                raise ValueError("Unexpected RC 33 clipboard peer")
++            if reviewed != REVIEWED_HOSTS[host_rc][0]:
++                raise ValueError("Unexpected desktop clipboard peer")
+             os.environ["HANDY_SYNC_RC33"] = "1"
+         elif args.preview_clipboard_sync:
+diff --git a/scripts/test_apple_windows_releases.py b/scripts/test_apple_windows_releases.py
+--- a/scripts/test_apple_windows_releases.py
++++ b/scripts/test_apple_windows_releases.py
+@@ -48,5 +48,6 @@
+                                       (31, 'scroll'), (31, 'repeat'), (31, 'selected'),
+                                       (32, 'scroll'), (32, 'repeat'), (32, 'clipboard'), (32, 'selected'),
+-                                      (31, 'onset'), (32, 'onset'), (33, 'clipboard'), (33, 'motion'), (33, 'onset')])
++                                      (31, 'onset'), (32, 'onset'), (33, 'clipboard'), (33, 'motion'), (33, 'onset'),
++                                      (34, 'clipboard'), (35, 'clipboard'), (35, 'motion'), (35, 'onset')])
+ def test_isolated_session_selects_correct_peer(monkeypatch, rc, mode):
+     assert select(monkeypatch, ['--rc15', f'--rc15-{rc}', '--sessions-only', mode]) == runner[f'REVIEWED_015_RC{rc}']
+@@ -75,11 +76,24 @@
+
+
+-def test_rc33_sync_and_menu_use_the_same_unmodified_source(monkeypatch):
+-    args = ['--rc15', '--rc15-33', '--sessions-only', 'clipboard']
++@pytest.mark.parametrize('rc', [33, 34, 35])
++def test_sync_and_menu_use_the_same_unmodified_source(monkeypatch, rc):
++    args = ['--rc15', f'--rc15-{rc}', '--sessions-only', 'clipboard']
+     for extra in ([], ['--clipboard-menu-fix']):
+         inherited = dict(HANDY_SYNC_RC33='1', HANDY_TEST_MENU_PASTE='1', HANDY_SYNC_PREVIEW='1',
+                          HANDY_TEST_SYNC_VIEWER='1')
+-        assert select(monkeypatch, args + extra, inherited=inherited) == runner['REVIEWED_015_RC33']
++        assert select(monkeypatch, args + extra, inherited=inherited) == runner[f'REVIEWED_015_RC{rc}']
+         assert not inherited.keys() & os.environ.keys()
++
++
++@pytest.mark.parametrize('rc', [34, 35])
++@pytest.mark.parametrize('target, strategy', [('video', 'auto'), ('video-mobile', 'auto'), ('video-mobile', 'view')])
++@pytest.mark.parametrize('weak', [False, True])
++def test_prepared_windows_sender_uses_the_selected_peer(monkeypatch, rc, target, strategy, weak):
++    args = [f'--rc15-{target}', 'LAB', strategy, f'--rc15-{rc}', '--prepared-motion']
++    if weak:
++        args.append('--weak-link')
++    stale = dict(HANDY_PC_MOTION_WEAK='1', HANDY_SYNC_RC33='1', HANDY_TEST_MENU_PASTE='1')
++    assert select(monkeypatch, args, inherited=stale) == runner[f'REVIEWED_015_RC{rc}']
++    assert not stale.keys() & os.environ.keys()
+
+
+@@ -92,5 +106,5 @@
+
+
+-@pytest.mark.parametrize('rc', [32, 33])
++@pytest.mark.parametrize('rc', [32, 33, 35])
+ def test_weak_motion_is_an_explicit_release_check(monkeypatch, rc):
+     args = ['--rc15', f'--rc15-{rc}', '--sessions-only', 'motion', '--release-motion', '--weak-link']
+@@ -102,5 +116,5 @@
+
+
+-@pytest.mark.parametrize('rc', [31, 32, 33])
++@pytest.mark.parametrize('rc', [31, 32, 33, 35])
+ @pytest.mark.parametrize('source', [None, 'pool', 'opaque', 'odd-copy', 'odd-pool', 'opaque-900', 'opaque-720'])
+ def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, rc, source):
+@@ -154,4 +168,24 @@
+     ['--rc15', '--rc15-33', '--sessions-only', 'clipboard', '--preview-clipboard-sync'],
+     ['--rc15', '--rc15-33', '--low-load-interop'],
++    ['--rc15', '--rc15-34', '--sessions-only', 'motion'],
++    ['--rc15', '--rc15-34', '--sessions-only', 'video', '--release-motion'],
++    ['--rc15', '--rc15-34', '--sessions-only', 'clipboard', '--preview-clipboard-sync'],
++    ['--rc15-link', '--rc15-34', '--sessions-only', 'clipboard'],
++    ['--rc15-video', 'LAB', 'auto', '--rc15-35'],
++    ['--rc15-video', 'LAB', 'office', '--prepared-motion', '--rc15-35'],
++    ['--rc15-video', 'LAB', 'view', '--prepared-motion', '--rc15-35'],
++    ['--rc15-video', 'LAB', 'auto', '--prepared-motion', '--rc15-33'],
++    ['--rc15-video-mobile', 'LAB', 'video', '--prepared-motion', '--rc15-34'],
++    ['--rc15-video-mobile', 'LAB', 'auto', '--prepared-motion', '--rc15-35', '--pc-names'],
++    ['--rc15-video-mobile', 'LAB', 'view', '--prepared-motion', '--rc15-35', '--sessions-only', 'video'],
++    ['--rc15-35'],
++    ['--rc15', '--rc15-35'],
++    ['--rc15-link', '--rc15-35', '--sessions-only', 'clipboard'],
++    ['--rc15', '--rc15-35', '--sessions-only', 'repeat'],
++    ['--rc15', '--rc15-35', '--sessions-only', 'motion', '--weak-link'],
++    ['--rc15', '--rc15-35', '--sessions-only', 'video', '--release-motion', '--clipboard-menu-fix'],
++    ['--rc15', '--rc15-35', '--sessions-only', 'clipboard', '--preview-clipboard-sync'],
++    ['--rc15', '--rc15-35', '--low-load-interop'],
++    ['--rc15', '--rc15-34', '--rc15-35'],
+     ['--rc15', '--rc15-31', '--rc15-32'],
+     ['--rc15-link', '--rc15-31', '--paste-only', '--paste-input'],

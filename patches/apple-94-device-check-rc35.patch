@@ -1,0 +1,127 @@
+diff --git a/docs/collaboration/handy-device-check.html b/docs/collaboration/handy-device-check.html
+--- a/docs/collaboration/handy-device-check.html
++++ b/docs/collaboration/handy-device-check.html
+@@ -240,4 +240,6 @@
+  <select id="route" aria-label="连接方向"></select>
+  <select id="suite" aria-label="Windows 和 Android 对照版本">
++  <option value="rc35a37">Windows 0.15 RC 35 · Android 0.15 RC 37</option>
++  <option value="rc34a37">Windows 0.15 RC 34 · Android 0.15 RC 37</option>
+   <option value="rc33a37" selected>Windows 0.15 RC 33 · Android 0.15 RC 37</option>
+   <option value="rc32a36">Windows 0.15 RC 32 · Android 0.15 RC 36</option>
+@@ -513,5 +515,5 @@
+ const suite90='rc31a34'
+ const suite89='rc29a34'
+-const pairedSuites=new Set([...availableSuites].filter(id=>/^rc(?:28|29|30|31|32|33)a\d{2}$/.test(id)))
++const pairedSuites=new Set([...availableSuites].filter(id=>/^rc(?:28|29|30|31|32|33|34|35)a\d{2}$/.test(id)))
+ const mixedBuild=build=>availableBuilds.has(build)&&build.includes('mac')
+ function buildKey(id,selection=$('build').value){
+@@ -595,5 +597,6 @@
+   const release=pairedWindows()
+   // RC 32 first shipped with Android 36. Only Android changed between 31/34 and 31/35.
+-  const suite=(release>=32||(id.startsWith('android')&&androidBuild===35))?'w'+release+'a'+androidBuild:
++  const suite=id==='androidmac'&&androidBuild===37&&release>=33?'w33a37':
++   (release>=32||(id.startsWith('android')&&androidBuild===35))?'w'+release+'a'+androidBuild:
+    release>=30&&id.includes('pc')?'w'+release+'a'+(id==='androidpc'?androidBuild:34):
+    release>=29&&(id!=='androidmac'||androidBuild!==25)?'w29a'+(id.startsWith('android')?androidBuild:25):
+@@ -654,4 +657,7 @@
+  const overlapping='将右 Ctrl 映射为右 '+(macHost?'⌘':'Win')+'，实体右 ⌘ 保持默认。按住两键，松开右 Ctrl，目标键应仍保持按下。最后松开右 ⌘ 时，目标键才应松开。交换按下、松开顺序再试。切换布局或失焦也应松键。'
+  const required=[
++ ...(!macHost&&windowsBuild>=35?[
++   ['restoreWin35','Windows 停下后的最后一帧','用自动画面档播放无隐私内容的测试视频，随后暂停在有明显标记的画面。保持鼠标静止，确认两端最后一帧相同。记录开始播放时的停顿、暂停后等待时间及画面是否恢复清晰。',true]
++ ]:[]),
+  ...(macHost&&hostBuild>=94?[
+    ['restore94','网络拥塞后恢复','开启自动或视频优先。滚动长页或切换桌面，网络恢复时核对最新画面和光标。停下后也应补齐画面，无需再次移动鼠标。记录最长停顿、首个清晰画面的等待时间和断开原因。',true]
+@@ -940,4 +946,10 @@
+  ]
+  const extra=[
++ ...(appleMobile&&build>=93||android&&androidBuild>=37?[
++   ['keyboardIcons37','键盘与工具栏图标','横屏、竖屏各试一次。打开系统键盘，收起再弹出，再切到电脑键盘。检查收起、弹出和切换按钮的图标方向与动作相符，没有用文字或符号代替。核对工具栏展开和折叠，点按不能穿透。']
++ ]:[]),
++ ...(id==='pcmac'&&windowsBuild>=34&&hostBuild>=93?[
++   ['clipboardResume34','Windows 剪贴板恢复','在两端已允许剪贴板的测试桌面检查。若只有同步意外中断，确认原文字不会重复粘贴，恢复后新复制的测试文字可以同步。主动关闭后应保持关闭。未遇到中断的部分可保留待测。']
++ ]:[]),
+  ...(macHost&&hostBuild>=91?[
+    ['surface91','直接使用采集帧','在 Mac 的「共享本机」展开「本次画面发送统计」。全屏播放测试视频，记录「直接使用采集帧」「直接写入编码缓冲」与 H.264 总帧数。第一项为 0 时也可能命中第二项。再拖窗、停住、移动光标、恢复播放，检查右边缘、最底行、偏色和残影。未出现 H.264 时保留待测。']
+@@ -1203,7 +1215,7 @@
+  const clean={}
+  for(const id of Object.keys(routes)){
+-  const pair=key.match(/^handy-check-w(28|29|30|31|32|33)a(\d{2})-/)
++  const pair=key.match(/^handy-check-w(28|29|30|31|32|33|34|35)a(\d{2})-/)
+   if(pair&&!pairedSuites.has('rc'+pair[1]+'a'+pair[2]))continue
+-  const current=key.match(/^handy-check-(?:w[45]a3|w[678]a4|w9a5|w12a6|w14a7|w1[56789]a8|w20a9|w21a1[01]|w22a1[23]|w23a14|w24a16|w25a17|w26a20|w27a2[12]|w(?:28|29|30|31|32|33)a\d{2})-(?:(47|[5-9][0-9])-)?([a-z]+)$/)
++  const current=key.match(/^handy-check-(?:w[45]a3|w[678]a4|w9a5|w12a6|w14a7|w1[56789]a8|w20a9|w21a1[01]|w22a1[23]|w23a14|w24a16|w25a17|w26a20|w27a2[12]|w(?:28|29|30|31|32|33|34|35)a\d{2})-(?:(47|[5-9][0-9])-)?([a-z]+)$/)
+   if(current){
+    if(current[2]!==id)continue
+diff --git a/scripts/check-handy-ui-preview.cjs b/scripts/check-handy-ui-preview.cjs
+--- a/scripts/check-handy-ui-preview.cjs
++++ b/scripts/check-handy-ui-preview.cjs
+@@ -16,6 +16,9 @@
+   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
+   await page.goto(sheet)
+-  assert.equal(await page.inputValue("#build"),"94")
+-  assert.equal(await page.inputValue("#suite"),"rc33a37")
++  const checkDefaultSheet=async()=>{
++    assert.equal(await page.inputValue("#build"),"94")
++    assert.equal(await page.inputValue("#suite"),"rc33a37")
++  }
++  await checkDefaultSheet()
+   const routes75=['androidmac','pcmac','phone','pad','androidpc','macpc','phonepc','padpc']
+   // RC 23 and Android 14 have their own history. Old hashes must still
+@@ -31,4 +34,41 @@
+   const predecessors=[90,89,88,87,86,85,84,83,82,81,80,79,78,75]
+   const apple92=['92',...[91,...predecessors].map(n=>'92mac'+n),...predecessors.map(n=>n+'mac92')]
++  if(process.argv.length===2||process.argv.includes('--rc35')){
++    for(const build of ['93','94','94mac93','93mac94']){
++      for(const route of routes75){
++        const macHost=['pcmac','androidmac','phone','pad'].includes(route)
++        const desktop=['macpc','pcmac'].includes(route)
++        const old=await openRelease(build,route,'rc33a37')
++        for(const rc of [34,35]){
++          const {ids,key,version}=await openRelease(build,route,'rc'+rc+'a37')
++          assert.equal(ids.includes('restoreWin35'),!macHost&&rc>=35)
++          assert.equal(ids.includes('clipboardResume34'),route==='pcmac')
++          assert.equal(ids.includes('keyboardIcons37'),!desktop)
++          assert.equal(ids.includes('desktopSync93'),desktop)
++          assert.equal(version.includes('Windows 0.15 RC '+rc),route.includes('pc'))
++          assert.equal(key===old.key,!route.includes('pc'),route+' '+key)
++          assert.equal(new Set(ids).size,ids.length)
++        }
++      }
++    }
++    for(const [route,item] of [['macpc','restoreWin35'],['pcmac','clipboardResume34'],['androidpc','keyboardIcons37']]){
++      const current=await openRelease('94',route,'rc35a37')
++      await page.click('[data-id='+item+'] [data-status=issue]')
++      await page.reload()
++      assert.equal(await page.getAttribute('[data-id='+item+'] [data-status=issue]','aria-pressed'),'true')
++      assert.match(await page.inputValue('#note'),/　有问题(?:\r?\n|$)/)
++      for(const rc of [33,34]){
++        const old=await openRelease('94',route,'rc'+rc+'a37')
++        assert.notEqual(current.key,old.key)
++        assert.equal(await page.locator('[data-id='+item+'] [data-status=issue][aria-pressed=true]').count(),0)
++        assert.doesNotMatch(await page.inputValue('#note'),/　有问题(?:\r?\n|$)/)
++      }
++      await openRelease('94',route,'rc35a37')
++      await page.click('[data-id='+item+'] [data-status=pending]')
++    }
++    assert.deepEqual(bad,[])
++    console.log('64 explicit Windows RC 34/35 routes, Android RC 37, mobile keyboard icons and saved endpoints passed')
++    if(process.argv.includes('--rc35'))return
++  }
+   if(process.argv.length===2||process.argv.includes('--apple94')){
+     for(const build of ['93','94','92mac93','93mac92','94mac92','92mac94','94mac93','93mac94']){
+@@ -54,5 +94,6 @@
+       await openRelease('94',route,'rc33a37')
+       await page.reload()
+-      assert.match(await page.inputValue('#note'),/有问题/)
++      assert.equal(await page.getAttribute('[data-id='+item+'] [data-status=issue]','aria-pressed'),'true')
++      assert.match(await page.inputValue('#note'),/　有问题(?:\r?\n|$)/)
+       await page.click('[data-id='+item+'] [data-status=pending]')
+     }
+@@ -1679,6 +1720,5 @@
+   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
+   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
+-  assert.equal(await page.inputValue("#build"),"92")
+-  assert.equal(await page.inputValue("#suite"),"rc31a34")
++  await checkDefaultSheet()
+   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
+   const pair=async(build,route)=>{
