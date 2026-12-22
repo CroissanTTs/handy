@@ -1,5 +1,7 @@
 # 在独立 Android 模拟器验证画面与输入
 
+Android RC 32 在 `tablet/TabletUiTest.java` 复核 Apple 88 的光标形状与热点。覆盖 5 个窗口、3 种密度、4 种视口状态、3 档光标及两种权限下的指针绘制。JVM 的 `OfficeActivityLifecycleTest` 与 `OfficeDesktopLifecycleTest` 检查底图复用、累计确认顺序、源尺寸变化以及箭头轮廓复用，见[逐项依据](../../docs/collaboration/windows-apple-android-rc32.md)。
+
 Android RC 31 在 `tablet/KeyboardParityTest.java` 中对照 Apple 构建 87 的横竖屏标题、修饰键与两种粘贴操作。授权切换额外覆盖 API 21 和 34。所有输入、目标和授权均为模拟数据，详见 [A-063 逐项记录](../../docs/collaboration/windows-apple-android-rc31.md)。
 
 Android RC 30 的界面回归见 `tablet/SessionChromeParityTest.java` 和 `tablet/WorkspaceParityTest.java`。前者检查窄屏适配、只读限制、输入草稿、变换和切换列表，后者检查后台标签、同名设备、授权降级、重试和弹窗互斥。两者使用合成会话，具体范围见[构建 87 对照记录](../../docs/collaboration/windows-apple-android-rc30.md)。

@@ -398,7 +398,9 @@ public final class OfficeActivityLifecycleTest {
                 void pinch(float x,float y,float u,float v,float factor){zoom*=factor;}
                 void revealCursor(int x,int y){revealX=x;revealY=y;}
                 public void setContentVisible(boolean v){content=v;}boolean bitmap;boolean hasBitmap(){return bitmap;}
-                void apply(Batch b)throws java.io.IOException{if(!b.frame.patches.isEmpty())bitmap=true;}
+                int applied;
+                boolean stableBitmap(int w,int h){return bitmap&&content&&visibility==VISIBLE&&completions.isEmpty();}
+                void apply(Batch b)throws java.io.IOException{applied++;if(!b.frame.patches.isEmpty())bitmap=true;}
                 void afterDraw(Runnable r){completions.add(r);}void cancelDraw(){completions.clear();}public void paint(){if(content&&visibility==VISIBLE){var ready=new java.util.ArrayList<>(completions);completions.clear();for(Runnable r:ready)r.run();}}
                 public void close(){cancelDraw();}
                 void retireSource(){cancelDraw();bitmap=false;}
@@ -1277,7 +1279,12 @@ public final class OfficeActivityLifecycleTest {
                     check(viewCursor.active&&viewCursor.edgeMarker&&viewCursor.shown&&viewCursor.x==0&&viewCursor.y==0,"viewer shows the top-left cursor on the first frame");
                     check(viewConnection.acks.equals(java.util.List.of(70L))&&!viewOverlay.ready&&!viewOverlay.statsVisible,"first painted frame is acknowledged and leaves the calibration corners clear");
                     OfficeFrame lower=new OfficeFrame(71,false,false);lower.cursorX=799;lower.cursorY=399;
-                    reader(()->viewEvents.onFrame(lower));Handler.drain();viewPng.paint();
+                    int stableComposites=viewPng.applied,stableSamples=viewConnection.presented;
+                    reader(()->viewEvents.onFrame(lower));Handler.drain();
+                    check(viewPng.completions.isEmpty()&&viewPng.applied==stableComposites,
+                            "a cursor-only packet on a settled desktop must not run the bitmap compositor");
+                    check(viewConnection.acks.equals(java.util.List.of(70L,71L))&&viewConnection.presented==stableSamples,
+                            "acknowledge pointer movement without claiming an extra desktop frame");
                     check(viewCursor.x==799&&viewCursor.y==399,"viewer follows cursor frames with no prior driver status");
                     viewer.showDisplaySettings();
                     check(!java.util.Arrays.asList(android.app.AlertDialog.options).contains("浏览与缩放"),
@@ -1293,6 +1300,33 @@ public final class OfficeActivityLifecycleTest {
                     reader(()->viewEvents.onFrame(hidden));Handler.drain();viewPng.paint();
                     check(!viewCursor.shown,"viewer respects the host cursor visibility");
                     check(magnifier.x==-1&&magnifier.y==-1,"hidden cursor also hides the locate action");
+                    for(int move=0;move<120;move++) {
+                        OfficeFrame f=new OfficeFrame(73+move,false,false);
+                        f.cursorX=30+move;f.cursorY=40+move;
+                        reader(()->viewEvents.onFrame(f));Handler.drain();
+                        check(viewCursor.x==f.cursorX&&viewCursor.y==f.cursorY&&viewCursor.shown,
+                                "pointer movement must not wait for a desktop draw");
+                        check(viewPng.applied==stableComposites&&viewPng.completions.isEmpty()&&
+                                viewConnection.acks.get(3+move)==f.sequence&&viewConnection.presented==stableSamples,
+                                "idle pointer stream releases slots without replaying the old bitmap");
+                    }
+                    OfficeFrame pixels=new OfficeFrame(193,false,true);
+                    reader(()->viewEvents.onFrame(pixels));Handler.drain();
+                    check(viewPng.applied==stableComposites+1&&viewConnection.acks.size()==123,
+                            "a real delta must still wait for paint");
+                    reader(()->viewEvents.onFrame(new OfficeFrame(194,false,false)));Handler.drain();
+                    check(viewConnection.acks.size()==123,"a pointer must never acknowledge an unpainted delta");
+                    viewPng.paint();
+                    check(viewConnection.acks.subList(123,125).equals(java.util.List.of(193L,194L))&&
+                            viewConnection.presented==stableSamples+1,"one actual draw, ordered ACKs");
+                    OfficeFrame part=new OfficeFrame(195,false,true);part.last=false;
+                    OfficeFrame tail=new OfficeFrame(195,false,false);tail.first=false;
+                    reader(()->viewEvents.onFrame(part));Handler.drain();
+                    reader(()->viewEvents.onFrame(tail));Handler.drain();
+                    check(viewConnection.acks.size()==125,"an empty final slice is not a cursor-only frame");
+                    viewPng.paint();
+                    check(viewConnection.acks.get(125)==195L&&viewConnection.presented==stableSamples+2,
+                            "a split bitmap counts only on presentation");
                     viewConnection.version2=false;
                     viewOverlay.input.sendMouseMove((short)4,(short)5);viewOverlay.input.sendMouseButtonDown((byte)1);
                     viewOverlay.input.sendMouseHighResScroll((short)120);viewOverlay.input.sendKeyboardInput((short)8,(byte)0,(byte)0,(byte)0);viewOverlay.input.sendUtf8Text("test");
@@ -1318,6 +1352,17 @@ public final class OfficeActivityLifecycleTest {
                             "traffic comes from the selected desktop connection only");
                     delayed.inputBound=true;delayedEvents.onInputReady();Handler.drain();
                     check(delayedPanel.ready,"late input authentication enables the painted desktop without waiting for another frame");
+                    OfficeDesktopView liveBase=(OfficeDesktopView)get(waiting,"desktop");
+                    reader(()->delayedEvents.onFrame(new OfficeFrame(2,false,false)));Handler.drain();
+                    check(liveBase.completions.isEmpty()&&delayed.acks.equals(java.util.List.of(1L,2L))&&delayed.presented==1,
+                            "an authorized controller also moves the pointer independently");
+                    delayed.inputBound=false;
+                    reader(()->delayedEvents.onFrame(new OfficeFrame(3,false,false)));Handler.drain();
+                    check(delayed.acks.size()==2&&!liveBase.completions.isEmpty(),
+                            "while input is gated keep the presentation barrier");
+                    liveBase.paint();
+                    delayed.inputBound=true;delayedEvents.onInputReady();Handler.drain();
+                    check(delayed.acks.size()==3&&delayedPanel.ready,"presentation still completes before input returns");
                     check(pendingToolbar.getVisibility()==View.VISIBLE&&pendingPage.getVisibility()==View.GONE,
                             "late binding must finish the transition without a second frame");
                     delayedPanel.requesting=true;waiting.onPause();

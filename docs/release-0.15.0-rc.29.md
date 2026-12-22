@@ -1,6 +1,6 @@
-# Handy Windows RC 29 与 Android RC 31
+# Handy Windows RC 29 与 Android RC 32
 
-Windows 解压 `Handy-Windows-0.15.0-rc.29.zip`，在完整目录中打开 `Handy.exe`。本次更新 Windows 控制端的画面解码。移动端可独立安装 `Handy-Android-0.15.0-rc.31.apk`，参见[移动端键盘与剪贴板](release-android-0.15.0-rc.31.md)。此前的 Android RC 30 仍然可用。手机和 Mac 无需为本次解码改动重新配对。
+Windows 解压 `Handy-Windows-0.15.0-rc.29.zip`，在完整目录中打开 `Handy.exe`。本次更新 Windows 控制端的画面解码。移动端可独立安装 `Handy-Android-0.15.0-rc.32.apk`，参见[移动端光标与画面更新](release-android-0.15.0-rc.32.md)。此前的 Android RC 31 仍然可用。手机和 Mac 无需为本次解码改动重新配对。
 
 ## 滚动长文档
 
@@ -25,6 +25,6 @@ Windows 解压 `Handy-Windows-0.15.0-rc.29.zip`，在完整目录中打开 `Hand
 
 ## 移动端与共享
 
-[Android 移动控件核对](collaboration/windows-apple-android-rc31.md) 和 [Apple 87 核对说明](collaboration/windows-apple-check-87-android30.md) 分别对应界面和版本记录。Windows RC 28 的实机记录仅适用于原版本。请为新组合单独记录结果。
+[Android 移动控件核对](collaboration/windows-apple-android-rc32.md) 和 [先前的键盘核对](collaboration/windows-apple-android-rc31.md) 分别对应界面和版本记录。Windows RC 28 的实机记录仅适用于原版本。请为新组合单独记录结果。
 
 [临时共享操作](release-0.15.0-rc.28.md) 继续适用。仅显示、键鼠、文件和剪贴板均按实际授权生效。

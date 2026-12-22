@@ -32,7 +32,8 @@ public final class OfficeDesktopLifecycleTest {
             package android.graphics; public class Path {
                 public float x,y,left,top,right,bottom;public int curves,segments;public boolean straight;
                 public void reset(){curves=segments=0;straight=false;}
-                public void moveTo(float x,float y){this.x=left=right=x;this.y=top=bottom=y;}
+                public static int starts;
+                public void moveTo(float x,float y){starts++;this.x=left=right=x;this.y=top=bottom=y;}
                 private void add(float a,float b){left=Math.min(left,a);top=Math.min(top,b);right=Math.max(right,a);bottom=Math.max(bottom,b);}
                 public void quadTo(float a,float b,float c,float d){segments++;curves++;add(a,b);add(c,d);}
                 public void lineTo(float a,float b){if(segments++==0)straight=true;add(a,b);}
@@ -131,14 +132,15 @@ public final class OfficeDesktopLifecycleTest {
                 public int shapes;
                 public void drawPath(Path path,Paint paint) {
                     if(shapes++%2==0){
-                        cursorX=path.x;cursorY=path.y;curves=path.curves;
+                        cursorX=dx+path.x*sx;cursorY=dy+path.y*sy;curves=path.curves;
                         if(!path.straight||path.left!=path.x||path.top!=path.y)
                             throw new AssertionError("outer tip must start exactly at the hotspot with a straight edge");
-                        cursorWidth=path.right-path.x;cursorHeight=path.bottom-path.y;
-                    } else if(!path.straight||path.x<=cursorX||path.y<=cursorY)
+                        cursorWidth=(path.right-path.x)*sx;cursorHeight=(path.bottom-path.y)*sy;
+                    } else if(!path.straight||dx+path.x*sx<=cursorX||dy+path.y*sy<=cursorY)
                         throw new AssertionError("white core should follow tip inside the dark rim");
                 }
-                public void drawCircle(float x,float y,float radius,Paint paint) {}
+                public int circles;
+                public void drawCircle(float x,float y,float radius,Paint paint) {circles++;}
                 public void drawBitmap(Bitmap source,float x,float y,Paint paint) {
                     filtered=paint.filtered;
                     drawBitmap(source,new Rect(0,0,source.getWidth(),source.getHeight()),new Rect((int)x,(int)y,(int)x+source.getWidth(),(int)y+source.getHeight()),paint);
@@ -407,7 +409,7 @@ public final class OfficeDesktopLifecycleTest {
                     near(video.sx,2);near(video.sy,2);
                     near(video.tx+300*video.sx,325);near(video.ty+250*video.sy,278);
                     Canvas trace=new Canvas(null);
-                    cursor.onDraw(trace);near(trace.cursorX,325);near(trace.cursorY,278);
+                    cursor.onDraw(trace);near(trace.cursorX,325.5f);near(trace.cursorY,278.5f);
                     check(trace.curves>=3&&trace.shapes==2,"sharp tip, curved shoulders and heel, with a high contrast rim");
                     float baseWidth=trace.cursorWidth,baseHeight=trace.cursorHeight;
                     check(baseWidth>10&&baseWidth<=13.25f&&baseHeight>13&&baseHeight<=16&&cursor.pointerSize()==1,"compact default size");
@@ -418,27 +420,54 @@ public final class OfficeDesktopLifecycleTest {
                         cursor.setPointerSize(option);
                         cursor.onDraw(trace);
                         float factor=option==0?.8f:option==2?1.33f:1;
-                        near(trace.cursorX,325);near(trace.cursorY,278);
+                        near(trace.cursorX,325.5f);near(trace.cursorY,278.5f);
                         near(trace.cursorWidth,baseWidth*factor);near(trace.cursorHeight,baseHeight*factor);
                         check(cursor.pointerSize()==(option==0||option==2?option:1),"unknown preference uses default");
                         near(video.sx,2);near(video.sy,2);
                     }
                     cursor.reading(true);
                     cursor.onDraw(trace);
-                    near(trace.cursorX,video.tx+300*video.sx);near(trace.cursorY,video.ty+250*video.sy);
+                    near(trace.cursorX,video.tx+300.25f*video.sx);near(trace.cursorY,video.ty+250.25f*video.sy);
                     screen.pinch(200,210,200,210,1.3f);
                     cursor.onDraw(trace);
-                    near(trace.cursorX,video.tx+300*video.sx);near(trace.cursorY,video.ty+250*video.sy);
+                    near(trace.cursorX,video.tx+300.25f*video.sx);near(trace.cursorY,video.ty+250.25f*video.sy);
                     cursor.reading(false);cursor.onDraw(trace);
-                    near(trace.cursorX,325);near(trace.cursorY,278);near(video.sx,2);
+                    near(trace.cursorX,325.5f);near(trace.cursorY,278.5f);near(video.sx,2);
                     screen.pinch(120,130,240,260,100);
                     near(video.sx,8);
                     screen.revealCursor(1919,1079);
                     check(screen.screenX(1919)<960 && screen.screenY(1079)<600,"moving pointer stays visible in crop");
                     screen.fitToScreen();near(video.sx,1);near(video.tx,0);near(video.ty,0);
                     near(screen.screenX(600),300);near(screen.screenY(440),250);
+                    int oldPaths=android.graphics.Path.starts,oldDraws=screen.invalidations;
+                    for(int i=0;i<240;i++) {
+                        cursor.setPosition(600+i,440+i);
+                        cursor.onDraw(trace);
+                        near(trace.cursorX,screen.viewport().screenX(600.5f+i));
+                        near(trace.cursorY,screen.viewport().screenY(440.5f+i));
+                        check(screen.viewport().pixelAt(trace.cursorX,trace.cursorY)==(((440+i)<<16)|(600+i)),
+                                "the tip must round-trip to the intended desktop pixel");
+                        near(trace.cursorWidth,baseWidth);near(trace.cursorHeight,baseHeight);
+                    }
+                    check(android.graphics.Path.starts==oldPaths&&screen.invalidations==oldDraws,
+                            "moving a stable pointer must reuse the paths and leave the desktop untouched");
+                    cursor.setEdgeMarker(true);
+                    Canvas viewer=new Canvas(null);
+                    cursor.onDraw(viewer);
+                    check(viewer.shapes==2&&viewer.circles==0,"same arrow on the view-only desktop");
+                    cursor.setPosition(1919,1079);cursor.onDraw(viewer);
+                    check(viewer.circles==2,"last column stays locatable for remote calibration");
+                    cursor.setEdgeMarker(false);
                     screen.pinch(300,250,300,250,3);
+                    cursor.setPosition(600,440);
                     cursor.setDesktop(1280,720);near(video.sx,1);near(video.tx,0);near(video.ty,0);
+                    Canvas resized=new Canvas(null);cursor.onDraw(resized);
+                    check(resized.shapes==0,"a new desktop cannot borrow old coordinates");
+                    cursor.setPosition(600,440);cursor.onDraw(resized);
+                    check(resized.shapes==2,"a matching numerical pixel is valid when explicitly reacquired");
+                    near(resized.cursorX,screen.viewport().screenX(600.5f));near(resized.cursorY,screen.viewport().screenY(440.5f));
+                    cursor.setPosition(1280,0);cursor.onDraw(resized);
+                    check(resized.shapes==2,"invalid coordinates should not draw a pointer");
                     cursor.close();screen.close();
                 }
                 private static byte[] image(String format,int width,int height,int color) throws Exception {
@@ -867,7 +896,20 @@ public final class OfficeDesktopLifecycleTest {
                     videoOverlay();
                     OfficeDesktopView pc=new OfficeDesktopView(new Context());
                     OfficeDesktopView.Decoder mac=new OfficeDesktopView.Decoder();mac.enablePcVisuals();mac.enablePcVideoPatches(true);
+                    check(!pc.stableBitmap(4,2),"no cursor fast path before the first picture");
                     apply(pc,mac,visual(1));
+                    check(pc.stableBitmap(4,2)&&!pc.stableBitmap(5,2)&&!pc.stableBitmap(4,3),
+                            "the bitmap must still match both remote dimensions");
+                    pc.setContentVisible(false);check(!pc.stableBitmap(4,2),"hidden source");
+                    pc.setContentVisible(true);pc.setCursorShown(true);
+                    check(!pc.stableBitmap(4,2),"combined cursor needs a bitmap repaint");
+                    pc.setCursorShown(false);
+                    pc.afterDraw(()->{});
+                    check(!pc.stableBitmap(4,2),"do not overtake an outstanding paint");
+                    pc.w=4;pc.h=2;pc.onSizeChanged(4,2,0,0);
+                    Bitmap presented=Bitmap.createBitmap(4,2,Bitmap.Config.ARGB_8888);
+                    pc.onDraw(new Canvas(presented));presented.recycle();
+                    check(pc.stableBitmap(4,2),"settled desktop can accept independent movement");
                     Bitmap base=(Bitmap)field(pc,"desktop");
                     apply(pc,mac,scrollAndPatch(2));
                     check(base.pixels[6]==0xffaabbcc&&base.pixels[7]!=0xffaabbcc,"Mac PNG dot modifies the JPEG in place");

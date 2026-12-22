@@ -91,6 +91,10 @@ def test_local_git_review_reports_missing_and_changed_candidate(tmp_path, monkey
             return "b" * 40
         assert args[0] == "diff" and "--no-ext-diff" in args and "--no-textconv" in args
         assert "AppleApp/Mobile.xcassets/" in args
+        assert "--no-renames" in args
+        assert "ipad/Sources/OfficeDisplayCore/OfficeDisplaySurface.swift" in args
+        assert "ipad/Sources/OfficeDisplayCore/DesktopViewport.swift" in args
+        assert "ipad/Sources/OfficeDisplayCore/PCMobile*.swift" in args
         return ""
 
     monkeypatch.setattr(design, "git", git)
@@ -102,3 +106,30 @@ def test_local_git_review_reports_missing_and_changed_candidate(tmp_path, monkey
     candidate = TABLE.replace("键盘带下折角", "折角")
     assert design.check("local") == 1
     assert "M01.1  图标" in capsys.readouterr().out
+
+def test_shared_keyboard_graphics_and_layout_are_reviewed_even_with_unchanged_rows():
+    index = ("| [M16 输入](#m16) | [标题](handy-design-v2.html#keyboard) |\n"
+             "| [M17 键盘](#m17) | [标题](handy-design-v2.html#keyboard) |\n")
+    table = index + TABLE
+    other = index.replace("#keyboard)", "#compact)", 1) + TABLE
+    path = design.DOCS + "handy-design-v2/keyboard.png"
+    assert design.artwork(table, table, []) == []
+    assert design.artwork(table, table, [path]) == ["M16、M17  原稿图片 keyboard"]
+    assert design.artwork(table, other, []) == ["M16  原稿索引"]
+    assert design.artwork(table, table, [path.replace("keyboard", "mac")]) == []
+
+
+def test_keyboard_notes_and_hotspots_are_reviewed_without_counting_a_new_control():
+    index = "| [M17 键盘](#m17) | [粘贴](handy-design-v2.html#mini) |\n"
+    original = '<script type="application/json" id="sheets">{"mini":{"tip":"粘贴","tap":[1,2]}}</script>'
+    table = index + TABLE
+    assert design.artwork(table, table, [], (original, original)) == []
+    for old, new in (("粘贴", "剪贴板"), ("[1,2]", "[2,1]")):
+        changed = original.replace(old, new)
+        assert design.artwork(table, table, [], (original, changed)) == ["M17  原稿说明或热区 mini"]
+    missing = '<script id="sheets">{}</script>'
+    path = design.DOCS + "handy-design-v2/mini.png"
+    assert design.artwork(table, table, [path], (missing, original)) == ["M17  新增原稿 mini"]
+    assert design.artwork(table, table, [path], (original, missing)) == ["M17  移除原稿 mini"]
+    with pytest.raises(ValueError, match="原稿"):
+        design.artwork(table, table, [], (original, "<script></script>"))

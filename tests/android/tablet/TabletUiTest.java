@@ -927,6 +927,71 @@ public class TabletUiTest {
         image.recycle();pointer.close();desktop.close();overlay.close();
     }
 
+    @Test public void cursorTipTracksThePixelCenterAcrossRotationZoomAndKeyboardInsets() {
+        for (int dpi : new int[]{160,320,420}) {
+            Context app=RuntimeEnvironment.getApplication();
+            Configuration config=new Configuration(app.getResources().getConfiguration());
+            config.densityDpi=dpi;
+            checkPointer(new ContextThemeWrapper(app.createConfigurationContext(config),
+                    android.R.style.Theme_Material_NoActionBar),dpi);
+        }
+    }
+
+    private static void checkPointer(Context activity,int dpi) {
+        OfficeDesktopView desktop=new OfficeDesktopView(activity);
+        OfficeCursorOverlay cursor=new OfficeCursorOverlay(activity,desktop);
+        cursor.setDesktop(1661,1080);
+        cursor.setActive(true);
+        assertEquals(dpi,cursor.getResources().getDisplayMetrics().densityDpi);
+        int x=830,y=540;
+        Bitmap actual=Bitmap.createBitmap(64,64,Bitmap.Config.ARGB_8888);
+        Bitmap expected=Bitmap.createBitmap(64,64,Bitmap.Config.ARGB_8888);
+        try {
+            for(int[] window:new int[][]{{390,844},{844,390},{1180,820},{820,1180},{844,190}}) {
+                int w=window[0],h=window[1];
+                layout(desktop,w,h);
+                layout(cursor,w,h);
+                desktop.fitToScreen();
+                cursor.setPosition(x,y);
+                for(int state=0;state<4;state++) {
+                    switch(state) {
+                        case 1 -> desktop.pinch(w/2f,h/2f,w/2f,h/2f,3.5f);
+                        case 2 -> {desktop.fitToScreen();desktop.stretchWindow(true);}
+                        case 3 -> {desktop.stretchWindow(false);cursor.reading(true);}
+                    }
+                    DesktopViewport v=desktop.viewport();
+                    float px=v.screenX(x+.5f),py=v.screenY(y+.5f);
+                    assertEquals((y<<16)|x,v.pixelAt(px,py));
+                    for(int size=0;size<3;size++) {
+                        cursor.setPointerSize(size);
+                        float unit=(size==0?.8f:size==1?1f:1.33f)*dpi/160f;
+                        expected.eraseColor(0);
+                        new OfficeDesktopView.PointerGlyph().draw(new Canvas(expected),
+                                new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG),16,16,unit);
+                        assertEquals("white core",0xffffffff,expected.getPixel(16+Math.round(4*unit),16+Math.round(7*unit)));
+                        for(boolean viewer:new boolean[]{false,true}) {
+                            cursor.setEdgeMarker(viewer);
+                            actual.eraseColor(0);
+                            Canvas c=new Canvas(actual);
+                            c.translate(16-px,16-py);
+                            cursor.draw(c);
+                            assertTrue(w+"x"+h+" mode "+state+" size "+size+" viewer "+viewer,
+                                    expected.sameAs(actual));
+                        }
+                    }
+                }
+                cursor.reading(false);
+            }
+            cursor.setDesktop(1920,1080);
+            actual.eraseColor(0);
+            Canvas blank=new Canvas(actual);
+            blank.translate(16-desktop.screenX(x),16-desktop.screenY(y));
+            cursor.draw(blank);
+            expected.eraseColor(0);
+            assertTrue(expected.sameAs(actual));
+        } finally {cursor.close();desktop.close();actual.recycle();expected.recycle();}
+    }
+
     private static Context context(int w,int h,float font) {
         Context app=RuntimeEnvironment.getApplication();
         Configuration c=new Configuration(app.getResources().getConfiguration());

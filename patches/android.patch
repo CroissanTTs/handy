@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..3002eaf718f7c5b28ea37ce53809bb02f9fbe75b 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..7b01650251f74c9ef3f143303296191d097d4d24 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,47 @@
@@ -58,8 +58,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..3002eaf718f7c5b28ea37ce53809bb02
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.15.0-rc.31"
-+        versionCode = 70
++        versionName "0.15.0-rc.32"
++        versionCode = 71
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -21522,10 +21522,10 @@ index 0000000000000000000000000000000000000000..90c0e5a18f0cd6fefffee32f3cb60983
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeActivity.java b/app/src/main/java/com/limelight/control/OfficeActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..2083bd6701a50f2d4e293f40c2f6f0023dcc73aa
+index 0000000000000000000000000000000000000000..71568507167f3d953ebf0dea5ced632b165d4c3e
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeActivity.java
-@@ -0,0 +1,2720 @@
+@@ -0,0 +1,2747 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -24113,6 +24113,22 @@ index 0000000000000000000000000000000000000000..2083bd6701a50f2d4e293f40c2f6f002
 +                if (acquired) slots.release(weight);
 +            }
 +        }
++        // Only a complete standalone F can be a pointer update. In particular,
++        // the empty tail of a split picture still has to commit the earlier tiles.
++        private static boolean cursorOnly(OfficeDesktopView.Batch batch) {
++            OfficeFrame frame=batch.frame;
++            return batch.first && frame.last && !frame.reset && !frame.jpeg && !frame.regional &&
++                    !batch.needsVideoBase && frame.copies.isEmpty() && frame.patches.isEmpty();
++        }
++        private boolean reuseBitmap(OfficeActivity activity, OfficeDesktopView.Batch batch, Permit permit) {
++            OfficeFrame frame=batch.frame;
++            return cursorOnly(batch) && display && activity.purpose==Purpose.DISPLAY &&
++                    firstRendered && !awaitingPicture && !awaitingState && !pcRecovering && !videoShowing &&
++                    receivedWidth==frame.width && receivedHeight==frame.height &&
++                    (!connection.canUseInput() || connection.isInputChannelReady()) &&
++                    firstInFlight(permit) && activity.desktop.getVisibility()==View.VISIBLE &&
++                    activity.desktop.stableBitmap(frame.width,frame.height);
++        }
 +        private void queueBitmap(OfficeDesktopView.Batch batch,long epoch) {
 +            synchronized(this) {
 +                if(!pending.containsKey(batch))return;
@@ -24120,7 +24136,10 @@ index 0000000000000000000000000000000000000000..2083bd6701a50f2d4e293f40c2f6f002
 +                    bitmapQueue.add(batch);
 +                    return;
 +                }
-+                long wait=batch.frame.last?presentationDelayNs(batch.frame.width,batch.frame.height):0;
++                // A pointer has its own overlay. Don't pace it as a new picture or
++                // let it pass an already queued image.
++                long wait=batch.frame.last && !cursorOnly(batch)
++                        ? presentationDelayNs(batch.frame.width,batch.frame.height) : 0;
 +                if(wait>0&&presentable(epoch)) {
 +                    bitmapQueue.add(batch);
 +                    int generation=++bitmapGeneration;
@@ -24153,6 +24172,14 @@ index 0000000000000000000000000000000000000000..2083bd6701a50f2d4e293f40c2f6f002
 +            try {
 +                OfficeActivity activity = owner.get();
 +                if (activity == null || activity.session != this || !presentable(epoch)) return;
++                if (reuseBitmap(activity,batch,permit)) {
++                    OfficeFrame frame=batch.frame;
++                    activity.pointerDesktop(this,frame.width,frame.height,frame.cursorX,frame.cursorY,true,frame.cursorVisible);
++                    // ACK in order, without reporting the old pixels as another
++                    // presentation or consuming the next picture's frame budget.
++                    connection.acknowledgeFrame(frame.sequence,false);
++                    return;
++                }
 +                activity.desktop.apply(batch);
 +                // As on iPad, count a complete picture once, even across multiple packets.
 +                // Cursor-only updates, obsolete sessions and local redraws contribute zero.
@@ -26710,27 +26737,26 @@ index 0000000000000000000000000000000000000000..e9b695881e3fb1b99af626f8a30c0df1
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeCursorOverlay.java b/app/src/main/java/com/limelight/control/OfficeCursorOverlay.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..fbd0b106741fce4dda14b02f8a19c236a54bb847
+index 0000000000000000000000000000000000000000..512ff8f822f3111fbe94f6af3114ff7688179df2
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeCursorOverlay.java
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,125 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
 +import android.graphics.Canvas;
 +import android.graphics.Color;
 +import android.graphics.Paint;
-+import android.graphics.Path;
 +import android.view.MotionEvent;
 +import android.view.View;
 +
 +/** Transparent local pointer shared by the PNG viewport and video surface. */
 +public final class OfficeCursorOverlay extends View {
 +    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-+    private final Path path = new Path();
++    private final OfficeDesktopView.PointerGlyph glyph = new OfficeDesktopView.PointerGlyph();
 +    private final OfficeDesktopView png;
 +    private int width = 1, height = 1, x, y;
-+    private boolean shown = true, active, edgeMarker;
++    private boolean shown = true, active, edgeMarker, positioned;
 +    private int pointerSize = 1;
 +    private TypingZoom reading;
 +    private View videoLayer;
@@ -26743,12 +26769,13 @@ index 0000000000000000000000000000000000000000..fbd0b106741fce4dda14b02f8a19c236
 +    }
 +    public void setDesktop(int width, int height) {
 +        this.width = width; this.height = height;
++        positioned = false;
 +        png.setDesktopSize(width, height);
-+        updateReading();
 +        invalidate();
 +    }
 +    public void setPosition(int x, int y) {
-+        if (this.x == x && this.y == y) return;
++        if (positioned && this.x == x && this.y == y) return;
++        positioned = x >= 0 && x < width && y >= 0 && y < height;
 +        this.x = x; this.y = y; updateReading(); invalidate();
 +    }
 +    int pointerSize() { return pointerSize; }
@@ -26798,7 +26825,7 @@ index 0000000000000000000000000000000000000000..fbd0b106741fce4dda14b02f8a19c236
 +    }
 +
 +    private void updateReading() {
-+        if (reading == null || !reading.update(getWidth(), getHeight(), width, height,
++        if (!positioned || reading == null || !reading.update(getWidth(), getHeight(), width, height,
 +                x, y, getResources().getDisplayMetrics().density)) return;
 +        png.reading(reading.scale, reading.left, reading.top);
 +    }
@@ -26813,10 +26840,14 @@ index 0000000000000000000000000000000000000000..fbd0b106741fce4dda14b02f8a19c236
 +    }
 +    @Override protected void onDraw(Canvas canvas) {
 +        super.onDraw(canvas);
-+        if (!shown || !active) return;
-+        float cx = png.screenX(x), cy = png.screenY(y);
++        if (!shown || !active || !positioned) return;
++        DesktopViewport viewport=png.viewport();
++        float cx=viewport.screenX(x+.5f), cy=viewport.screenY(y+.5f);
 +        float unit = getResources().getDisplayMetrics().density;
-+        if (edgeMarker) {
++        // A viewer uses the same pointer as a controller. Keep the calibration
++        // marker only when the last rows/columns would clip nearly all of it.
++        if (edgeMarker && cx >= 0 && cy >= 0 && cx < getWidth() && cy < getHeight() &&
++                (cx + 2*unit >= getWidth() || cy + 2*unit >= getHeight())) {
 +            paint.setStyle(Paint.Style.STROKE);
 +            paint.setStrokeWidth(4*unit); paint.setColor(Color.BLACK);
 +            canvas.drawCircle(cx,cy,6*unit,paint);
@@ -26824,25 +26855,23 @@ index 0000000000000000000000000000000000000000..fbd0b106741fce4dda14b02f8a19c236
 +            canvas.drawCircle(cx,cy,6*unit,paint);
 +            return;
 +        }
-+        // Change only the outline around the mapped hotspot. Video scale,
-+        // pan, host cursor coordinates and the display-only marker stay intact.
 +        float scale = pointerSize == 0 ? .8f : pointerSize == 2 ? 1.33f : 1;
-+        OfficeDesktopView.drawPointer(canvas,path,paint,cx,cy,unit*scale);
++        glyph.draw(canvas,paint,cx,cy,unit*scale);
 +    }
 +    public void close() {
 +        png.setTransformListener(null);
 +        videoLayer = null;
 +        reading(false);
-+        active = false;
++        active = positioned = false;
 +        invalidate();
 +    }
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeDesktopView.java b/app/src/main/java/com/limelight/control/OfficeDesktopView.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..a60f0e478d2bfe5c2fd7c87d0e5ad025b7abeb2c
+index 0000000000000000000000000000000000000000..a6d66fee2c1576a2e0466fb25894e747b24c7a7a
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeDesktopView.java
-@@ -0,0 +1,652 @@
+@@ -0,0 +1,667 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -26868,7 +26897,7 @@ index 0000000000000000000000000000000000000000..a60f0e478d2bfe5c2fd7c87d0e5ad025
 +    private final Paint pixels = new Paint();
 +    private final Paint downsample = new Paint();
 +    private final Paint cursor = new Paint(Paint.ANTI_ALIAS_FLAG);
-+    private final Path cursorPath = new Path();
++    private final PointerGlyph cursorGlyph = new PointerGlyph();
 +    private final ScaleGestureDetector scaleGesture;
 +    private Bitmap desktop, beforeCopies, stagingDesktop;
 +    private Canvas desktopCanvas, stagingCanvas;
@@ -27054,6 +27083,13 @@ index 0000000000000000000000000000000000000000..a60f0e478d2bfe5c2fd7c87d0e5ad025
 +        invalidate();
 +    }
 +    boolean hasBitmap() { return desktop != null; }
++    // A complete, unchanged desktop has no paint barrier left. Never bypass a
++    // composite waiting on its draw, even when a cursor packet follows it.
++    boolean stableBitmap(int w, int h) {
++        return contentVisible && completeComposite && !showCursor && videoCutout == null &&
++                drawComplete.isEmpty() && desktop != null && desktop.getWidth() == w &&
++                desktop.getHeight() == h && width == w && height == h;
++    }
 +    void afterDraw(Runnable callback) { drawComplete.add(callback); invalidate(); }
 +    private void changed() { invalidate(); if (transformListener != null) transformListener.run(); }
 +
@@ -27288,33 +27324,41 @@ index 0000000000000000000000000000000000000000..a60f0e478d2bfe5c2fd7c87d0e5ad025
 +        canvas.drawBitmap(desktop,0,0,sample);
 +    }
 +
-+    // Draw the two filled contours without a centred stroke. The outer point
-+    // is the exact hotspot even on fractional pixels and at any local zoom.
-+    static void drawPointer(Canvas canvas, Path p, Paint paint, float x, float y, float u) {
-+        paint.setStyle(Paint.Style.FILL);
-+        paint.setColor(0xFF08151E);
-+        p.reset();
-+        p.moveTo(x,y);
-+        p.lineTo(x+11.45f*u,y+8.65f*u);
-+        p.quadTo(x+13.1f*u,y+10.0f*u,x+11.1f*u,y+10.48f*u);
-+        p.lineTo(x+7.48f*u,y+11.20f*u);
-+        p.quadTo(x+6.83f*u,y+11.33f*u,x+6.38f*u,y+11.8f*u);
-+        p.lineTo(x+3.52f*u,y+14.62f*u);
-+        p.quadTo(x+1.98f*u,y+15.98f*u,x+1.77f*u,y+13.89f*u);
-+        p.close();
-+        canvas.drawPath(p,paint);
++    // Keep geometry local to the tip, as on iPhone and iPad. Only the position
++    // passes through the desktop transform. A new size never shifts the hotspot.
++    static final class PointerGlyph {
++        private final Path rim = new Path(), core = new Path();
 +
-+        paint.setColor(Color.WHITE);
-+        p.reset();
-+        p.moveTo(x+1.25f*u,y+2.19f*u);
-+        p.lineTo(x+10.64f*u,y+9.24f*u);
-+        p.quadTo(x+11.02f*u,y+9.55f*u,x+10.51f*u,y+9.61f*u);
-+        p.lineTo(x+7.30f*u,y+10.26f*u);
-+        p.quadTo(x+6.37f*u,y+10.44f*u,x+5.7f*u,y+11.10f*u);
-+        p.lineTo(x+3.1f*u,y+13.71f*u);
-+        p.quadTo(x+2.75f*u,y+14.04f*u,x+2.70f*u,y+13.56f*u);
-+        p.close();
-+        canvas.drawPath(p,paint);
++        PointerGlyph() {
++            rim.moveTo(0,0);
++            rim.lineTo(11.45f,8.65f);
++            rim.quadTo(13.1f,10.0f,11.1f,10.48f);
++            rim.lineTo(7.48f,11.20f);
++            rim.quadTo(6.83f,11.33f,6.38f,11.8f);
++            rim.lineTo(3.52f,14.62f);
++            rim.quadTo(1.98f,15.98f,1.77f,13.89f);
++            rim.close();
++            core.moveTo(1.25f,2.19f);
++            core.lineTo(10.64f,9.24f);
++            core.quadTo(11.02f,9.55f,10.51f,9.61f);
++            core.lineTo(7.30f,10.26f);
++            core.quadTo(6.37f,10.44f,5.7f,11.10f);
++            core.lineTo(3.1f,13.71f);
++            core.quadTo(2.75f,14.04f,2.70f,13.56f);
++            core.close();
++        }
++
++        void draw(Canvas canvas, Paint paint, float x, float y, float unit) {
++            canvas.save();
++            canvas.translate(x,y);
++            canvas.scale(unit,unit);
++            paint.setStyle(Paint.Style.FILL);
++            paint.setColor(0xFF08151E);
++            canvas.drawPath(rim,paint);
++            paint.setColor(Color.WHITE);
++            canvas.drawPath(core,paint);
++            canvas.restore();
++        }
 +    }
 +
 +    @Override protected void onDraw(Canvas canvas) {
@@ -27332,9 +27376,9 @@ index 0000000000000000000000000000000000000000..a60f0e478d2bfe5c2fd7c87d0e5ad025
 +        composite(canvas,factor < 1 || sy < 1 ? downsample : pixels,factor==sy&&tiledScale(factor,x,y)); canvas.restore();
 +        if (showCursor && cursorVisible) {
 +            // Fixed local size keeps the separate cursor legible at every zoom level.
-+            float cx = x + cursorX * factor, cy = y + cursorY * sy;
++            float cx = viewport.screenX(cursorX+.5f), cy = viewport.screenY(cursorY+.5f);
 +            float unit = getResources().getDisplayMetrics().density;
-+            drawPointer(canvas,cursorPath,cursor,cx,cy,unit);
++            cursorGlyph.draw(canvas,cursor,cx,cy,unit);
 +        }
 +        List<Runnable> complete = new ArrayList<>(drawComplete); drawComplete.clear();
 +        for (Runnable callback : complete) callback.run();

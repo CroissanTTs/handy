@@ -82,6 +82,46 @@ def review(before, after, paths):
     return result + [f"复核  {path}" for path in paths]
 
 
+def artwork(before, after, paths, html_pair=None):
+    """Map the original sheet index, images and interaction metadata back to mobile pages."""
+    def links(table):
+        index = {}
+        for line in table.splitlines():
+            page = re.match(r"^\| \[(M\d\d)\s", line)
+            if page:
+                index[page[1]] = re.findall(r"\(handy-design-v2\.html#([\w-]+)\)", line)
+        return index
+
+    def sheets(html):
+        found = re.search(r'<script\b[^>]*\bid="sheets"[^>]*>(.*?)</script>', html, re.S)
+        try:
+            if found:
+                data = json.loads(found[1])
+                if isinstance(data, dict):
+                    return data
+        except json.JSONDecodeError:
+            pass
+        raise ValueError("无法读取交互稿的原稿说明，请向 Mac 端确认原稿索引和热区")
+
+    old, new = links(before), links(after)
+    pages = sorted(old.keys() | new.keys())
+    result = [f"{p}  原稿索引" for p in pages if old.get(p) != new.get(p)]
+    images = {Path(path).stem for path in paths if path.startswith(DOCS + "handy-design-v2/")
+              and path.endswith(".png")}
+    added, removed, edited = set(), set(), set()
+    if html_pair is not None:
+        a, b = map(sheets, html_pair)
+        added, removed = b.keys() - a.keys(), a.keys() - b.keys()
+        edited = {key for key in a.keys() & b.keys() if a[key] != b[key]}
+    for keys, label in ((added, "新增原稿"), (removed, "移除原稿"),
+                        (images - added - removed, "原稿图片"), (edited, "原稿说明或热区")):
+        for key in sorted(keys):
+            used = [p for p in pages if key in old.get(p, ()) or key in new.get(p, ())]
+            if used:
+                result.append(f"{'、'.join(used)}  {label} {key}")
+    return result
+
+
 def git(*args):
     p = subprocess.run(["git", "--no-replace-objects", "-c", "core.quotepath=false", *args],
                        env=dict(os.environ, GIT_NO_LAZY_FETCH="1"), cwd=ROOT, capture_output=True)
@@ -106,11 +146,23 @@ def check(candidate):
     except ValueError as exc:
         raise ValueError("未找到候选版本的移动设计表，请向 Mac 端索取原稿") from exc
     # A changed implementation is a review hint. It is not proof the UI has changed.
-    paths = git("diff", "--no-ext-diff", "--no-textconv", "--name-only", base, target, "--",
+    core = "ipad/Sources/OfficeDisplayCore/"
+    drawing = ("DesktopViewport.swift", "OfficeDisplaySurface.swift", "PCMobile*.swift", "PCMotionPointer.swift",
+               "PCHardware*.swift", "PCKey*.swift", "PCTouchGesture.swift")
+    paths = git("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", base, target, "--",
+                *(core + name for name in drawing),
                 "AppleApp/Handy/", "AppleApp/Mobile.xcassets/", "AppleApp/DeviceArt/", "AppleApp/Brand/",
                 DOCS + "handy-design-v2.md", DOCS + "handy-design-v2.html", DOCS + "handy-mobile-parity.md",
                 DOCS + "handy-design-v2/", DOCS + "handy-77/").splitlines()
+    original = DOCS + "handy-design-v2.html"
+    html_pair = None
+    if original in paths:
+        try:
+            html_pair = tuple(git("cat-file", "blob", f"{rev}:{original}") for rev in (base, target))
+        except ValueError as exc:
+            raise ValueError("本地缺少对应的交互原稿，请向 Mac 端核对") from exc
     report = review(before, after, paths)
+    report.extend(artwork(before, after, paths, html_pair))
     print(f"候选 {target[:7]} · 待复核 {len(report)}")
     for line in report:
         print(line)
