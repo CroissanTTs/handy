@@ -695,6 +695,36 @@ nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc
 
 比较 Mac 发送上限时，另将 `--synthetic-surface opaque` 分别改为 `--synthetic-surface opaque-900`、`--synthetic-surface opaque-720`。依次对应 1920 × 1080、1600 × 900、1280 × 720。测试保持完整合成图案和相同的运动时间线，接收端按尺寸复核输入标记。只在取得的缓冲上比较，未测系统采集缩放的时间或实际面板。记录性能核周期占比，避免把调度变化当成单纯的缩放收益。
 
+## Apple 94 与 Windows RC 33
+
+详见 [拥塞恢复和跨端实测](../../docs/collaboration/handy-94.md)。所有命令在仓库根目录逐条执行。采用合成画面、临时配对、内存剪贴板和本机回环。Swift 与接收端编解码均限制单工作线程。机器繁忙或发热时暂停。先确认本地 Git 对象包含 Windows `900816f` 和 Android `d973ce0`。
+
+```sh
+nice -n 19 swift test -j 1 --no-parallel -Xswiftc -j1 --package-path ipad --filter 'MacFrameWindowTests|MacCaptureVideoTests|MacVideoEncoderTests'
+nice -n 19 swift build -j 1 -Xswiftc -j1 --package-path ipad -c release -Xswiftc -enable-testing -Xswiftc -num-threads -Xswiftc 1 -Xswiftc -DHANDY_VIDEO_TIMING --build-tests
+nice -n 19 env HANDY_CREDIT_TRIAL=1 VECLIB_MAXIMUM_THREADS=1 xcrun xctest -XCTest OfficeDisplayCoreTests.MacVideoEncoderTests/testCreditMissReusesHealthyHardwareOnlyForAFreshIndependentPicture ipad/.build/release/OfficeDisplayCorePackageTests.xctest
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-33 --sessions-only motion --release-motion
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-33 --sessions-only motion --release-motion --weak-link
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-33 --sessions-only onset --release-motion
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-33 --sessions-only video --release-motion --display-clock --source-age-ms 8 --synthetic-surface opaque
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-33 --sessions-only clipboard
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-33 --sessions-only clipboard --clipboard-menu-fix
+```
+
+每条 `credit-recovery` 记录只含恢复方式、处理毫秒数和字节数。`normal` 强制独立帧并复用硬件，`expired` 让备用位过期后重新创建。两者各 12 条。耗时受硬件和负载影响，测试只断言顺序、实际硬件复用、像素和独立解码。常规运行还验证改档、取消和硬件重启失败。
+
+Android RC 37 需已准备 JDK 21、锁定版本的 bcprov-jdk18on 1.85.2 和本地 FFmpeg。下方 `$provider` 指向本地 jar，脚本核对摘要。保留较早的 `--rc36` 选项供比较，剪贴板回归仅对 RC 37 开放。
+
+```sh
+nice -n 19 .venv/apple/bin/python -IB scripts/check-handy-mobile-controls.py --android-rc37
+nice -n 19 .venv/apple/bin/python -IB scripts/check-android-mac-lock.py --provider "$provider" --rc37
+nice -n 19 .venv/apple/bin/python -IB scripts/check-android-mac-lock.py --provider "$provider" --rc37 --clipboard
+nice -n 19 .venv/apple/bin/python -IB scripts/check-android-mac-lock.py --provider "$provider" --rc37 --policy auto --video-rows
+nice -n 19 .venv/apple/bin/python -IB scripts/check-android-mac-lock.py --provider "$provider" --rc37 --policy video --video-rows
+nice -n 19 .venv/apple/bin/python -IB scripts/check-android-mac-lock.py --provider "$provider" --rc37 --policy video --idle
+nice -n 19 .venv/apple/bin/python -IB scripts/check-android-mac-lock.py --provider "$provider" --rc37 --covers
+```
+
 ## Windows RC 32 首次滚动与桌面切换
 
 固定 Windows RC 32 的隔离源码，编码和接收各使用一个编解码工作线程。一次只运行一条命令。沿用本节前面的 Python 环境，首轮 Swift 发布配置构建用时较长。电脑热状态异常或另有构建时先暂停。本组只用合成画面、临时身份和回环连接。

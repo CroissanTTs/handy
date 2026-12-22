@@ -8,6 +8,8 @@
 
 12 月 22 日补充了 [Swift 与 Rust 画面扫描对照](handy-frame-efficiency.md#mac-91-再测三种输出尺寸)、[Mac 91 视频回环](handy-frame-efficiency.md#省电能否同时缩短反馈)和 [Windows x64 复制实验](handy-frame-efficiency.md#windows-x64-上的复制对照)。Ferry 的[公开资料](handy-frame-efficiency.md#ferry-能提供什么证据)没有提供整套应用的语言构成或更换语言前后的功耗数据。
 
+Apple 94 增补了 [OpenRemote 的许可、发送排队与恢复实验](handy-94.md)。在同一台 Mac 上将网络拥塞和硬件编码失败分别复现，记录了哪些处理进入 Handy、哪些测试没有支持改动默认值。
+
 ## 证据范围
 
 | 对象 | 已核对的资料 | 可以回答的问题 | 未验证的部分 |

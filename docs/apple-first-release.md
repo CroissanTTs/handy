@@ -1,6 +1,14 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。当前回归组合为 Mac 92、移动 92、Windows 0.15 RC 31 和 Android 0.15 RC 34。按实机显示的构建号选记录页，旧版结果分别保存。见 [Apple 使用说明](apple-prototype.md#apple-92-的设备状态和输入)和[跨端进度](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。当前回归组合为 Mac 94、移动 94、Windows 0.15 RC 33 和 Android 0.15 RC 37。按实机显示的构建号选记录页，旧版结果分别保存。见 [Apple 使用说明](apple-prototype.md#apple-94-的复制和画面恢复)和[跨端进度](collaboration/apple-status.json)。
+
+## Apple 94 实机检查
+
+[Windows 控制 Mac](collaboration/handy-device-check.html#apple94-pcmac-rc33a37) · [Mac 控制 Windows](collaboration/handy-device-check.html#apple94-macpc-rc33a37) · [iPad 控制 Mac](collaboration/handy-device-check.html#apple94-pad-rc33a37) · [iPad 控制 Windows](collaboration/handy-device-check.html#apple94-padpc-rc33a37) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple94-phone-rc33a37) · [iPhone 控制 Windows](collaboration/handy-device-check.html#apple94-phonepc-rc33a37) · [Android 控制 Mac](collaboration/handy-device-check.html#apple94-androidmac-rc33a37) · [Android 控制 Windows](collaboration/handy-device-check.html#apple94-androidpc-rc33a37)
+
+- 用无隐私测试短句在已授权的前台桌面核对双向菜单复制。目标端在首次粘贴后复制新文字，连续两次粘贴都应保留新内容。随后重新复制原短句，应能再次同步。断网后恢复时不自动补发历史复制或快捷键。
+- 以 Mac 为被控端，连续滚动正文、整页和切换桌面，在网络恢复时检查首个有效画面和停止操作后的最终画面。对照普通局域网与虚拟局域网，记录最长画面停顿和是否出现错误断开。已有远控会话时避免人为切断唯一的管理连接。
+- 同一轮全屏视频记录总下载、不同画面实际显示帧数、输入到屏幕变化的 P95。目标分别为低于 700 KB/s、60 Hz、低于 30 毫秒。区分应用内数据和系统总量。上轮[合成回环](collaboration/handy-94.md#跨端回环)包含测试链路、取帧和解码，尚未覆盖真实设备与系统上屏。
 
 ## Apple 92 实机检查
 
