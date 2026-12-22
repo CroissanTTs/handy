@@ -1,4 +1,4 @@
-"""End-to-end functional checks on a hidden Catalyst surface. No timing claims."""
+"""End-to-end functional checks on a hidden Catalyst surface. Paste timings exclude system clipboard and UI latency."""
 import asyncio
 import fcntl
 import os
@@ -43,14 +43,17 @@ async def finish(process):
         await process.wait()
 
 
-async def measure(folder, binary, case, shape, rtt, kbps, *, paste=False):
+async def measure(folder, binary, case, shape, rtt, kbps, *, paste=False, bound=False, sentence=False, join=False):
     nonce = str(uuid4())
     client = None
-    host = await asyncio.create_subprocess_exec(folder/'host', case, 'link', nonce, *(['--paste'] if paste else []))
+    lab = dict(os.environ, LAB_PASTE_BOUND=str(int(bound)), LAB_PASTE_JOIN=str(int(join)),
+               LAB_PASTE_TEXT='sentence' if sentence else 'long')
+    host = await asyncio.create_subprocess_exec(folder/'host', case, 'link', nonce,
+                                                *(['--paste'] if paste else []), env=lab)
     try:
         listener = await rendezvous(host, case)
         async with Bridge(listener['port'], rtt, kbps) as bridge:
-            env = dict(os.environ, LAB_NONCE=nonce, LAB_LEAF=listener['leaf'], LAB_PORT=str(bridge.local),
+            env = dict(lab, LAB_NONCE=nonce, LAB_LEAF=listener['leaf'], LAB_PORT=str(bridge.local),
                        LAB_CASE=shape, LAB_RUN=str(case), LAB_WINDOWS='0', LAB_PASTE=str(int(paste)))
             client = await asyncio.create_subprocess_exec(binary, env=env)
             # The same nonce proof and the same two-stream interruption as the simulator.
@@ -73,15 +76,45 @@ async def measure(folder, binary, case, shape, rtt, kbps, *, paste=False):
         mirrored = int(shape == 'pad')
         expected = dict(pairs=1, reviews=1, streams=1, clicks=0, texts=0, incorrect=0, writes=3, keys=8, mirrored=mirrored,
                         pauses=1, resumes=1, paused_samples=0)
-        if (bridge.count != 6 + mirrored or payload != {'confirmed': 2, 'rejected': 1, 'resumed': True} or not host.get('ack')
+        # One pair and the display/input sockets. Only large texts add
+        # another socket once the bound clipboard capability is available.
+        expected_links = (3 if sentence else 4) if bound else 6 + mirrored - int(join)
+        if sentence:
+            timing = load(case/nonce/'paste-time.json')['command_to_release_ms']
+            print(f'Paste trace {shape} rtt={rtt}ms bound={bound} joined={join} links={bridge.count} '
+                  f'command_to_release_ms={timing:.2f}', flush=True)
+        if (bridge.count != expected_links or payload != {'confirmed': 2, 'rejected': 1, 'resumed': True} or not host.get('ack')
                 or any(host.get(key) != value for key, value in expected.items())):
-            raise ValueError('Unexpected mobile Paste sequence or extra Mac input')
-        print(f'Hidden {shape} / Mac: resumed, {mirrored} automatic writes, 2 confirmed pastes, 1 rejected, exactly 2 Command+V chords', flush=True)
+            different = [key for key, value in expected.items() if host.get(key) != value]
+            raise ValueError(f'Unexpected Paste sequence, {bridge.count}/{expected_links} transports, '
+                             f'changed counters {different}')
+        print(f'Hidden {shape} / Mac: resumed, {mirrored} automatic writes, joined={join}, 2 confirmed pastes, 1 rejected, exactly 2 Command+V chords', flush=True)
         return
     check_evidence(shape, host, payload, bridge.count)
     print(f'Hidden Catalyst {shape} layout {rtt} ms / {kbps} kbps passed, '
           f'one approval, three sessions, three clicks, three texts, no extra input, '
           f'{host["pauses"]} display pauses, zero samples while paused', flush=True)
+
+
+def cases(paste_only):
+    repeats = int(os.environ.get("HANDY_PASTE_SAMPLES", "1")) if paste_only else 1
+    if not 1 <= repeats <= 5:
+        raise ValueError("choose one to five sequential samples")
+    for rtt, kbps in [(4, 10000), (180, 1600)]:
+        if not paste_only:
+            for shape in SIZES:
+                yield rtt, kbps, shape, False, False, False
+            continue
+        if rtt == 4:
+            for shape in SIZES:
+                for bound in [False, True]:
+                    yield rtt, kbps, shape, bound, False, False
+        # Overlap the explicit shortcut and automatic write only when the
+        # simulated delay is long enough to observe the in-flight write.
+        for join in ([False] if rtt == 4 else [False, True]):
+            for sample in range(repeats):
+                for bound in ([True, False] if sample % 2 else [False, True]):
+                    yield rtt, kbps, 'pad', bound, True, join
 
 
 def run_suite(binary, *, paste_only=False):
@@ -96,7 +129,7 @@ def run_suite(binary, *, paste_only=False):
             folder = check_output_dir(directory)
             native_assets(folder)
             mac(folder)
-            for rtt, kbps in ([(4, 10000)] if paste_only else [(4, 10000), (180, 1600)]):
-                for shape in SIZES:
-                    with tempfile.TemporaryDirectory(dir=folder, prefix='case-') as case:
-                        asyncio.run(measure(folder, binary, Path(case), shape, rtt, kbps, paste=paste_only))
+            for rtt, kbps, shape, bound, sentence, join in cases(paste_only):
+                with tempfile.TemporaryDirectory(dir=folder, prefix='case-') as case:
+                    asyncio.run(measure(folder, binary, Path(case), shape, rtt, kbps,
+                                        paste=paste_only, bound=bound, sentence=sentence, join=join))

@@ -15,11 +15,12 @@ struct DirectTypingPanel: View {
     static let height: CGFloat = 44
     @ObservedObject var remote: Remote
     let generation: UUID
+    var controlPaste = false
     @State private var warning: String?
     @StateObject private var responder = DesktopIMEReference()
 
     private var input: some View {
-        DirectKeyboard(allowDeletion: remote.mode != .text,
+        DirectKeyboard(allowDeletion: remote.mode != .text, controlPaste: controlPaste,
                        pasteSource: remote.mode != .desktop ? .computer :
                           (remote.savesBinding && remote.features?.clipboard == true ? .local : .unavailable),
                        reference: remote.mode == .text ? nil : responder,
@@ -98,6 +99,7 @@ private final class DesktopIMEReference: ObservableObject {
 
 private struct DirectKeyboard: UIViewRepresentable {
     let allowDeletion: Bool
+    let controlPaste: Bool
     let pasteSource: DirectPasteSource
     let reference: DesktopIMEReference?
     let onHide: () -> Void
@@ -112,7 +114,7 @@ private struct DirectKeyboard: UIViewRepresentable {
         return field
     }
 
-    func updateUIView(_ view: DirectTextField, context: Context) {}
+    func updateUIView(_ view: DirectTextField, context: Context) { view.controlPaste = controlPaste }
     static func dismantleUIView(_ view: DirectTextField, coordinator: ()) { view.finish() }
 }
 
@@ -221,6 +223,19 @@ final class DirectTextField: UITextField, UITextFieldDelegate {
     override func replace(_ range: UITextRange, withText text: String) {
         if range.isEmpty && insertDocument(text) { return }
         super.replace(range, withText: text)
+    }
+
+    var controlPaste = false
+    override var keyCommands: [UIKeyCommand]? {
+        guard controlPaste, remoteEditing, pasteSource != .computer else { return super.keyCommands }
+        let command = UIKeyCommand(input: "v", modifierFlags: .control, action: #selector(controlPasteCommand(_:)))
+        command.wantsPriorityOverSystemBehavior = true
+        return [command] + (super.keyCommands ?? [])
+    }
+
+    @objc private func controlPasteCommand(_ command: UIKeyCommand) {
+        guard controlPaste, remoteEditing, pasteSource != .computer else { return }
+        press(.paste)
     }
 
     override func paste(_ sender: Any?) {

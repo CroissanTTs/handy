@@ -10,9 +10,10 @@ final class MacSplitStateTests: XCTestCase {
         XCTAssertFalse(gate.bind(parent: "display"))
         gate.announce()
         XCTAssertFalse(gate.bind(parent: "other"))
+        XCTAssertFalse(gate.accepts("clipboard_write", fromInput: true))
         XCTAssertTrue(gate.bind(parent: "display"))
         XCTAssertFalse(gate.bind(parent: "display"))
-        for input in ["key","move_abs","move","pointer_button","pointer_wheel","text","button","wheel"] {
+        for input in ["key","move_abs","move","pointer_button","pointer_wheel","text","button","wheel","clipboard_write"] {
             XCTAssertTrue(gate.accepts(input,fromInput: true))
             XCTAssertFalse(gate.accepts(input,fromInput: false))
         }
@@ -36,6 +37,7 @@ final class MacSplitStateTests: XCTestCase {
             XCTAssertTrue(gate.configure(controller: false,request: nil,allowed: true))
             XCTAssertFalse(gate.accepts("key",fromInput: true))
             XCTAssertFalse(gate.accepts("key",fromInput: false))
+            XCTAssertFalse(gate.accepts("clipboard_write", fromInput: true))
         }
     }
 
@@ -47,5 +49,7 @@ final class MacSplitStateTests: XCTestCase {
         XCTAssertTrue(gate.configure(controller: true,request: nil,allowed: true))
         XCTAssertTrue(gate.accepts("button",fromInput: false))
         XCTAssertFalse(gate.accepts("button",fromInput: true))
+        XCTAssertFalse(gate.accepts("clipboard_write", fromInput: false))
+        XCTAssertFalse(gate.accepts("clipboard_write", fromInput: true))
     }
 }

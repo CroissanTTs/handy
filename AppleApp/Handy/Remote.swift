@@ -2161,7 +2161,9 @@ final class Remote: ObservableObject {
     }
 
     private func writePaste(_ value: PCClipboardValue, current: @escaping @MainActor () -> Bool) async throws {
-        guard let (pin, key) = try validatedCredentials(), current() else { throw PCClipboardError.identity }
+        guard current() else { throw PCClipboardError.denied }
+        if let connection = session as? PCConnection, try await connection.writeShortClipboard(value) { return }
+        guard current(), let (pin, key) = try validatedCredentials(), current() else { throw PCClipboardError.identity }
         let channel = PCClipboard(host: address, pin: pin, identity: key, port: port, preference: activePreference,
                                   current: current)
         try await channel.send(value)
@@ -2202,13 +2204,15 @@ final class Remote: ObservableObject {
         return playShortcut(button, generation: generation)
     }
 
-    private func playShortcut(_ button: SavedShortcut, generation: UUID) -> Bool {
+    private func playShortcut(_ button: SavedShortcut, generation: UUID, keycap: Bool = false) -> Bool {
         guard generation == inputGeneration, interactive, currentTarget, !isTemporary,
               actionToken == nil, mode == .desktop || mode == .control,
               let session, let features, button.available(legacyMac: features.legacyMacKeyboard),
               let events = button.events(mac: features.macOS) else { return false }
         #if os(iOS)
-        if mode == .desktop && button.isPaste {
+        // Preserve custom recipes that deliberately send a literal Ctrl+V.
+        let controlV = keycap && features.macOS && (button.keys == [59, 9] || button.keys == [62, 9])
+        if mode == .desktop && (button.isPaste || controlV) {
             return pasteLocal(generation: generation)
         }
         #endif
@@ -2372,10 +2376,10 @@ final class Remote: ObservableObject {
     }
 
     @discardableResult
-    func sendKeyboardKey(_ button: SavedShortcut, generation: UUID) -> Bool {
+    func sendKeyboardKey(_ button: SavedShortcut, generation: UUID, keycap: Bool = false) -> Bool {
         guard mode == .desktop || mode == .control, routing.directMode == mode ||
                 (normalControls && (keyboardDock == .computer || keyboardDock == .bar)) else { return false }
-        return playShortcut(button, generation: generation)
+        return playShortcut(button, generation: generation, keycap: keycap)
     }
 
     @discardableResult

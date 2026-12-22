@@ -1781,8 +1781,8 @@ struct Desktop: View {
     @State private var stats = false
     @State private var pad = false
     @State private var stretch = false
-    #if os(macOS)
     var keyPreferences = PhysicalKeyPreferences()
+    #if os(macOS)
     @State private var physicalOverride: Bool?
     @State private var editingLayout: PhysicalKeyEditor.Destination?
     @State private var keyboardRequest: UInt = 0
@@ -2177,7 +2177,12 @@ struct Desktop: View {
         .onPreferenceChange(CompatibilityPanelBounds.self) { compatibilityBounds = $0 }
         .background {
             if remote.mode == .desktop, remote.canInput, !remote.isTemporary, !showDraft,
-               !draftFocused, remote.fileTarget == nil, remote.actionToken == nil {
+               !draftFocused, !remote.keyboardDock.localEditor, remote.fileTarget == nil, remote.actionToken == nil {
+                if remote.features?.macOS == true, !remote.typingDirectly, keyPreferences.acceptsControlPaste {
+                    Button("用 Control 粘贴本机文字", action: remote.routedPaste)
+                        .keyboardShortcut("v", modifiers: .control)
+                        .frame(width: 0, height: 0).clipped().accessibilityHidden(true)
+                }
                 Button("粘贴本机文字", action: remote.routedPaste)
                     .keyboardShortcut("v", modifiers: .command)
                     .frame(width: 0, height: 0).clipped().accessibilityHidden(true)

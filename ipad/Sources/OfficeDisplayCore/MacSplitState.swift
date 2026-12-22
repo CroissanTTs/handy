@@ -51,6 +51,7 @@ struct MacSplitState: Equatable {
         switch type {
         case "ack", "config", "video_error", "display_pause", PCDesktopEnd.support: return !fromInput
         case "stop", "pong": return true
+        case PCInputClipboard.write: return fromInput && phase == .bound
         case "move_abs", "pointer_button", "pointer_wheel", "move", "wheel", "button", "key", "text":
             return fromInput ? phase == .bound : phase == .legacy
         default: return false

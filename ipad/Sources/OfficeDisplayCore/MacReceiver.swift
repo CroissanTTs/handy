@@ -100,9 +100,18 @@ public final class MacReceiver {
     private let onDisplayWake: () -> Void
     private let onLoginInput: (UUID, PCInput) -> Void
     private let onDesktopConflict: (PCDesktopConflict) -> Void
+    private func pairedClipboard() -> MacClipboardAccess? {
+        guard primaryHasPairedControl, let key = allowed,
+              admission?.clipboard == true, pairings?.peer(key)?.clipboard == true,
+              clipboardLink == nil, reviewName == nil, companion?.review == nil,
+              primary.protectedSource == nil else { return nil }
+        return clipboard
+    }
+
     private lazy var primary = MacPeer(
         allowDisplay: allowDisplay, allowInput: allowInput, files: shared?.legacy == true, fileBrowser: shared != nil,
-        clipboard: clipboard != nil, clipboardCopy: clipboard?.supportsCopy == true, cadence: cadence,
+        clipboard: clipboard != nil, clipboardCopy: clipboard?.supportsCopy == true,
+        inputClipboard: { [weak self] in self?.pairedClipboard() }, cadence: cadence,
         controllerSize: controllerSize, readCursor: readCursor,
         caretSource: { [weak self] in
             guard let self, self.primaryHasPairedControl, self.reviewName == nil else { return nil }
@@ -935,6 +944,7 @@ private final class MacPeer {
     private var allowDisplay, allowInput, files, fileBrowser: Bool
     var clipboard: Bool
     private let clipboardCopy: Bool
+    private let inputClipboard: () -> MacClipboardAccess?
     private let controllerSize: MacReceiver.ControllerSize?
     private let readCursor: MacReceiver.ReadCursor?
     private let caretSource: () -> MacCaretSource?
@@ -1004,7 +1014,8 @@ private final class MacPeer {
     private var messageCount = 0
 
     init(allowDisplay: Bool, allowInput: Bool, files: Bool, fileBrowser: Bool = false, clipboard: Bool = false,
-         clipboardCopy: Bool = false, cadence: MacStreamCadence = .standard, controllerSize: MacReceiver.ControllerSize?,
+         clipboardCopy: Bool = false, inputClipboard: @escaping () -> MacClipboardAccess? = { nil },
+         cadence: MacStreamCadence = .standard, controllerSize: MacReceiver.ControllerSize?,
          readCursor: MacReceiver.ReadCursor? = nil,
          caretSource: @escaping () -> MacCaretSource? = { nil },
          capture: @escaping MacReceiver.Capture, allowDisplayPause: Bool = false,
@@ -1016,6 +1027,7 @@ private final class MacPeer {
         self.fileBrowser = fileBrowser
         self.clipboard = clipboard
         self.clipboardCopy = clipboardCopy
+        self.inputClipboard = inputClipboard
         self.cadence = cadence
         self.controllerSize = controllerSize
         self.readCursor = readCursor
@@ -1151,6 +1163,10 @@ private final class MacPeer {
     private func sideMessage(_ kind: String, to link: NWConnection, fence: String? = nil) {
         var message = ["type": kind]
         if let fence { message["fence"] = fence }
+        sendInputReply(message, to: link)
+    }
+
+    private func sendInputReply(_ message: [String: String], to link: NWConnection) {
         guard let data = try? OfficeWire.message(message) else { return close() }
         link.send(content: data, completion: .contentProcessed { [weak self, weak link] error in
             MainActor.assumeIsolated {
@@ -1433,6 +1449,23 @@ private final class MacPeer {
             nextFrame()
         case .stream, .controller:
             if r.type == "stop" { return close() }
+            if r.type == PCInputClipboard.write {
+                guard isInput, stage == .stream, split.control, let inputLink else { throw invalid }
+                let request = try PCInputClipboard.request(data)
+                // The signed input parent, displayed canvas and saved grant
+                // must all still be valid. A pause can race this packet.
+                var result = "denied"
+                if clipboardDisplay != nil, let access = inputClipboard() {
+                    do {
+                        try access.writePlainText(request.value)
+                        result = "ok"
+                    } catch PCClipboardError.denied { result = "denied" }
+                    catch { result = "failed" }
+                }
+                sendInputReply(["type": PCInputClipboard.reply, "id": request.id.uuidString, "result": result],
+                               to: inputLink)
+                return
+            }
             if r.type == PCDesktopEnd.support {
                 guard split.confirmDesktopEnd(data, fromInput: isInput, ready: stage == .stream && geometry != nil)
                 else { throw invalid }
@@ -1593,6 +1626,7 @@ private final class MacPeer {
             if stage == .stream && clipboard {
                 result.append(contentsOf: ["clipboard-v1", "clipboard-runs-v1"])
                 if clipboardCopy { result.append("clipboard-copy-v1") }
+                if split.control && inputClipboard() != nil { result.append(PCInputClipboard.capability) }
             }
         }
         if files { result.append("files-v1") }

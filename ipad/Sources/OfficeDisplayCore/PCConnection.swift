@@ -25,6 +25,7 @@ public final class PCConnection {
     private var strategy: PCStrategy
     private var rate: PCDisplayRate
     private var supportsRateChanges = false
+    private var inputClipboard = false
     private var supportsDisplayPause = false
     private var supportsStrategyChanges = false
     private var supportsResolutionChanges = false
@@ -119,6 +120,33 @@ public final class PCConnection {
         guard !started, !stopped else { return }
         started = true
         dial()
+    }
+
+    /// False is a preflight decision only. Never re-send a write that
+    /// reached the input queue, even when the receipt was lost.
+    public func writeShortClipboard(_ value: PCClipboardValue) async throws -> Bool {
+        guard inputClipboard else { return false }
+        let id = UUID()
+        guard let packet = try PCInputClipboard.packet(value, id: id) else { return false }
+        guard backgroundSince == nil, ready, !inputPaused, !stopped, !pair,
+              mode == .desktop, visit == .regular, let session else { throw PCClipboardError.denied }
+        guard validateBinding?() == true else { throw PCClipboardError.identity }
+        let token = generation
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            try await withCheckedThrowingContinuation { receipt in
+                session.writeClipboard(packet, id: id, receipt: receipt)
+            }
+            try Task.checkCancellation()
+        } onCancel: {
+            Task { @MainActor in
+                guard self.generation == token else { return }
+                self.session?.cancelClipboardWrite(id: id)
+            }
+        }
+        guard generation == token, self.session === session, ready, !inputPaused,
+              backgroundSince == nil, !stopped else { throw PCClipboardError.unconfirmed }
+        return true
     }
 
     public func input(_ input: PCInput) {
@@ -325,6 +353,7 @@ public final class PCConnection {
         guard generation == token else { return }
         switch value {
         case .features(let features):
+            inputClipboard = features.inputClipboard
             supportsDisplayPause = mode.displays && features.canPauseDisplay
             if supportsDisplayPause, backgroundSince != nil { display?.suspend(true) }
             supportsRateChanges = features.canReconfigure == true

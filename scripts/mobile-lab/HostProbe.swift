@@ -89,18 +89,20 @@ private final class HostProbe {
     #endif
     var receiver: MacReceiver?
     private var testingPaste = false
+    private var pairedPaste = false
     private var writes = 0, keyEvents = 0, mirrored = 0
 
     private var testClipboard: MacClipboardAccess {
         MacClipboardAccess(read: { throw PCClipboardError.denied }, write: { [unowned self] value in
-            if value.text == "从 iPad 复制的本机测试文字", value.runs.isEmpty,
+            if value.text.utf8.elementsEqual(LabPaste.mirroredText.utf8), value.runs.isEmpty,
                self.writes == 0, self.keyEvents == 0, self.mirrored == 0 {
                 self.mirrored += 1
                 let marker = self.path.appendingPathComponent(self.nonce).appendingPathComponent("mirrored")
                 try Data().write(to: marker, options: .atomic)
-                return
+                // A shortcut pressed before the receipt must reuse this write.
+                if !LabPaste.join { return }
             }
-            let samples = [LabPaste.button, LabPaste.provider, "not committed"]
+            let samples = [LabPaste.short ? LabPaste.sentence : LabPaste.button, LabPaste.provider, "not committed"]
             guard self.writes < samples.count, value.text.utf8.elementsEqual(samples[self.writes].utf8),
                   value.runs.isEmpty,
                   self.keyEvents == self.writes * 4 else {
@@ -132,8 +134,11 @@ private final class HostProbe {
 
     func start(paste: Bool) throws {
         testingPaste = paste
-        receiver = try MacReceiver(identity: MacHostIdentity(), loopback: true, allowInput: true,
-                                   clipboard: paste ? testClipboard : nil, cadence: cadence,
+        let identity = try MacHostIdentity()
+        pairedPaste = paste && ProcessInfo.processInfo.environment["LAB_PASTE_BOUND"] == "1"
+        let book = pairedPaste ? try MacPairings(host: identity.fingerprint, data: nil) { _, _ in } : nil
+        receiver = try MacReceiver(identity: identity, loopback: true, allowInput: true,
+                                   clipboard: paste ? testClipboard : nil, cadence: cadence, pairings: book,
                                    onDisplayPause: { [weak self] paused in
             guard let self else { return }
             if paused {
@@ -172,7 +177,9 @@ private final class HostProbe {
             keyEvents += 1
             if keyEvents == 4 || keyEvents == 8 {
                 let file = path.appendingPathComponent(nonce).appendingPathComponent(keyEvents == 4 ? "first" : "pasted")
-                do { try Data().write(to: file, options: .atomic) }
+                // Both fixtures run on the same Mac and share its monotonic clock.
+                let released = labClock()
+                do { try Data(String(released).utf8).write(to: file, options: .atomic) }
                 catch { incorrect += 1 }
             }
         case .text(let text):
@@ -212,7 +219,9 @@ private final class HostProbe {
                 let url = path.appendingPathComponent("proof")
                 for _ in 0..<240 {
                     if let response = try? Data(contentsOf: url) {
-                        receiver?.decide(id, allow: response == expected)
+                        if self.pairedPaste && response == expected {
+                            do { try self.receiver?.remember(id) } catch { self.incorrect += 1 }
+                        } else { self.receiver?.decide(id, allow: response == expected) }
                         return
                     }
                     try? await Task.sleep(nanoseconds: 30_000_000)

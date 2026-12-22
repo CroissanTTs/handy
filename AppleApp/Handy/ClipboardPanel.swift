@@ -83,6 +83,17 @@ enum DeviceClipboard {
     }
     #endif
 
+    #if os(macOS)
+    /// Keep a received copy on its intended Mac. Announcing it through
+    /// Handoff again can make the iPad import the same text it just sent.
+    static func receive(_ value: PCClipboardValue) throws {
+        let object = try item(value)
+        let board = NSPasteboard.general
+        board.prepareForNewContents(with: .currentHostOnly)
+        guard board.writeObjects([object]) else { throw PCClipboardError.local }
+    }
+    #endif
+
     static func write(_ value: PCClipboardValue) throws {
         #if os(macOS)
         let object = try item(value)

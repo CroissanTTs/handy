@@ -386,7 +386,7 @@ struct DesktopComputerKeyboard: View {
 
     private func send(_ positions: [UInt16]) {
         let button = SavedShortcut(target: target, keys: positions)
-        remote.sendKeyboardKey(button, generation: generation)
+        remote.sendKeyboardKey(button, generation: generation, keycap: true)
     }
 }
 

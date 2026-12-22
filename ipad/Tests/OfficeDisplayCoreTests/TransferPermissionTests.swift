@@ -587,6 +587,51 @@ final class TransferPermissionTests: XCTestCase {
         }
     }
 
+    func testBoundClipboardChecksIdentityRevocationAndNeverInjectsKeys() async throws {
+        let picture = try SyntheticDesktop(compact: true).capture()
+        let sample = try PCClipboardValue(text: "  中 e\u{301}  \r\n\n\n\t✅ ")
+        var written: [PCClipboardValue] = []
+        let memory = MacClipboardAccess(read: { XCTFail("Unexpected pasteboard read"); return "" },
+                                        write: { written.append($0) })
+        var acknowledged = false, offered = false, valid = true
+        var input: [PCInput] = []
+        let (receiver, _, key, port, pin) = try await fixture(
+            folder: nil, display: true, clipboard: memory, remember: true, capture: { picture },
+            input: { if let value = $0 { input.append(value) } },
+            observe: { if case .metrics(let stats) = $0 { acknowledged = stats.firstAckMS != nil } })
+        defer { receiver.stop() }
+        let desktop = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+                                   mode: .desktop, pair: false, validateBinding: { valid }) { event in
+            if case .features(let features) = event { offered = features.inputClipboard }
+        }
+        defer { desktop.stop() }
+        desktop.start()
+        try await waitForHost { offered && acknowledged }
+
+        valid = false
+        do { _ = try await desktop.writeShortClipboard(sample); XCTFail("Changed pairing was reused") }
+        catch PCClipboardError.identity {}
+        valid = true
+        let large = try PCClipboardValue(text: String(repeating: "w", count: 4097))
+        let sent = try await desktop.writeShortClipboard(large)
+        XCTAssertFalse(sent)
+        XCTAssertTrue(written.isEmpty)
+        let confirmed = try await desktop.writeShortClipboard(sample)
+        XCTAssertTrue(confirmed)
+        XCTAssertTrue(try XCTUnwrap(written.first).text.utf8.elementsEqual(sample.text.utf8))
+
+        receiver.revokeClipboard()
+        do { _ = try await desktop.writeShortClipboard(sample); XCTFail("Write after revocation") }
+        catch PCClipboardError.denied {}
+        XCTAssertTrue(input.isEmpty)
+        desktop.input(.relative(3, 4))
+        try await waitForHost { input == [.relative(3, 4)] }
+        desktop.enterBackground()
+        do { _ = try await desktop.writeShortClipboard(sample); XCTFail("Write on parked desktop") }
+        catch PCClipboardError.denied {}
+        XCTAssertEqual(written.count, 1)
+    }
+
     func testClipboardRequiresSameLiveControllingDisplayAndExplicitPermission() async throws {
         let picture = try SyntheticDesktop(compact: true).capture()
         var reads = 0
@@ -627,6 +672,7 @@ final class TransferPermissionTests: XCTestCase {
             XCTAssertEqual(features?.clipboard, authorized)
             XCTAssertEqual(features?.styledClipboard, authorized)
             XCTAssertEqual(features?.canReadClipboardText, authorized)
+            XCTAssertEqual(features?.inputClipboard, false) // Not a remembered pairing.
             if authorized {
                 let guest = PCClipboard(host: "127.0.0.1", pin: pin, identity: Curve25519.Signing.PrivateKey(),
                                         port: port, readingFrom: mac, current: { true })
@@ -2471,7 +2517,7 @@ final class TransferPermissionTests: XCTestCase {
     }
 
     private func fixture(folder: URL?, display: Bool, fileWrite: Bool = true,
-                         clipboard: MacClipboardAccess? = nil,
+                         clipboard: MacClipboardAccess? = nil, remember: Bool = false,
                          readCursor: MacReceiver.ReadCursor? = nil,
                          cadence: MacStreamCadence = .standard,
                          deviceKind: PCDeviceKind? = nil, recognized: MacReceiver.Recognition? = nil,
@@ -2489,14 +2535,17 @@ final class TransferPermissionTests: XCTestCase {
         var review: (UUID, String)?
         var check: String?
         weak var accepting: MacReceiver?
+        let book = remember ? try MacPairings(host: identity.fingerprint, data: nil) { _, _ in } : nil
         func match() {
-            if let review, let check, review.1 == check { accepting?.decide(review.0, allow: true) }
+            guard let review, let check, review.1 == check else { return }
+            if remember { XCTAssertNoThrow(try accepting?.remember(review.0)) }
+            else { accepting?.decide(review.0, allow: true) }
         }
         let server = try MacReceiver(identity: identity, loopback: true, sharedFolder: folder,
                                      fileWrite: fileWrite, allowDisplay: display,
                                      allowInput: input != nil, clipboard: clipboard, controllerSize: controllerSize,
                                      readCursor: readCursor, cadence: cadence,
-                                     deviceKind: deviceKind, recognized: recognized, deviceNames: names,
+                                     deviceKind: deviceKind, recognized: recognized, deviceNames: names, pairings: book,
                                      capture: capture ?? { XCTFail("Unexpected capture"); throw CancellationError() },
                                      input: input ?? { if $0 != nil { XCTFail("Unexpected input") } }) { event in
             observe(event)

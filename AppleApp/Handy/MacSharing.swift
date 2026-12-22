@@ -1151,7 +1151,7 @@ final class MacSharingSession: ObservableObject {
                                      allowDisplay: synthetic || display,
                                      allowInput: synthetic || control,
                                      clipboard: clipboard ? MacClipboardAccess(read: DeviceClipboard.read,
-                                                                              write: DeviceClipboard.write,
+                                                                              write: DeviceClipboard.receive,
                                                                               copy: selectionCopy) : nil,
                                      controllerSize: { [weak self] in self?.controllerSize() },
                                      readCursor: { [weak self] in self?.readCursor() },

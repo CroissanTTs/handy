@@ -94,11 +94,11 @@ final class HiddenLink {
         var reads = 0
         remote.testClipboardRead = {
             reads += 1
-            return reads == 1 ? LabPaste.button : "not committed"
+            return reads == 1 && !LabPaste.join ? (LabPaste.short ? LabPaste.sentence : LabPaste.button) : "not committed"
         }
         let explicitRead = remote.testClipboardRead
         var mirrored = 0
-        remote.testClipboardRead = { mirrored += 1; return "从 iPad 复制的本机测试文字" }
+        remote.testClipboardRead = { mirrored += 1; return LabPaste.mirroredText }
         // Simulate copying in another app. Wait for the host to park the
         // existing desktop rather than assuming it paused after a fixed delay.
         step = "switch away to copy"
@@ -123,9 +123,13 @@ final class HiddenLink {
         oldPaste()
         guard reads == 0, remote.pasteNotice == nil, remote.pausedPicture == nil else { throw LabError.invalid }
         if remote.testClipboardRevision != nil {
-            try await wait("automatic text without key injection") {
-                mirrored == 1 && !remote.testSyncPending &&
-                    FileManager.default.fileExists(atPath: folder.appendingPathComponent("mirrored").path)
+            if LabPaste.join {
+                try await wait("shortcut overlaps foreground sync") { mirrored == 1 && remote.testSyncPending }
+            } else {
+                try await wait("automatic text without key injection") {
+                    mirrored == 1 && !remote.testSyncPending &&
+                        FileManager.default.fileExists(atPath: folder.appendingPathComponent("mirrored").path)
+                }
             }
             guard remote.pasteNotice == nil else { throw LabError.invalid }
         }
@@ -134,9 +138,18 @@ final class HiddenLink {
         // sources and the host's output sinks are synthetic.
         let first = folder.appendingPathComponent("first")
         let second = folder.appendingPathComponent("pasted")
+        let start = labClock()
         remote.routedPaste()
         try await wait("first clipboard receipt") { FileManager.default.fileExists(atPath: first.path) }
-        guard reads == 1, remote.pasteNotice == nil,
+        if LabPaste.short {
+            // Use the receiving process's timestamp, not when the poll woke up.
+            guard let released = Double(try String(contentsOf: first, encoding: .utf8)),
+                  released >= start, released <= labClock() else { throw LabError.invalid }
+            try output(["command_to_release_ms": (released - start) * 1000],
+                       to: folder.appendingPathComponent("paste-time.json"))
+        }
+        let explicitReads = LabPaste.join ? 0 : 1
+        guard reads == explicitReads, remote.pasteNotice == nil,
               remote.beginDirectTyping(generation: remote.inputGeneration) else { throw LabError.invalid }
         let keyboard = remote.inputGeneration
         let field = DirectTextField(allowDeletion: true, pasteSource: .local,
@@ -148,11 +161,11 @@ final class HiddenLink {
         // A per-scalar fallback would type into the chat instead of pasting.
         field.insertText(LabPaste.provider)
         try await wait("second clipboard receipt") { FileManager.default.fileExists(atPath: second.path) }
-        guard reads == 1, remote.pasteNotice == nil else { throw LabError.invalid }
+        guard reads == explicitReads, remote.pasteNotice == nil else { throw LabError.invalid }
         field.paste(nil)
         try await wait("clipboard error") { remote.pasteNotice != nil }
         step = "keyboard and permission after rejection"
-        guard reads == 2, remote.ready, remote.typingDirectly else { throw LabError.invalid }
+        guard reads == explicitReads + 1, remote.ready, remote.typingDirectly else { throw LabError.invalid }
         remote.endDirectTyping(generation: keyboard)
         guard remote.canExchangeClipboard else { throw LabError.invalid }
         try output(["confirmed": 2, "rejected": 1, "resumed": true], to: folder.appendingPathComponent("mobile.json"))

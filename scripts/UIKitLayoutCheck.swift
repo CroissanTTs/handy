@@ -987,6 +987,18 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
 
         // iPad's system keyboard can supply a bulk UIKeyInput insertion
         // rather than invoking the dedicated app button or paste(_:).
+        var aliases: [DirectEdit] = []
+        let control = DirectTextField(allowDeletion: true, pasteSource: .local,
+                                      onFocusLost: {}, active: { _ in true }) { aliases.append($0); return true }
+        control.controlPaste = true
+        guard let command = control.keyCommands?.first(where: { $0.input == "v" && $0.modifierFlags == .control })
+        else { throw Failure(detail: "Missing Ctrl+V while typing on Mac") }
+        _ = control.perform(command.action, with: command)
+        control.controlPaste = false
+        _ = control.perform(command.action, with: command)
+        guard aliases == [.key(.paste)] else { throw Failure(detail: "Stale or duplicate Control paste") }
+        control.finish()
+
         var bulk: [DirectEdit] = []
         let system = DirectTextField(allowDeletion: true, pasteSource: .local,
                                      onFocusLost: {}, active: { _ in true }) { bulk.append($0); return true }
@@ -1113,6 +1125,16 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 }
                 sink.edits = []
             }
+            if mac {
+                for side: UInt16 in [59, 62] {
+                    let controlV = SavedShortcut(target: .mac, keys: [side, 9])
+                    guard remote.sendKeyboardKey(controlV, generation: remote.inputGeneration, keycap: true),
+                          sink.edits == [] else { throw Failure(detail: "Ctrl+V bypassed clipboard receipt") }
+                    waitFor { sink.edits?.isEmpty == false }
+                    guard sink.edits == chord else { throw Failure(detail: "Ctrl+V did not deliver Mac Paste") }
+                    sink.edits = []
+                }
+            }
             guard remote.setKeyboardDock(.bar, generation: remote.inputGeneration),
                   remote.sendKeyboardKey(paste, generation: remote.inputGeneration), sink.edits == [] else {
                 throw Failure(detail: "Shortcut bar used the remote clipboard on " + platform)
@@ -1125,14 +1147,23 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 throw Failure(detail: "Saved paste bypassed the local clipboard on " + platform)
             }
             waitFor { sink.edits?.isEmpty == false }
-            guard sink.edits == chord, reads == 4, writes == Array(repeating: sample, count: 4) else {
+            let expectedReads = mac ? 6 : 4
+            guard sink.edits == chord, reads == expectedReads, writes == Array(repeating: sample, count: expectedReads) else {
                 throw Failure(detail: "Saved paste missed a receipt or duplicated input on " + platform)
             }
             sink.edits = []
+            if mac {
+                let literal = SavedShortcut(target: .mac, keys: [59, 9])
+                guard remote.sendSavedShortcut(literal, generation: remote.inputGeneration),
+                      sink.edits == literal.events(mac: true), reads == expectedReads else {
+                    throw Failure(detail: "A custom literal Mac Ctrl+V was reinterpreted")
+                }
+                sink.edits = []
+            }
             var modified = paste
             modified.keys.insert(56, at: 1)
             guard remote.sendSavedShortcut(modified, generation: remote.inputGeneration),
-                  sink.edits == modified.events(mac: mac), reads == 4 else {
+                  sink.edits == modified.events(mac: mac), reads == expectedReads else {
                 throw Failure(detail: "Modified V chord was intercepted on " + platform)
             }
             remote.endShortcuts(generation: remote.inputGeneration)

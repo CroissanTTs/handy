@@ -9,6 +9,43 @@ enum PCClipboardRead: String {
     case windows = "get_text"
 }
 
+/// An optional, bounded text write on the already authenticated desktop input
+/// stream. Neither the write nor its receipt represents a keyboard command.
+enum PCInputClipboard {
+    static let capability = "clipboard-input-v1"
+    static let write = "clipboard_write"
+    static let reply = "clipboard_result"
+    private static let maxText = 4096
+    private static let maxBody = 8192
+
+    /// A nil result means use the ordinary clipboard channel before sending anything.
+    static func packet(_ value: PCClipboardValue, id: UUID) throws -> Data? {
+        guard value.runs.isEmpty, value.text.utf8.count <= maxText else { return nil }
+        let packet = try OfficeWire.message(["type": write, "id": id.uuidString, "text": value.text])
+        return packet.count - 5 <= maxBody ? packet : nil
+    }
+
+    static func request(_ data: Data) throws -> (id: UUID, value: PCClipboardValue) {
+        guard data.count <= maxBody, let fields = try? JSONDecoder().decode([String: String].self, from: data),
+              fields.count == 3, fields["type"] == write,
+              let token = fields["id"], let id = UUID(uuidString: token),
+              let text = fields["text"], text.utf8.count <= maxText else { throw PCClipboardError.content }
+        return (id, try PCClipboardValue(text: text))
+    }
+
+    static func receipt(_ data: Data) throws -> (id: UUID, result: Result<Void, PCClipboardError>) {
+        guard data.count <= 256, let fields = try? JSONDecoder().decode([String: String].self, from: data),
+              fields.count == 3, fields["type"] == reply,
+              let token = fields["id"], let id = UUID(uuidString: token) else { throw PCClipboardError.unconfirmed }
+        switch fields["result"] {
+        case "ok": return (id, .success(()))
+        case "denied": return (id, .failure(.denied))
+        case "failed": return (id, .failure(.unconfirmed))
+        default: throw PCClipboardError.unconfirmed
+        }
+    }
+}
+
 /// A single, deliberate clipboard operation on a separate authenticated socket.
 /// The caller must keep the initiating display and UI permission alive throughout.
 @MainActor
@@ -196,6 +233,11 @@ public struct MacClipboardAccess {
         self.read = read
         self.write = write
         self.copy = copy
+    }
+
+    func writePlainText(_ value: PCClipboardValue) throws {
+        guard value.runs.isEmpty else { throw PCClipboardError.content }
+        try write(value)
     }
 
     func serve(_ stream: PCStream, current: () -> Bool) async throws {

@@ -48,6 +48,10 @@ enum LabError: Error { case invalid }
 /// Shared by the synthetic mobile controller and the in-memory receiver.
 /// Compare the UTF-8 bytes so a normalization or an omitted blank line fails.
 enum LabPaste {
+    static let sentence = "  第一行  中 e\u{301}\n\n\n第二行  🙂  "
+    static var short: Bool { ProcessInfo.processInfo.environment["LAB_PASTE_TEXT"] == "sentence" }
+    static var join: Bool { short && ProcessInfo.processInfo.environment["LAB_PASTE_JOIN"] == "1" }
+    static var mirroredText: String { short ? sentence : "从 iPad 复制的本机测试文字" }
     static let button = String(repeating: "\n  Handy 中🙂  \r\n\r\n\tsecond   line　e\u{301}  \n\n\n", count: 240)
     static let provider = "\t   virtual 键盘  \n\n\n\n\n\n\n\n  末尾   \t\n"
 }

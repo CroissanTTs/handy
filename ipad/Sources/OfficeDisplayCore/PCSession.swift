@@ -62,6 +62,7 @@ public struct PCFeatures {
     public let splitInput: Bool
     public let fileBrowser: Bool
     public let clipboard, styledClipboard: Bool
+    let inputClipboard: Bool
     let clipboardRead: PCClipboardRead?
     public var canReadClipboardText: Bool { clipboardRead != nil }
     /// Nil when the host predates capability announcements.
@@ -103,6 +104,7 @@ public struct PCFeatures {
         regionalMacKeyboard = input && macOS && !legacyMacKeyboard &&
             capabilities?.contains(PCKeys.regionalCapability) == true
         clipboard = selectedMode == nil && input && capabilities?.contains("clipboard-v1") == true
+        inputClipboard = clipboard && macOS && splitInput && capabilities?.contains(PCInputClipboard.capability) == true
         styledClipboard = clipboard && capabilities?.contains("clipboard-runs-v1") == true
         if clipboard && macOS {
             clipboardRead = .mac
@@ -315,6 +317,8 @@ public final class PCSession {
     private var geometry: (Int, Int)?
     private var interactive = false
     private var inputAvailable = false
+    private var inputClipboard = false
+    private var clipboardWrite: (id: UUID, receipt: CheckedContinuation<Void, Error>)?
     private var legacyMacKeyboard = false
     private var supportsRateChanges = false
     private var supportsStrategyChanges = false
@@ -464,6 +468,33 @@ public final class PCSession {
         }
     }
 
+    /// One write at a time on this exact input stream. The receipt is
+    /// scoped to this session and cannot migrate through a reconnect.
+    func writeClipboard(_ packet: Data, id: UUID, receipt: CheckedContinuation<Void, Error>) {
+        queue.async {
+            guard self.inputClipboard, self.clipboardWrite == nil, self.inputConnection != nil,
+                  self.stage == .streaming, self.interactive, !self.inBackground,
+                  !self.displayPause.blocksMedia, !self.inputResume.waiting else {
+                return receipt.resume(throwing: PCClipboardError.denied)
+            }
+            self.clipboardWrite = (id, receipt)
+            self.write(packet, lane: .input)
+            self.queue.asyncAfter(deadline: .now() + 4) { [weak self] in
+                self?.completeClipboard(id: id)
+            }
+        }
+    }
+
+    func cancelClipboardWrite(id: UUID) {
+        queue.async { self.completeClipboard(id: id) }
+    }
+
+    private func completeClipboard(id: UUID? = nil, result: Result<Void, PCClipboardError> = .failure(.unconfirmed)) {
+        guard let pending = clipboardWrite, id == nil || pending.id == id else { return }
+        clipboardWrite = nil
+        pending.receipt.resume(with: result.mapError { $0 as Error })
+    }
+
     public func input(_ value: PCInput) {
         let submitted = ProcessInfo.processInfo.systemUptime
         queue.async {
@@ -529,6 +560,7 @@ public final class PCSession {
 
     public func releaseInputs() {
         queue.async {
+            self.completeClipboard()
             guard self.stage == .streaming else { return }
             do {
                 self.metrics.feedback.discardPending()
@@ -623,6 +655,7 @@ public final class PCSession {
     }
 
     private func invalidateDisplay() throws {
+        completeClipboard()
         interactive = false
         cancelVideoDelivery()
         presentation.invalidate()
@@ -651,6 +684,7 @@ public final class PCSession {
                 self.write(releases, lane: .input)
                 guard self.stage == .streaming else { return }
             }
+            self.completeClipboard()
             self.stage = .closing
             self.cancelVideoDelivery()
             self.interactive = false
@@ -682,6 +716,7 @@ public final class PCSession {
         let stopping = stage == .closing
         names?.close()
         stage = .ended
+        completeClipboard()
         cancelVideoDelivery()
         deadline?.cancel()
         inputDeadline?.cancel()
@@ -851,6 +886,7 @@ public final class PCSession {
 
     private func accept(_ features: PCFeatures) {
         inputAvailable = features.input
+        inputClipboard = features.inputClipboard && mode == .desktop && visit == .regular && !pair
         legacyMacKeyboard = features.legacyMacKeyboard
         inputResume = PCInputResume(features)
         supportsRateChanges = mode.displays && !pair && features.canReconfigure == true
@@ -948,6 +984,10 @@ public final class PCSession {
                         session.event(.waitingForInput(false))
                     }
                 }
+            case PCInputClipboard.reply:
+                guard session.inputClipboard else { throw OfficeWire.Failure.invalidConfiguration }
+                let receipt = try PCInputClipboard.receipt(data)
+                session.completeClipboard(id: receipt.id, result: receipt.result)
             case "keepalive": break
             case "stop", "disconnect":
                 return session.finish("主机已关闭独立输入通道", .interruption(.remote(message.reason?.value)))

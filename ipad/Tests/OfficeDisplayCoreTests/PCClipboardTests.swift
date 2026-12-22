@@ -49,6 +49,52 @@ final class PCClipboardTests: XCTestCase {
         }
     }
 
+    func testInputClipboardRequiresAllThreeCapabilitiesAndAControllingMacDesktop() throws {
+        let all = ["input", "input-v1", "clipboard-v1", "clipboard-input-v1"]
+        for omitted in all {
+            let caps = all.filter { $0 != omitted }
+            XCTAssertFalse(try PCFeatures(platform: "macos", capabilities: caps, splitMode: .desktop).inputClipboard)
+        }
+        XCTAssertFalse(try PCFeatures(platform: "macos", capabilities: all).inputClipboard)
+        XCTAssertFalse(try PCFeatures(platform: "windows", capabilities: all, splitMode: .desktop).inputClipboard)
+        XCTAssertFalse(try PCFeatures(platform: "macos", capabilities: all, splitMode: .view).inputClipboard)
+        XCTAssertTrue(try PCFeatures(platform: "macos", capabilities: all, splitMode: .desktop).inputClipboard)
+    }
+
+    func testInputClipboardBoundsExactBytesAndReceipts() throws {
+        let id = UUID(), sample = "  a\r\n\r\n\t\n中e\u{301}  "
+        let value = try PCClipboardValue(text: sample)
+        let packet = try XCTUnwrap(PCInputClipboard.packet(value, id: id))
+        let request = try PCInputClipboard.request(Data(packet.dropFirst(5)))
+        XCTAssertEqual(request.id, id)
+        XCTAssertTrue(request.value.text.utf8.elementsEqual(sample.utf8))
+        for text in [String(repeating: "a", count: 4097), String(repeating: "\n", count: 4096),
+                     String(repeating: "字", count: 1366)] {
+            XCTAssertNil(try PCInputClipboard.packet(PCClipboardValue(text: text), id: id))
+        }
+        XCTAssertNotNil(try PCInputClipboard.packet(PCClipboardValue(text: String(repeating: "x", count: 4096)), id: id))
+        XCTAssertNil(try PCInputClipboard.packet(PCClipboardValue(text: "a", runs: [.init(start: 0, length: 1, style: 1)]), id: id))
+        let fields = ["type": "clipboard_write", "id": id.uuidString, "text": sample]
+        for invalid in [["text": ""], ["text": "x\0"], ["text": String(repeating: "a", count: 4097)],
+                        ["type": "text"], ["path": "ignored"], ["id": "bad"]] {
+            let bad = fields.merging(invalid) { _, new in new }
+            XCTAssertThrowsError(try PCInputClipboard.request(JSONSerialization.data(withJSONObject: bad)))
+        }
+        let reply = ["type": "clipboard_result", "id": id.uuidString, "result": "ok"]
+        let data = try JSONSerialization.data(withJSONObject: reply)
+        XCTAssertEqual(try PCInputClipboard.receipt(data).id, id)
+        XCTAssertNoThrow(try PCInputClipboard.receipt(data).result.get())
+        for code in ["denied", "failed"] {
+            let fields = reply.merging(["result": code]) { _, new in new }
+            let response = try PCInputClipboard.receipt(JSONSerialization.data(withJSONObject: fields))
+            XCTAssertThrowsError(try response.result.get())
+        }
+        for invalid in [["result": "done"], ["type": "clipboard_write"], ["id": "bad"], ["text": sample]] {
+            let bad = reply.merging(invalid) { _, new in new }
+            XCTAssertThrowsError(try PCInputClipboard.receipt(JSONSerialization.data(withJSONObject: bad)))
+        }
+    }
+
     func testPermissionsRequireBothInputAndAnExplicitClipboardCapability() throws {
         for capabilities: [String]? in [nil, [], ["input"], ["clipboard-v1"], ["input", "clipboard-runs-v1"]] {
             let result = try PCFeatures(platform: "windows", capabilities: capabilities)

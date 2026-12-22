@@ -9,6 +9,7 @@ struct HardwareKeyboardButton: UIViewRepresentable {
     let layout: PCKeyLayout
     let send: (PCInput) -> Void
     var paste: (() -> Void)? = nil
+    var mac = false
 
     func makeUIView(context: Context) -> KeyTarget {
         KeyTarget(layout: layout, send: send)
@@ -16,6 +17,7 @@ struct HardwareKeyboardButton: UIViewRepresentable {
 
     func updateUIView(_ view: KeyTarget, context: Context) {
         view.pasteLocal = paste
+        view.mac = mac
         view.scheme = context.environment.colorScheme
         view.apply(layout: layout, send: send)
     }
@@ -24,6 +26,7 @@ struct HardwareKeyboardButton: UIViewRepresentable {
 
     final class KeyTarget: UIButton {
         var pasteLocal: (() -> Void)?
+        var mac = false
         private var layout: PCKeyLayout
         private var keyboard: PCHardwareKeyboard
         private var send: (PCInput) -> Void
@@ -148,8 +151,8 @@ struct HardwareKeyboardButton: UIViewRepresentable {
                 if key.modifierFlags.contains(.control) { flags.insert(.control) }
                 if key.modifierFlags.contains(.alternate) { flags.insert(.option) }
                 if key.modifierFlags.contains(.shift) { flags.insert(.shift) }
-                if key.keyCode == .keyboardV, flags == [.command], let pasteLocal {
-                    keyboard.consumeLocalCommand().forEach(send)
+                if let pasteLocal, let releases = keyboard.consumePaste(usage, modifiers: flags, mac: mac) {
+                    releases.forEach(send)
                     if captured.insert(usage).inserted { pasteLocal() }
                     local.remove(press)
                     continue
