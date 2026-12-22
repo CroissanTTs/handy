@@ -121,13 +121,13 @@ class PictureClock:
         return (not self.period or self.generation != generation
                 or self.earliest is None or now >= self.earliest)
 
-    def deliver(self, now, generation):
+    def deliver(self, now, generation, queued=None):
         if not self.period:
             return
-        # Charge a late poll to the intended slot. Restart after a missed
-        # period or generation change. Even a very late poll must not release
-        # two frames back to back. The polling frequency itself is unchanged.
-        base = now
+        # After idle, avoid carrying the first slow poll into the whole burst.
+        # Reclaim at most one period, and only from a matching complete frame.
+        # Normal playback keeps its original slots and minimum separation.
+        base = now if queued is None else max(now - self.period, min(queued, now))
         if (generation == self.generation and self.deadline is not None
                 and 0 <= now - self.deadline < self.period):
             base = self.deadline

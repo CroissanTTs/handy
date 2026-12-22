@@ -195,7 +195,7 @@ class Viewer:
     _surface_revision = 0
     _return_generation = _return_clipboard = None
     _clipboard_sequence = _sync_link = None
-    _sync_warned = False
+    _sync_warning = None
     ime_anchor = None
     _binding = _last_presented = _still = _recovery = None
     _next_preview_check = 0
@@ -347,7 +347,7 @@ class Viewer:
         self.clip_keys = '⌘C / ⌘V' if target == 'macos' else 'Ctrl+C / Ctrl+V'
         if target == 'macos' and not features.supports('clipboard-copy-v1'):
             self.clip_keys = '⌘V'
-        label = ('自动双向同步纯文字' if features.supports(pc_pairing.CLIPBOARD_SYNC) and not self.temporary
+        label = ('自动双向同步纯文字（本次桌面）' if features.supports(pc_pairing.CLIPBOARD_SYNC) and not self.temporary
                  else '跨机文字 ' + self.clip_keys)
         clip.add_checkbutton(label=label, variable=self.clip_option, command=self.toggle_clipboard)
         clip.add_separator()
@@ -1097,7 +1097,7 @@ class Viewer:
         self._return_clipboard = None
         self.cancel_pending_paste()
         link, self._sync_link = self._sync_link, None
-        self._sync_warned = False
+        self._sync_warning = None
         if link is not None:
             link.close()
 
@@ -1124,9 +1124,21 @@ class Viewer:
             self._sync_link = pc_sync_link.Link(self.desktop, self.hub.clipboard_lock, generation, session,
                                                 last_active=last)
             return
-        if link.failed.is_set() and not self._sync_warned:
-            self._sync_warned = True
-            self.note.set('自动同步已暂停  ·  仍可用远端剪贴板或手动传输')
+        if link.failed.is_set():
+            warning = ('未确认剪贴板内容，已停止粘贴' if link.unconfirmed else
+                       '自动同步已暂停  ·  仍可用远端剪贴板或手动传输')
+            if self._sync_warning != warning:
+                self._sync_warning = warning
+                self.note.set(warning)
+            replacement = link.replacement()
+            if replacement is not None:
+                self.desktop.cancel_paste()
+                self._sync_link = replacement
+            return
+        if self._sync_warning and link.ready.is_set():
+            if self.note.get() == self._sync_warning:
+                self.note.set('自动同步已恢复  ·  仅同步新复制的纯文字')
+            self._sync_warning = None
         if link.ready.is_set() and link.model.refused.is_set():
             link.model.refused.clear()
             self.note.set('未发送本次粘贴  ·  请重新复制纯文字，或选择「远端粘贴」')
@@ -1438,9 +1450,9 @@ class Viewer:
         except queue.Empty:
             return None
         if clock and clock.period:
-            if clock.earliest is not None and generation == clock.generation:
-                self.desktop.video_slot(frame[0], clock.earliest, generation)
-            clock.deliver(now, generation)
+            earliest = clock.earliest if generation == clock.generation else None
+            queued = self.desktop.frame_slot(frame[0], earliest, generation)
+            clock.deliver(now, generation, queued)
         return frame
 
     def paint(self):
@@ -1623,7 +1635,9 @@ class Viewer:
             self.last_status = time.monotonic()
         # On Windows a short multi-ms wait commonly rounds up to 15.6 ms.
         # Poll quickly only during activity; an idle desktop uses a longer wait.
-        delay = 1 if started < self.active_until or not self.desktop.frames.empty() else 15
+        # A wheel notch or key chord can start a new burst without mouse motion.
+        active = max(self.active_until, self.desktop.input_active_until)
+        delay = 1 if started < active or not self.desktop.frames.empty() else 15
         self.timer = self.window.after(delay, self.poll)
 
     def close(self, reason='已断开远程桌面', *, plan=None):

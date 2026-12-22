@@ -2,12 +2,15 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import io
+import queue
 import random
 import ssl
 import struct
 import threading
+from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
 from PIL import Image
 
 from tests.test_office_server import service
@@ -360,3 +363,103 @@ def test_viewer_details_distinguish_local_paint_from_network_bytes(tmp_path):
     idle = pc_viewer.performance_text(dict(fps='invalid'), desk.metrics(), 4096)
     assert '下行 0 B/s' in idle and 'invalid' not in idle
     assert '收 1.25 MB' in idle and '采样中' not in idle
+
+
+@pytest.mark.parametrize('command', ('wheel', 'chord', 'batch', 'button', 'text'))
+def test_control_reuses_viewer_active_period(tmp_path, monkeypatch, command):
+    # Viewer without a GUI. No OS input, threads or callbacks are run.
+    from windows import pc_desktop
+
+    desk = Desktop(Peer(tmp_path, 'test.invalid'), ack_on_paint=True)
+    view = pc_viewer.Viewer.__new__(pc_viewer.Viewer)
+    view.desktop, view.window = desk, Mock()
+    view.job = SimpleNamespace(done=SimpleNamespace(is_set=lambda: False))
+    view.events, view.frame, view.clip_job = queue.Queue(), None, None
+    view.closed, view.frame_wait, view.active_until = False, False, 0.
+    view.poll_sync = view.dispatch_win_shortcuts = view.wait_for_display = view.flush_move = view.paint = Mock()
+    stamp = [desk._started + 1.]
+    clock = Mock()
+    clock.perf_counter.side_effect = lambda: stamp[0]
+    monkeypatch.setattr(pc_desktop, 'time', clock)
+    monkeypatch.setattr(pc_viewer, 'time', clock)
+
+    def delay():
+        view.poll()
+        return view.window.after.call_args.args[0]
+
+    desk.send(dict(type='pong'))
+    assert delay() == 15
+    desk._take_commands()
+    chord = [dict(type='key', code=39, down=down) for down in (True, False)]
+    if command == 'batch':
+        expected = chord
+        assert desk.send_actions(chord)
+    else:
+        expected = {
+            'wheel': [dict(type='pointer_wheel', x=4, y=8, vertical=120, horizontal=0)],
+            'chord': chord,
+            'button': [dict(type='pointer_button', x=4, y=8, button=1, down=True)],
+            'text': [dict(type='text', text='A')],
+        }[command]
+        for event in expected:
+            desk.send(event)
+    assert desk._take_commands() == expected
+    assert delay() == 1
+    stamp[0] += .016
+    assert delay() == 1
+    stamp[0] += .065
+    assert delay() == 15
+    desk.waiting_for_frame = True
+    desk.send(chord[0])
+    assert not desk.send_actions(chord)
+    assert not desk._take_commands() and delay() == 15
+
+
+def test_paced_frames_recover_from_idle_poll_without_bursting(tmp_path, monkeypatch):
+    """An idle 15 ms poll must not shift every paint by the same amount."""
+    from windows import pc_desktop, pc_picture
+
+    for limit in (30, 60):
+        period = 1 / limit
+        desk = Desktop(Peer(tmp_path, 'test.invalid'), ack_on_paint=True)
+        view = pc_viewer.Viewer.__new__(pc_viewer.Viewer)
+        view.desktop, view.paint_clock = desk, pc_picture.PictureClock(limit)
+        current = [desk._started]
+        clock = Mock()
+        clock.perf_counter.side_effect = lambda: current[0]
+        monkeypatch.setattr(pc_desktop, 'time', clock)
+        last = 0
+        for batch in range(2):
+            for i in range(10):
+                seq = batch * 10 + i + 1
+                ready = desk._started + batch * 2 + i * period
+                current[0] = ready
+                packets = Mock()
+                packets.get.side_effect = [(b'V', jpeg(seq, (48, 32))[5:], ready, desk.input_generation), None]
+                desk._decode(packets, Mock())
+                assert not desk.error and not desk.frames.empty()
+                poll = ready + (0 if i else .012)
+                if not view.paint_clock.due(poll, desk.input_generation):
+                    assert view.next_picture(poll) is None
+                    assert not desk.frames.empty()
+                    poll = view.paint_clock.earliest
+                assert view.next_picture(poll)[0] == seq
+                assert poll >= last + period * 2 / 3 - 1e-8
+                if i >= 3:
+                    assert poll <= ready + .0001
+                last = current[0] = poll
+                assert not desk._take_commands() and desk.presented(seq)
+                assert desk._take_commands() == [dict(type='ack', sequence=seq)]
+
+
+def test_frame_slot_does_not_borrow_another_publication_time(tmp_path):
+    desk = Desktop(Peer(tmp_path, 'test.invalid'), ack_on_paint=True)
+    generation = desk.input_generation
+    desk._pending[7] = desk._started, 0
+    desk._pending[8] = desk._started, 0
+    desk._last_queued = 8, desk._started + .05
+    assert desk.frame_slot(7, None, generation) is None
+    assert desk.frame_slot(8, None, generation + 1) is None
+    assert desk.frame_slot(8, None, generation) == desk._started + .05
+    assert desk.presented(8)
+    assert desk.frame_slot(8, None, generation) is None

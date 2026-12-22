@@ -61,6 +61,22 @@ def pixels(raw, fmt, size):
         return image.convert('RGB')
 
 
+def _rgb_buffer(size):
+    """Private decoder storage. All pixels must be filled before publication."""
+    # When available, allocate the same contiguous store Pillow's Tk bridge
+    # otherwise copies into on the UI thread. Keep a public-API fallback.
+    try:
+        return Image.Image()._new(Image.core.new_block('RGB', size))
+    except (AttributeError, TypeError, NotImplementedError, MemoryError):
+        return Image.new('RGB', size, None)
+
+
+def _rgb_canvas(size, plane):
+    image = _rgb_buffer(size)
+    image.frombytes(plane, 'raw', 'RGB', plane.line_size, 1)
+    return image
+
+
 def scale_canvas(image, size, text_detail=False):
     """Resize the original RGB composite once. Never filter a 1:1 presentation."""
     if image.size == size:
@@ -173,9 +189,10 @@ def _move_region(image, source, target, *, published):
     # For a large scroll, translating once and restoring the small margins
     # avoids a full clone followed by another nearly full-size temporary.
     dx, dy = source[0] - left, source[1] - top
-    moved = image.crop((dx, dy, width + dx, height + dy))
+    moved = _rgb_buffer(image.size)
+    moved.paste(image, (-dx, -dy))
     # All pixels in target came from the validated source. No translated
-    # pixels (including out-of-bounds padding) may remain outside target.
+    # pixels or uninitialized borders may remain outside target.
     for box in ((0, 0, width, top), (0, bottom, width, height),
                 (0, top, left, bottom), (right, top, width, bottom)):
         if box[0] < box[2] and box[1] < box[3]:
@@ -382,7 +399,7 @@ class Decoder:
         start = time.perf_counter_ns()
         plane = self._rgb.reformat(frame, format='rgb24', threads=2).planes[0]
         converted = time.perf_counter_ns() - start
-        image = Image.frombytes('RGB', (w, h), plane, 'raw', 'RGB', plane.line_size, 1)
+        image = _rgb_canvas((w, h), plane)
         self._native_frame = frame
         self.video_stages = decoded, converted
         return image
@@ -399,7 +416,7 @@ class Decoder:
                 scaled = self._scaled_rgb.reformat(frame, width=size[0], height=size[1],
                                                     format='rgb24', interpolation='BILINEAR', threads=2)
                 plane = scaled.planes[0]
-                return Image.frombytes('RGB', size, plane, 'raw', 'RGB', plane.line_size, 1)
+                return _rgb_canvas(size, plane)
             except (ValueError, OverflowError, RuntimeError):
                 pass
         # Odd frame dimensions can include a padded row/column in the video.
@@ -497,6 +514,7 @@ class Desktop:
         self._media_commands = None
         self._input_error = None
         self._input_deadline = 0
+        self.input_active_until = 0.
         self._ending = False
         self._opening = False
         self.ack_on_paint = ack_on_paint
@@ -531,6 +549,7 @@ class Desktop:
         self._pending = OrderedDict()
         self._shown = deque(maxlen=240)
         self._video_samples = OrderedDict()
+        self._last_queued = None
         self._started = time.perf_counter()
         self._skipped = 0
         self.traffic = SessionTraffic()
@@ -758,6 +777,7 @@ class Desktop:
             else:
                 for event in batch:
                     self.commands.put_nowait(event)
+            self.input_active_until = time.perf_counter() + .08
             wake = self.input_wake or self.wake
             if wake:
                 wake.notify()
@@ -771,6 +791,8 @@ class Desktop:
                     wake = self.wake
                 else:
                     self.commands.put_nowait(event)
+                    if event['type'] in ('pointer_wheel', 'pointer_button', 'key', 'text'):
+                        self.input_active_until = time.perf_counter() + .08
                     wake = self.input_wake or self.wake
                 if wake:
                     wake.notify()
@@ -888,6 +910,7 @@ class Desktop:
         self._pending.clear()
         self._shown.clear()
         self._video_samples.clear()
+        self._last_queued = None
         self.preview = None, None
         try:
             self.frames.get_nowait()
@@ -895,6 +918,7 @@ class Desktop:
             pass
 
     def _invalidate_locked(self, *, suspending=False):
+        self.input_active_until = 0.
         self.ime_hint = None
         # A partially written TLS packet must finish. Release its held controls
         # without coordinates and discard stale actions still in our own queue.
@@ -980,14 +1004,19 @@ class Desktop:
             self.send(dict(type='ack', sequence=sequence))
             return True
 
-    def video_slot(self, sequence, earliest, generation):
-        # Measure only the wait imposed by the fixed-rate UI clock. Scheduling
-        # after the slot, Tk drawing, and the final ACK are separate stages.
+    def frame_slot(self, sequence, earliest, generation):
+        """Return the matching publication time, never that of a later frame."""
         with self._lock:
+            if generation != self._generation or sequence not in self._pending:
+                return None
+            # Measure only the wait imposed by the slot, excluding Tk and ACK.
             sample = self._video_samples.get(sequence)
-            if (sample is not None and generation == self._generation
+            if (earliest is not None and sample is not None
                     and not sample.replaced and sample.queued < earliest):
                 sample.wait_ms = (earliest - sample.queued) * 1000
+            if self._last_queued is not None and self._last_queued[0] == sequence:
+                return self._last_queued[1]
+            return None
 
     def _video_metrics_locked(self, now):
         samples = self._video_samples
@@ -1121,8 +1150,10 @@ class Desktop:
                         if old_sample is not None:
                             old_sample.replaced = True
                         self._skipped += 1
+                    ready = time.perf_counter()
+                    self._last_queued = frame[0], ready
                     if kind == b'H' and decoder.video_stages is not None:
-                        self._video_samples[frame[0]] = _VideoSample(time.perf_counter(), *decoder.video_stages)
+                        self._video_samples[frame[0]] = _VideoSample(ready, *decoder.video_stages)
                         if len(self._video_samples) > 240:
                             self._video_samples.popitem(last=False)
                     self._pending[frame[0]] = received, decode

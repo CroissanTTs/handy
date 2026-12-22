@@ -236,3 +236,54 @@ def test_exclusive_mac_h264_failure_over_tls_repairs_without_ack_or_new_motion(
             assert not task.done() and not desk.error
         finally:
             desk.peer.cancel()
+
+
+@pytest.mark.parametrize('size', [(1, 1), (65, 7), (639, 360), (1661, 1079), (1920, 1080)])
+def test_rgb_import_matches_every_pixel_and_owns_its_storage(size, monkeypatch):
+    import av
+    import random
+    from windows import pc_desktop
+
+    w, h = size
+    plane = av.VideoFrame(w + w % 2, h + h % 2, 'rgb24').planes[0]
+    plane.update(random.Random(66).randbytes(plane.buffer_size))
+    expected = Image.frombytes('RGB', size, plane, 'raw', 'RGB', plane.line_size, 1)
+    image = pc_desktop._rgb_canvas(size, plane)
+    if hasattr(Image.core, 'new_block') and hasattr(image.im, 'isblock'):
+        assert image.im.isblock()
+    # A Pillow without the optional Tk allocation must get the same result.
+    monkeypatch.delattr(Image.core, 'new_block', raising=False)
+    fallback = pc_desktop._rgb_canvas(size, plane)
+    plane.update(b'\xee' * plane.buffer_size)
+    for result in (image, fallback):
+        assert result.mode == 'RGB' and result.size == size
+        assert result.tobytes() == expected.tobytes()
+        assert result.tobytes('raw', 'RGBX') == expected.tobytes('raw', 'RGBX')
+
+
+@pytest.mark.parametrize('length', (0, 31, 64))
+def test_short_rgb_plane_cannot_publish_an_incomplete_image(length):
+    from windows import pc_desktop
+
+    class Plane(bytearray):
+        line_size = 32
+
+    with pytest.raises(ValueError):
+        pc_desktop._rgb_canvas((8, 3), Plane(length))
+
+
+def test_interrupted_rgb_import_keeps_previous_snapshot(video, monkeypatch):
+    decoder = Decoder()
+    first, second = map(avc, video['packets'][:2])
+    previous = decoder.decode(b'H', first)[1]
+    saved = previous.tobytes()
+
+    def broken(*args):
+        raise ValueError('interrupted')
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(Image.Image, 'frombytes', broken)
+        with pytest.raises(VideoError):
+            decoder.decode(b'H', second)
+    assert decoder.video is None and decoder.snapshot is previous
+    assert previous.tobytes() == decoder.decode(b'H', first)[1].tobytes() == saved

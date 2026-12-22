@@ -181,3 +181,23 @@ def test_scroll_decode_boundary_and_margins(w, h):
                 assert old.tobytes() == pixels
                 assert _move_region(old, source, target, published=False) is old
                 assert old.tobytes() == wanted.tobytes()
+
+
+@pytest.mark.parametrize('dx,dy', [(-5, 4), (0, -32), (0, 4), (7, -13)])
+def test_large_scrolled_canvas_is_tk_ready_without_changing_any_outside_pixel(monkeypatch, dx, dy):
+    from windows.pc_desktop import _move_region
+
+    width, height = size = 1661, 1080
+    source = (17, 48, width - 21, height - 44)
+    target = tuple(side + delta for side, delta in zip(source, (dx, dy, dx, dy)))
+    pixels = random.Random(67).randbytes(width * height * 3)
+    original = Image.frombytes('RGB', size, pixels)
+    reference = original.copy()
+    reference.paste(original.crop(source), target)
+    moved = _move_region(original, source, target, published=True)
+    if hasattr(Image.core, 'new_block') and hasattr(moved.im, 'isblock'):
+        assert moved.im.isblock()
+    monkeypatch.delattr(Image.core, 'new_block', raising=False)
+    fallback = _move_region(original, source, target, published=True)
+    assert moved.tobytes() == reference.tobytes() == fallback.tobytes()
+    assert original.tobytes() == pixels

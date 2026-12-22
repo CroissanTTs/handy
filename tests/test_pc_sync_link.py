@@ -475,3 +475,215 @@ def test_quick_return_background_copy_over_real_channel_requires_paste(service, 
         wait_for(lambda: len(keys(events)) == 4)
         assert packet_chords(events, mac) == [True]
         assert remote.writes == ['只贴这一次'] and len(local.reads) == 1
+
+
+def interrupt_receipt(monkeypatch, error):
+    """Discard exactly one reply after the host commits the in-memory write."""
+    from windows.pc_client import Channel
+    original = Channel.receive
+    dropped = threading.Event()
+
+    def receive(channel, *expected):
+        packet = original(channel, *expected)
+        if packet['type'] == 'sync_result' and not dropped.is_set():
+            assert packet['result'] == 'ok'
+            dropped.set()
+            raise error()
+        return packet
+
+    monkeypatch.setattr(Channel, 'receive', receive)
+    return dropped
+
+
+def break_sync(link):
+    """Drop only the loopback side socket, with no cooperative close."""
+    import socket
+    socket.socket.shutdown(link.peer.sock, socket.SHUT_RDWR)
+    assert link.done.wait(2) and link.failed.is_set()
+
+
+@pytest.mark.parametrize('mac', (False, True))
+@pytest.mark.parametrize('timeout', (False, True))
+def test_interrupted_receipt_rebinds_once_without_replay(service, tmp_path, monkeypatch, mac, timeout):
+    from windows import office_server, pc_sync
+    original = office_server._ClipboardSync.send
+    dropped = threading.Event()
+
+    async def cut(channel, batch):
+        if not dropped.is_set() and any(m['type'] == 'sync_result' for m in batch):
+            assert batch[-1]['result'] == 'ok'
+            dropped.set()
+            if not timeout:
+                channel.writer.close()
+            return  # No receipt reaches the controller.
+        await original(channel, batch)
+
+    monkeypatch.setattr(office_server._ClipboardSync, 'send', cut)
+    monkeypatch.setattr(pc_sync, 'TIMEOUT', .6)
+    with connected(tmp_path, service, monkeypatch, mac=mac) as (local, remote, view, first, events):
+        local.copy('待确认')
+        view.clipboard_shortcut(86)
+        assert dropped.wait(2) and first.done.wait(2)
+        assert first.failed.is_set() and remote.writes == ['待确认']
+        view.poll()
+        assert '未确认剪贴板内容，已停止粘贴' in view.note.get()
+        assert not first.take_paste() and not events and first.model._sent is None
+        assert view._sync_link is first
+        # No clipboard reads or backed-up keystrokes during the interruption.
+        wait_for(lambda: next(iter(service[0]._split_sessions.values())).clipboard_sync is None)
+        remote.copy('主机中断期间复制')
+        local.copy('控制端中断期间复制')
+        view.desktop.send(dict(type='pointer_wheel', x=4, y=6, vertical=120, horizontal=0))
+        wait_for(lambda: len(events) >= 2)
+        assert events == [dict(type='move_abs', x=4, y=6), dict(type='wheel', vertical=120, horizontal=0)]
+        def reauthenticated():
+            view.poll()
+            return view._sync_link is not first
+
+        wait_for(reauthenticated, seconds=2)
+        fresh = view._sync_link
+        assert fresh.ready.wait(2) and not fresh.failed.is_set()
+        assert fresh.peer is not first.peer and fresh.model is not first.model
+        assert fresh.session == first.session and fresh.model.rev != first.model.rev
+        time.sleep(.23)
+        view.poll()
+        assert '自动同步已恢复' in view.note.get()
+        assert remote.value == '主机中断期间复制' and local.value == '控制端中断期间复制'
+        assert remote.writes == ['待确认'] and not local.writes and not keys(events)
+        assert len(local.reads) == 1 and not remote.reads
+        remote.copy('菜单复制')
+        wait_for(lambda: local.writes == ['菜单复制'])
+        view.poll()
+        assert not keys(events) and remote.writes == ['待确认']
+        local.copy('重新复制')
+        wait_for(lambda: remote.writes == ['待确认', '重新复制'] and fresh.model._sent is None)
+        assert not keys(events)
+        view.clipboard_shortcut(86)
+        wait_for(lambda: len(keys(events)) == 4)
+        assert packet_chords(events, mac) == [True]
+        assert not view.desktop.peer.cancelled.is_set()
+        break_sync(fresh)
+        assert fresh.retry_at is None
+        view.poll()
+        assert view._sync_link is fresh and '自动同步已暂停' in view.note.get()
+        assert remote.writes == ['待确认', '重新复制'] and packet_chords(events, mac) == [True]
+
+
+@pytest.mark.parametrize('error', (PeerError, PermissionError, ValueError, RecursionError))
+def test_terminal_sync_fault_does_not_request_another_dial(service, tmp_path, monkeypatch, error):
+    with connected(tmp_path, service, monkeypatch) as (local, remote, view, link, events):
+        dropped = interrupt_receipt(monkeypatch, error)
+        local.copy('只写一次')
+        view.clipboard_shortcut(86)
+        assert dropped.wait(2) and link.done.wait(2)
+        view.poll()
+        assert link.failed.is_set() and link.retry_at is None
+        assert not link.take_paste() and not events and remote.writes == ['只写一次']
+        assert not view.desktop.peer.cancelled.is_set()
+
+
+@pytest.mark.parametrize('reason', ('blur', 'switch', 'disable', 'locked', 'unpaired', 'unauthorized'))
+def test_no_rebind_dial_after_ownership_loss(service, tmp_path, monkeypatch, reason):
+    with connected(tmp_path, service, monkeypatch) as (local, remote, view, link, events):
+        now = time.monotonic()
+        break_sync(link)
+        assert now + .6 <= link.retry_at <= time.monotonic() + .6
+        view.poll()
+        assert view._sync_link is link
+        forbidden = Mock(side_effect=AssertionError('no new connection after ownership loss'))
+        monkeypatch.setattr(Peer, 'connect', forbidden)
+        local.copy('不主动发送')
+        if reason == 'blur':
+            view.window.focus_get.return_value = None
+            view.canvas_focus_out()
+        if reason == 'switch':
+            view.lost_focus()
+        if reason == 'disable':
+            view.clip_option.set(False)
+            view.toggle_clipboard()
+        if reason == 'locked':
+            local.live = False
+        if reason == 'unpaired':
+            view.job.peer.book.unlink()
+        if reason == 'unauthorized':
+            view.desktop.receiver = offered(skip=(SYNC,))
+        link.retry_at = now
+        view.poll()
+        current = view._sync_link
+        if current and current is not link:
+            assert current.done.wait(2) and current.failed.is_set()
+            assert current.retry_at is None
+        assert not forbidden.called and not keys(events)
+        assert not local.reads and not remote.writes and not local.writes
+
+@pytest.mark.parametrize('fault', ('timeout', 'denied', 'invalid'))
+def test_never_rebind_a_channel_that_did_not_reach_ready(service, tmp_path, monkeypatch, fault):
+    from windows.pc_client import Channel
+    with connected(tmp_path, service, monkeypatch) as (local, remote, view, first, events):
+        view.stop_sync()
+        assert first.done.wait(2)
+        assert first.retry_at is None and not first.failed.is_set()
+        wait_for(lambda: next(iter(service[0]._split_sessions.values())).clipboard_sync is None)
+        original = Channel.receive
+
+        def fail(channel, *expected):
+            welcome = original(channel, *expected)
+            if welcome['type'] == 'sync_ready':
+                if fault == 'timeout':
+                    raise TimeoutError()
+                if fault == 'denied':
+                    raise PeerError()
+                return dict(welcome, rev='invalid')
+            return welcome
+
+        monkeypatch.setattr(Channel, 'receive', fail)
+        view.poll()
+        denied = view._sync_link
+        assert denied.done.wait(2) and denied.failed.is_set()
+        assert not denied.ready.is_set() and denied.retry_at is None
+        view.poll()
+        assert view._sync_link is denied
+        assert not local.reads and not remote.writes and not events
+
+
+@pytest.mark.parametrize('local_change', [False, True])
+def test_fresh_press_after_outage_uses_remote_or_new_local_copy(service, tmp_path, monkeypatch, local_change):
+    with connected(tmp_path, service, monkeypatch) as (local, remote, view, first, events):
+        break_sync(first)
+        wait_for(lambda: next(iter(service[0]._split_sessions.values())).clipboard_sync is None)
+        assert first.retry_at is not None
+        remote.copy('主机新内容')
+        if local_change:
+            local.copy('控制端手动粘贴')
+        first.retry_at = 0
+        view.poll()
+        fresh = view._sync_link
+        assert fresh is not first and fresh.ready.wait(2)
+        assert not local.reads and not remote.writes and not events
+        view.clipboard_shortcut(86)
+        if local_change:
+            wait_for(lambda: remote.writes == ['控制端手动粘贴'] and fresh.model._sent is None)
+            assert not events
+            view.poll()
+        wait_for(lambda: len(keys(events)) == 4)
+        assert packet_chords(events, False) == [True]
+        assert remote.value == ('控制端手动粘贴' if local_change else '主机新内容')
+        assert len(local.reads) == len(remote.writes) == int(local_change)
+
+
+def test_rebind_rechecks_revoked_host_permission_before_any_exchange(service, tmp_path, monkeypatch):
+    with connected(tmp_path, service, monkeypatch) as (local, remote, view, first, events):
+        break_sync(first)
+        assert first.retry_at is not None
+        wait_for(lambda: next(iter(service[0]._split_sessions.values())).clipboard_sync is None)
+        service[0]._input_clipboard_enabled = False
+        local.copy('不得发送')
+        remote.copy('不得读取')
+        first.retry_at = 0
+        view.poll()
+        last = view._sync_link
+        assert last is not first and last.done.wait(2) and last.failed.is_set()
+        assert not last.ready.is_set() and last.retry_at is None
+        view.poll()
+        assert view._sync_link is last and not view.desktop.peer.cancelled.is_set()
+        assert not local.reads and not remote.reads and not remote.writes and not local.writes and not events

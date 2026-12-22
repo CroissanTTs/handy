@@ -2,11 +2,11 @@
   "format": 1,
   "reference": {
     "repo": "CroissanTTs/handy",
-    "revision": "aed89c9d866894ed1c417f7b2a39f641133a416b",
+    "revision": "22b8815745cb32796b1aec01299364697c5924fc",
     "build": 93,
     "mobileSource": "c82805e0953eb0feb191f4d835b0a474cd260878",
     "path": "docs/collaboration/handy-design-v2-controls.md",
-    "sha256": "bab9c116bc66c407ab35e8c8c0d0db9b7aa55b19092b295e11b9ea0c215ddd11"
+    "sha256": "71305c1a8c0090ede0435ae2f18c7c962198e10c54c158820ed86e1c2c2ee0e3"
   },
   "android": "0.15.0-rc.37",
   "scope": "移动控制端，手机与平板横竖屏。逐项比对设计、源码和所覆盖的自动化场景。没有将模拟截图视作实机验证。",

@@ -237,7 +237,7 @@ def test_legacy_writes_register_the_revision_before_unlock(monkeypatch):
     import ctypes as c
     user, kernel = Mock(), Mock()
     user.GetClipboardSequenceNumber.return_value = -1
-    monkeypatch.setattr(c, 'WinDLL', lambda name, **_: user if name == 'user32' else kernel)
+    monkeypatch.setattr(c, 'WinDLL', lambda name, **_: user if name == 'user32' else kernel, raising=False)
     monkeypatch.setattr(pc_clipboard, '_publish', Mock(return_value=True))
     monkeypatch.setattr(pc_sync_native, '_written', 0)
     releases = []

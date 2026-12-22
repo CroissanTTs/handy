@@ -153,6 +153,13 @@ class Controller(_Observer):
         with self._lock:
             self._wanted = self._completed = None
 
+    def retire(self):
+        """Called by the sole channel worker. A new proof starts a new transaction."""
+        with self._lock:
+            pending = self._wanted is not None or self._completed is not None
+            self._wanted = self._completed = self._sent = self._explicit = self._candidate = None
+            return pending
+
     def take_paste(self):
         with self._lock:
             number, self._completed = self._completed, None

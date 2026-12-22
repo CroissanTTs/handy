@@ -63,6 +63,7 @@ docs/collaboration/windows-apple-rc26.md
 docs/collaboration/windows-apple-rc27.md
 docs/collaboration/windows-apple-rc28.md
 docs/collaboration/windows-apple-rc33.md
+docs/collaboration/windows-apple-rc34.md
 docs/collaboration/windows-apple-android-rc22.md
 docs/collaboration/windows-apple-android-rc23.md
 docs/collaboration/windows-apple-android-rc24.md
@@ -185,6 +186,7 @@ docs/release-0.15.0-rc.30.md
 docs/release-0.15.0-rc.31.md
 docs/release-0.15.0-rc.32.md
 docs/release-0.15.0-rc.33.md
+docs/release-0.15.0-rc.34.md
 docs/release-android-0.15.0-rc.11.md
 docs/release-android-0.15.0-rc.22.md
 docs/release-android-0.15.0-rc.23.md
@@ -395,6 +397,9 @@ tests/pc_mapped_capture.py
 tests/pc_repeat_capture.py
 tests/pc_scroll_capture.py
 tests/pc_scroll_decode.py
+tests/pc_receiver_compare.py
+tests/pc_receiver_fixture.py
+tests/pc_receiver_replay.py
 tests/pc_scroll_smoke.py
 tests/pc_switch_smoke.py
 tests/pc_feedback.py
@@ -463,6 +468,7 @@ tests/test_network_access.py
 tests/test_login_item.py
 tests/test_login_reception.py
 tests/test_picture_profiles.py
+tests/test_pc_receiver_replay.py
 tests/test_pc_recovery.py
 tests/test_office_adaptive.py
 tests/test_office_budget.py
