@@ -575,6 +575,18 @@ nice -n 19 "$folder/surface" "$folder" scroll60 1663 1080
 - 依次输出四行 JSON，`stride` 为关、开、开、关。每行先预热 12 帧，记录随后 120 个采样点的进程 CPU 时间、指令数、能耗和性能核周期占比。P50 和 P95 只覆盖编码调用。遇到系统严重热压力时停止。
 - 预先核对未压缩画面。在计量结束后逐帧解码，连预热一起核对 `decoded`、`pixels` 和 `wire_bytes_including_warmup`。硬件视频可能仅 `stream` 不同。比较同一程序中的两种行宽路径，后续编码策略变化需要另行比较。详见[测量及局限](../../docs/collaboration/handy-frame-efficiency.md#apple-86-的采集行宽)。
 
+## 相同画面再次取样
+
+沿用前面的 `surface` 构建和合成素材。检查新的一张图与已发送像素完全相同、采集源随后继续提供这张新图的情况。普通连续滚动另用 `--compare-offset` 与 `--compare-canvas`，将两种负载分开记录。
+
+```sh
+nice -n 19 "$folder/surface" "$folder" scroll60 1366 768 --compare-repeat
+nice -n 19 "$folder/surface" "$folder" scroll60 1440 900 --compare-repeat
+nice -n 19 "$folder/surface" "$folder" scroll60 1920 1080 --compare-repeat
+```
+
+每轮 12 次预热与 120 次计量，使用模拟的取样时刻。每四次依次给出变化画面、像素相同的新对象、沿用该对象两次。A 保持上次发送时的对象标识，B 在比较整张图一致后更新弱引用。每个尺寸按 A、B、B、A 执行。除首次预览，只有每四次中的第一张能发出图块更新。其余三次均须无包。验证含预热的 33 张画面逐一可解码，码流和绘制后的像素摘要逐轮相同。`scroll` 和 `lossless_updates` 分别记录正式段内复制滚动与完整无损更新次数，两项相加应为 30。`lossless_bytes` 只计这类完整无损更新的字节数。未修复的预览图块需要重新发送，不以复制次数代替画质检查。
+
 ## 窄栏滚动与实时链路
 
 先按上一节建立私有目录，准备 `portable` 素材并构建 `surface`。固定采集行宽，只对照窄栏滚动策略。每次只执行一条命令。四行的 `ordinary_tiles` 应为真、假、假、真，`stride` 均为真。同一尺寸四次的 `decoded` 均应为 132，`pixels` 应完全相同。
