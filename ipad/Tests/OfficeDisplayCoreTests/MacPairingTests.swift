@@ -173,6 +173,7 @@ final class MacPairingTests: XCTestCase {
         var changing = false
         var conflicts: [PCDesktopConflict] = []
         var incoming = [PCInput]()
+        var observeInput: ((PCInput) -> Void)?
         var onSecondInput: (() -> Void)?
         #if HANDY_VIDEO_TIMING
         var injected = [UInt64]()
@@ -219,13 +220,13 @@ final class MacPairingTests: XCTestCase {
 
         func listen(input: Bool = true, display: Bool = true, files: URL? = nil,
                     device: Bool = false, writable: Bool = false, clipboard: Bool = false,
-                    sync: MacClipboardSource? = nil, pause: Bool = true, caret: MacCaretSource? = nil,
+                    testClipboard: MacClipboardAccess? = nil, pause: Bool = true, caret: MacCaretSource? = nil,
                     cadence: MacStreamCadence = .standard) async throws {
             receiver?.stop()
             port = nil
             pending = nil
             let book = try ledger.open(identity.fingerprint)
-            let board = clipboard ? MacClipboardAccess(read: { "sample" }, write: { _ in }, sync: sync) : nil
+            let board = testClipboard ?? (clipboard ? MacClipboardAccess(read: { "sample" }, write: { _ in }) : nil)
             receiver = try MacReceiver(identity: identity, loopback: true, sharedFolder: files,
                 deviceFiles: device, fileWrite: writable, allowDisplay: display, allowInput: input,
                 clipboard: board, controllerSize: { (128, 64) }, caretSource: caret,
@@ -244,6 +245,7 @@ final class MacPairingTests: XCTestCase {
                     self.injected.append(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
                     #endif
                     self.incoming.append(value)
+                    self.observeInput?(value)
                     if self.incoming.count == 2 { self.onSecondInput?() }
                 },
                 event: { [weak self] in
@@ -398,7 +400,16 @@ final class MacPairingTests: XCTestCase {
         }
         let root = URL(fileURLWithPath: path)
         let h = try Host(), board = MacClipboardSyncTests.Board()
-        try await h.listen(clipboard: true, sync: board.source)
+        let menu = ProcessInfo.processInfo.environment["HANDY_TEST_MENU_PASTE"] == "1"
+        let access = MacClipboardAccess(read: { XCTFail("No polling the host"); throw PCClipboardError.local },
+            write: { value in
+                XCTAssertTrue(menu)
+                board.writes += 1
+                board.copy(value.text)
+            }, copy: MacClipboardCopy(snapshot: { nil }), sync: board.source)
+        let desktop = try h.pattern.capture()
+        h.nextPicture = { desktop }
+        try await h.listen(testClipboard: access)
         defer { h.receiver.stop() }
         let port = try XCTUnwrap(h.port)
         try String(port.rawValue).write(to: root.appendingPathComponent("port"), atomically: true, encoding: .utf8)
@@ -409,8 +420,35 @@ final class MacPairingTests: XCTestCase {
         try h.receiver.remember(pending.0)
         try await h.waitUntil(seconds: 8) { h.firstDisplayAcknowledged }
         try Data().write(to: root.appendingPathComponent("ack"))
-        try await h.waitUntil(seconds: 8) { board.writes == 1 }
         let sample = "  A中\r\n\n\n\t🙂  "
+        if menu {
+            // Observe the exact board at V-down. The test input sink never
+            // posts a key, reads the system board or captures a real window.
+            let expected = [sample, "menu B", "menu B", sample]
+            var pastes = 0
+            h.observeInput = { input in
+                guard input == .key(86, true) else { return }
+                guard pastes < expected.count else { return XCTFail("Unexpected paste") }
+                XCTAssertTrue(board.text?.utf8.elementsEqual(expected[pastes].utf8) == true)
+                pastes += 1
+            }
+            for index in expected.indices {
+                let offset = index * 4
+                try await h.waitUntil(seconds: 8) { h.incoming.count >= offset + 4 }
+                XCTAssertEqual(Array(h.incoming[offset..<(offset + 4)]),
+                               [.key(91, true), .key(86, true), .key(86, false), .key(91, false)])
+                XCTAssertEqual(pastes, index + 1)
+                XCTAssertEqual(board.writes, index == 3 ? 2 : 1)
+                if index == 0 { board.copy("menu B") }
+                try Data().write(to: root.appendingPathComponent("pasted-\(index)"))
+            }
+            try await h.waitUntil(seconds: 8) { FileManager.default.fileExists(atPath: root.appendingPathComponent("done").path) }
+            XCTAssertEqual(h.incoming.count, 16)
+            XCTAssertEqual(board.reads, 0)
+            XCTAssertEqual(h.reviews, 1)
+            return
+        }
+        try await h.waitUntil(seconds: 8) { board.writes == 1 }
         XCTAssertTrue(board.text?.utf8.elementsEqual(sample.utf8) == true)
         board.copy("menu B")
         try await h.waitUntil(seconds: 8) { board.writes == 2 }

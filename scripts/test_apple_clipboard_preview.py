@@ -1,6 +1,6 @@
-"""A-067 wire interoperability with the explicitly extended, isolated RC 32 copy."""
+"""A-067 independent preview and unmodified post-RC 32 clipboard shortcut checks."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import os
 from uuid import UUID, uuid4
 
@@ -12,13 +12,14 @@ from tests.test_office_server import service
 from tests.test_office_session_v3 import setup
 
 
-pytestmark = pytest.mark.skipif(os.environ.get("HANDY_SYNC_PREVIEW") != "1",
-                                reason="Use --rc15 --rc15-32 --sessions-only clipboard --preview-clipboard-sync")
+preview = pytest.mark.skipif(os.environ.get("HANDY_SYNC_PREVIEW") != "1",
+                             reason="Use --rc15 --rc15-32 --sessions-only clipboard --preview-clipboard-sync")
 TEXT = "  A中\r\n\n\n\t🙂  "
 SYNC = "clipboard-sync-v1"
 
 
-def test_windows_controls_mac(tmp_path, monkeypatch):
+@contextmanager
+def windows_desktop(tmp_path, monkeypatch):
     from windows import pc_pairing
     from windows.pc_client import Peer
     from windows.pc_desktop import Desktop, configuration
@@ -54,9 +55,101 @@ def test_windows_controls_mac(tmp_path, monkeypatch):
         stack.callback(viewer.cancel)
         task = pool.submit(viewer.run, configuration())
         frame = viewer.frames.get(timeout=5)
-        assert viewer.presented(frame[0]) and viewer.split_input and viewer.receiver.supports(SYNC)
+        assert viewer.presented(frame[0]) and viewer.split_input and viewer.receiver.supports("clipboard-v1")
         wait("first acknowledged frame", lambda: (tmp_path / "ack").exists())
         nonce, = parent
+        yield peer, viewer, nonce, wait
+        (tmp_path / "done").touch()
+        viewer.cancel()
+        task.result(timeout=5)
+
+
+@pytest.mark.skipif(os.environ.get("HANDY_TEST_MENU_PASTE") != "1", reason="Use --clipboard-menu-fix")
+def test_windows_menu_copy_keeps_its_revision(tmp_path, monkeypatch):
+    from tests.test_pc_clipboard_shortcuts import active
+    from windows import pc_clipboard
+    from windows.pc_controls import Controls
+
+    reads = []
+    revision = [101]
+
+    def memory(*, text_guard=None):
+        if text_guard:
+            text_guard()
+        reads.append(revision[0])
+        return TEXT
+
+    monkeypatch.setattr(pc_clipboard, "clipboard", memory)
+    monkeypatch.setattr(pc_clipboard, "sequence", lambda: revision[0])
+    with windows_desktop(tmp_path, monkeypatch) as (peer, viewer, _, wait):
+        assert viewer.receiver.platform == "macos" and viewer.receiver.supports("clipboard-copy-v1")
+        hub, _, view = active(tmp_path)
+        hub.data = peer.data
+        del hub.viewers[view.address]
+        view.address = peer.address
+        hub.viewers[view.address] = view
+        view.job.peer, view.desktop = peer, viewer
+        view.controls = Controls(viewer.send, platform="macos")
+        try:
+            for i, value in enumerate((102, 102, 102, 103)):
+                revision[0] = value
+                view.clipboard_shortcut(86)
+                if job := view.clip_job:
+                    assert job.done.wait(4) and not job.error
+                view.poll()
+                wait("Mac paste", lambda: (tmp_path / f"pasted-{i}").is_file())
+            assert reads == [102, 103]
+        finally:
+            view.cancel_clip()
+
+
+@pytest.mark.skipif(os.environ.get("HANDY_TEST_MENU_PASTE") != "1", reason="Use --clipboard-menu-fix")
+@pytest.mark.parametrize("inline", [True, False])
+def test_mac_preserves_the_windows_menu_copy(service, monkeypatch, inline):
+    from tests.test_office_server import FakeInput
+    from windows import pc_clipboard
+
+    host, _, _, _, inputs, _, folder = service
+    setup(host)
+    assert host.host == "127.0.0.1"
+    decide = host.pc_pairs.decide
+    monkeypatch.setattr(host.pc_pairs, "decide", lambda token, allow: decide(token, allow, clipboard=True))
+    monkeypatch.setattr(host, "_input_clipboard_enabled", inline)
+    original = FakeInput.apply
+    board, writes, pasted = [None], [], []
+    # This loopback has no Windows desktop. Use the same fake availability
+    # as the Windows tests, then lock the fake desktop before one last write.
+    monkeypatch.setattr(host, "_desktop_available", lambda: len(pasted) < 4)
+
+    def write(value):
+        assert value == TEXT
+        board[0] = value
+        writes.append(value)
+
+    def observe(self, event):
+        original(self, event)
+        if event.get("code") == 86 and event.get("down"):
+            pasted.append(board[0])
+            if len(pasted) == 1:
+                board[0] = "menu B"
+        if event.get("code") == 17 and event.get("down") is False:
+            (folder / f"pasted-{len(pasted) - 1}").touch()
+
+    monkeypatch.setattr(FakeInput, "apply", observe)
+    monkeypatch.setattr(pc_clipboard, "clipboard", write)
+    env = dict(os.environ, HANDY_TEST_PORT=str(host.port), HANDY_TEST_DIR=str(folder),
+               HANDY_TEST_MENU_INLINE=str(int(inline)))
+    run_swift_client(service, "PCSessionTests.testMenuPasteHost", env)
+    assert len(inputs) == 1 and len(inputs[0].events) == 16
+    assert writes == [TEXT, TEXT] and pasted == [TEXT, "menu B", "menu B", TEXT]
+
+
+@preview
+def test_windows_controls_mac(tmp_path, monkeypatch):
+    from windows.pc_client import Peer
+
+    with windows_desktop(tmp_path, monkeypatch) as (peer, viewer, nonce, _):
+        assert viewer.receiver.supports(SYNC)
         side = Peer(peer.data, peer.address, peer.port)
         side.expected_pin, side.expected_public_id = peer.fingerprint, peer.public_id
         with side.connect(SYNC, session=nonce) as channel:
@@ -78,11 +171,9 @@ def test_windows_controls_mac(tmp_path, monkeypatch):
             assert first != newest
             assert put(str(first), "conflict") == newest
             assert put(str(newest), "ok") != newest
-        (tmp_path / "done").touch()
-        viewer.cancel()
-        task.result(timeout=5)
 
 
+@preview
 def test_mac_controls_windows(service, monkeypatch):
     host, _, _, _, inputs, _, folder = service
     setup(host)

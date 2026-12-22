@@ -67,6 +67,13 @@ def test_clipboard_preview_is_explicit_and_only_in_the_private_archive(monkeypat
         assert 'HANDY_SYNC_HOST' not in os.environ
 
 
+def test_menu_copy_uses_the_unmodified_post_rc32_shortcut_implementation(monkeypatch):
+    args = ['--rc15', '--rc15-32', '--sessions-only', 'clipboard']
+    assert select(monkeypatch, args + ['--clipboard-menu-fix']) == '71364838631e0af13cfa1a422ba46152e693df16'
+    assert select(monkeypatch, args, inherited={'HANDY_TEST_MENU_PASTE': '1'}) == runner['REVIEWED_015_RC32']
+    assert 'HANDY_TEST_MENU_PASTE' not in os.environ
+
+
 def test_decoder_preload_requires_release_onset(monkeypatch):
     args = ['--rc15', '--rc15-32', '--sessions-only', 'onset', '--release-motion', '--preload-decoder']
     assert select(monkeypatch, args) == runner['REVIEWED_015_RC32']
@@ -108,6 +115,9 @@ def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, rc, sour
     ['--rc15', '--rc15-26', '--sessions-only', 'selected'],
     ['--rc15', '--rc15-24', '--sessions-only', 'clipboard'],
     ['--rc15', '--rc15-31', '--sessions-only', 'clipboard', '--preview-clipboard-sync'],
+    ['--rc15', '--rc15-31', '--sessions-only', 'clipboard', '--clipboard-menu-fix'],
+    ['--rc15', '--rc15-32', '--sessions-only', 'windows', '--clipboard-menu-fix'],
+    ['--rc15', '--rc15-32', '--sessions-only', 'clipboard', '--clipboard-menu-fix', '--preview-clipboard-sync'],
     ['--rc15', '--rc15-32', '--sessions-only', 'selected', '--preview-clipboard-sync'],
     ['--rc15', '--rc15-32', '--low-load-interop', '--preview-clipboard-sync'],
     ['--rc15', '--rc15-22', '--sessions-only', 'motion'],

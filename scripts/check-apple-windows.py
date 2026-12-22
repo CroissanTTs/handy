@@ -49,6 +49,7 @@ REVIEWED_015_RC29 = "316efbab7b292edae51b9c39990ef721b96fc05f"
 REVIEWED_015_RC30 = "d2504130e9c8cfab86119eefc816df1c72a6b23a"
 REVIEWED_015_RC31 = "1e5ff8edce846ca03b5e285751290f6798bc7ebb"
 REVIEWED_015_RC32 = "902266685c4d2f60a4e44bcf4ec3dc3dcb72a10b"
+REVIEWED_MENU_FIX = "71364838631e0af13cfa1a422ba46152e693df16"
 # Only explicitly reviewed pins can be selected, even if new RCs appear remotely.
 REVIEWED_HOSTS = {
     20: (REVIEWED_015_RC20, "with desktop handoff and confirmed paste"),
@@ -104,7 +105,7 @@ def mobile_peer(folder):
 
 def limit_interop_codecs(peer, reviewed):
     """Only the reviewed private functional fixture can use the one-worker codecs."""
-    if not any(reviewed == sha for sha, _ in REVIEWED_HOSTS.values()):
+    if reviewed != REVIEWED_MENU_FIX and not any(reviewed == sha for sha, _ in REVIEWED_HOSTS.values()):
         raise ValueError("A single codec worker requires a reviewed RC 20–32 fixture")
     for filename, old, new, expected in (
         ("office_video.py", "self.workers = 4 if width * height >= 1280 * 720 and (os.cpu_count() or 1) >= 8 else 2",
@@ -227,12 +228,17 @@ def main():
                         help="use the 16-frame ping-pong source from Windows video_path_probe")
     parser.add_argument("--preview-clipboard-sync", action="store_true",
                         help="use only the reviewed RC 32 private copy with the proposed A-067 text extension")
+    parser.add_argument("--clipboard-menu-fix", action="store_true",
+                        help="test the post-RC 32 Windows shortcut fix against an isolated Mac menu copy")
     parser.add_argument("--preload-decoder", action="store_true",
                         help="measure a single PyAV import during the release onset idle interval")
     args = parser.parse_args()
     host_rc = args.host_rc or 0
     if args.preview_clipboard_sync and not (args.rc15 and host_rc == 32 and args.sessions_only == "clipboard"):
         parser.error("--preview-clipboard-sync requires --rc15 --rc15-32 --sessions-only clipboard")
+    if args.clipboard_menu_fix and not (args.rc15 and host_rc == 32 and args.sessions_only == "clipboard"
+                                        and not args.preview_clipboard_sync):
+        parser.error("--clipboard-menu-fix requires --rc15 --rc15-32 --sessions-only clipboard without the preview")
     host_selected = host_rc >= 28
     native_end = host_rc >= 24
     recovery_peer = host_rc >= 21
@@ -378,7 +384,7 @@ def main():
                     reviewed = REVIEWED_015_RC19
                     os.environ["HANDY_PC_RC19_FIXTURE"] = "1"
                     if handoff_peer:
-                        reviewed = REVIEWED_HOSTS[host_rc][0]
+                        reviewed = REVIEWED_MENU_FIX if args.clipboard_menu_fix else REVIEWED_HOSTS[host_rc][0]
                         os.environ["HANDY_PC_RC20_FIXTURE"] = "1"
                         if host_rc >= 24:
                             os.environ["HANDY_PC_RC24_FIXTURE"] = "1"
@@ -397,7 +403,8 @@ def main():
     os.nice(15)
     os.environ["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
     os.environ.pop("PYTEST_ADDOPTS", None)
-    for key in ("HANDY_TEST_SIMULATOR", "HANDY_TEST_DISPLAY_SIMULATOR", "HANDY_SYNC_HOST", "HANDY_SYNC_PREVIEW"):
+    for key in ("HANDY_TEST_SIMULATOR", "HANDY_TEST_DISPLAY_SIMULATOR", "HANDY_SYNC_HOST",
+                "HANDY_SYNC_PREVIEW", "HANDY_TEST_MENU_PASTE"):
         os.environ.pop(key, None)
     for key in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
         os.environ[key] = "1"
@@ -445,7 +452,11 @@ def main():
                                 os.environ["HANDY_PC_TIMER_ONLY"] = "1"
         (peer / "tests/__init__.py").touch()
         sys.path[:0] = [str(peer), str(ROOT)]
-        if args.preview_clipboard_sync:
+        if args.clipboard_menu_fix:
+            if reviewed != REVIEWED_MENU_FIX:
+                raise ValueError("Unexpected clipboard shortcut peer")
+            os.environ["HANDY_TEST_MENU_PASTE"] = "1"
+        elif args.preview_clipboard_sync:
             if reviewed != REVIEWED_015_RC32:
                 raise ValueError("Unexpected clipboard preview peer")
             from scripts.apple_clipboard_preview import adapt
@@ -623,8 +634,12 @@ def main():
                 sessions += ["-k", "test_windows_caret"]
             elif args.sessions_only == "selected":
                 sessions = [selection]
+            elif args.clipboard_menu_fix:
+                sessions = ["scripts/test_apple_clipboard_preview.py::" + name for name in (
+                    "test_windows_menu_copy_keeps_its_revision", "test_mac_preserves_the_windows_menu_copy")]
             elif args.preview_clipboard_sync:
-                sessions = ["scripts/test_apple_clipboard_preview.py"]
+                sessions = ["scripts/test_apple_clipboard_preview.py::" + name for name in (
+                    "test_windows_controls_mac", "test_mac_controls_windows")]
             elif args.sessions_only == "clipboard":
                 sessions = ["scripts/test_apple_diagnostics.py::" + name for name in (
                     "test_stages_and_temporary_identity[permanent]",

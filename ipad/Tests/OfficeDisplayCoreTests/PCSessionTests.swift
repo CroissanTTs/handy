@@ -502,6 +502,56 @@ final class PCSessionTests: XCTestCase {
 
     #if os(macOS)
     @MainActor
+    func testMenuPasteHost() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["HANDY_TEST_MENU_PASTE"] == "1", let path = env["HANDY_TEST_DIR"] else {
+            throw XCTSkip("Run --clipboard-menu-fix against the isolated Windows receiver")
+        }
+        let (port, key, pin) = try pairForPython()
+        let board = MacClipboardSyncTests.Board()
+        let inline = env["HANDY_TEST_MENU_INLINE"] == "1"
+        var offered = false, displayed = false
+        let client = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+            mode: .desktop, pair: false, validateBinding: { true }, autoReconnect: false) { event in
+                if case .features(let features) = event {
+                    offered = features.clipboard && !features.clipboardSync && !features.macOS
+                    XCTAssertEqual(features.inputClipboard, inline)
+                }
+                if case .frame = event { displayed = true }
+            }
+        client.clipboardSource = board.source
+        defer { client.stop() }
+        func waitUntil(_ condition: () -> Bool) async throws {
+            let end = ContinuousClock.now + .seconds(6)
+            while !condition() && ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(15)) }
+            guard condition() else { throw PCClipboardError.unconfirmed }
+        }
+        client.start()
+        try await waitUntil { offered && displayed }
+        let folder = URL(fileURLWithPath: path)
+        for index in 0..<4 {
+            if index == 0 || index == 3 { board.copy("  A中\r\n\n\n\t🙂  ") }
+            var results = [Bool]()
+            XCTAssertTrue(client.prepareClipboardPaste { results.append($0) })
+            try await waitUntil { !results.isEmpty }
+            guard results == [true] else { return XCTFail("Expected one confirmed paste") }
+            PCKeys.chord([17, 86]).forEach(client.input)
+            let marker = folder.appendingPathComponent("pasted-\(index)")
+            try await waitUntil { FileManager.default.fileExists(atPath: marker.path) }
+            XCTAssertEqual(board.reads, index == 3 ? 2 : 1)
+        }
+        if inline {
+            board.copy("blocked by synthetic lock")
+            var denied = [Bool]()
+            XCTAssertTrue(client.prepareClipboardPaste { denied.append($0) })
+            try await waitUntil { !denied.isEmpty }
+            XCTAssertEqual(denied, [false])
+            XCTAssertEqual(board.reads, 3)
+        }
+        XCTAssertEqual(board.writes, 0)
+    }
+
+    @MainActor
     func testClipboardSyncHost() async throws {
         guard ProcessInfo.processInfo.environment["HANDY_SYNC_PREVIEW"] == "1" else {
             throw XCTSkip("Run the isolated clipboard sync preview")

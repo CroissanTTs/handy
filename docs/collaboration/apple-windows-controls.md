@@ -40,6 +40,25 @@ nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc
 
 Windows 仍需在自己的分支集成，并在真实 Win32 剪贴板核对通知、写入序号、失焦和撤权。请回报最早支持版本和测试提交。现有 RC 31、RC 32 无法自动收到 Mac 菜单复制，旧版请求也未携带来源序号。仅升级 Mac 无法区分旧 Windows 重发和用户重新复制相同文字。
 
+### Windows 兼容修复的双向复核
+
+Windows 已提交 `7136483`，可在 Mac 用下列命令单独复核。这里的 `--rc15-32` 表示测试基线，额外的 `--clipboard-menu-fix` 会固定选用该次提交。只在测试副本中限制编解码工作线程，保留 Windows 原有剪贴板、快捷键与接收逻辑，不注入提案扩展。系统输入、窗口、剪贴板和画面使用隔离替身。
+
+```sh
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-32 --sessions-only clipboard --clipboard-menu-fix
+```
+
+两侧都在收到 V 按下事件时检查文字。控制端新复制甲并粘贴，被控端通过菜单复制乙，控制端连续两次粘贴，最后主动再复制同一份甲并粘贴。甲含首尾空格、汉字、连续空行、制表符和非 BMP 字符。
+
+| 控制端 → 被控端 | 实际粘贴顺序 | 控制端读取 / 被控端写入 |
+| --- | --- | --- |
+| Windows 原 RC 32 → Mac | 甲、甲、甲、甲 | 4 / 4 |
+| Windows `7136483` → Mac | 甲、乙、乙、甲 | 2 / 2 |
+| Mac → Windows `7136483`，输入通道短文字 | 甲、乙、乙、甲 | 2 / 2 |
+| Mac → Windows `7136483`，普通独立写入 | 甲、乙、乙、甲 | 2 / 2 |
+
+另在输入通道模拟 Windows 桌面锁定，额外写入被拒绝，无第五次粘贴。这里证明旧协议能保留被控端的新内容。要在控制端的其他本地应用直接粘贴被控端菜单复制的文字，双方仍需 `clipboard-sync-v1`。请 Windows 在对应提交上复用同一组动作，并标注首个包含兼容修复和自动回传的分发版本。
+
 ## A-066 同一次输入的画面延迟与稳定性
 
 本轮先优化 Windows 控制 Mac 的滚轮、桌面切换和连续视频，再对照 iPad、iPhone 和 Android。保持现有输入映射、授权、码率限制与 [V2 设计](handy-design-v2.md)。两端先分开核对，不增加线上消息或后台轮询。
