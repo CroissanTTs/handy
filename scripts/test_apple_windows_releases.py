@@ -35,7 +35,7 @@ def select(monkeypatch, arguments):
     return selected.value.args[0]
 
 
-@pytest.mark.parametrize('rc', range(20, 31))
+@pytest.mark.parametrize('rc', range(20, 32))
 def test_reviewed_host_keeps_its_release_and_capabilities(monkeypatch, rc):
     chosen = select(monkeypatch, ['--rc15', f'--rc15-{rc}', '--low-load-interop'])
     assert chosen == runner[f'REVIEWED_015_RC{rc}']
@@ -44,7 +44,8 @@ def test_reviewed_host_keeps_its_release_and_capabilities(monkeypatch, rc):
 
 
 @pytest.mark.parametrize('rc, mode', [(29, 'scroll'), (30, 'scroll'), (30, 'repeat'),
-                                      (30, 'clipboard'), (30, 'motion'), (30, 'selected')])
+                                      (30, 'clipboard'), (30, 'motion'), (30, 'selected'),
+                                      (31, 'scroll'), (31, 'repeat'), (31, 'selected')])
 def test_isolated_session_selects_correct_peer(monkeypatch, rc, mode):
     assert select(monkeypatch, ['--rc15', f'--rc15-{rc}', '--sessions-only', mode]) == runner[f'REVIEWED_015_RC{rc}']
 
@@ -58,6 +59,8 @@ def test_isolated_session_selects_correct_peer(monkeypatch, rc, mode):
     ['--rc15', '--rc15-19', '--low-load-interop'],
     ['--rc15', '--rc15-29', '--rc15-30'],
     ['--rc15-30'],
+    ['--rc15-31'],
+    ['--rc15', '--rc15-30', '--rc15-31'],
 ])
 def test_incompatible_selection_never_loads_sources(monkeypatch, arguments):
     with pytest.raises(SystemExit) as error:

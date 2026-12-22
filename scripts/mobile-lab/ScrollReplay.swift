@@ -10,6 +10,7 @@ private enum ScrollReplay {
         let size: [Int]
         let base, scroll: [Data]
         let pixels: [String]
+        let dictionary: Bool?
     }
 
     enum Failure: Error { case invalid, mismatch(Int, String), thermal }
@@ -39,9 +40,25 @@ private enum ScrollReplay {
     }
 
     private static func verify(_ fixture: Fixture) throws {
-        let decoder = PCDecoder()
-        guard !fixture.base.isEmpty, fixture.scroll.count == 16, fixture.pixels.count == 17,
-              fixture.pixels.first == fixture.pixels.last else { throw Failure.invalid }
+        let negotiated = fixture.dictionary ?? false
+        let decoder = PCDecoder(dictionary: negotiated)
+        guard !fixture.base.isEmpty, fixture.scroll.count == (negotiated ? 18 : 16),
+              fixture.pixels.count == fixture.scroll.count + 1,
+              fixture.pixels[0] == fixture.pixels[16] else { throw Failure.invalid }
+        if negotiated {
+            // The next two offsets were seen on the outward leg. The last
+            // image differs by one pixel outside the pane.
+            guard fixture.pixels[1] == fixture.pixels[17], fixture.pixels[2] != fixture.pixels[18]
+            else { throw Failure.invalid }
+            let plain = PCDecoder()
+            for fragment in fixture.base { _ = try plain.decode(.tiles, fragment) }
+            var refused = false
+            for update in fixture.scroll {
+                do { _ = try plain.decode(.tiles, update) }
+                catch PCDecoder.Failure.tile { refused = true; break }
+            }
+            guard refused else { throw Failure.mismatch(1, "missing dictionary negotiation") }
+        }
         for fragment in fixture.base.dropLast() {
             guard try decoder.decode(.tiles, fragment) == nil else { throw Failure.invalid }
         }

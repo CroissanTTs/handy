@@ -34,13 +34,13 @@ def encode(blob):
 
 
 def verify_repeat(peer):
-    """Compare RC 30's two encodes, then deliver its original F packets to Apple."""
+    """Compare the two encodes for RC 30 or RC 31, then deliver its original F packets to Apple."""
     from PIL import Image
     from tests import pc_repeat_capture as cases
     from windows import office_adaptive, office_delta, pc_desktop
     for module in (cases, office_adaptive, office_delta, pc_desktop):
         if peer not in Path(module.__file__).resolve().parents:
-            raise ValueError('Use the isolated RC 30 sources')
+            raise ValueError('Use the isolated RC 30 or RC 31 sources')
     binary = peer / 'replay'
     subprocess.run([*compiler('macosx', 'macos14.0'), *sorted(CORE.glob('*.swift')),
                     LAB/'ScrollReplay.swift', '-o', binary], check=True)
@@ -68,12 +68,67 @@ def verify_repeat(peer):
     return 0
 
 
-def verify(peer):
+def dictionary_counts(packet, delta):
+    """Count compressed RGB patches that use a prior slot and those that stand alone."""
+    copies, patches = delta.HEADER.unpack_from(packet)[-2:]
+    offset = delta.HEADER.size + copies * delta.COPY.size
+    based = independent = 0
+    for _ in range(patches):
+        entry, size = delta.PATCH.unpack_from(packet, offset)[-2:]
+        source = entry >> 16
+        if source > 257:
+            raise ValueError('Unknown dictionary slot')
+        based += int(0 < source <= 256)
+        independent += int(source == 257)
+        offset += delta.PATCH.size + size
+    if offset != len(packet):
+        raise ValueError('Unexpected tile payload')
+    return based, independent
+
+
+def mobile_fixture(peer, size, delta):
+    """An exact reversal and two further steps, the last with an edit outside the pane."""
+    from tests import pc_scroll_capture as sample
+    if peer not in Path(sample.__file__).resolve().parents:
+        raise ValueError('Use the isolated RC 31 samples')
+    writer, reference = delta.TileEncoder(), delta.TileEncoder()
+    for encoder in (writer, reference):
+        encoder.dictionary = True
+        encoder.sequence = 0xffffffff  # The first emitted frame has sequence zero.
+    marks, scroll, base, reused = [], [], [], []
+    based = independent = 0
+    for index, image in enumerate(sample.captures(size)):
+        change = delta.FrameChange(writer.previous, image, pc_hint=writer.last_scroll) if index else None
+        packets = writer.encode(image, change=change, trim_tiles=True)
+        # The second writer never receives the previous displacement as a hint.
+        if reference.encode(image, trim_tiles=True) != packets:
+            raise ValueError(f'RC 31 packet mismatch at update {index}')
+        for packet in packets:
+            previous, standalone = dictionary_counts(packet, delta)
+            based += previous
+            independent += standalone
+        if index:
+            if len(packets) != 1 or writer.sequence != index or not writer.last_scroll:
+                raise ValueError('Expected exactly one COPY update')
+            if change._deferred is not None:
+                reused.append(index)
+            scroll.append(encode(packets[0]))
+        else:
+            base = [encode(packet) for packet in packets]
+        marks.append(sha256(image.tobytes()).hexdigest())
+    if (not base or len(scroll) != 18 or marks[0] != marks[16] or marks[1] != marks[17]
+            or marks[2] == marks[18] or reused != [*range(2, 9), *range(10, 17)]
+            or not based or not independent or not writer.stats['references']):
+        raise ValueError('Missing RC 31 reversal, independent edit, dictionary or repeated scroll')
+    return dict(base=base, scroll=scroll, pixels=marks, size=size, dictionary=True), len(reused), based, independent
+
+
+def verify(peer, *, mobile_capture=False):
     from tests import pc_scroll_decode as cases
     from windows import office_delta, pc_desktop
     for module in (cases, office_delta, pc_desktop):
         if peer not in Path(module.__file__).resolve().parents:
-            raise ValueError('Use the isolated RC 29 or RC 30 sources')
+            raise ValueError('Use the isolated RC 29, RC 30 or RC 31 sources')
     binary = peer / 'replay'
     subprocess.run([*compiler('macosx', 'macos14.0'), *sorted(CORE.glob('*.swift')),
                     LAB/'ScrollReplay.swift', '-o', binary], check=True)
@@ -101,4 +156,12 @@ def verify(peer):
     if checked != 18:
         raise ValueError('Incomplete scroll replay')
     print('288 original updates on 18 desktops, RGB and retained images matched')
+    if mobile_capture:
+        for size in [(1366, 768), (1661, 1080), (1920, 1080)]:
+            case, reused, based, independent = mobile_fixture(peer, size, office_delta)
+            fixture.write_text(json.dumps(case), encoding='ascii')
+            subprocess.run([binary, fixture], check=True, timeout=45)
+            print(f'{size[0]}x{size[1]} PC tiles for mobile, 18 updates, repeated scrolls {reused}, '
+                  f'{len(case["base"])} base fragments, {based} dictionary and {independent} independent RGB patches',
+                  flush=True)
     return 0
