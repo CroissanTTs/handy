@@ -22,7 +22,7 @@ Apple 的 [d1d0b78](https://github.com/CroissanTTs/handy/commit/d1d0b782515ffeb4
 - Windows RC 32 常规接收端仅在已配对、当前可控并已允许剪贴板的分离会话上提供 `clipboard-input-v1`。临时共享不声明。写入前重新核对会话和本机权限。与旧剪贴板写入互斥，接收端不自动按键。
 - Android RC 36 先确认目标身份、授权、前台与能力。短文字上限为 UTF-8 原文 4,096 字节、实际 JSON 8,192 字节。保留原有空格、换行、组合字符和表情。无效字符、空值、重复或额外字段均不接受。旧端、长文、格式与读取维持独立通道。
 - 同一电脑上相同版本且原文一致的自动同步还未结束时，主动粘贴复用这次写入。只在原输入流收到对应 UUID 的成功回执且会话仍有效时发送一次组合键。短文字等待上限 4 秒。拒绝、切后台、切换电脑、移除配对、超时、错误回执与断开均不自动改走另一通道重发。不记录剪贴板正文。
-- Windows 控制端保留原独立通道。Apple 92 的客户端是否向 Windows 选用短文字通道，须由 Apple 端另行验证。这里覆盖 Android 发往 Windows 和模拟 Mac 的情况。
+- Windows 控制端保留原独立通道。已安装的 Apple 移动版 92 使用原通道。下表计时覆盖 Android 发往 Windows 和模拟 Mac 的情况，Apple 后续开发代码见 [W-069 回执](#w-069-联调结果)。
 
 ## 本机合成计时
 
@@ -85,13 +85,31 @@ Robolectric 离线测试每轮通过 270 项。334 个提供控件树的状态�
 - **M26.19 统计明细**　SessionOverlay 的本次流量、画面接收、可用的视频诊断、通道往返与反馈记录送入同一滚动面板。Android 使用实际解码和呈现数据，不模拟 Apple 图层时间。无样本时等待，不跨会话沿用。
 - **M27.4 会话名称**　OfficeSessionMenu.labels 给同名设备加序号，标签标题单行中间省略。Android 只保留确认暂停的连接，旧协议需先确认断开再切换，因此不显示仍推流的循环箭头标签。
 
+## W-069 联调结果
+
+Apple 已在 [1d2d585](https://github.com/CroissanTTs/handy/commit/1d2d585b76751dbf5d6c8ff45e8d6cc8553fba87) 合入 Windows 短文字支持和下文两份联调补丁。Windows 端比对 5 份测试脚本，内容与交付版本一致。见 [Apple 回执和命令](https://github.com/CroissanTTs/handy/blob/9d56efbe6bea45fe8b70b1f055c4fa032a353a43/docs/collaboration/apple-windows-controls.md#w-069-移动端与-windows-短文字粘贴)。
+
+| iPhone 或 iPad 控制端 | Windows 接收端 | 一轮连接总数 | 通过输入连接写入 |
+| --- | --- | ---: | ---: |
+| 已安装的移动 92 | RC 32 未声明新能力 | 6 | 0 |
+| 移动 92 之后的开发代码 | RC 31 或 RC 32 未提供此能力 | 6 | 0 |
+| 移动 92 之后的开发代码 | RC 32 已协商 | 4 | 2 |
+
+数据来自 Apple 端的手机和平板合成回环。长文和短文各成功一次，第三次写入失败。每轮只有两次 Ctrl + V。连接总数包含配对、画面和输入，不代表设备的实测延迟。Apple 还验证了 Android RC 36 的 8 帧 H.264 可见区域与编码边界、仅查看和控制两种模式下保护画面的切换。原有 175 项控件和设计原图没有变化。
+
+### 选择正确的验收版本
+
+在 Apple 检出目录里打开 `docs/collaboration/handy-device-check.html`。本轮选 Windows RC 32 和 Android RC 36。iPad 到 Windows 可用 `#apple92-padpc-rc32a36`，Android 到 Windows、Mac 分别用 `#apple92-androidpc-rc32a36` 和 `#apple92-androidmac-rc32a36`。保留链接中的版本后缀，避免把本轮记录填到历史组合。验收时按实际安装的构建选择，分别记录系统授权和文字出现时间。
+
+[窄屏版本选择补丁](../../patches/apple-92-device-check-compact.patch)适用于 Apple 9d56efb 的验收页和离线检查脚本。390 像素宽的常规字号下，选项末尾的 Android 版本号可能被截断。补丁只在 520 像素及以下缩短显示标签，保留两端版本号、历史选择值、记录和导出内容。在本机离线 Edge 中验证了 320、390、520、844 和 1,310 像素的切换，并复测 24 个新旧组合和 240 个 Apple 92 入口。该变更只用于验收工具。
+
 ## 交给 Mac 的离线核对
 
-对应 Windows 和 Android 源码 [9022666](https://github.com/CroissanTTs/handy/commit/902266685c4d2f60a4e44bcf4ec3dc3dcb72a10b)。以下两个测试补丁均以 Apple 44f9621 为基线，分别在干净的 Apple 工作树执行 `git apply --check`。Android 的补丁已包含 RC 35 入口，无需叠加旧补丁。Mac 已经更新相关脚本时只移植差异即可。两份补丁均不修改 Apple 应用，不启用共享。
+对应 Windows 和 Android 源码 [9022666](https://github.com/CroissanTTs/handy/commit/902266685c4d2f60a4e44bcf4ec3dc3dcb72a10b)。以下两个测试补丁均以 Apple 44f9621 为基线，已在 1d2d585 合入，无需重复应用。若复现旧版请先在干净的 Apple 工作树执行 `git apply --check`。Android 的补丁已包含 RC 35 入口，无需叠加旧补丁。Mac 已经更新相关脚本时只移植差异即可。两份补丁均不修改 Apple 应用，不启用共享。
 
 - [Android 控件与接收锁核对](../../patches/apple-92-android-rc36-checks.patch)。SHA-256 为 `3032c89cf3aa0d0acf0e0a8e5192b42ea3a11f0bc3db79c6f914252e7a86c528`。执行 `python3 scripts/check-handy-mobile-controls.py --android-rc36`，再按现有锁屏合成流程选择 `--rc36 --policy video --video-rows`。20 个受核验的类中，变化限定为 ConfirmedPaste、OfficeAuth、OfficeConnection 和 PcIdentity。
 - [Windows RC 32 合成入口](../../patches/apple-92-windows-rc32-checks.patch)。SHA-256 为 `ac295e385a49d088e682a8b8fd7b788ea41eefd9953dcb0d8af008ed0e3c7403`。原有 `--rc15-link --rc15-32 --paste-only` 保留独立剪贴板测试。只有在 Apple 控制端开始协商 Windows 的短文字路径后，再加 `--paste-input`。合成接收端此时明确模拟桌面可用，剪贴板和按键都在内存内测试。它要求一次长文独立传输、两个不同 UUID 的短文写入，含一次拒绝。共四个连接，两次 Ctrl + V。旧路径为六个连接，同样两次按键。原有 `--synthetic-surface` 仍锁定 RC 31。
-- Apple 92 的 `PCSession.swift` 在 `PCFeatures` 中还判断 `macOS`，因此现有 iOS、iPadOS 连接 Windows 仍走旧通道。建议在 Apple 分支验证 Windows 平台、常规已配对桌面、前台、原权限、分离输入及输入剪贴板能力同时成立后再开启。仅查看、首次配对、临时共享、缺少能力和旧端都应保持原行为。
+- Apple 92 的 `PCSession.swift` 在 `PCFeatures` 中还判断 `macOS`，因此现有 iOS、iPadOS 连接 Windows 仍走旧通道。1d2d585 开始允许 Windows 目标，仍须满足常规已配对桌面、前台、原权限、分离输入及输入剪贴板能力。仅查看、首次配对、临时共享、缺少能力和旧端都应保持原行为。
 - 本机复核了两个补丁在指定 Git 树的应用、Android 受核验类和 Apple LockViewer 的 Java 编译、54 项 Windows 版本选择与参数边界。另用两个本地 TLS 例子运行该补丁中的观察和粘贴断言，复用 Apple 的暂停与恢复检查，用 Python 测试客户端代替 Catalyst。没有编译 Swift 或运行真实 Apple 桌面。
 
 ## 逐控件实现和测试

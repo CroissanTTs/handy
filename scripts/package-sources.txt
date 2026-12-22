@@ -49,6 +49,7 @@ patches/apple-92-android-rc36-checks.patch
 patches/apple-89-windows-rc30-checks.patch
 patches/apple-90-windows-rc31-checks.patch
 patches/apple-92-windows-rc32-checks.patch
+patches/apple-92-device-check-compact.patch
 docs/collaboration/mobile-appearance-73.md
 docs/collaboration/windows-apple-rc20.md
 docs/collaboration/windows-apple-rc21.md

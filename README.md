@@ -20,7 +20,7 @@
 
 **[Windows 与 Android](docs/release-0.15.0-rc.23.md)**　首次核对页勾选「本次连接不授权文件系统」后，只允许本次桌面访问，最多 15 分钟。若要指定地址、时长或仅开放文件，请从「共享本机」进入[临时共享](docs/release-0.15.0-rc.9.md)。
 
-**[iPhone 与 iPad](docs/collaboration/mobile-appearance-73.md)**　Apple 分支构建 74 已加入「跟随系统、浅色、深色」。在「设置 → 本机与连接 → 界面外观」选择。主屏幕图标由系统控制。
+**[iPhone 与 iPad](docs/collaboration/mobile-appearance-73.md)**　在「设置 → 本机与连接 → 界面外观」选择跟随系统、浅色或深色。主屏幕图标由系统控制。Apple 移动版 92 连接 Windows 时仍通过独立剪贴板连接粘贴。后续开发代码已通过 [Windows RC 32 短文字回环](docs/collaboration/windows-apple-android-rc36.md#w-069-联调结果)，尚未包含在移动版 92 中。
 
 **[104 键与数字小键盘](docs/release-0.15.0-rc.19.md)**　Windows 控制 Mac 时，可单独设置小键盘的数字、运算符和回车。Mac 构建 64–67 兼容普通数字和运算符输入。Apple 构建 68 起已合入双向 104 键支持。[离线验键页](docs/collaboration/keyboard-104-check.html)可下载到被控电脑上打开，详见[验证方法和兼容范围](docs/collaboration/apple-physical-keys.md)。
 
@@ -163,7 +163,7 @@ Android 状态卡显示最近一秒的画面更新、操作或画面心跳往返
 
 ## 在 Mac 上继续开发
 
-**给 iPadOS 15.0 和 iOS 15.0 用户**　请从 [Apple 分支的构建与验收流程](https://github.com/CroissanTTs/handy/blob/codex/apple/docs/apple-first-release.md)开始。构建 74 保留最低目标 15.0。iPad 可直接连 Windows，Mac 用于编译和安装。[构建 39 兼容工程](docs/ipad-handoff.md)供旧版复现。
+**给 iPadOS 15.0 和 iOS 15.0 用户**　请从 [Apple 分支的构建与验收流程](https://github.com/CroissanTTs/handy/blob/codex/apple/docs/apple-first-release.md)开始。Apple 92 工程的最低部署目标仍为 15.0。iPad 可直接连 Windows，Mac 用于编译和安装。[构建 39 兼容工程](docs/ipad-handoff.md)供旧版复现。
 
 **复现旧版 Mac 构建 29**　在已有 Handy 克隆中执行下列命令。脚本从公开 Apple 构建 27 和本分支的补丁创建独立的构建 29 目录，保留本机正在开发的工程。
 

@@ -1,0 +1,48 @@
+diff --git a/docs/collaboration/handy-device-check.html b/docs/collaboration/handy-device-check.html
+--- a/docs/collaboration/handy-device-check.html
++++ b/docs/collaboration/handy-device-check.html
+@@ -492,4 +492,16 @@
+ // Keep explicit historical links and saved checks limited to selectable pairs.
+ const availableSuites=new Set(Array.from($('suite').options,item=>item.value))
++// Keep the last RC digit visible on a phone. Values, report text and saved keys stay unchanged.
++const smallSuite=matchMedia('(max-width: 520px)')
++function sizeSuiteLabels(){
++ for(const option of $('suite').options){
++  const full=option.textContent
++  if(smallSuite.matches){
++   option.label=full.replace(/^Windows /,'Win ').replace('Android ','安卓 ').replace(/RC (\d+)/g,'RC$1')
++  }else option.removeAttribute('label')
++ }
++}
++sizeSuiteLabels()
++smallSuite.addEventListener('change',sizeSuiteLabels)
+ const suite90='rc31a34'
+ const suite89='rc29a34'
+diff --git a/scripts/check-handy-ui-preview.cjs b/scripts/check-handy-ui-preview.cjs
+--- a/scripts/check-handy-ui-preview.cjs
++++ b/scripts/check-handy-ui-preview.cjs
+@@ -32,4 +32,24 @@
+   const apple92=['92',...[91,...predecessors].map(n=>'92mac'+n),...predecessors.map(n=>n+'mac92')]
+   if(process.argv.length===2||process.argv.includes('--rc32')){
++    // Retain both complete platform versions in a native narrow selector.
++    await openRelease('92','androidpc','rc32a36')
++    const fullNote=await page.inputValue('#note')
++    for(const width of [390,320,844,520,1310]){
++      await page.setViewportSize({width,height:954})
++      await page.waitForFunction(small=>$('suite').selectedOptions[0].hasAttribute('label')===small,width<=520)
++      const details=await page.evaluate(()=>{
++        const field=$('suite'),css=getComputedStyle(field),measure=document.createElement('canvas').getContext('2d')
++        measure.font=[css.fontWeight,css.fontSize,css.fontFamily].join(' ')
++        const options=[...field.options]
++        return {label:field.selectedOptions[0].label,width:field.clientWidth,
++          widest:Math.max(...options.map(o=>measure.measureText(o.label).width)),
++          intact:options.every(o=>o.label.replace(/[^\d.]/g,'')===o.textContent.replace(/[^\d.]/g,''))}
++      })
++      assert.equal(details.label,width<=520?'Win 0.15 RC32 · 安卓 0.15 RC36':'Windows 0.15 RC 32 · Android 0.15 RC 36')
++      assert(details.intact)
++      if(width<=520)assert(details.widest+38<=details.width,JSON.stringify(details))
++      assert.equal(await page.inputValue('#suite'),'rc32a36')
++      assert.equal(await page.inputValue('#note'),fullNote)
++    }
+     for(const route of routes75){
+       const android=route.startsWith('android'),windows=route.includes('pc')
