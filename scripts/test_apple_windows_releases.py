@@ -47,7 +47,7 @@ def test_reviewed_host_keeps_its_release_and_capabilities(monkeypatch, rc):
                                       (30, 'clipboard'), (30, 'motion'), (30, 'selected'),
                                       (31, 'scroll'), (31, 'repeat'), (31, 'selected'),
                                       (32, 'scroll'), (32, 'repeat'), (32, 'clipboard'), (32, 'selected'),
-                                      (31, 'onset'), (32, 'onset')])
+                                      (31, 'onset'), (32, 'onset'), (33, 'clipboard')])
 def test_isolated_session_selects_correct_peer(monkeypatch, rc, mode):
     assert select(monkeypatch, ['--rc15', f'--rc15-{rc}', '--sessions-only', mode]) == runner[f'REVIEWED_015_RC{rc}']
 
@@ -72,6 +72,15 @@ def test_menu_copy_uses_the_unmodified_post_rc32_shortcut_implementation(monkeyp
     assert select(monkeypatch, args + ['--clipboard-menu-fix']) == '71364838631e0af13cfa1a422ba46152e693df16'
     assert select(monkeypatch, args, inherited={'HANDY_TEST_MENU_PASTE': '1'}) == runner['REVIEWED_015_RC32']
     assert 'HANDY_TEST_MENU_PASTE' not in os.environ
+
+
+def test_rc33_sync_and_menu_use_the_same_unmodified_source(monkeypatch):
+    args = ['--rc15', '--rc15-33', '--sessions-only', 'clipboard']
+    for extra in ([], ['--clipboard-menu-fix']):
+        inherited = dict(HANDY_SYNC_RC33='1', HANDY_TEST_MENU_PASTE='1', HANDY_SYNC_PREVIEW='1',
+                         HANDY_TEST_SYNC_VIEWER='1')
+        assert select(monkeypatch, args + extra, inherited=inherited) == runner['REVIEWED_015_RC33']
+        assert not inherited.keys() & os.environ.keys()
 
 
 def test_decoder_preload_requires_release_onset(monkeypatch):
@@ -133,6 +142,12 @@ def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, rc, sour
     ['--rc15-30'],
     ['--rc15-31'],
     ['--rc15-32'],
+    ['--rc15-33'],
+    ['--rc15', '--rc15-33'],
+    ['--rc15-link', '--rc15-33', '--sessions-only', 'clipboard'],
+    ['--rc15', '--rc15-33', '--sessions-only', 'onset'],
+    ['--rc15', '--rc15-33', '--sessions-only', 'clipboard', '--preview-clipboard-sync'],
+    ['--rc15', '--rc15-33', '--low-load-interop'],
     ['--rc15', '--rc15-31', '--rc15-32'],
     ['--rc15-link', '--rc15-31', '--paste-only', '--paste-input'],
     ['--rc15-link', '--rc15-32', '--paste-input'],

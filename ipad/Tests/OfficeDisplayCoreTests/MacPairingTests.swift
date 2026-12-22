@@ -396,17 +396,20 @@ final class MacPairingTests: XCTestCase {
     @MainActor
     func testClipboardSyncPeer() async throws {
         guard let path = ProcessInfo.processInfo.environment["HANDY_SYNC_HOST"] else {
-            throw XCTSkip("Run the isolated clipboard sync preview")
+            throw XCTSkip("Run the isolated Windows clipboard checks")
         }
         let root = URL(fileURLWithPath: path)
         let h = try Host(), board = MacClipboardSyncTests.Board()
         let menu = ProcessInfo.processInfo.environment["HANDY_TEST_MENU_PASTE"] == "1"
+        let viewer = ProcessInfo.processInfo.environment["HANDY_TEST_SYNC_VIEWER"] == "1"
+        // A legacy host must not advertise a second channel that the legacy
+        // test intentionally never starts. Exercise the RC 33 viewer separately.
         let access = MacClipboardAccess(read: { XCTFail("No polling the host"); throw PCClipboardError.local },
             write: { value in
                 XCTAssertTrue(menu)
                 board.writes += 1
                 board.copy(value.text)
-            }, copy: MacClipboardCopy(snapshot: { nil }), sync: board.source)
+            }, copy: MacClipboardCopy(snapshot: { nil }), sync: menu ? nil : board.source)
         let desktop = try h.pattern.capture()
         h.nextPicture = { desktop }
         try await h.listen(testClipboard: access)
@@ -421,7 +424,7 @@ final class MacPairingTests: XCTestCase {
         try await h.waitUntil(seconds: 8) { h.firstDisplayAcknowledged }
         try Data().write(to: root.appendingPathComponent("ack"))
         let sample = "  A中\r\n\n\n\t🙂  "
-        if menu {
+        if menu || viewer {
             // Observe the exact board at V-down. The test input sink never
             // posts a key, reads the system board or captures a real window.
             let expected = [sample, "menu B", "menu B", sample]
@@ -444,7 +447,7 @@ final class MacPairingTests: XCTestCase {
             }
             try await h.waitUntil(seconds: 8) { FileManager.default.fileExists(atPath: root.appendingPathComponent("done").path) }
             XCTAssertEqual(h.incoming.count, 16)
-            XCTAssertEqual(board.reads, 0)
+            XCTAssertEqual(board.reads, viewer ? 1 : 0)
             XCTAssertEqual(h.reviews, 1)
             return
         }

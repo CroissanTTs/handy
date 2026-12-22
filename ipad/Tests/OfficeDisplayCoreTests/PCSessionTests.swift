@@ -553,8 +553,9 @@ final class PCSessionTests: XCTestCase {
 
     @MainActor
     func testClipboardSyncHost() async throws {
-        guard ProcessInfo.processInfo.environment["HANDY_SYNC_PREVIEW"] == "1" else {
-            throw XCTSkip("Run the isolated clipboard sync preview")
+        let env = ProcessInfo.processInfo.environment
+        guard env["HANDY_SYNC_PREVIEW"] == "1" || env["HANDY_SYNC_RC33"] == "1" else {
+            throw XCTSkip("Run the RC 33 clipboard loopback or the RC 32 preview")
         }
         let (port, key, pin) = try pairForPython()
         let board = MacClipboardSyncTests.Board()
@@ -584,6 +585,61 @@ final class PCSessionTests: XCTestCase {
         XCTAssertEqual(taps, [true, true, true, true, true])
         XCTAssertEqual(board.writes, 1)
         XCTAssertEqual(board.reads, 2)
+    }
+
+    @MainActor
+    func testClipboardSyncReturn() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["HANDY_SYNC_RC33"] == "1", let path = env["HANDY_TEST_DIR"] else {
+            throw XCTSkip("Run the isolated Windows RC 33 clipboard checks")
+        }
+        let (port, key, pin) = try pairForPython()
+        let folder = URL(fileURLWithPath: path)
+        let board = MacClipboardSyncTests.Board()
+        var offered = false
+        let client = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+            mode: .desktop, pair: false, validateBinding: { true }, autoReconnect: false) { event in
+                if case .features(let f) = event { offered = f.clipboardSync && f.canPauseDisplay && !f.macOS }
+            }
+        client.clipboardSource = board.source
+        defer { client.stop() }
+        func waitFor(_ label: String, _ condition: () -> Bool) async throws {
+            let end = ContinuousClock.now + .seconds(5)
+            while !condition() && ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(15)) }
+            guard condition() else {
+                XCTFail("Timed out at " + label)
+                throw PCClipboardError.unconfirmed
+            }
+        }
+        func marker(_ name: String) async throws {
+            try await waitFor(name) { FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path) }
+        }
+        client.start()
+        try await waitFor("initial binding") { offered && client.synchronizingClipboard }
+        let text = "  A中\r\n\n\n\t🙂  "
+        board.copy(text)
+        try await marker("receipt-1")
+        for index in 1...4 {
+            if index == 2 { try await waitFor("menu copy") { board.text == "menu B" } }
+            if index == 4 {
+                client.enterBackground()
+                try await marker("parked")
+                XCTAssertFalse(client.synchronizingClipboard)
+                board.copy(text)
+                client.enterForeground()
+                try await waitFor("replacement frame and binding") { client.synchronizingClipboard }
+                try await Task.sleep(for: .milliseconds(300))
+                XCTAssertEqual(board.reads, 1, "The background copy needs an explicit paste")
+            }
+            var result = [Bool]()
+            XCTAssertTrue(client.prepareClipboardPaste { result.append($0) })
+            try await waitFor("paste receipt") { !result.isEmpty }
+            guard result == [true] else { return XCTFail("One paste should be accepted") }
+            PCKeys.chord([17, 86]).forEach(client.input)
+            try await marker("pasted-\(index)")
+        }
+        XCTAssertEqual(board.reads, 2)
+        XCTAssertEqual(board.writes, 1)
     }
     #endif
 

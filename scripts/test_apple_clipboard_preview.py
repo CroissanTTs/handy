@@ -1,7 +1,9 @@
-"""A-067 independent preview and unmodified post-RC 32 clipboard shortcut checks."""
+"""A-067 RC 32 preview, menu-copy checks and unmodified RC 33 clipboard sync."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 import os
+import time
+from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 import pytest
@@ -12,14 +14,14 @@ from tests.test_office_server import service
 from tests.test_office_session_v3 import setup
 
 
-preview = pytest.mark.skipif(os.environ.get("HANDY_SYNC_PREVIEW") != "1",
-                             reason="Use --rc15 --rc15-32 --sessions-only clipboard --preview-clipboard-sync")
+sync = pytest.mark.skipif(os.environ.get("HANDY_SYNC_PREVIEW") != "1" and os.environ.get("HANDY_SYNC_RC33") != "1",
+                          reason="Use --rc15 --rc15-33 --sessions-only clipboard or the RC 32 preview")
 TEXT = "  A中\r\n\n\n\t🙂  "
 SYNC = "clipboard-sync-v1"
 
 
 @contextmanager
-def windows_desktop(tmp_path, monkeypatch):
+def windows_desktop(tmp_path, monkeypatch, *, live_viewer=False):
     from windows import pc_pairing
     from windows.pc_client import Peer
     from windows.pc_desktop import Desktop, configuration
@@ -27,7 +29,8 @@ def windows_desktop(tmp_path, monkeypatch):
     monkeypatch.setattr(pc_pairing.socket, "gethostname", lambda: "Handy Loopback")
     with ExitStack() as stack:
         wait = stack.enter_context(verified_child("MacPairingTests.testClipboardSyncPeer",
-                                                  HANDY_SYNC_HOST=str(tmp_path)))
+                                                  HANDY_SYNC_HOST=str(tmp_path),
+                                                  HANDY_TEST_SYNC_VIEWER=str(int(live_viewer))))
         wait("listener", lambda: (tmp_path / "port").is_file())
         port = int((tmp_path / "port").read_text())
         assert 0 < port < 65536
@@ -58,17 +61,29 @@ def windows_desktop(tmp_path, monkeypatch):
         assert viewer.presented(frame[0]) and viewer.split_input and viewer.receiver.supports("clipboard-v1")
         wait("first acknowledged frame", lambda: (tmp_path / "ack").exists())
         nonce, = parent
-        yield peer, viewer, nonce, wait
+        yield peer, viewer, nonce, wait, frame
         (tmp_path / "done").touch()
         viewer.cancel()
         task.result(timeout=5)
 
 
+def _attach_window(tmp_path, peer, viewer):
+    from tests.test_pc_clipboard_shortcuts import active
+    from windows.pc_controls import Controls
+
+    hub, _, view = active(tmp_path)
+    hub.data = peer.data
+    del hub.viewers[view.address]
+    view.address = peer.address
+    hub.viewers[view.address] = view
+    view.job.peer, view.desktop = peer, viewer
+    view.controls = Controls(viewer.send, platform="macos")
+    return view
+
+
 @pytest.mark.skipif(os.environ.get("HANDY_TEST_MENU_PASTE") != "1", reason="Use --clipboard-menu-fix")
 def test_windows_menu_copy_keeps_its_revision(tmp_path, monkeypatch):
-    from tests.test_pc_clipboard_shortcuts import active
     from windows import pc_clipboard
-    from windows.pc_controls import Controls
 
     reads = []
     revision = [101]
@@ -81,15 +96,10 @@ def test_windows_menu_copy_keeps_its_revision(tmp_path, monkeypatch):
 
     monkeypatch.setattr(pc_clipboard, "clipboard", memory)
     monkeypatch.setattr(pc_clipboard, "sequence", lambda: revision[0])
-    with windows_desktop(tmp_path, monkeypatch) as (peer, viewer, _, wait):
+    with windows_desktop(tmp_path, monkeypatch) as (peer, viewer, _, wait, _):
         assert viewer.receiver.platform == "macos" and viewer.receiver.supports("clipboard-copy-v1")
-        hub, _, view = active(tmp_path)
-        hub.data = peer.data
-        del hub.viewers[view.address]
-        view.address = peer.address
-        hub.viewers[view.address] = view
-        view.job.peer, view.desktop = peer, viewer
-        view.controls = Controls(viewer.send, platform="macos")
+        assert not viewer.receiver.supports(SYNC)
+        view = _attach_window(tmp_path, peer, viewer)
         try:
             for i, value in enumerate((102, 102, 102, 103)):
                 revision[0] = value
@@ -144,11 +154,11 @@ def test_mac_preserves_the_windows_menu_copy(service, monkeypatch, inline):
     assert writes == [TEXT, TEXT] and pasted == [TEXT, "menu B", "menu B", TEXT]
 
 
-@preview
+@sync
 def test_windows_controls_mac(tmp_path, monkeypatch):
     from windows.pc_client import Peer
 
-    with windows_desktop(tmp_path, monkeypatch) as (peer, viewer, nonce, _):
+    with windows_desktop(tmp_path, monkeypatch) as (peer, viewer, nonce, _, _):
         assert viewer.receiver.supports(SYNC)
         side = Peer(peer.data, peer.address, peer.port)
         side.expected_pin, side.expected_public_id = peer.fingerprint, peer.public_id
@@ -173,11 +183,72 @@ def test_windows_controls_mac(tmp_path, monkeypatch):
             assert put(str(newest), "ok") != newest
 
 
-@preview
+@pytest.mark.skipif(os.environ.get("HANDY_SYNC_RC33") != "1", reason="Requires Windows RC 33")
+@pytest.mark.parametrize("immediate", [False, True])
+def test_windows_sync_viewer(tmp_path, monkeypatch, immediate):
+    """Drive RC 33's actual viewer, sync worker and shortcuts against a Swift host."""
+    from tests.test_pc_sync import Memory
+    from windows import pc_clipboard, pc_sync_link
+
+    board = Memory("preexisting")
+    monkeypatch.setattr(pc_sync_link, "pc_sync_native", board)
+    monkeypatch.setattr(pc_sync_link, "available", lambda: board.live)
+    for name in ("clipboard", "sequence"):
+        monkeypatch.setattr(pc_clipboard, name, Mock(side_effect=AssertionError("Unexpected legacy access")))
+    with windows_desktop(tmp_path, monkeypatch, live_viewer=True) as (peer, viewer, _, wait, frame):
+        assert viewer.receiver.platform == "macos" and viewer.receiver.supports(SYNC)
+        view = _attach_window(tmp_path, peer, viewer)
+
+        def paste(index):
+            view.clipboard_shortcut(86)
+
+            def observed():
+                view.poll_sync()
+                assert view._sync_link and not view._sync_link.failed.is_set()
+                return (tmp_path / f"pasted-{index}").exists()
+
+            wait("native Mac paste", observed)
+
+        try:
+            view.frame = frame
+            view.focused()
+            view.poll()
+            link = view._sync_link
+            assert link and link.ready.wait(3) and not link.failed.is_set()
+            assert not board.reads and not board.writes
+            first = board.copy(TEXT)
+            wait("automatic write and receipt", lambda: board.reads == [first] and link.model._sent is None)
+            paste(0)
+            wait("Mac menu copy in Windows", lambda: board.writes == ["menu B"])
+            assert board.value == "menu B"
+            paste(1)
+            paste(2)
+            assert board.reads == [first]
+            view.window.focus_get.return_value = None
+            view.canvas_focus_out()
+            assert link.done.wait(2)
+            again = board.copy(TEXT)
+            view.window.focus_get.return_value = view.canvas
+            view.canvas_focus_in()
+            assert view._sync_link and view._sync_link is not link
+            if not immediate:
+                assert view._sync_link.ready.wait(3)
+                time.sleep(.30)
+                assert board.reads == [first] and board.value == TEXT
+            paste(3)
+            assert board.reads == [first, again] and board.writes == ["menu B"]
+            assert not pc_clipboard.clipboard.called and not pc_clipboard.sequence.called
+        finally:
+            view.lost_focus()
+
+
+@sync
 def test_mac_controls_windows(service, monkeypatch):
     host, _, _, _, inputs, _, folder = service
-    setup(host)
     assert host.host == "127.0.0.1"
+    if os.environ.get("HANDY_SYNC_RC33") == "1":
+        return _production_host(service, monkeypatch)
+    setup(host)
     decide = host.pc_pairs.decide
     monkeypatch.setattr(host.pc_pairs, "decide", lambda token, allow: decide(token, allow, clipboard=True))
     monkeypatch.setattr(host, "_input_clipboard_enabled", True)
@@ -206,3 +277,88 @@ def test_mac_controls_windows(service, monkeypatch):
     env = dict(os.environ, HANDY_TEST_PORT=str(host.port), HANDY_TEST_DIR=str(folder))
     run_swift_client(service, "PCSessionTests.testClipboardSyncHost", env)
     assert len(replies) == 2 and inputs and all(not item.events for item in inputs)
+
+
+def _memory_board(host, monkeypatch):
+    from tests.test_pc_sync_host import host_board
+
+    assert host.host == "127.0.0.1"
+    board = host_board(host)
+    decide = host.pc_pairs.decide
+    monkeypatch.setattr(host.pc_pairs, "decide", lambda token, allow: decide(token, allow, clipboard=True))
+    return board
+
+
+def _production_host(service, monkeypatch):
+    """Keep the actual PC authentication, frame ACK, sync and version code."""
+    from tests.test_pc_remote import wait_for
+
+    host, _, _, _, inputs, _, folder = service
+    board = _memory_board(host, monkeypatch)
+    write = host._write
+    receipts, menu = [], []
+
+    async def written(writer, lock, kind, value, *args, **kwargs):
+        result = await write(writer, lock, kind, value, *args, **kwargs)
+        if kind == b"J" and type(value) is dict and value.get("type") == "sync_result":
+            assert value["result"] == "ok" and UUID(value["id"]) not in receipts
+            receipts.append(UUID(value["id"]))
+            if len(receipts) == 1:
+                # A new local selection after the first genuine receipt.
+                assert board.writes == [TEXT]
+                menu.append(board.copy("menu B"))
+        return result
+
+    monkeypatch.setattr(host, "_write", written)
+    env = dict(os.environ, HANDY_TEST_PORT=str(host.port), HANDY_TEST_DIR=str(folder))
+    run_swift_client(service, "PCSessionTests.testClipboardSyncHost", env)
+    # The peer can finish reading before the server resumes after drain().
+    wait_for(lambda: len(receipts) >= 2)
+    assert len(receipts) == 2 and inputs and all(not item.events for item in inputs)
+    assert board.writes == [TEXT, TEXT] and board.reads == menu and len(menu) == 1
+
+
+@pytest.mark.skipif(os.environ.get("HANDY_SYNC_RC33") != "1", reason="Requires Windows RC 33")
+def test_mac_sync_viewer(service, monkeypatch):
+    """Check the clipboard at each V-down, including after the primary desktop was paused."""
+    from tests.test_office_server import FakeInput
+    from windows import pc_clipboard
+
+    host, _, _, _, inputs, _, folder = service
+    board = _memory_board(host, monkeypatch)
+    monkeypatch.setattr(pc_clipboard, "clipboard", Mock(side_effect=AssertionError("Unexpected legacy write")))
+    write, apply = host._write, FakeInput.apply
+    pasted, receipts, menus, baselines = [], [], [], []
+
+    async def written(writer, lock, kind, value, *args, **kwargs):
+        result = await write(writer, lock, kind, value, *args, **kwargs)
+        if kind == b"J" and type(value) is dict:
+            if value.get("type") == "sync_ready":
+                baselines.append(UUID(value["rev"]))
+            if value.get("type") == "sync_result":
+                assert value["result"] == "ok"
+                receipts.append(UUID(value["id"]))
+                (folder / f"receipt-{len(receipts)}").touch()
+            if value.get("type") == "display_paused" and value["paused"]:
+                (folder / "parked").touch()
+        return result
+
+    def observe(self, event):
+        apply(self, event)
+        if event.get("code") == 86 and event.get("down"):
+            pasted.append(board.value)
+            if len(pasted) == 1:
+                menus.append(board.copy("menu B"))
+        if event.get("code") == 17 and event.get("down") is False:
+            (folder / f"pasted-{len(pasted)}").touch()
+
+    monkeypatch.setattr(host, "_write", written)
+    monkeypatch.setattr(FakeInput, "apply", observe)
+    env = dict(os.environ, HANDY_TEST_PORT=str(host.port), HANDY_TEST_DIR=str(folder))
+    run_swift_client(service, "PCSessionTests.testClipboardSyncReturn", env)
+    assert len(baselines) == len(set(baselines)) == len(receipts) == len(set(receipts)) == 2
+    assert pasted == [TEXT, "menu B", "menu B", TEXT]
+    assert board.writes == [TEXT, TEXT] and board.reads == menus and len(menus) == 1
+    assert not pc_clipboard.clipboard.called
+    keys = [(e["code"], e["down"]) for sink in inputs for e in sink.events if e["type"] == "key"]
+    assert keys == [(17, True), (86, True), (86, False), (17, False)] * 4
