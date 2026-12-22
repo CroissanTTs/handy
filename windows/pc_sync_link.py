@@ -9,7 +9,7 @@ from windows.pc_client import Peer, PeerError
 
 
 class Link:
-    def __init__(self, desktop, lock, generation, session):
+    def __init__(self, desktop, lock, generation, session, *, last_active=None):
         self.desktop, self.lock = desktop, lock
         self.generation, self.session = generation, session
         source = desktop.peer
@@ -21,6 +21,8 @@ class Link:
         self.failed = threading.Event()
         self.done = threading.Event()
         self.model = None
+        self._startup = threading.Lock()
+        self._last_active, self._early_press = last_active, None
         threading.Thread(target=self._run, name='Handy clipboard', daemon=True).start()
 
     def close(self):
@@ -63,6 +65,24 @@ class Link:
     def write(self, text, number, *, authorize):
         return self._native(self.board.write, text, number, authorize=authorize)
 
+    def bookmark(self):
+        """A focus handoff carries only a counter, never a clipboard object."""
+        if self.ready.is_set() and not self.done.is_set():
+            try:
+                self.check()
+                return self.generation, self.session, self.sequence()
+            except (OSError, ValueError):
+                pass
+
+    def _activate(self, welcome):
+        model = pc_sync.Controller(self, self.check, welcome, last_active=self._last_active)
+        with self._startup:
+            if self._early_press is not None:
+                model.paste(expected=self._early_press)
+            self._last_active = self._early_press = None
+            self.model = model
+            self.ready.set()
+
     def _run(self):
         try:
             self.check()
@@ -71,8 +91,7 @@ class Link:
                 welcome = channel.receive('sync_ready')
                 if not available():
                     raise PermissionError()
-                self.model = pc_sync.Controller(self, self.check, welcome)
-                self.ready.set()
+                self._activate(welcome)
                 sock = channel.sock
                 sock.settimeout(pc_sync.TIMEOUT)
                 while True:
@@ -105,15 +124,28 @@ class Link:
             self.peer.cancel()
 
     def paste(self):
-        if not self.ready.is_set() or self.done.is_set():
-            return True  # Only a native shortcut, no local read or transfer.
+        if self.done.is_set():
+            return True  # Failed sync never retries a transfer.
         try:
+            if not self.ready.is_set():
+                with self._startup:
+                    if not self.ready.is_set():
+                        if self._last_active is None:
+                            return True
+                        number = self.sequence()
+                        if number == self._last_active or self.is_written(number):
+                            return True
+                        self._early_press = number
+                        return False
             return self.model.paste()
         except (OSError, ValueError):
             self.close()
             return False
 
     def cancel_paste(self):
+        if not self.ready.is_set():
+            with self._startup:
+                self._early_press = None
         if self.ready.is_set():
             self.model.cancel_paste()
 

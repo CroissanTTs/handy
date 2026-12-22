@@ -429,12 +429,14 @@ class _InputClipboard(_ClipboardScope):
         while True:
             request, retired, until = await self.inbox.get()
             try:
+                token = request['id']
                 result = await pc_clipboard.input_write(request['text'], partial(self.authorize, retired, until))
-                await self.reply(request['id'], result)
             finally:
-                # Do not retain even a successful write while waiting for the next one.
+                # The next request can arrive before drain() returns from sending
+                # the receipt. Reserve only through the native write and its checks.
                 del request
                 self.release()
+            await self.reply(token, result)
 
 
 class _ClipboardSync(_ClipboardScope):

@@ -193,7 +193,7 @@ class Viewer:
     _minimized = False
     _epoch = 0
     _surface_revision = 0
-    _return_generation = None
+    _return_generation = _return_clipboard = None
     _clipboard_sequence = _sync_link = None
     _sync_warned = False
     ime_anchor = None
@@ -983,9 +983,11 @@ class Viewer:
         restore = (self.engaged and self.foreground and self.cross_keys and self.keyboard.get()
                    and not self.clip_job and not self.resume_wait and not self.controls.buttons
                    and self.window.focus_get() is None)
+        bookmark = self._sync_link.bookmark() if restore and self._sync_link is not None else None
         self.lost_focus()
         if restore:
             self._return_generation = self.desktop.input_generation
+            self._return_clipboard = bookmark
 
     def canvas_focus_in(self):
         generation, self._return_generation = self._return_generation, None
@@ -995,7 +997,12 @@ class Viewer:
                 and self.window.focus_get() == self.canvas and generation == self.desktop.input_generation):
             self.hub.release_others(self)
             self.engaged = True
+        else:
+            self._return_clipboard = None
         self.focused()
+        # A physical paste can arrive before the first timer tick on return.
+        if self._return_clipboard is not None:
+            self.poll_sync()
 
     def lost_focus(self, *, keep_canvas=False):
         self.stop_sync()
@@ -1087,6 +1094,7 @@ class Viewer:
             self.desktop.cancel_paste()
 
     def stop_sync(self):
+        self._return_clipboard = None
         self.cancel_pending_paste()
         link, self._sync_link = self._sync_link, None
         self._sync_warned = False
@@ -1108,13 +1116,20 @@ class Viewer:
             self.stop_sync()
             link = None
         if not session:
+            self._return_clipboard = None
             return
         if link is None:
-            self._sync_link = pc_sync_link.Link(self.desktop, self.hub.clipboard_lock, generation, session)
+            mark, self._return_clipboard = self._return_clipboard, None
+            last = mark[2] if mark and mark[:2] == (generation, session) else None
+            self._sync_link = pc_sync_link.Link(self.desktop, self.hub.clipboard_lock, generation, session,
+                                                last_active=last)
             return
         if link.failed.is_set() and not self._sync_warned:
             self._sync_warned = True
             self.note.set('自动同步已暂停  ·  仍可用远端剪贴板或手动传输')
+        if link.ready.is_set() and link.model.refused.is_set():
+            link.model.refused.clear()
+            self.note.set('未发送本次粘贴  ·  请重新复制纯文字，或选择「远端粘贴」')
         guard = link.take_paste()
         if guard is not None:
             # This belongs to one explicit press waiting on the matching change.

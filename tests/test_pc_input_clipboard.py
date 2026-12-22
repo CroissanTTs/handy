@@ -137,6 +137,35 @@ def test_serialized_ack_preserves_bytes_and_never_generates_its_own_keystroke(se
     assert MARK.encode() not in log and token.encode() not in log and b'test-' not in log
 
 
+def test_next_input_write_after_receipt_does_not_wait_for_previous_drain(service, monkeypatch):
+    """The client can receive an ACK before the host coroutine resumes."""
+    original_submit = office_server._InputClipboard.submit
+    original_reply = office_server._InputClipboard.reply
+    second_submitted = threading.Event()
+    written = []
+
+    async def submit(channel, request):
+        await original_submit(channel, request)
+        if request['id'] != TOKEN:
+            second_submitted.set()
+
+    async def reply(channel, token, result):
+        await original_reply(channel, token, result)
+        if token == TOKEN:
+            assert await asyncio.to_thread(second_submitted.wait, 3)
+
+    monkeypatch.setattr(office_server._InputClipboard, 'submit', submit)
+    monkeypatch.setattr(office_server._InputClipboard, 'reply', reply)
+    with active(service, monkeypatch, written.append) as (_, _, _, side):
+        send(side, request())
+        expect(side, 'ok')
+        second = str(uuid.uuid4())
+        send(side, request('第二次', second))
+        expect(side, 'ok', second)
+        assert second_submitted.is_set() and written == [MARK, '第二次']
+        assert not service[4][0].events
+
+
 def test_reject_locked_reviewing_busy_and_failed_writes_without_dropping_input(service, monkeypatch):
     written = []
 

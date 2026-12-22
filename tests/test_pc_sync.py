@@ -324,3 +324,63 @@ def test_old_negative_receipt_does_not_discard_a_newer_copy_or_its_explicit_past
     p.exchange(next_put)
     assert p.remote.writes == ['新的独立复制']
     assert p.client.take_paste() == number and p.client.take_paste() is None
+
+
+@pytest.mark.parametrize('change', ['explicit', 'cancel', 'host', 'again', 'imported', 'failed', 'unsupported'])
+def test_only_explicit_return_paste_can_consume_a_background_copy(change):
+    p = Pair()
+    active = p.local.sequence()
+    queued = p.local.copy(None if change == 'unsupported' else '  本机复制\n😀')
+    if change == 'imported':
+        p.local.owned = queued
+    p.client = pc_sync.Controller(p.local, p.local.check, p.ready, clock=p.clock, last_active=active)
+    assert not p.settle(p.client) and not p.local.reads
+    if change == 'imported':
+        assert p.client.paste() and not p.client.poll() and not p.local.reads
+        return
+    if change == 'host':
+        p.change('目标刚复制')
+        assert p.client.paste() and not p.client.poll() and not p.local.reads
+        assert p.local.value == '目标刚复制'
+        return
+    assert not p.client.paste() and not p.local.reads
+    if change == 'cancel':
+        p.client.cancel_paste()
+        assert not p.client.poll() and not p.local.reads
+        assert not p.client.paste()
+    if change == 'again':
+        p.local.copy('返回后再复制')
+        action = p.settle(p.client)
+        assert action['text'] == '返回后再复制'
+        p.exchange(action)
+        assert p.client.take_paste() is None and queued not in p.local.reads
+        return
+    action = p.client.poll()
+    if change == 'unsupported':
+        assert not action
+    else:
+        assert action['text'] == p.local.value and action['base'] == p.host.rev
+        if change == 'failed':
+            failed, = p.host.put(action, writable=False)
+            p.client.receive(failed)
+        else:
+            p.exchange(action)
+    assert p.local.reads == [queued]
+    if change in ('failed', 'unsupported'):
+        assert not p.client.paste() and not p.client.poll() and not p.remote.writes
+        assert p.client.take_paste() is None
+        assert p.client.refused.is_set()
+        p.change('可用')
+    else:
+        assert p.client.take_paste() == queued and p.client.take_paste() is None
+        assert p.remote.writes == ['  本机复制\n😀']
+    assert p.client.paste() and not p.client.poll() and p.local.reads == [queued]
+
+
+@pytest.mark.parametrize('failure', ['failed', 'conflict'])
+def test_negative_receipt_needs_the_announced_host_revision(failure):
+    p = Pair()
+    pending = p.put('A')
+    with pytest.raises(ValueError):
+        p.client.receive(dict(type='sync_result', id=pending['id'], rev=uid(), result=failure))
+    assert p.client.rev == p.ready['rev'] and not p.remote.writes

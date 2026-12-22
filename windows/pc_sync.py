@@ -123,19 +123,28 @@ class Host(_Observer):
 
 
 class Controller(_Observer):
-    def __init__(self, board, authorize, ready, *, clock=time.monotonic):
+    def __init__(self, board, authorize, ready, *, clock=time.monotonic, last_active=None):
         _message(ready, 'sync_ready', 'rev')
         self.rev = _id(ready['rev'])
         super().__init__(board, authorize, clock)
         self._lock = threading.Lock()
         self._clean, self._wanted, self._completed = self.number, None, None
-        self._sent = None
+        self._sent = self._blocked = None
+        # Only the prior focus of this very same canvas can provide a counter.
+        # A copy made while away is never uploaded by the idle observer.
+        self._explicit = self.number if last_active is not None and last_active != self.number else None
+        self.refused = threading.Event()
 
-    def paste(self):
+    def paste(self, *, expected=None):
         """True for a native paste now. Coalesce presses waiting for one write."""
         number = self._current()
         with self._lock:
-            if number == self._clean or self.board.is_written(number):
+            if expected is not None and expected != number:
+                return False
+            if number == self._blocked:
+                self.refused.set()
+                return False
+            if self.board.is_written(number) or (number == self._clean and number != self._explicit):
                 return True
             self._wanted = number
             return False
@@ -150,14 +159,17 @@ class Controller(_Observer):
         if number is not None and self._current() == number:
             return number
 
-    def _settle(self, number, *, confirmed=False):
+    def _settle(self, number, *, confirmed=False, blocked=False):
         self.number = number
         with self._lock:
-            self._clean = number
+            self._clean, self._explicit = number, None
+            self._blocked = number if blocked else None
             if confirmed:
                 if self._wanted == number:
                     self._completed, self._wanted = number, None
             else:
+                if self._wanted is not None:
+                    self.refused.set()
                 self._wanted = self._completed = None
 
     def _check(self):
@@ -170,16 +182,28 @@ class Controller(_Observer):
         if self._sent:
             self._check()
         number = self._stable()
-        if number is None or self._sent:
+        if self._sent:
             return None
+        explicit = number is None
+        if explicit:
+            with self._lock:
+                if self._explicit is None or self._wanted != self._explicit:
+                    return None
+                number = self._explicit
+            if self._current() != number:
+                return None
         text = self._read(number)
         if self._current() != number:
             return None
+        if explicit:
+            with self._lock:
+                if self._wanted != number:
+                    return None
         packet = dict(type='sync_put', id=str(uuid.uuid4()), base=self.rev, text=text)
         try:
             _message(packet, 'sync_put', 'id', 'base', 'text')
         except ValueError:
-            self._settle(number)
+            self._settle(number, blocked=True)
             return None
         self.number = number
         self._sent = (packet['id'], number, self.rev, self.clock() + TIMEOUT)
@@ -213,7 +237,8 @@ class Controller(_Observer):
         token, rev, result = _id(packet['id']), _id(packet['rev']), packet['result']
         self._check()
         if (not self._sent or self._sent[0] != token or result not in ('ok', 'conflict', 'failed')
-                or (result == 'ok' and (self.rev != self._sent[2] or rev == self.rev))):
+                or (result == 'ok' and (self.rev != self._sent[2] or rev == self.rev))
+                or (result != 'ok' and rev != self.rev)):
             raise ValueError('Unexpected clipboard receipt')
         number = self._sent[1]
         self.rev, self._sent = rev, None
@@ -223,7 +248,9 @@ class Controller(_Observer):
             # An obsolete failure retires its own attempt. A different copy
             # made since the last host change is still a new user action.
             with self._lock:
-                self._clean = self.number
+                self._clean, self._explicit = self.number, None
+                self._blocked = number if result == 'failed' else None
                 if self._wanted == number:
+                    self.refused.set()
                     self._wanted = None
                 self._completed = None

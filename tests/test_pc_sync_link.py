@@ -389,3 +389,89 @@ def test_reentry_when_retired_write_is_still_blocked_has_a_new_baseline(service,
         remote.copy('新会话复制')
         wait_for(lambda: local.value == '新会话复制')
         assert remote.writes == [] and local.writes == ['新会话复制'] and not events
+
+
+@pytest.mark.parametrize('mac', [False, True])
+@pytest.mark.parametrize('when', ['opening', 'ready', 'cancel', 'other_press', 'switch', 'fresh', 'disabled'])
+def test_return_from_another_app_does_not_send_until_explicit_paste(tmp_path, monkeypatch, mac, when):
+    view, _, first, board, clock = in_memory_view(tmp_path, monkeypatch, mac)
+    desktop = view.desktop
+    view.window.focus_get.return_value = None
+    view.canvas_focus_out()
+    prior = board.copy('从本机应用复制')
+    if when == 'switch':
+        view.lost_focus()
+        view.engaged = True
+    if when == 'disabled':
+        view.cross_keys = False
+    view.window.focus_get.return_value = view.canvas
+    view.canvas_focus_in()
+    if when == 'disabled':
+        assert view._sync_link is None and not board.reads
+        return
+    view.poll()
+    link = view._sync_link
+    assert link is not None and not link.ready.is_set()
+    assert not board.reads
+    desktop._take_commands()
+    def shortcut():
+        key, scan = (91, 0x15b) if mac else (17, 0x1d)
+        view.key(key, scan << 16, True)
+        view.key(86, 0x2f << 16, True)
+        view.key(86, 0x2f << 16, False)
+        view.key(key, scan << 16, False)
+    if when in ('opening', 'cancel', 'other_press', 'fresh'):
+        shortcut()
+        assert not packet_chords(desktop._take_commands(), mac)
+        if when == 'cancel':
+            view.cancel_pending_paste()
+        if when == 'other_press':
+            view.key(65, 0x1e0000, True)
+            view.key(65, 0x1e0000, False)
+            desktop._take_commands()
+        if when == 'fresh':
+            board.copy('第二次')
+    link._activate(dict(type='sync_ready', rev=uid()))
+    if when in ('cancel', 'other_press', 'switch', 'fresh'):
+        assert not link.model.poll() and not board.reads
+        view.poll()
+        assert not desktop._take_commands()
+        return
+    if when == 'ready':
+        assert not link.model.poll() and not board.reads
+        shortcut()
+        assert not packet_chords(desktop._take_commands(), mac)
+    assert not board.reads
+    put = link.model.poll()
+    assert put['text'] == '从本机应用复制' and board.reads == [prior]
+    view.poll()
+    assert not desktop._take_commands()
+    link.model.receive(dict(type='sync_result', id=put['id'], rev=uid(), result='ok'))
+    view.poll()
+    assert packet_chords(desktop._take_commands(), mac) == [True]
+    shortcut()
+    assert packet_chords(desktop._take_commands(), mac) == [True]
+    assert not link.model.poll() and board.reads == [prior]
+
+
+@pytest.mark.parametrize('mac', [False, True])
+def test_quick_return_background_copy_over_real_channel_requires_paste(service, tmp_path, monkeypatch, mac):
+    with connected(tmp_path, service, monkeypatch, mac=mac) as (local, remote, view, link, events):
+        view.window.focus_get.return_value = None
+        view.canvas_focus_out()
+        assert link.done.wait(2)
+        wait_for(lambda: next(iter(service[0]._split_sessions.values())).clipboard_sync is None)
+        local.copy('只贴这一次')
+        view.window.focus_get.return_value = view.canvas
+        view.canvas_focus_in()
+        view.poll()
+        assert view._sync_link.ready.wait(2)
+        time.sleep(.25)
+        assert not local.reads and not remote.writes and not events
+        view.clipboard_shortcut(86)
+        wait_for(lambda: remote.writes == ['只贴这一次'] and not view._sync_link.model._sent)
+        assert not events
+        view.poll()
+        wait_for(lambda: len(keys(events)) == 4)
+        assert packet_chords(events, mac) == [True]
+        assert remote.writes == ['只贴这一次'] and len(local.reads) == 1
