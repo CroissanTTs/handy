@@ -4,6 +4,17 @@
 
 [**80 交互稿**](handy-design-v2.html#v80) · [接管](handy-design-v2.html#v80-busy) · [中断](handy-design-v2.html#v80-end) · [桌面动效](handy-design-v2.html#v80-live) · [配色演示](handy-design-v2.html#v80-keys) · [协议与实施顺序](apple-windows-controls.md)
 
+## 91 的 Mac 画面统计
+
+在「共享本机」现有的「本次画面发送统计」展开区内，有 H.264 帧时才显示以下两行。保持标题左对齐、数字右对齐，沿用上方统计的字号和对比度。收起时不增加占用。两行分母均为本次连接的 H.264 总帧数。任一帧最多计入一行。
+
+| 标题 | 含义 |
+| --- | --- |
+| 直接使用采集帧 | 采集帧满足格式和颜色要求，可以直接交给硬件。 |
+| 直接写入编码缓冲 | 将画面一次写到硬件提供的独立缓冲区。保留原宽高，包括奇数宽的桌面。 |
+
+分子为零是有效状态，用普通文字。没有 H.264 时整组隐藏。移动端信号浮层和连接状态保持不变。Windows 如无对应实现，省略这两行。无需新增网络字段。[两条路径的实机核对](../apple-first-release.md#mac-91-与移动-90-实机检查)。
+
 ## 89 键盘设置入口
 
 [Windows 正式原图](handy-design-v2.html#pcprefs) · [Mac 正式原图](handy-design-v2.html#bookprefs) · [M18 的层级、点击规则与尺寸](handy-design-v2-controls.md#m18)

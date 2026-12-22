@@ -109,6 +109,13 @@ footer{padding:20px 2px}
 <div class="title"><h1>真机功能验收</h1>
 <div class="selectors">
  <select id="build" aria-label="Apple 构建">
+ <option value="90mac91">移动 90 · Mac 91</option><option value="89mac91">移动 89 · Mac 91</option>
+ <option value="88mac91">移动 88 · Mac 91</option><option value="87mac91">移动 87 · Mac 91</option>
+ <option value="86mac91">移动 86 · Mac 91</option><option value="85mac91">移动 85 · Mac 91</option>
+ <option value="84mac91">移动 84 · Mac 91</option><option value="83mac91">移动 83 · Mac 91</option>
+ <option value="82mac91">移动 82 · Mac 91</option><option value="81mac91">移动 81 · Mac 91</option>
+ <option value="80mac91">移动 80 · Mac 91</option><option value="79mac91">移动 79 · Mac 91</option>
+ <option value="78mac91">移动 78 · Mac 91</option><option value="75mac91">移动 75 · Mac 91</option>
  <option value="90">Apple 90</option>
  <option value="90mac89">移动 90 · Mac 89</option><option value="90mac88">移动 90 · Mac 88</option>
  <option value="90mac87">移动 90 · Mac 87</option><option value="90mac86">移动 90 · Mac 86</option>
@@ -865,6 +872,9 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
   ['revoke','停止与撤权',macHost&&hostBuild>=55?'机主停止接收，原会话应断开，配对仍在。重新接收后可重连。机主在设备列表取消配对，原会话应结束，再次连接需重新批准。':macHost?'机主点「停止接收并撤销授权」。重新共享后，旧目标仍能选，未批准前不能继续控制。':'在 Windows 接收端撤销这台设备的授权。旧会话应停止，未经重新确认不能再控制。',true]
  ]
  const extra=[
+ ...(macHost&&hostBuild>=91?[
+   ['surface91','直接使用采集帧','在 Mac 的「共享本机」展开「本次画面发送统计」。全屏播放测试视频，记录「直接使用采集帧」「直接写入编码缓冲」与 H.264 总帧数。第一项为 0 时也可能命中第二项。再拖窗、停住、移动光标、恢复播放，检查右边缘、最底行、偏色和残影。未出现 H.264 时保留待测。']
+ ]:[]),
  ...(macHost&&hostBuild>=90?[
    ['probe90','静止画面与末尾变化','停在有细字的测试页，让画面静止片刻。只移动光标，再让右下角的细小标记单独变化。核对细字变清晰、光标不留影、标记不丢失。随后连续滚动并切换窗口，检查有无旧行或闪回。']
  ]:[]),

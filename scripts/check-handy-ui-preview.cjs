@@ -15,7 +15,7 @@ async function run(){
   page.setDefaultTimeout(6000)
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
   await page.goto(sheet)
-  assert.equal(await page.inputValue("#build"),"90")
+  assert.equal(await page.inputValue("#build"),"90mac91")
   assert.equal(await page.inputValue("#suite"),"rc31a34")
   const routes75=['androidmac','pcmac','phone','pad','androidpc','macpc','phonepc','padpc']
   // RC 23 and Android 14 have their own history. Old hashes must still
@@ -43,7 +43,8 @@ async function run(){
     const updates=['89',...previousApple.map(n=>'89mac'+n),...previousApple.map(n=>n+'mac89'),'75mac89']
     const older=[89,...previousApple]
     const latestBuilds=['90',...older.map(n=>'90mac'+n),...older.map(n=>n+'mac90'),'75mac90']
-    const builds=[...appleBuilds,...newBuilds,...layerBuilds,...updates,...latestBuilds]
+    const mac91=[90,...older,75].map(n=>n+'mac91')
+    const builds=[...appleBuilds,...newBuilds,...layerBuilds,...updates,...latestBuilds,...mac91]
     const versions=[25,26,27,28,29,30,31,32,33,34].map(a=>[29,a]).concat([[30,34],[31,34]])
     for(const build of builds){
       for(const route of routes75){
@@ -54,6 +55,7 @@ async function run(){
         const peerKeys=[]
         for(const [windowsBuild,androidBuild] of versions){
           const {ids,key,version}=await openRelease(build,route,'rc'+windowsBuild+'a'+androidBuild)
+          assert.equal(ids.includes('surface91'),!toWindows&&host>=91,key)
           assert.equal(ids.includes('probe90'),!toWindows&&host>=90,key)
           assert.equal(ids.includes('repeat30'),toWindows&&windowsBuild>=30,key)
           assert.equal(ids.includes('reverse31'),toWindows&&windowsBuild>=31,key)
@@ -98,6 +100,24 @@ async function run(){
       assert.equal(await page.inputValue('#route'),'pad',bad)
       assert.equal(await page.inputValue('#suite'),'rc31a34',bad)
     }
+    // Build 91 has no new mobile binary. Keep mobile-to-Windows history.
+    for(const route of routes75){
+      const original=await openRelease('90',route,'')
+      const mac=await openRelease('90mac91',route,'')
+      assert.equal(original.key===mac.key,['phonepc','padpc','androidpc'].includes(route),route)
+      const earlier=await openRelease('75mac91',route,'')
+      assert.equal(mac.key===earlier.key,['pcmac','androidmac','macpc','androidpc'].includes(route),route)
+    }
+    await openRelease('90mac91','pad','')
+    assert.match(await page.locator('[data-id=surface91]').innerText(),/直接写入编码缓冲/)
+    await page.click('[data-id=surface91] [data-status=issue]')
+    await page.reload()
+    assert.match(await page.inputValue('#note'),/直接使用采集帧　有问题/)
+    await openRelease('90','pad','')
+    assert.equal(await page.locator('[data-id=surface91]').count(),0)
+    assert.doesNotMatch(await page.inputValue('#note'),/直接使用采集帧/)
+    await openRelease('90mac91','pad','')
+    await page.click('[data-id=surface91] [data-status=pending]')
     // Only the endpoints in the current connection own a measurement.
     for(const build of [88,89,90])for(const route of routes75){
       const current=await openRelease(String(build),route,'')
@@ -1540,7 +1560,7 @@ async function run(){
   await page.goto(pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href)
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
-  assert.equal(await page.inputValue("#build"),"90")
+  assert.equal(await page.inputValue("#build"),"90mac91")
   assert.equal(await page.inputValue("#suite"),"rc31a34")
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{
