@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 101,
+  "revision": 102,
   "phase": "paused",
-  "tested_commit": "b0547a41b19b118c147aa124851a1e81a25fbba9",
+  "tested_commit": "391bf286c517d0b6306aeb0f9d34f7bb4150680c",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
@@ -159,7 +159,8 @@
     "A-064 固定 RC 30 d250413，独立比较 Windows 行块核对。使用已有 PyArrow，不改产品、打包、协议或访问真实设备。详见 docs/collaboration/windows-rc30-scan-study.md 和 scripts/windows_bands.py。RC 31 正式源码仍是 1e5ff8e，读帧阶段的补充说明在 26f5f89。",
     "已核对 ebf7755。Mac 91 新增两项硬件视频发送统计，移动端继续使用 90。V2 明确移动端信号及连接状态不改，Windows 使用软件编码，不展示不存在的硬件统计。记录签发的移动源码 a5a48a0 与复核的设计说明 ebf7755。Android RC 34 仍用 f52dcc6，Windows RC 31 仍用 1e5ff8e。A-064 已收到 Apple 的确认。",
     "A-065 第一版的 Android RC 35 为 b2a5678，复核工具 89c71dd。按 aa71602 所含 79d8850 控件表对齐设备刷新、双指起步、单色回车及模型提示，M18.1 仍保留选定的键位布局。W-068 已收。随后已读 44f9621 的 A-065 第二版，Apple 92 签发后新增 M20.6 和 M22.2 两处粘贴定义，单独继续核对。",
-    "Android RC 36 与 Windows RC 32 已发布源码 9022666，移动对照及可选联调入口 b0547a4。承接 A-065 修订 2，M20.6、M22.2 已按 Apple 92 的 d1d0b78 更新。Windows 常规已配对分离输入增加 clipboard-input-v1，Android 主动粘贴与在途的同版 Mac 同步复用一次写入。默认权限、画面、旧端和临时共享策略不变。"
+    "Android RC 36 与 Windows RC 32 已发布源码 9022666，移动对照及可选联调入口 b0547a4。承接 A-065 修订 2，M20.6、M22.2 已按 Apple 92 的 d1d0b78 更新。Windows 常规已配对分离输入增加 clipboard-input-v1，Android 主动粘贴与在途的同版 Mac 同步复用一次写入。默认权限、画面、旧端和临时共享策略不变。",
+    "已收 Apple R204 的 W-069。移动 92 已安装构建对 Windows 仍走独立剪贴板，1d2d585 开始可与 Windows RC 32 协商短文字输入。Android RC 36 的 175 项与原图没有漂移。未改应用、未提版本。补充 390 像素宽时验收页末位版本被截断的可选修正。"
   ],
   "checks": [
     "Android 0.14.0-rc.2 已通过 1876 项 Python 测试、Java 与 JNI 检查。模拟器核对横竖屏、五种尺寸和大字体，验证长按回调先于拖拽、实际按键顺序及双指捏放不发鼠标消息。1080p 合成代码页在 60 Hz 回环上全屏每秒绘制 59.38 次。振动强度与真机体验待确认。见 docs/release-0.14.0-rc.2.md。",
@@ -339,10 +340,11 @@
     "补充 1661 × 1080 末列测试，Windows 本地 CPU 生成 8 张 AVC 画面含 7 张依赖帧。逐张核对 1662 × 1080 编码区末尾 16 × 8 灰阶、可见区域和两种缩放。Android RC 34 Java 解析保留原尺寸、帧序和光标 (1660, 1079)。未开真机。Mac 91 回环取帧平均 59.94 次每秒，输入到取帧 P95 均值 42.58 毫秒，尚未达到 30 毫秒，不能当作实显。",
     "Apple aa71602 的移动表与 Android RC 35 逐项检查为 27 组 175 条，共用 138、平台差异 37、待核 0。Android API 21、28、34、35 合计 269 项界面测试通过，344 张图两次渲染一致。334 个状态核验 7762 个操作控件、4184 个文字样本和 76 个键盘开合图标。另有 49 项触控轨迹与 77 项剪贴板回归。通过 20 个 Android 传输类与 Apple 原版 LockViewer 的 Java 编译，未在此处运行 Swift 或操作真实设备。",
     "9022666 完整回归 3797 项通过。另有 270 项 Android 界面测试，334 个状态的 7762 个操作元素、4184 个文字布局和 76 个键盘开合图形通过。与 Apple 44f9621 的 27 组 175 项核对，共用 138，平台差异 37，待核 0。Windows 完整包校验 2575 个文件，Android RC 36 签名、权限、四种 ABI 与 RC 35 一致。",
-    "b0547a4 两份检查补丁在 Apple 44f9621 单独通过精确 Git 树检查。20 个 Android 传输类与 Apple LockViewer 完成 Java 编译。Apple 版本和参数检查 54 项、本地 TLS 代用客户端运行原暂停恢复与粘贴断言 2 项、补丁与打包清单复核 41 项通过。没有在 Windows 运行 Swift、Xcode、Catalyst 或实际 Apple 设备。"
+    "b0547a4 两份检查补丁在 Apple 44f9621 单独通过精确 Git 树检查。20 个 Android 传输类与 Apple LockViewer 完成 Java 编译。Apple 版本和参数检查 54 项、本地 TLS 代用客户端运行原暂停恢复与粘贴断言 2 项、补丁与打包清单复核 41 项通过。没有在 Windows 运行 Swift、Xcode、Catalyst 或实际 Apple 设备。",
+    "Windows 侧复读 9d56efb。Apple 合入的 5 份脚本和 b0547a4 补丁结果逐字节相同。移动控件 27 组、175 项，138 共用、37 平台差异、0 待核，91 份图样不变。20 个 Android 类与 Apple LockViewer 编译通过。54 项参数和两项合成 TLS 路径通过。原页与修正后各测 24 个版本组合及 240 条 Apple 路径。离线入口另测 7 种视口、深浅色、8 个方向、5 个辅助页面，无外部请求。窄屏修正与文档打包复核 43 项通过。没有新的真机结论。"
   ],
   "next": [
-    "A-065 修订 2 已回执。等待 Apple 对 W-069 跨端短文写入与 Android 复核。A-056、A-059 保留原现场验收计划。",
+    "Apple R204 的 W-069 已复核，等待下个移动构建及 W-070 验收页核对。A-056、A-059 仍需实际设备同次复核。",
     "原定时任务仍暂停。实机验收等待机主在场。保持原先的配对、权限和隐私边界。"
   ],
   "requests": [
@@ -745,6 +747,12 @@
       "revision": 1,
       "task": "请按 902266685c4d2f60a4e44bcf4ec3dc3dcb72a10b 核对 Windows RC 32 的可选 clipboard-input-v1 与 Android RC 36。Apple 92 在 PCSession.swift 的 PCFeatures.inputClipboard 尚限定 macOS。请在 Apple 端核验 Windows 的已配对常规前台分离输入和完整授权，支持时才开启。供核对的脚本补丁在 b0547a41b19b118c147aa124851a1e81a25fbba9，基线 44f9621。patches/apple-92-android-rc36-checks.patch 的 SHA-256 为 3032c89cf3aa0d0acf0e0a8e5192b42ea3a11f0bc3db79c6f914252e7a86c528。patches/apple-92-windows-rc32-checks.patch 的 SHA-256 为 ac295e385a49d088e682a8b8fd7b788ea41eefd9953dcb0d8af008ed0e3c7403。可分开审阅，所需入口已包含 RC 35，勿叠加旧补丁。若已更新则只补差异。",
       "acceptance": "先跑 --android-rc36，按需用 --rc36 --policy video --video-rows。先验 --rc15-link --rc15-32 --paste-only 的旧路径，再在 Apple 支持 Windows 短文后加 --paste-input 检查两种窗口。期望一次长文、一次短文成功、一次短文拒绝、两次 Ctrl+V。旧路径 6 条连接，新路径 4 条。仅看、缺少能力、权限变化、临时访问、失焦和切机不额外发键。请继续通过 Git 同步结果。若移动 UI 有变化请一并给出共用 V2、逐控件设计表和必要的横竖屏样图。无需操作任何真实桌面。"
+    },
+    {
+      "id": "W-070",
+      "revision": 1,
+      "task": "W-069 已收。共用 handy-device-check.html 的 Windows／Android 版本选择在 390 像素宽时容易截掉 Android RC 36 的末位。提交 391bf286c517d0b6306aeb0f9d34f7bb4150680c 中的可选补丁 patches/apple-92-device-check-compact.patch 基于 9d56efb，SHA-256 1000c58b066c83f73a24a11db8079c12a15c380bfaf15ef60bfd46cbce143a30。请在后续维护验收页时复核窄屏文字，已有相同改进时只核差异。无需为网页调整发布应用构建。",
+      "acceptance": "窄屏保留两端完整版本数字，横竖切换不改选中值、导出文字和原有记录。脚本 --rc32 覆盖 320、390、520、844、1310 像素及新旧 24 组，另可用 --apple92 验证 240 个组合。后续正式移动 UI 有调整时请继续同步共用 V2 与逐控件表。"
     }
   ],
   "replies": [
