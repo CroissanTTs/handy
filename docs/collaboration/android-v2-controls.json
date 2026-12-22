@@ -2,8 +2,9 @@
   "format": 1,
   "reference": {
     "repo": "CroissanTTs/handy",
-    "revision": "5f169539fcfa8e8e93fc162c7d8edb6ee3e5476b",
-    "build": 89,
+    "revision": "ebf775519dccd12ffb386fa58ea83a6960dad626",
+    "build": 90,
+    "mobileSource": "a5a48a03083eaddc4ca563b89340d7c15ad1e17d",
     "path": "docs/collaboration/handy-design-v2-controls.md",
     "sha256": "80f1ecf3c80a96919f4fd11c1ae00b83c8cc3ad133146247180eb7f945f6e180"
   },

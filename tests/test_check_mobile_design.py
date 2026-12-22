@@ -62,10 +62,10 @@ def test_changed_implementation_does_not_silently_pass_with_the_old_design():
     swift = "AppleApp/Handy/DesktopKeyboard.swift"
     change = design.review(TABLE, TABLE, [swift])
     assert any(swift in line for line in change)
-    assert any("补" in line and "原稿" in line for line in change)
+    assert len(change) == 1
     change = design.review(TABLE, TABLE.replace("键盘带下折角", "新图标"), [swift])
     assert "M01.1  图标" in change
-    assert not any("补" in line and "原稿" in line for line in change)
+    assert len(change) == 2
 
 
 def test_local_git_review_reports_missing_and_changed_candidate(tmp_path, monkeypatch, capsys):
@@ -77,6 +77,7 @@ def test_local_git_review_reports_missing_and_changed_candidate(tmp_path, monkey
     path.write_text(json.dumps(audit), "utf-8")
     monkeypatch.setattr(design, "ROOT", tmp_path)
     candidate = None
+    touched = ""
 
     def git(*args):
         if args[:2] == ("cat-file", "blob"):
@@ -95,7 +96,7 @@ def test_local_git_review_reports_missing_and_changed_candidate(tmp_path, monkey
         assert "ipad/Sources/OfficeDisplayCore/OfficeDisplaySurface.swift" in args
         assert "ipad/Sources/OfficeDisplayCore/DesktopViewport.swift" in args
         assert "ipad/Sources/OfficeDisplayCore/PCMobile*.swift" in args
-        return ""
+        return touched
 
     monkeypatch.setattr(design, "git", git)
     assert design.check(None) == 0
@@ -103,9 +104,19 @@ def test_local_git_review_reports_missing_and_changed_candidate(tmp_path, monkey
         design.check("local")
     candidate = TABLE
     assert design.check("local") == 0
+    touched = "AppleApp/Handy/MacSharing.swift\ndocs/collaboration/handy-design-v2.md\n"
+    assert design.check("local") == 1
+    report = capsys.readouterr().out
+    assert "待复核 2" in report and "待复核 3" not in report
+    assert "索取补充设计表和原稿" in report
+    assert all("复核  " + path in report for path in touched.splitlines())
+    touched = ""
     candidate = TABLE.replace("键盘带下折角", "折角")
     assert design.check("local") == 1
-    assert "M01.1  图标" in capsys.readouterr().out
+    report = capsys.readouterr().out
+    assert "M01.1  图标" in report and "待复核 1" in report
+    assert "索取补充设计表和原稿" not in report
+
 
 def test_shared_keyboard_graphics_and_layout_are_reviewed_even_with_unchanged_rows():
     index = ("| [M16 输入](#m16) | [标题](handy-design-v2.html#keyboard) |\n"

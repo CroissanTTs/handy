@@ -77,8 +77,6 @@ def review(before, after, paths):
     result = changes(before, after)
     if before != after and not result:
         result.append("逐项内容相同，另核对公共说明和原稿索引")
-    if paths and before == after:
-        result.append("设计表未变，请检查界面影响。若更改了交互，请向 Mac 端索取补充设计表和原稿")
     return result + [f"复核  {path}" for path in paths]
 
 
@@ -164,6 +162,8 @@ def check(candidate):
     report = review(before, after, paths)
     report.extend(artwork(before, after, paths, html_pair))
     print(f"候选 {target[:7]} · 待复核 {len(report)}")
+    if paths and before == after:
+        print("设计表未变，请检查界面影响。若更改了交互，请向 Mac 端索取补充设计表和原稿")
     for line in report:
         print(line)
     return int(bool(report))

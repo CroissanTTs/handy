@@ -105,6 +105,15 @@ public final class OfficeVideoFrameTest {
         reject(new byte[1048577],true,true);
     }
     public static void main(String[] args) throws Exception {
+        if(args.length>1 && args[0].equals("--edges")) {
+            for(int i=1;i<args.length;i++) {
+                OfficeVideoFrame f=OfficeVideoFrame.parse(java.nio.file.Files.readAllBytes(java.nio.file.Path.of(args[i])));
+                if(!f.cursorVisible || f.regionWidth!=0 || f.regionHeight!=0 ||
+                        f.width!=f.streamWidth || f.height!=f.streamHeight) throw new AssertionError("Expected full desktop");
+                System.out.println(f.sequence+":"+f.width+":"+f.height+":"+f.cursorX+":"+f.cursorY+":"+f.reset);
+            }
+            return;
+        }
         if(args.length==2 && args[0].equals("--compact")) {
             byte[] packet=java.nio.file.Files.readAllBytes(java.nio.file.Path.of(args[1]));
             reject(packet); // No ALPN capability.

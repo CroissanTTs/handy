@@ -1,8 +1,18 @@
-# Android RC 34 对照 Apple 89
+# Android RC 34 对照 Apple 移动 90
 
 以[共用 V2 说明](https://github.com/CroissanTTs/handy/blob/5f169539fcfa8e8e93fc162c7d8edb6ee3e5476b/docs/collaboration/handy-design-v2.md)、[移动端逐控件表](https://github.com/CroissanTTs/handy/blob/5f169539fcfa8e8e93fc162c7d8edb6ee3e5476b/docs/collaboration/handy-design-v2-controls.md)和当前 iOS 实现为准。Apple 89 的设计表更新了 M18.1 和 M18.2。与 Android RC 34 发布时参照的 Apple 88 相比，iOS 应用实现和 84 张移动端原图未变。此次补充测试与文档，安装包沿用 `f52dcc6`。
 
 [Android 核对表](android-v2-controls.json)共 27 组 175 项，其中 137 项按共用要求对齐，38 项保留系统、协议或扩展差异，未核对 0 项。这里的对齐涵盖图标含义、操作顺序、状态和布局约束。不同系统的字体、系统弹窗和输入法仍可能有视觉差异。
+
+## Mac 91 与移动 90 的复查
+
+[移动 90 源码](https://github.com/CroissanTTs/handy/tree/a5a48a03083eaddc4ca563b89340d7c15ad1e17d)与[最新复核的设计说明](https://github.com/CroissanTTs/handy/blob/ebf775519dccd12ffb386fa58ea83a6960dad626/docs/collaboration/handy-design-v2.md#91-的-mac-画面统计)分别记录在核对表的 `reference.mobileSource` 和 `reference.revision`。构建号按实际签发的移动版填写。与 Apple 89 相比，逐控件表、移动原图、交互稿和手机、平板的键盘实现均未改变。Android 的 175 条核对结果继续有效。
+
+仅 [Mac 的共享统计区](https://github.com/CroissanTTs/handy/blob/ebf775519dccd12ffb386fa58ea83a6960dad626/AppleApp/Handy/MacSharing.swift#L2394-L2400)增加了「直接使用采集帧」和「直接写入编码缓冲」。这两项是 Mac 硬件编码器的发送统计。移动端信号和连接状态沿用原设计，Windows 的软件编码路径也无需显示。
+
+[Mac 端回环记录](https://github.com/CroissanTTs/handy/blob/ebf775519dccd12ffb386fa58ea83a6960dad626/docs/collaboration/apple-windows-controls.md#android-rc-34-连续视频复核)使用 RC 34 的传输代码，自动档和视频档各验证 8 张 AVC 画面。1661 像素宽的桌面使用 1662 像素的编码缓冲，显示和指针定位保留原尺寸。该测试使用合成画面和本机解码，安卓硬件解码与实显仍待真机验证。
+
+Windows 另用[跨端边缘测试](../../tests/test_h264_interop.py)在本机生成同样尺寸的 8 张 AVC 画面。首帧独立，随后 7 帧依赖前帧。Windows 对每帧右下角 16 × 8 区域核对亮度，包括补边列，容差为 22 个灰阶。普通缩放和文字清晰化均只使用可见的 1661 列。Android RC 34 的 Java 解析器核对帧序、首帧标志、原尺寸及右下角 (1660, 1079) 光标。复核脚本把补表提示和实际改动项分列，表格没变时仍检查源码、原稿和图标。
 
 ## 本次改动
 
