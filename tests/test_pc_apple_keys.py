@@ -2,7 +2,9 @@
 from types import SimpleNamespace
 import queue
 
+from windows import pc_clipboard
 from windows.office_input import validate_input
+from windows.pc_desktop import ReceiverFeatures
 from windows.pc_controls import Controls
 from windows.pc_viewer import Viewer, MAC_SHORTCUTS
 
@@ -51,13 +53,16 @@ def test_switch_profile_releases_before_remap_and_ignores_late_key_up():
                           [(key, False) for key in reversed(chord)])
 
 
-def test_mac_mode_keeps_exit_chord_and_does_not_intercept_terminal_interrupt():
+def test_mac_mode_keeps_exit_chord_and_does_not_intercept_terminal_interrupt(monkeypatch):
+    monkeypatch.setattr(pc_clipboard, 'sequence', lambda: 127)
+    receiver = ReceiverFeatures(dict(platform='macos', capabilities=['input', 'clipboard-v1']))
     keys, events = capture()
     keys.set_mac_shortcuts(True)
     view = Viewer.__new__(Viewer)
     view.controls = keys
     view.cross_keys, view.win_next = True, False
     view.native = SimpleNamespace(enabled=True)
+    view.desktop = SimpleNamespace(receiver=receiver, input_generation=9)
     view.events = queue.SimpleQueue()
     view.key(17, 0x11d0000, True)
     view.key(67, 0x2e0000, True)
@@ -66,7 +71,10 @@ def test_mac_mode_keeps_exit_chord_and_does_not_intercept_terminal_interrupt():
     assert view.events.empty() and events[-1] == (0x19d, False)
     view.key(17, 0x1d0000, True)
     view.key(67, 0x2e0000, True)
-    assert view.events.get_nowait() == ('clipboard', 67)
+    assert view.events.get_nowait() == ('clipboard', 67, 9, 127)
+    assert keys.keys == {91: 17} and events[-1] == (91, True)
+    view.key(67, 0x2e0000, False)
+    view.key(17, 0x1d0000, False)
     assert events[-1] == (91, False) and not keys.keys
     view.key(17, 0x1d0000, True)
     view.key(18, 0x380000, True)

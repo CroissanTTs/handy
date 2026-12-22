@@ -4,7 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from windows import pc_clipboard
 from windows.office_input import validate_input
+from windows.pc_desktop import ReceiverFeatures
 from windows.pc_controls import Controls, physical_key
 from windows.pc_viewer import Viewer
 
@@ -102,8 +104,11 @@ def test_clipboard_menu_is_independent_of_physical_layout(platform, modifier):
     assert events == [(modifier, True), (67, True), (67, False), (modifier, False)]
 
 
-def test_mapped_remote_copy_paste_and_unmodified_control_c_on_mac():
+def test_mapped_remote_copy_paste_and_unmodified_control_c_on_mac(monkeypatch):
+    monkeypatch.setattr(pc_clipboard, 'sequence', lambda: 127)
+    receiver = ReceiverFeatures(dict(platform='macos', capabilities=['input', 'clipboard-v1']))
     v, events = canvas(mapping={0x19d: 92})
+    v.desktop.receiver, v.desktop.input_generation = receiver, 9
     v.cross_keys = True
     v.key(17, 0x1d0000, True)
     v.key(67, 0x2e0000, True)
@@ -113,10 +118,12 @@ def test_mapped_remote_copy_paste_and_unmodified_control_c_on_mac():
     for vk, scan in [(91, 0x15b), (92, 0x15c), (17, 0x11d)]:
         v.key(vk, scan << 16, True)
         v.key(86, 0x2f0000, True)
-        assert v.events.get_nowait() == ('clipboard', 86)
-        assert not v.controls.keys
+        assert v.events.get_nowait() == ('clipboard', 86, 9, 127)
+        command = 91 if vk == 91 else 92
+        assert events[-1] == (command, True) and v.controls.keys == {command: vk}
         v.key(86, 0x2f0000, False)
         v.key(vk, scan << 16, False)
+        assert events[-2:] == [(command, True), (command, False)] and not v.controls.keys
 
 
 def test_exit_chord_is_local_even_after_both_modifiers_are_remapped():
