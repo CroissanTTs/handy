@@ -485,3 +485,22 @@ def test_unavailable_clipboard_counter_never_transfers_unversioned_text(tmp_path
     view.clipboard_shortcut(86)
     assert not view.exchange.called
     assert [e['code'] for e in view.desktop._take_commands()] == [91, 67, 67, 91, 91, 86, 86, 91]
+
+
+@pytest.mark.parametrize('change', ['clipboard', 'session'])
+def test_legacy_shortcut_cannot_send_a_newer_copy_from_a_buffered_press(tmp_path, monkeypatch, change):
+    _, _, view = active(tmp_path, features('macos', 'clipboard-copy-v1'))
+    version = [41]
+    monkeypatch.setattr(pc_clipboard, 'sequence', lambda: version[0])
+    view.exchange = Mock()
+    view.key(91, 0x15b << 16, True)
+    view.key(86, 0x2f << 16, True)
+    view.key(86, 0x2f << 16, False)
+    view.key(91, 0x15b << 16, False)
+    if change == 'clipboard':
+        version[0] += 1
+    else:
+        view.desktop._generation += 1
+    view.poll()
+    assert not view.exchange.called and not any(e['code'] in (86, 0x12f)
+                                                for e in view.desktop._take_commands())

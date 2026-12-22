@@ -2,7 +2,9 @@
 
 用手机操作电脑，在平板上看桌面，或在另一台电脑上切换多个已连接的桌面。Handy 直接连接双方设备，局域网内无需注册账号或搭建中转服务器。已有虚拟局域网也可使用，链路是否经过中继由该网络决定。
 
-**Windows 0.15.0-rc.32 · Android 0.15.0-rc.36**　Windows 主程序为 `Handy.exe`。新电脑通过安全码首次常规配对时，预选画面、键鼠、文件和剪贴板。文件默认可读写本机账户有权访问的磁盘，允许上传新文件。请先核对设备和范围，按需改为只读、仅传输目录或关闭。升级本身不扩大已有设备的权限。
+**Windows 0.15.0-rc.33 · Android 0.15.0-rc.36**　Windows 主程序为 `Handy.exe`。新电脑通过安全码首次常规配对时，预选画面、键鼠、文件和剪贴板。文件默认可读写本机账户有权访问的磁盘，允许上传新文件。请先核对设备和范围，按需改为只读、仅传输目录或关闭。升级本身不扩大已有设备的权限。
+
+**[电脑间的剪贴板](docs/release-0.15.0-rc.33.md)**　Windows 控制端会记住本次桌面已经同步的复制序号，连续粘贴时保留远端菜单新复制的文字。双方都支持新版通道时，常规桌面在授权并激活后可自动双向同步新复制的纯文字。可在「剪贴板」菜单关闭。切换设备后不补发旧内容。
 
 **[短文字粘贴](docs/release-0.15.0-rc.32.md)**　Android RC 36 控制 Windows RC 32 或 Mac 92 时，已配对、有控制和剪贴板权限的前台桌面可以复用独立输入连接。手机点粘贴，电脑确认写入后只执行一次粘贴。控制 Mac 时可用 ⌘V 和未改映射的 Ctrl+V。长文、格式和旧接收端继续用独立剪贴板连接。
 
@@ -38,7 +40,7 @@
 
 **手机与平板**　Android 从「我的电脑」选择设备，进入桌面、控制器或文件。设置中可分别编辑快捷键和多步操作，进入[画质与流量](docs/release-android-0.15.0-rc.22.md)设置下次连接的画面。iPhone 与 iPad 的最低部署目标为 15.0。Apple 端的独立开发进度见 [Apple 协作状态](https://github.com/CroissanTTs/handy/blob/codex/apple/docs/collaboration/apple-status.json)。[工作台与手势](docs/release-0.15.0-rc.2.md) · [iPad 直连 Windows](docs/ipad-handoff.md)
 
-[Windows RC 32](docs/release-0.15.0-rc.32.md) · [Android RC 36](docs/release-android-0.15.0-rc.36.md) · [移动端控件核对](docs/collaboration/windows-apple-android-rc36.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
+[Windows RC 33](docs/release-0.15.0-rc.33.md) · [Android RC 36](docs/release-android-0.15.0-rc.36.md) · [移动端控件核对](docs/collaboration/windows-apple-android-rc36.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
 
 在 0.12 的 1080p 合成代码页中，固定光标，图标每秒变化 30 次，Windows 到 Android 模拟器的加密下行由 **55.98 降至 24.51 kB/s**。另一次混合测试中，小窗和全屏视频每秒确认 29.89 和 29.67 次，媒体流量约为 407 和 427 kB/s。这些是[特定负载下的实测值](docs/performance-012.md)，实际用量取决于内容、链路和设备。
 
@@ -190,7 +192,7 @@ $python = ".\.venv\Scripts\python.exe"
 .\scripts\package.ps1 -Python $python -WindowsOnly
 ```
 
-Windows 只生成 `dist\Handy-Windows-0.15.0-rc.32.zip` 及其解压目录。需要 Windows 离线语音时，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再为打包命令增加 `-Voice`。旧脚本 `package-handy-pc.py` 也会构建同一份 Windows 包，已有同版本产物时会停止，避免覆盖。
+Windows 只生成 `dist\Handy-Windows-0.15.0-rc.33.zip` 及其解压目录。需要 Windows 离线语音时，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再为打包命令增加 `-Voice`。旧脚本 `package-handy-pc.py` 也会构建同一份 Windows 包，已有同版本产物时会停止，避免覆盖。
 
 </details>
 

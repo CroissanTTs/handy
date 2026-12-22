@@ -646,3 +646,13 @@ def test_protection_guard_fails_closed_without_changing_the_desktop(state, flags
     if state == 0 and flags == 1 and name:
         user.CloseDesktop.assert_called_once_with(11)
     user.SwitchDesktop.assert_not_called()
+
+
+def test_desktop_observer_reuses_library_handles_but_never_the_unlocked_state(monkeypatch):
+    loader = Mock(return_value=object())
+    probe = Mock(side_effect=[True, False, True])
+    monkeypatch.setattr(desktop_release, 'os', SimpleNamespace(name='nt'))
+    monkeypatch.setattr(desktop_release, 'c', SimpleNamespace(WinDLL=loader))
+    monkeypatch.setattr(desktop_release, '_interactive_session', probe)
+    assert [desktop_release.desktop_available() for _ in range(3)] == [True, False, True]
+    assert loader.call_count == 2 and probe.call_count == 3

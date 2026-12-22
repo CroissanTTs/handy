@@ -506,3 +506,31 @@ def test_only_confirmed_live_desktop_can_set_styles_on_v3(service, memory, opera
             send(stale, operation)
             assert receive(stale)[1]['code'] == -8
         assert memory.user.EmptyClipboard.call_count == 1
+
+
+@pytest.mark.parametrize('step', ['allocated', 'cleared', 'success'])
+def test_cancelled_shortcut_never_publishes_after_a_native_delay(memory, monkeypatch, step):
+    from contextlib import nullcontext
+    import threading
+    fake_text_publisher(memory, monkeypatch)
+    channel = Mock()
+    channel.receive.return_value = dict(type='text', text='未确认')
+    peer = SimpleNamespace(cancelled=threading.Event(), connect=lambda _: nullcontext(channel))
+    if step == 'allocated':
+        memory.kernel.GlobalUnlock.side_effect = lambda _: peer.cancelled.set()
+    if step == 'cleared':
+        empty = memory.user.EmptyClipboard.side_effect
+        def during_clear():
+            result = empty()
+            peer.cancelled.set()
+            return result
+        memory.user.EmptyClipboard.side_effect = during_clear
+    before = memory.number
+    if step == 'success':
+        assert pc_clipboard.exchange(peer, False, None, text_sequence=before) == before + 1
+        assert memory.user.SetClipboardData.called
+    else:
+        with pytest.raises((ValueError, PermissionError)):
+            pc_clipboard.exchange(peer, False, None, text_sequence=before)
+        assert not memory.user.SetClipboardData.called
+        assert memory.user.EmptyClipboard.called == (step == 'cleared')

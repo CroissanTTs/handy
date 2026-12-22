@@ -2,6 +2,7 @@
 import asyncio
 import ctypes as c
 from dataclasses import dataclass
+from functools import lru_cache
 import os
 import secrets
 
@@ -54,11 +55,18 @@ def _interactive_session(user, wts):
         user.CloseDesktop(desktop)
 
 
+@lru_cache(maxsize=1)
+def _desktop_apis(loader):
+    # Reuse just the API handles. A lock or session switch must be detected
+    # on every probe, including the last check before a clipboard operation.
+    return loader('user32'), loader('wtsapi32', winmode=0x800)
+
+
 def desktop_available():
     if os.name != 'nt':
         return False
     try:
-        return _interactive_session(c.WinDLL('user32'), c.WinDLL('wtsapi32', winmode=0x800))
+        return _interactive_session(*_desktop_apis(c.WinDLL))
     except (AttributeError, OSError, ValueError, c.ArgumentError):
         return False
 

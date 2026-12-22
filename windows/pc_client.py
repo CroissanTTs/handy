@@ -421,13 +421,18 @@ class Channel:
 
     def packet(self):
         length, = LENGTH.unpack(self.exact(4))
-        limit = 32769 if self.codec in ('files-v1', 'files-v2', device_names.CODEC,
+        limit = 32769 if self.codec in ('files-v1', 'files-v2', device_names.CODEC, pc_pairing.CLIPBOARD_SYNC,
                                         pc_pairing.DESKTOP_RELEASE, *pc_pairing.DESKTOP_QUERIES) else MAX_FRAME + 1
         if not 2 <= length <= limit:
             raise PeerError('远端数据长度异常')
         # The desktop codec is set only after the pinned hello. The first
         # response to the signed display request is the only conflict offer.
-        return self.decode(self.exact(length), desktop_offer=self.codec in ('adaptive-v3', 'adaptive-v4'),
+        raw = self.exact(length)
+        if self.codec == pc_pairing.CLIPBOARD_SYNC:
+            if raw[:1] != b'J' or b'\0' in raw:
+                raise PeerError('剪贴板消息无效')
+            raw[1:].decode('utf-8')  # Do not accept an implicitly detected UTF-16/32 packet.
+        return self.decode(raw, desktop_offer=self.codec in ('adaptive-v3', 'adaptive-v4'),
                            nonce=self.nonce)
 
     @staticmethod
@@ -890,8 +895,12 @@ class Peer:
             raise PeerError('仅桌面连接支持设备外观协商')
         if (codec in (pc_pairing.DESKTOP_RELEASE, pc_pairing.DESKTOP_OWNER)) != (release is not None):
             raise PeerError('桌面断开需要当前授权和确认')
-        if (codec == 'input-v1') != (session is not None):
+        syncing = codec == pc_pairing.CLIPBOARD_SYNC
+        if (codec == 'input-v1' or syncing) != (session is not None):
             raise PeerError('输入通道缺少有效的画面绑定')
+        if syncing and (not self.expected_pin or not self.expected_public_id or self.temporary or self.visit
+                        or self.phase or self.sock is not None or self._approval or self.renewal or self.resume_pin):
+            raise PeerError('剪贴板同步需要已绑定的常规桌面')
         if release is not None:
             session = release.peek(self) if _query else release.take(self)
         endpoint = self.address, self.port
@@ -985,7 +994,7 @@ class Peer:
             if device_hints:
                 offers.append(device_profiles.PC_TILES)
             offers.append(PC_TILES_ALPN)
-        if split or codec in ('adaptive-v4', 'input-v1'):
+        if split or syncing or codec in ('adaptive-v4', 'input-v1'):
             if device_hints:
                 offers.append(device_profiles.PC_SPLIT)
             offers.append(PC_SPLIT_ALPN)
@@ -1038,7 +1047,9 @@ class Peer:
             local = self.data / 'credentials' / 'cert.pem'
             if local.exists() and hashlib.sha256(ssl.PEM_cert_to_DER_cert(local.read_text())).hexdigest() == fingerprint:
                 raise PeerError('无法连接本机，请选择另一台电脑')
-            channel = Channel(sock, traffic=traffic if codec in ('adaptive-v3', 'adaptive-v4', 'input-v1') else None)
+            channel = Channel(sock, traffic=traffic if syncing or codec in ('adaptive-v3', 'adaptive-v4', 'input-v1') else None)
+            if syncing:
+                channel.codec = codec
             if _query:
                 if sock.selected_alpn_protocol() != pc_pairing.DESKTOP_STATUS_ALPN:
                     raise _QueryUnsupported()
@@ -1092,7 +1103,7 @@ class Peer:
                 sock.settimeout(5)
                 verify_context()
                 release.validate(self)
-            elif codec in ('input-v1', device_names.CODEC):
+            elif syncing or codec in ('input-v1', device_names.CODEC):
                 sock.settimeout(8)
             else:
                 sock.settimeout(100 if codec == 'pair' else 35)

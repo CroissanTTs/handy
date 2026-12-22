@@ -10,7 +10,7 @@ import zlib
 
 from PIL import Image
 
-from windows import device_profiles, pc_keymap, pc_picture
+from windows import device_profiles, pc_keymap, pc_pairing, pc_picture
 from windows.office_adaptive import VIDEO_HEADER
 from windows.office_delta import HEADER, COPY, PATCH, TILE, MAX_FRAME
 from windows.office_input import validate_input
@@ -27,8 +27,10 @@ INPUT_FENCE_TIMEOUT = 15.0
 END_GRACE = .20
 MEDIA_COMMANDS = frozenset(('ack', 'pong', 'video_error', 'stop', 'config', 'display_pause'))
 RETIRE_DECODER = object()
+_DEFERRED_PASTE = object()
 CONTROL_FEATURES = frozenset(('input', 'input-v1', 'display-mode', 'viewport', 'clipboard-v1', 'ime-caret-v1',
                               'clipboard-text-read-v1', 'clipboard-runs-v1', 'clipboard-input-v1',
+                              pc_pairing.CLIPBOARD_SYNC,
                               pc_keymap.EXTENDED_MAC, pc_keymap.REGIONAL_MAC))
 
 
@@ -117,6 +119,9 @@ class ReceiverFeatures:
             self.features = self.features or frozenset()
             if not {'input', 'input-v1'} <= self.features:
                 self.features = self.features.difference(CONTROL_FEATURES)
+        if self.features and pc_pairing.CLIPBOARD_SYNC in self.features:
+            if ready.get('codec') != 'adaptive-v4' or not {'input', 'input-v1', 'clipboard-v1'} <= self.features:
+                self.features = self.features.difference((pc_pairing.CLIPBOARD_SYNC,))
         limit = ready.get('fps_limit')
         self.fps_limit = limit if type(limit) is int and 0 < limit <= 240 else None
 
@@ -487,6 +492,8 @@ class Desktop:
         self.device_hints = device_hints
         self.dict_tiles = False
         self.split_input = False
+        self._sync_parent = self._painted_generation = None
+        self._paste_epoch = self._paste_queued = 0
         self._media_commands = None
         self._input_error = None
         self._input_deadline = 0
@@ -680,11 +687,25 @@ class Desktop:
         with self._lock:
             return self._generation
 
+    def sync_session(self, generation):
+        """Only the acknowledged foreground presentation owns a clipboard side link."""
+        with self._lock:
+            if (generation == self._generation == self._painted_generation and self._sync_parent
+                    and self.split_input and not self._opening and not self._suspended()
+                    and not self.waiting_for_frame and not self.peer.cancelled.is_set()
+                    and not self.peer.temporary and not self.peer.visit
+                    and self.receiver.supports(pc_pairing.CLIPBOARD_SYNC)):
+                return self._sync_parent
+
     @property
     def waiting_for_fence(self):
         return self._fence_since is not None
 
-    def send_actions(self, events, *, generation=None):
+    def cancel_paste(self):
+        with self._lock:
+            self._paste_epoch += 1
+
+    def send_actions(self, events, *, generation=None, paste_guard=None):
         """Accept a complete short key/text step or enqueue none of it."""
         if not isinstance(events, (list, tuple)) or not 1 <= len(events) <= 32:
             return False
@@ -725,8 +746,18 @@ class Desktop:
                     or self.peer.cancelled.is_set()
                     or self.commands.qsize() + len(batch) > self.commands.maxsize):
                 return False
-            for event in batch:
-                self.commands.put_nowait(event)
+            if paste_guard is not None:
+                if (not callable(paste_guard) or self._suspended() or len(batch) > 4
+                        or any(e['type'] != 'key' for e in batch)):
+                    return False
+                # A single private entry lets a focus change retire all edges
+                # atomically until the input TLS owner actually drains its queue.
+                self.commands.put_nowait(dict(type=_DEFERRED_PASTE, epoch=self._paste_epoch,
+                                              guard=paste_guard, keys=batch))
+                self._paste_queued += 1
+            else:
+                for event in batch:
+                    self.commands.put_nowait(event)
             wake = self.input_wake or self.wake
             if wake:
                 wake.notify()
@@ -823,10 +854,15 @@ class Desktop:
             for _ in range(commands.qsize()):
                 # A shortcut fallback needs up to four edges. Keep those
                 # together and use the very same held-state as pause/release.
-                if len(batch) >= (29 if legacy else 32):
+                if len(batch) >= (29 if legacy or (self._paste_queued and commands is self.commands) else 32):
                     break
                 event = commands.get(block=False)
                 kind = event['type']
+                if kind is _DEFERRED_PASTE:
+                    self._paste_queued -= 1
+                    if event['epoch'] == self._paste_epoch and event['guard']():
+                        batch.extend(event['keys'])
+                    continue
                 if legacy and kind == 'key':
                     code = pc_keymap.canonical(event['code'])
                     if code in pc_keymap.PAD_TEXT:
@@ -872,6 +908,7 @@ class Desktop:
             self._repair_progress = time.monotonic()
         self._discard_pictures_locked()
         queued = [self.commands.get(block=False) for _ in range(self.commands.qsize())]
+        self._paste_queued = 0
         if self._media_commands is not None:
             # Only the side socket writes pongs to this queue. A superseding
             # state may invalidate the fence, but never change its destination.
@@ -932,6 +969,7 @@ class Desktop:
                 if key == sequence:
                     break
             self._shown.append((now, now - received, decode))
+            self._painted_generation = self._generation
             self.traffic.record(presented=1)
             if self._resume_fence:
                 self._resume_fence = False
@@ -1242,6 +1280,8 @@ class Desktop:
                                                     name='Handy desktop input', daemon=True)
                     input_worker.start()
                     self.split_input = True
+                    if split and self.receiver.supports(pc_pairing.CLIPBOARD_SYNC):
+                        self._sync_parent = channel.nonce
                 self._opening = False
                 self.peer.stage('frame')
                 self._started = time.perf_counter()

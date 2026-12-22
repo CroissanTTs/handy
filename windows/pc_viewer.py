@@ -6,7 +6,7 @@ import tkinter as tk
 
 from PIL import Image, ImageDraw, ImageTk
 
-from windows import pc_clipboard, pc_keymap, pc_picture
+from windows import pc_clipboard, pc_keymap, pc_pairing, pc_picture, pc_sync_link
 from windows.office_budget import ALLOWED_RATES
 from windows.pc_client import Peer
 from windows.pc_controls import Controls, WindowMessages, fallback_key_data, fit, map_point
@@ -194,7 +194,8 @@ class Viewer:
     _epoch = 0
     _surface_revision = 0
     _return_generation = None
-    _clipboard_sequence = None
+    _clipboard_sequence = _sync_link = None
+    _sync_warned = False
     ime_anchor = None
     _binding = _last_presented = _still = _recovery = None
     _next_preview_check = 0
@@ -346,7 +347,9 @@ class Viewer:
         self.clip_keys = '⌘C / ⌘V' if target == 'macos' else 'Ctrl+C / Ctrl+V'
         if target == 'macos' and not features.supports('clipboard-copy-v1'):
             self.clip_keys = '⌘V'
-        clip.add_checkbutton(label='跨机文字 ' + self.clip_keys, variable=self.clip_option, command=self.toggle_clipboard)
+        label = ('自动双向同步纯文字' if features.supports(pc_pairing.CLIPBOARD_SYNC) and not self.temporary
+                 else '跨机文字 ' + self.clip_keys)
+        clip.add_checkbutton(label=label, variable=self.clip_option, command=self.toggle_clipboard)
         clip.add_separator()
         if target != 'macos' or features.supports('clipboard-copy-v1'):
             clip.add_command(label='复制远端选中内容到本机', command=lambda: self.exchange(False, copy=True))
@@ -995,6 +998,7 @@ class Viewer:
         self.focused()
 
     def lost_focus(self, *, keep_canvas=False):
+        self.stop_sync()
         self._return_generation = None
         if not keep_canvas:
             self.engaged = False
@@ -1076,13 +1080,67 @@ class Viewer:
         self.canvas.focus_set()
         self.route()
 
+    def cancel_pending_paste(self):
+        self.pending_clipboard = None
+        if self._sync_link is not None:
+            self._sync_link.cancel_paste()
+            self.desktop.cancel_paste()
+
+    def stop_sync(self):
+        self.cancel_pending_paste()
+        link, self._sync_link = self._sync_link, None
+        self._sync_warned = False
+        if link is not None:
+            link.close()
+
+    def poll_sync(self):
+        if (not self.cross_keys or not self.desktop.receiver.supports(pc_pairing.CLIPBOARD_SYNC)
+                or self.temporary or not self.current() or not self.foreground or not self.interactive
+                or not self.engaged or self.clip_job or not self.native.enabled or self.resume_wait
+                or self.window.focus_get() != self.canvas):
+            if self._sync_link is not None:
+                self.stop_sync()
+            return
+        generation = self.desktop.input_generation
+        session = self.desktop.sync_session(generation)
+        link = self._sync_link
+        if link and (link.generation != generation or link.session != session):
+            self.stop_sync()
+            link = None
+        if not session:
+            return
+        if link is None:
+            self._sync_link = pc_sync_link.Link(self.desktop, self.hub.clipboard_lock, generation, session)
+            return
+        if link.failed.is_set() and not self._sync_warned:
+            self._sync_warned = True
+            self.note.set('自动同步已暂停  ·  仍可用远端剪贴板或手动传输')
+        guard = link.take_paste()
+        if guard is not None:
+            # This belongs to one explicit press waiting on the matching change.
+            # A copy notification or unsolicited receipt can never queue keys.
+            modifier = self.controls.shortcut_modifier
+            held = self.controls.keys
+            target = pc_keymap.SYSTEM if modifier == 91 else pc_keymap.CONTROL
+            if any(pc_keymap.canonical(code) not in target for code in held):
+                return
+            events = []
+            Controls(events.append).chord(*((86,) if held else (modifier, 86)))
+            if not self.desktop.send_actions(events, generation=generation, paste_guard=guard):
+                self.note.set('输入目标已变化或忙，未粘贴')
+
     def toggle_clipboard(self):
         self.cross_keys = self.clip_option.get()
         if not self.cross_keys:
+            self.stop_sync()
             self.cancel_clip()
         self.canvas.focus_set()
         self.route()
-        self.note.set('已启用跨机文字 ' + self.clip_keys if self.cross_keys else self.clip_keys + ' 仅操作远端剪贴板')
+        if self.desktop.receiver.supports(pc_pairing.CLIPBOARD_SYNC) and not self.temporary:
+            self.note.set('自动同步已开启  ·  仅同步激活后新复制的纯文字' if self.cross_keys
+                          else '自动同步已关闭  ·  快捷键仅操作远端剪贴板')
+        else:
+            self.note.set('已启用跨机文字 ' + self.clip_keys if self.cross_keys else self.clip_keys + ' 仅操作远端剪贴板')
 
     def key(self, vk, params, down):
         # Invoked inside a Windows message dispatch. Defer Tk operations until poll().
@@ -1104,11 +1162,24 @@ class Viewer:
             self.release()
             self.events.put(None)
             return
-        if self.cross_keys and down and not self.win_next:
-            action = self.controls.clipboard_action(vk, params)
-            if action is not None:
-                self.controls.release()
-                self.pending_clipboard = ('clipboard', action)
+        action = self.controls.clipboard_action(vk, params) if self.cross_keys and down and not self.win_next else None
+        if down and action != 86 and pc_keymap.canonical(self.controls.wire_code(vk, params)) not in pc_keymap.MODIFIERS:
+            self.cancel_pending_paste()
+        if action is not None:
+            if self.desktop.receiver.supports(pc_pairing.CLIPBOARD_SYNC) and not self.temporary:
+                # Preserve physical modifier ownership across repeated C/V.
+                # Consume only V awaiting its write. Its unpaired up is ignored.
+                if action == 86 and self._sync_link and not self._sync_link.paste():
+                    return
+            else:
+                revision = pc_clipboard.sequence()
+                if action == 86 and revision and revision == self._clipboard_sequence:
+                    # The physical modifier stays down until its own release.
+                    events = []
+                    Controls(events.append).chord(86)
+                    self.desktop.send_actions(events, generation=self.desktop.input_generation)
+                    return
+                self.pending_clipboard = ('clipboard', action, self.desktop.input_generation, revision)
                 self.events.put(self.pending_clipboard)
                 return
         if (down and not params & (1 << 30) and getattr(self, 'legacy_mac_keys', False)
@@ -1143,12 +1214,21 @@ class Viewer:
             return
         self.exchange(True, paste=True, text_sequence=pc_clipboard.sequence())
 
-    def clipboard_shortcut(self, action):
+    def clipboard_shortcut(self, action, *, expected=None):
         if (not self.cross_keys or not self.foreground or not self.current() or not self.interactive
                 or self.resume_wait or self.desktop.waiting_for_frame or self.clip_job
                 or not self.desktop.receiver.supports('clipboard-v1')):
             return
+        if self.desktop.receiver.supports(pc_pairing.CLIPBOARD_SYNC) and not self.temporary:
+            # Sync is independent of key presses, including copies from menus.
+            link = self._sync_link
+            if action == 67 or link is None or link.paste():
+                self.chord((self.controls.shortcut_modifier, action))
+            return
         revision = pc_clipboard.sequence()
+        if expected is not None and expected != revision:
+            self.note.set('剪贴板已变化，请重新按下快捷键')
+            return
         native_copy = (action == 67 and self.controls.platform == 'macos'
                        and not self.desktop.receiver.supports('clipboard-copy-v1'))
         if not revision or native_copy or (action == 86 and revision == self._clipboard_sequence):
@@ -1164,6 +1244,7 @@ class Viewer:
         if (not self.foreground or not self.current() or not self.interactive or self.clip_job
                 or self.resume_wait or self.desktop.waiting_for_frame):
             return
+        self.cancel_pending_paste()
         self.hub.release_others(self)
         self.controls.chord(*codes)
         self.canvas.focus_set()
@@ -1176,6 +1257,7 @@ class Viewer:
                 or not self.frame or self.resume_wait or self.desktop.waiting_for_frame
                 or self.clip_job is not None):
             return
+        self.cancel_pending_paste()
         self.desktop.send(event)
         if self.ime_anchor:
             self.ime_anchor.edited(time.monotonic())
@@ -1192,6 +1274,7 @@ class Viewer:
         if not lock.acquire(blocking=False):
             self.note.set('上一次剪贴板操作尚未结束，请稍后再试')
             return
+        self.stop_sync()
         self.canvas.focus_set()
         self.release()
         self.paste, self.copy = paste, copy
@@ -1273,6 +1356,7 @@ class Viewer:
         point = self.point(event)
         if point is not None:
             if down:
+                self.cancel_pending_paste()
                 self.hub.release_others(self)
                 if self.clip_job:
                     self.cancel_clip()
@@ -1461,6 +1545,7 @@ class Viewer:
             self.focused()
             self.cursor()
         self.wait_for_display()
+        self.poll_sync()
         self.dispatch_win_shortcuts()
         while not self.events.empty():
             item = self.events.get()
@@ -1473,7 +1558,8 @@ class Viewer:
                 if (item is self.pending_clipboard and self.engaged and self.cross_keys
                         and self.native.enabled and self.window.focus_get() == self.canvas):
                     self.pending_clipboard = None
-                    self.clipboard_shortcut(item[1])
+                    if len(item) == 4 and item[2] == self.desktop.input_generation:
+                        self.clipboard_shortcut(item[1], expected=item[3])
             elif isinstance(item, str):
                 self.note.set(item)
             elif self.desktop.receiver.supports('files-v1') or self.desktop.receiver.supports('files-v2'):
@@ -1529,6 +1615,7 @@ class Viewer:
         if self.closed:
             return
         self.closed = True
+        self.stop_sync()
         self.hide_focus_tip()
         self.window.after_cancel(self.timer)
         if self.paint_ack is not None:

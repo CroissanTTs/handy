@@ -213,6 +213,9 @@ def clipboard(value=None, *, text_guard=None):
                 # Capture the exact revision before releasing OpenClipboard.
                 # A different application can copy again before the UI polls.
                 number = u.GetClipboardSequenceNumber() & 0xffffffff
+                if number:
+                    from windows import pc_sync_native
+                    pc_sync_native.mark_written(number)
                 return (rich, number) if isinstance(value, Paste) else number
         finally:
             u.CloseClipboard()
@@ -366,6 +369,26 @@ def exchange(peer, push, progress, copy=None, *, text_sequence=None):
         if peer.cancelled.is_set() or sequence() != text_sequence:
             raise ValueError('本机剪贴板已变化或操作已取消，请重新复制粘贴')
 
+    def write_selection(value):
+        # A clipboard owner can block while processing EmptyClipboard. Check
+        # the old sequence up to that call, then just cancellation: the native
+        # clear already changed the counter.
+        before_empty = True
+
+        def active():
+            nonlocal before_empty
+            if before_empty:
+                check()
+                before_empty = False
+            elif peer.cancelled.is_set():
+                raise PermissionError('已取消剪贴板传输')
+
+        guard = _incoming_text_guard.set(active)
+        try:
+            return clipboard(value, text_guard=check)
+        finally:
+            _incoming_text_guard.reset(guard)
+
     automatic = text_sequence is not None
     with peer.connect('clipboard-v1') as channel:
         if push:
@@ -404,7 +427,7 @@ def exchange(peer, push, progress, copy=None, *, text_sequence=None):
                 value = [peer.read_file(channel, name, folder, progress) for name in names_value(result['names'])]
             if not peer.cancelled.is_set():
                 if automatic:
-                    return clipboard(value, text_guard=check)
+                    return write_selection(value)
                 return clipboard(value)
             return
     names_value([p.name for p in value])

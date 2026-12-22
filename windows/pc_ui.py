@@ -268,7 +268,8 @@ class AccessForm:
             ('view', '共享主屏幕'),
             ('control', '允许键鼠、文字输入与显示适配'),
             ('files', '文件传输'),
-            ('clipboard', '允许桌面连接期间读写剪贴板（含文件）'),
+            ('clipboard', '允许读写剪贴板（含文件与纯文字自动同步）' if limit is None
+             else '允许桌面连接期间读写剪贴板（含文件）'),
         ):
             value = self.flags[key] = tk.BooleanVar(parent, getattr(access, key))
             row = self.panel

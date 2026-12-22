@@ -283,7 +283,7 @@ class _SplitSession:
     """One authenticated display and one input TLS stream. Owned by the event loop."""
     def __init__(self, cert, view, ready, worker):
         self.cert, self.view, self.ready, self.worker = cert, view, ready, worker
-        self.input_clipboard = None
+        self.input_clipboard = self.clipboard_sync = None
         self.announced, self.bound, self.finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
         self.blocked = False
         self.replacement = self.fence = None
@@ -365,13 +365,48 @@ def _split_config(value, permitted=None):
     return value, control
 
 
-class _InputClipboard:
-    """One pending write on the authorized input stream. Never inject a key here."""
+class _ClipboardScope:
+    """Check the same desktop and input generation for every native clipboard operation."""
     def __init__(self, receiver, split, reader, writer, lock):
         self.host, self.split, self.reader = receiver, split, reader
         self.writer, self.lock = writer, lock
-        self.inbox = asyncio.Queue(maxsize=1)
         self.closed = threading.Event()
+
+    def release(self):
+        if self.host._pc_clipboard_owner is self:
+            self.host._pc_clipboard_owner = None
+
+    def close(self):
+        self.closed.set()
+        self.release()
+
+    def check_session(self, retired, until, *, exclusive, refresh):
+        host, side = self.host, self.split
+        view, worker = side.view, side.worker
+        viewer, lease, active = host.pc_viewer, view.pc_lease, host._release_desktop
+        if (self.closed.is_set() or retired.is_set() or time.monotonic() >= until
+                or (exclusive and host._pc_clipboard_owner is not self) or host._pc_clipboard_view is not view
+                or viewer is None or viewer[0] != side.cert or viewer[1] is not view.claim or not viewer[3]
+                or lease is None or lease.public != side.cert or not lease.access.clipboard
+                or view.split is not side or not side.bound.is_set() or side.finished.is_set() or side.blocked
+                or view.worker is not worker or not worker.ready.is_set() or not side.ready.is_set()
+                or worker.closed.is_set() or worker.failed.is_set() or not view.first_packet
+                or not view.config['display'] or (view.pause is not None and view.pause.blocked)
+                or (active is not None and active.requested.is_set())
+                or self.reader.at_eof() or self.reader.exception() is not None or self.writer.is_closing()
+                or host.reviewing_files() or host.pc_pairs.reviews() or not host._desktop_available()):
+            raise PermissionError('Inactive clipboard input')
+        lease.check(refresh=refresh)
+
+
+class _InputClipboard(_ClipboardScope):
+    """One pending write on the authorized input stream. Never inject a key here."""
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.inbox = asyncio.Queue(maxsize=1)
+
+    def authorize(self, retired, until):
+        self.check_session(retired, until, exclusive=True, refresh=True)
 
     async def reply(self, token, result):
         await self.host._write(self.writer, self.lock, b'J',
@@ -389,32 +424,6 @@ class _InputClipboard:
             host._release_desktop.clear()
         self.inbox.put_nowait((request, self.split.worker.retired, time.monotonic() + 4))
 
-    def release(self):
-        if self.host._pc_clipboard_owner is self:
-            self.host._pc_clipboard_owner = None
-
-    def close(self):
-        self.closed.set()
-        self.release()
-
-    def authorize(self, retired, until):
-        host, side = self.host, self.split
-        view, worker = side.view, side.worker
-        viewer, lease, active = host.pc_viewer, view.pc_lease, host._release_desktop
-        if (self.closed.is_set() or retired.is_set() or time.monotonic() >= until
-                or host._pc_clipboard_owner is not self or host._pc_clipboard_view is not view
-                or viewer is None or viewer[0] != side.cert or viewer[1] is not view.claim or not viewer[3]
-                or lease is None or lease.public != side.cert or not lease.access.clipboard
-                or view.split is not side or not side.bound.is_set() or side.finished.is_set() or side.blocked
-                or view.worker is not worker or not worker.ready.is_set() or not side.ready.is_set()
-                or worker.closed.is_set() or worker.failed.is_set() or not view.first_packet
-                or not view.config['display'] or (view.pause is not None and view.pause.blocked)
-                or (active is not None and active.requested.is_set())
-                or self.reader.at_eof() or self.reader.exception() is not None or self.writer.is_closing()
-                or host.reviewing_files() or host.pc_pairs.reviews() or not host._desktop_available()):
-            raise PermissionError('Inactive clipboard input')
-        lease.check(refresh=True)
-
     async def run(self):
         from windows import pc_clipboard
         while True:
@@ -426,6 +435,84 @@ class _InputClipboard:
                 # Do not retain even a successful write while waiting for the next one.
                 del request
                 self.release()
+
+
+class _ClipboardSync(_ClipboardScope):
+    """One optional TLS side channel. It cannot stop or replace the input owner."""
+    def __init__(self, receiver, split, reader, writer, lock, lease):
+        super().__init__(receiver, split, reader, writer, lock)
+        self.lease = lease
+        self.retired = split.worker.retired
+        self.board = receiver._sync_board
+        self.exclusive = False
+
+    def check(self, *, refresh=True):
+        if (self.split.clipboard_sync is not self or self.board is not self.host._sync_board
+                or not self.split.view.first_ack or not self.host.allow_input_clipboard
+                or not self.host._input_clipboard_enabled or self.host.pc_pairs.temporary_guest):
+            raise PermissionError()
+        self.lease.check()
+        self.check_session(self.retired, float('inf'), exclusive=self.exclusive, refresh=refresh)
+
+    async def step(self, model, packet):
+        # A notification never blocks a deliberate clipboard command while idle.
+        # Serialize only a real change or put. Never queue a write behind a transfer.
+        host = self.host
+        if host._pc_clipboard_owner is not None:
+            return [] if packet is None else await asyncio.to_thread(model.put, packet, writable=False)
+        if packet is None and self.board.sequence() == model.number:
+            return []
+        host._pc_clipboard_owner = self
+        self.exclusive = True
+        try:
+            if host._release_desktop is not None:
+                host._release_desktop.clear()
+            work = model.poll if packet is None else partial(model.put, packet)
+            return await asyncio.wait_for(asyncio.to_thread(work), 4)
+        except BaseException:
+            # A blocked native worker may outlive the asyncio timeout.
+            self.closed.set()
+            raise
+        finally:
+            self.release()
+            self.exclusive = False
+
+    async def send(self, messages):
+        for message in messages:
+            await asyncio.to_thread(self.check, refresh='text' in message)
+            await self.host._write(self.writer, self.lock, b'J', message)
+
+    async def run(self):
+        from windows import pc_sync
+        # A first paint ACK travels on a different TLS socket. Do not touch
+        # the clipboard until the primary reader has actually processed it.
+        deadline = time.monotonic() + 1
+        while not self.split.view.first_ack and not self.split.finished.is_set():
+            if time.monotonic() >= deadline or self.reader.at_eof():
+                raise PermissionError()
+            await asyncio.sleep(.01)
+        model = await asyncio.to_thread(pc_sync.Host, self.board, self.check)
+        await self.send([model.ready()])
+        pending = asyncio.create_task(self.host._read(self.reader))
+        try:
+            while True:
+                await asyncio.wait((pending,), timeout=.05)
+                # WTS and input desktop checks can block. Never run them on
+                # the media/input loop, even when a manual transfer owns it.
+                await asyncio.to_thread(self.check, refresh=False)
+                if pending.done():
+                    packet = pending.result()
+                    pending = asyncio.create_task(self.host._read(self.reader))
+                    try:
+                        await self.send(await self.step(model, packet))
+                    finally:
+                        del packet
+                else:
+                    await self.send(await self.step(model, None))
+        finally:
+            self.close()
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
 
 
 class _DisplayPause:
@@ -1057,6 +1144,8 @@ class OfficeReceiver:
         self._pc_clipboard_view = None
         self._pc_clipboard_owner = None
         self._input_clipboard_enabled = input_factory is None
+        from windows import pc_sync_native
+        self._sync_board = pc_sync_native if input_factory is None else None
         self.capture_factory = capture_factory or (lambda: _default_capture(self._log))
         self.input_factory = input_factory or _default_input
         self.pc_input_totals = None
@@ -1673,6 +1762,34 @@ class OfficeReceiver:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
 
+    async def _clipboard_sync(self, reader, writer, lock, cert, session, lease):
+        split = self._split_sessions.get(session)
+        if (self._sync_board is None or not self._input_clipboard_enabled or not self.allow_input_clipboard
+                or self.pc_pairs.temporary_guest or isinstance(lease, pc_pairing.TemporaryDesktop)
+                or not lease.access.clipboard or split is None or split.cert != cert or not split.announced.is_set()
+                or split.view.selected_visit_name or split.view.pc_lease is None
+                or isinstance(split.view.pc_lease, pc_pairing.TemporaryDesktop)
+                or pc_pairing.CLIPBOARD_SYNC not in split.view.pc_ready.get('capabilities', ())
+                or not split.bound.is_set() or split.input_clipboard is None or split.blocked
+                or split.finished.is_set()):
+            raise _SessionError(-4, 'Inactive clipboard session')
+        old = split.clipboard_sync
+        if old is not None:
+            # A local write on a retired socket can still be waiting for its
+            # OS owner. Only take over an already dead or invalidated link.
+            if not (old.closed.is_set() or old.retired.is_set() or old.reader.at_eof()
+                    or old.reader.exception() is not None or old.writer.is_closing()):
+                raise _SessionError(-4, 'Clipboard already active')
+            old.close()
+        # Claim before the first await. Only the owner can retire this slot.
+        link = split.clipboard_sync = _ClipboardSync(self, split, reader, writer, lock, lease)
+        try:
+            await link.run()
+        finally:
+            link.close()
+            if split.clipboard_sync is link:
+                split.clipboard_sync = None
+
     async def _mobile_sync(self, reader, writer, lock, cert, session):
         active = self._mobile_sessions.get(session)
         split = self._split_sessions.get(session)
@@ -1902,7 +2019,8 @@ class OfficeReceiver:
             side = (not pc and fields == {'type','cert','signature','codec','session'}
                     and auth['codec'] == 'input-v1' and isinstance(auth['session'], str)
                     and re.fullmatch(r'[A-Za-z0-9_-]{43}', auth['session']) is not None)
-            if pc and auth['codec'] in ('input-v1', 'adaptive-v4'):
+            sync = pc and auth['codec'] == pc_pairing.CLIPBOARD_SYNC
+            if pc and auth['codec'] in ('input-v1', 'adaptive-v4', pc_pairing.CLIPBOARD_SYNC):
                 if not pc_tiles and alpn != pc_pairing.PC_SPLIT_ALPN:
                     raise _SessionError(-2, 'Split protocol not negotiated')
                 side = auth['codec'] == 'input-v1'
@@ -1953,6 +2071,12 @@ class OfficeReceiver:
                                            not pc or access.control)
                 writer.close()
                 await _timed(writer.wait_closed(), 2)
+                return
+            if sync:
+                stage = 'clipboard_sync'
+                if visit or selected_visit_name or not access.clipboard:
+                    raise _SessionError(-4, 'Inactive clipboard session')
+                await self._clipboard_sync(reader, writer, lock, cert, auth['session'], lease)
                 return
             if side:
                 stage = 'split_input'
@@ -2182,6 +2306,8 @@ class OfficeReceiver:
                                         and not self.pc_pairs.temporary_guest and self.allow_input_clipboard
                                         and self._input_clipboard_enabled):
                                     features.append('clipboard-input-v1')
+                                    if self._sync_board is not None and version4:
+                                        features.append(pc_pairing.CLIPBOARD_SYNC)
                     view.pc_ready = dict(platform='windows', capabilities=features)
                 if (pc or mobile_pause) and version3 and not controller and configuration['display']:
                     view.pc_ready.setdefault('capabilities', []).append(DISPLAY_PAUSE)

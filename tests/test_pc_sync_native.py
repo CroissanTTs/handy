@@ -1,0 +1,274 @@
+"""A-067. Synthetic handles and memory only, including all format metadata."""
+import ctypes as c
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from windows import mobile_clipboard, pc_sync_native as native
+from windows.mobile_clipboard_win32 import Desktop
+
+
+SAMPLE = '  甲🙂 e\u0301 \r\n\n \r\t '
+FLAGS = ('CanIncludeInClipboardHistory', 'CanUploadToCloudClipboard')
+ALLOW = dict(authorize=lambda: None)
+
+
+def encoded(text):
+    return (text + '\0').encode('utf-16-le')
+
+
+@pytest.fixture
+def memory(monkeypatch):
+    u, k = Mock(), Mock()
+    state = SimpleNamespace(user=u, kernel=k, number=41, opened=False, data={13: encoded(SAMPLE)},
+                            formats={}, pending={}, buffers={}, reads=[], after_close=lambda: None)
+    board = mobile_clipboard.Clipboard(Desktop(u, k, sleep=lambda _: None))
+    monkeypatch.setattr(mobile_clipboard, '_local', lambda: board)
+    monkeypatch.setattr(native, '_written', 0)
+    state.board = board
+    state.register = board.backend._format
+    u.RegisterClipboardFormatW.side_effect = lambda name: state.formats.setdefault(name, 49152+len(state.formats))
+    u.GetClipboardSequenceNumber.side_effect = lambda: state.number
+    u.CountClipboardFormats.side_effect = lambda: len(state.data)
+    u.CreateWindowExW.return_value = 7
+
+    def open_clipboard(owner):
+        assert not state.opened
+        state.opened = True
+        return 1
+
+    def close_clipboard():
+        assert state.opened
+        state.opened = False
+        state.after_close()
+        return 1
+
+    def next_format(previous):
+        assert state.opened
+        formats = list(state.data)
+        index = formats.index(previous) + 1 if previous else 0
+        return formats[index] if index < len(formats) else 0
+
+    def get_data(fmt):
+        assert state.opened
+        state.reads.append(fmt)
+        raw = state.data[fmt]
+        state.buffers[fmt] = c.create_string_buffer(raw, len(raw))
+        return fmt
+
+    def allocate(mode, size):
+        handle = 100 + len(state.pending)
+        state.pending[handle] = c.create_string_buffer(size)
+        return handle
+
+    def empty():
+        assert state.opened and board._publishing.locked()
+        state.number = state.number % 0xffffffff + 1
+        state.data.clear()
+        return 1
+
+    def publish(fmt, handle):
+        assert state.opened
+        state.data[fmt] = state.pending.pop(handle).raw
+        return handle
+
+    u.OpenClipboard.side_effect = open_clipboard
+    u.CloseClipboard.side_effect = close_clipboard
+    u.EnumClipboardFormats.side_effect = next_format
+    u.GetClipboardData.side_effect = get_data
+    u.EmptyClipboard.side_effect = empty
+    u.SetClipboardData.side_effect = publish
+    k.GlobalAlloc.side_effect = allocate
+    k.GlobalSize.side_effect = lambda h: len(state.buffers[h])
+    k.GlobalLock.side_effect = lambda h: c.addressof(state.pending.get(h) or state.buffers[h])
+    k.GlobalFree.side_effect = state.pending.pop
+    yield state
+    assert not state.opened and not state.pending and not board._publishing.locked()
+    assert not u.SendMessageTimeoutW.called and not u.GetForegroundWindow.called and not u.SendInput.called
+
+
+def test_sequence_is_unsigned_and_an_unavailable_counter_never_grants_access(memory):
+    memory.number = 0xffffffff
+    assert native.sequence() == 0xffffffff
+    for bad in (0, None, True, -1, 0x100000000):
+        memory.number = bad
+        with pytest.raises(OSError):
+            native.sequence()
+        with pytest.raises(OSError):
+            native.write(SAMPLE, 41, **ALLOW)
+    assert not memory.user.OpenClipboard.called
+
+
+def test_expected_sequence_is_mandatory_and_never_an_unconditional_write(memory):
+    for bad in (0, False, True, None, '41', -1, 0x100000000):
+        with pytest.raises(ValueError):
+            native.read(bad, **ALLOW)
+        with pytest.raises(ValueError):
+            native.write(SAMPLE, bad, **ALLOW)
+    assert not memory.user.OpenClipboard.called
+
+
+@pytest.mark.parametrize('text', [SAMPLE, ' \n', 'a'*16384, '😀'*4096], ids=['unicode', 'spaces', 'ascii', 'emoji'])
+def test_lossless_read_with_synthesized_text_and_enabled_history(memory, text):
+    memory.data = {1: b'', 7: b'', 16: b'', 13: encoded(text) + bytes(14)}
+    for name in FLAGS:
+        memory.data[memory.register(name)] = b'\1\0\0\0'
+    assert native.read(41, **ALLOW) == text
+    assert set(memory.reads) == {13, *(memory.register(name) for name in FLAGS)}
+    assert memory.reads[-1] == 13 and not memory.user.EmptyClipboard.called
+
+
+@pytest.mark.parametrize('extra', [2, 3, 8, 14, 15, 17, 'PNG', 'FileContents', 'FileGroupDescriptorW',
+                                   'Shell IDList Array', 'Clipboard Viewer Ignore', 'HTML Format',
+                                   'ExcludeClipboardContentFromMonitorProcessing', 'custom.secret',
+                                   'org.nspasteboard.TransientType', 'org.nspasteboard.AutoGeneratedType'])
+def test_unsupported_mixed_formats_skip_all_payloads_even_if_text_comes_first(memory, extra):
+    memory.data[memory.register(FLAGS[0])] = b'\1\0\0\0'
+    memory.data[memory.register(extra)] = b''
+    assert native.read(41, **ALLOW) is None
+    assert not memory.reads
+
+
+def test_incomplete_format_enumeration_or_missing_unicode_skips_content(memory):
+    memory.data = {1: b'ANSI'}
+    assert native.read(41, **ALLOW) is None
+    memory.data = {13: encoded(SAMPLE), 15: b''}
+    memory.user.EnumClipboardFormats.side_effect = [13, 0]
+    assert native.read(41, **ALLOW) is None
+    assert not memory.reads
+
+
+@pytest.mark.parametrize('name', FLAGS)
+@pytest.mark.parametrize('raw', [bytes(4), b'\1', b'\2\0\0\0', bytes(128)])
+def test_history_disabled_or_malformed_never_fetches_text(memory, name, raw):
+    fmt = memory.register(name)
+    memory.data[fmt] = raw
+    assert native.read(41, **ALLOW) is None
+    assert memory.reads == [fmt]
+
+
+@pytest.mark.parametrize('raw', [encoded(''), encoded('a\0b'), b'x\0', b'x\0\0', b'\0\xd8\0\0',
+                                 encoded('😀'*4096+'!'), encoded('a'*65536)],
+                         ids=['empty', 'nul', 'unterminated', 'odd', 'surrogate', 'utf8', 'size'])
+def test_unsafe_text_is_never_truncated_or_repaired(memory, raw):
+    memory.data[13] = raw
+    assert native.read(41, **ALLOW) is None
+    if len(raw) > 65536:
+        assert not memory.kernel.GlobalLock.called
+
+
+@pytest.mark.parametrize('text', [None, b'x', '', 'a\0b', '\ud800', '😀'*4096+'!'],
+                         ids=['none', 'bytes', 'empty', 'nul', 'surrogate', 'utf8'])
+def test_invalid_writes_never_touch_the_clipboard(memory, text):
+    with pytest.raises(ValueError):
+        native.write(text, 41, **ALLOW)
+    assert not memory.user.OpenClipboard.called
+
+
+def test_mark_legacy_write_skips_only_its_exact_sequence_and_never_deduplicates_by_text(memory):
+    native.mark_written(41)
+    assert native.is_written(41) and native.read(41, **ALLOW) is None and not memory.reads
+    memory.number = 42
+    assert native.read(42, **ALLOW) == SAMPLE
+    native.mark_written(42)
+    assert native.is_written(42) and not native.is_written(41)
+    assert not native.is_written(0) and not native.is_written(True)
+
+
+def test_write_records_exact_sequence_before_unlock_and_private_formats_block_other_readers(memory):
+    memory.number = 0xffffffff
+    memory.after_close = lambda: setattr(memory, 'number', 2)
+    assert native.write(SAMPLE, 0xffffffff, **ALLOW) == 1
+    assert native.is_written(1) and not native.is_written(2)
+    assert memory.user.EmptyClipboard.call_count == 1
+    assert memory.data == {13: encoded(SAMPLE), **{memory.register(name): bytes(4) for name in
+                           (*FLAGS, 'ExcludeClipboardContentFromMonitorProcessing')}}
+    assert native.read(2, **ALLOW) is None and not memory.reads
+
+
+@pytest.mark.parametrize('counter', [0, 41])
+def test_missing_or_unchanged_counter_after_write_never_claims_success_or_retries(memory, counter):
+    def clear():
+        memory.number = counter
+        memory.data.clear()
+        return 1
+
+    memory.user.EmptyClipboard.side_effect = clear
+    with pytest.raises(OSError):
+        native.write(SAMPLE, 41, **ALLOW)
+    assert memory.user.EmptyClipboard.call_count == 1 and not native.is_written(counter)
+
+
+def test_write_rechecks_counter_inside_open_before_allocating(memory):
+    def change_on_open(owner):
+        memory.opened = True
+        memory.number += 1
+        return 1
+
+    memory.user.OpenClipboard.side_effect = change_on_open
+    with pytest.raises(native.ConflictError):
+        native.write(SAMPLE, 41, **ALLOW)
+    assert not memory.kernel.GlobalAlloc.called and not memory.user.EmptyClipboard.called
+
+
+@pytest.mark.parametrize('phase', ['start', 'open', 'read', 'unlock', 'allocate'])
+def test_intervening_copy_is_a_conflict_and_never_overwritten(memory, phase):
+    def change(*args):
+        memory.number = 42
+        return 1
+
+    if phase == 'start':
+        change()
+    elif phase == 'open':
+        def open_changed(owner):
+            memory.opened = True
+            return change()
+        memory.user.OpenClipboard.side_effect = open_changed
+    elif phase == 'unlock':
+        memory.after_close = change
+    else:
+        memory.kernel.GlobalUnlock.side_effect = change
+    with pytest.raises(native.ConflictError):
+        if phase == 'allocate':
+            native.write(SAMPLE, 41, **ALLOW)
+        else:
+            native.read(41, **ALLOW)
+    assert not memory.user.EmptyClipboard.called
+    if phase in ('start', 'open'):
+        assert not memory.reads
+
+
+@pytest.mark.parametrize('phase', ['before', 'open', 'history', 'read', 'allocate', 'empty'])
+def test_authorization_is_rechecked_after_native_waits(memory, phase):
+    if phase == 'history':
+        memory.data[memory.register(FLAGS[0])] = b'\1\0\0\0'
+
+    def authorize():
+        if phase == 'before':
+            return False
+        if ((phase == 'open' and memory.opened) or (phase in ('history', 'read') and memory.reads)
+                or (phase == 'allocate' and memory.pending) or (phase == 'empty' and not memory.data)):
+            raise PermissionError()
+
+    with pytest.raises(PermissionError):
+        if phase in ('allocate', 'empty'):
+            native.write(SAMPLE, 41, authorize=authorize)
+        else:
+            native.read(41, authorize=authorize)
+    assert not memory.user.SetClipboardData.called
+    if phase != 'read':
+        assert 13 not in memory.reads
+    if phase != 'empty':
+        assert not memory.user.EmptyClipboard.called
+
+
+def test_busy_publisher_or_failed_privacy_flag_never_publishes_text(memory):
+    with memory.board._publisher(), pytest.raises(mobile_clipboard.ClipboardBusy):
+        native.write(SAMPLE, 41, **ALLOW)
+    assert not memory.user.OpenClipboard.called
+    memory.user.SetClipboardData.side_effect = lambda fmt, handle: 0
+    with pytest.raises(OSError):
+        native.write(SAMPLE, 41, **ALLOW)
+    assert not memory.data and not native.is_written(memory.number)
+    assert all(call.args[0] != 13 for call in memory.user.SetClipboardData.call_args_list)
