@@ -171,6 +171,7 @@ docs/release-0.15.0-rc.27.md
 docs/release-0.15.0-rc.28.md
 docs/release-0.15.0-rc.29.md
 docs/release-0.15.0-rc.30.md
+docs/release-0.15.0-rc.31.md
 docs/release-android-0.15.0-rc.11.md
 docs/release-android-0.15.0-rc.22.md
 docs/release-android-0.15.0-rc.23.md
@@ -374,6 +375,7 @@ tests/pc_click_page_smoke.py
 tests/pc_shortcut_smoke.py
 tests/pc_performance_smoke.py
 tests/pc_repeat_capture.py
+tests/pc_scroll_capture.py
 tests/pc_scroll_decode.py
 tests/pc_scroll_smoke.py
 tests/pc_switch_smoke.py

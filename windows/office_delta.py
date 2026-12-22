@@ -141,6 +141,7 @@ class FrameChange:
         self.old, self.new = old, new
         self._left = self._step = 0
         self._bands, self.box = [], None
+        self._deferred = None
         self._dirty_height = 0
         if old is new:
             return
@@ -150,6 +151,8 @@ class FrameChange:
         else:
             bands, right = _changed_bands(old, new), old.width
             if hint and bands == [(0, old.height)]:
+                if self._repeated_scroll(hint):
+                    return
                 self._left, right = _scroll_column(old, new, hint)
                 self._step = hint[1] - hint[3]
         for top, end in bands:
@@ -170,9 +173,52 @@ class FrameChange:
                 else:
                     self.box = x, top + y, r, top + b
 
+    def _repeated_scroll(self, hint):
+        # The old copy nominates a region, never authorizes one. Only an
+        # exact current bounding box would reuse this shift in scroll().
+        old, new = self.old, self.new
+        sx, sy, x, y, w, h = hint
+        step = sy - y
+        top, right, bottom = min(sy, y), x + w, max(sy, y) + h
+        if (not 0 < abs(step) < TILE or sx != x or min(w, h) < TILE
+                or not (0 <= x < right <= old.width and 0 <= top < bottom <= old.height)
+                or w * h < 512 * 512 or old.size != new.size or old.mode != 'RGB' or new.mode != 'RGB'
+                or not (is_frozen(old) and is_frozen(new))):
+            return False
+        # A change on every edge makes the exact bounding box unambiguous.
+        # Two opposite corners often suffice. Otherwise check thin edges.
+        a, b = old.load(), new.load()
+        if a[x, top] == b[x, top] or a[right-1, bottom-1] == b[right-1, bottom-1]:
+            for edge in ((x, top, right, top+1), (x, bottom-1, right, bottom),
+                         (x, top, x+1, bottom), (right-1, top, right, bottom)):
+                if ImageChops.difference(old.crop(edge), new.crop(edge)).getbbox() is None:
+                    return False
+        if not (_same_rgb(old, new, (x, sy, right, sy+h), y)
+                and unchanged_outside(old, new, (x, top, w, bottom-top))):
+            return False
+        # Exact COPY covers the overlap. The tile writer only asks about
+        # the newly exposed rows, but other callers can still request the
+        # original same-coordinate delta (both capture objects are frozen).
+        strip = (x, y+h, right, bottom) if step > 0 else (x, top, right, y)
+        self._bands.append((strip[1], ImageChops.difference(old.crop(strip), new.crop(strip))))
+        self._left, self._step, self._dirty_height = x, step, bottom-top
+        self.box = x, top, right, bottom
+        self._deferred = x, y, right, y+h
+        self.scroll = x, sy, x, y, w, h
+        return True
+
+    def _include_moved(self, box):
+        x, y, right, end = self._deferred
+        if box[1] < end and y < box[3] and box[0] < right and x < box[2]:
+            delta = ImageChops.difference(self.old.crop(self._deferred), self.new.crop(self._deferred))
+            self._bands.insert(0 if y < self._bands[0][0] else 1, (y, delta))
+            self._deferred = None
+
     def crop_delta(self, box):
         # Keep desktop coordinates even for a tile crossing several bands.
         # Gaps are unchanged, so their exact differences are zero.
+        if self._deferred:
+            self._include_moved(box)
         x, y, r, b = box
         if len(self._bands) == 1:
             top, delta = self._bands[0]
@@ -185,6 +231,8 @@ class FrameChange:
 
     def has_changes(self, box):
         # Avoid allocating empty tiles between two widely separated edits.
+        if self._deferred:
+            self._include_moved(box)
         x, y, r, b = box
         for top, delta in self._bands:
             if top < b and top + delta.height > y:
@@ -194,6 +242,8 @@ class FrameChange:
 
     def changed_box(self, box):
         """Return the exact bounds of edits inside a desktop rectangle."""
+        if self._deferred:
+            self._include_moved(box)
         x, y, r, b = box
         result = None
         for top, delta in self._bands:

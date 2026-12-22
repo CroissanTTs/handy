@@ -21,9 +21,10 @@ def flip(image, x, y, channel=0):
     image.putpixel((x, y), tuple(pixel))
 
 
-def compare(old, new, boxes):
+def compare(old, new, boxes, change=None):
     expected = ImageChops.difference(old, new)
-    change = FrameChange(old, new)
+    if change is None:
+        change = FrameChange(old, new)
     assert change.box == expected.getbbox()
     for box in boxes:
         area = expected.crop(box)
@@ -239,3 +240,93 @@ def test_incremental_packets_match_full_comparison_with_mutable_frames_and_scrol
         assert viewer.apply(actual).tobytes() == page.tobytes()
         assert not encoder.encode(page.copy(), point)
     assert viewer.copies >= 2 and encoder.stats == reference.stats
+
+
+def scrolling_pane(step):
+    old = Image.new('RGB', (1027, 729), '#17181b')
+    paper = texture((786, 619 + abs(step)), 452)
+    old.paste(paper.crop((0, 0, 786, 619)), (79, 41))
+    new = old.copy()
+    new.paste(paper.crop((0, abs(step), 786, paper.height)), (79, 41))
+    if step < 0:
+        old, new = new, old
+    hint = (79, 41 + max(0, step), 79, 41 + max(0, -step), 786, 619 - abs(step))
+    return old, new, hint
+
+
+@pytest.mark.parametrize('step', [1, -1, 17, -17, 63, -63])
+def test_repeated_scroll_compares_only_exposed_strip_after_copy_proof(step):
+    old, new, hint = scrolling_pane(step)
+    old._handy_frozen = new._handy_frozen = True
+    ordinary = FrameChange(old.copy(), new.copy(), hint=hint)
+    assert ordinary.scroll == hint
+    with patch.object(ImageChops, 'difference', wraps=ImageChops.difference) as compare_pixels:
+        change = FrameChange(old, new, hint=hint)
+        assert change.box == ordinary.box == (79, 41, 865, 660)
+        assert change.scroll == hint
+        strip = (64, 660-step, 896, 660) if step > 0 else (64, 41, 896, 41-step)
+        assert change.changed_box(strip) == ordinary.changed_box(strip)
+        assert change.has_changes(strip) and not change.has_changes((0, 0, 65, 31))
+        assert [c.args[0].size for c in compare_pixels.call_args_list] == [(786, abs(step))]
+    # Edits requested later include the translated pixels, with normal desktop coordinates.
+    compare(old, new, [(70, 26, 111, 79), (139, 101, 612, 257), (821, 583, 905, 702),
+                       (7, 3, 1026, 727), (0, 0, 66, 729)], change)
+
+
+@pytest.mark.parametrize('location', [(0, 0), (1026, 728), (78, 411), (865, 324), (410, 40),
+                                      (622, 660), (421, 309), (79, 41), (864, 642)])
+def test_repeated_scroll_validates_all_four_margins_and_the_moved_pixels(location):
+    old, new, hint = scrolling_pane(17)
+    flip(new, *location, channel=1)
+    old._handy_frozen = new._handy_frozen = True
+    change = FrameChange(old, new, hint=hint)
+    assert change._deferred is None
+    # A full search may still find the same move plus a separate patch for
+    # an edit above or below it. The move alone would lose that edit.
+    reference = FrameChange(old.copy(), new.copy(), hint=hint)
+    assert change.scroll == reference.scroll
+    if change.scroll == hint:
+        sender, viewer = TileEncoder(), Decoder()
+        viewer.apply(sender.encode(old))
+        assert viewer.apply(sender.encode(new, change=change, trim_tiles=True)).tobytes() == new.tobytes()
+    x, y = location
+    compare(old, new, [(x, y, x+1, y+1), (0, 0, *old.size)], change)
+
+
+@pytest.mark.parametrize('case', ['mutable_before', 'mutable_after', 'narrower', 'same_corner',
+                                  'stale_step', 'large_step', 'unavailable'])
+def test_repeated_scroll_requires_exact_bounds_and_frozen_captures(case, monkeypatch):
+    old, new, hint = scrolling_pane(64 if case == 'large_step' else 17)
+    if case == 'narrower':
+        for image in (old, new):
+            image.paste('white', (79, 41, 81, 660))
+    if case == 'same_corner':
+        old.putpixel((79, 41), new.getpixel((79, 41)))
+    if case == 'stale_step':
+        hint = (79, 57, 79, 41, 786, 603)
+    if case == 'unavailable':
+        monkeypatch.setattr(delta, '_same_rgb', lambda *args: False)
+    old._handy_frozen = case != 'mutable_before'
+    new._handy_frozen = case != 'mutable_after'
+    change = FrameChange(old, new, hint=hint)
+    assert bool(change._deferred) == (case == 'same_corner')
+    assert change.scroll == FrameChange(old.copy(), new.copy(), hint=hint).scroll
+    assert change.delta.tobytes() == ImageChops.difference(old, new).tobytes()
+
+
+@pytest.mark.parametrize('trim', [True, False])
+def test_repeated_scroll_with_an_exposed_edit_matches_original_packets(trim):
+    old, new, hint = scrolling_pane(-37)
+    flip(new, 431, 77, channel=2)
+    before, after = old.copy(), new.copy()
+    old._handy_frozen = new._handy_frozen = True
+    change = FrameChange(old, new, hint=hint)
+    reference = FrameChange(before, after, hint=hint)
+    encoder, other, viewer = TileEncoder(), TileEncoder(), Decoder()
+    initial = encoder.encode(old)
+    assert other.encode(before) == initial
+    viewer.apply(initial)
+    packets = encoder.encode(new, change=change, trim_tiles=trim)
+    assert packets == other.encode(after, change=reference, trim_tiles=trim)
+    assert encoder.last_scroll == hint and change._deferred is not None
+    assert viewer.apply(packets).tobytes() == new.tobytes()
