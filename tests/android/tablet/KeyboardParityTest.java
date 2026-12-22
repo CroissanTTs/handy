@@ -402,7 +402,7 @@ public class KeyboardParityTest {
         for(boolean enabled:new boolean[]{true,false}) {
             click(host,"配列与配色");dock.onBlur();ShadowLooper.idleMainLooper();
             View sheet=ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView();
-            click(sheet,"查看完整配列");ShadowLooper.idleMainLooper();
+            click(sheet,"展开 Android 扩展");ShadowLooper.idleMainLooper();
             View toggle=required(sheet,"在电脑键盘显示「操作」");
             assertTrue(toggle instanceof android.widget.Switch);
             assertEquals(!enabled,((android.widget.Switch)toggle).isChecked());

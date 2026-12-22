@@ -633,6 +633,10 @@ public class WorkspaceParityTest {
                         assertTrue(button(page,"核对链接").getHeight()>=46);
                     }
                     render(page,(expanded?"invite-":"add-")+width);
+                    if(!expanded&&width==500) {
+                        layout(page,520,610);
+                        render(page,"compare-add");
+                    }
                 }
                 layout(page,500,310);
                 assertEquals(6,button(page,"取消").getTop());
@@ -1372,6 +1376,8 @@ public class WorkspaceParityTest {
                 }
             }
             render(pad,"peer-options-820");
+            layout(pad,820,650);
+            render(pad,"compare-menu");
             for(String action:List.of("重新授权","画面")) {
                 boolean authorization=action.equals("重新授权");
                 click(home,action);
@@ -1406,6 +1412,20 @@ public class WorkspaceParityTest {
                 render(page,authorization?"renew":"display");
                 layout(page,520,610);
                 render(page,authorization?"renew-tablet":"display-tablet");
+                if(authorization) {
+                    // The Android dialog caps the sheet at 560 dp including its gutters.
+                    // Center the actual view on the 820 x 650 reference surface.
+                    android.widget.FrameLayout surface=new android.widget.FrameLayout(tablet);
+                    surface.setBackgroundColor(0xff415064);
+                    container.removeView(page);
+                    surface.addView(page,new android.widget.FrameLayout.LayoutParams(
+                            560,ViewGroup.LayoutParams.WRAP_CONTENT,android.view.Gravity.CENTER));
+                    layout(surface,820,650);
+                    assertTrue(button(page,"桌面控制").getWidth()>=240);
+                    assertEquals(560,page.getWidth());
+                    render(surface,"compare-renew");
+                    surface.removeView(page);
+                }
                 layout(page,520,310);
                 render(page,authorization?"renew-short":"display-short");
                 org.robolectric.shadows.ShadowActivity shadow=org.robolectric.shadow.api.Shadow.extract(activity);

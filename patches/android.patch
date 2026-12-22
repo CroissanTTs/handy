@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..c0da0755432a309c2d3b3c237200fca13d0c933d 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..513ffaadecfa3070dc5395a94f7b335de43c79e4 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,47 @@
@@ -58,8 +58,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..c0da0755432a309c2d3b3c237200fca1
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.15.0-rc.33"
-+        versionCode = 72
++        versionName "0.15.0-rc.34"
++        versionCode = 73
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -17151,15 +17151,14 @@ index 0000000000000000000000000000000000000000..7942efaf33169a9f166bf47108107d32
 +}
 diff --git a/app/src/main/java/com/limelight/control/KeyboardSettings.java b/app/src/main/java/com/limelight/control/KeyboardSettings.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..9237ee68e505fa25a6938d05aaf46d56ec1ce775
+index 0000000000000000000000000000000000000000..8cdb484a90faf711e29ea6329677a8db184e602c
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/KeyboardSettings.java
-@@ -0,0 +1,635 @@
+@@ -0,0 +1,646 @@
 +package com.limelight.control;
 +
 +import android.app.AlertDialog;
 +import android.content.SharedPreferences;
-+import android.content.res.ColorStateList;
 +import android.graphics.Canvas;
 +import android.graphics.ColorFilter;
 +import android.graphics.LinearGradient;
@@ -17194,14 +17193,14 @@ index 0000000000000000000000000000000000000000..9237ee68e505fa25a6938d05aaf46d56
 +
 +import static com.limelight.ui.HandyUi.*;
 +
-+/** Apple 80, handy-design-v2.html#v80-keys. Both entry points use these
++/** Apple M18, KeyboardSettings.swift. Both entry points use these
 + * controller-local controls. No connection or input sink is passed in. */
 +final class KeyboardSettings extends LinearLayout {
 +    private final HandyUi ui;
 +    private final SharedPreferences prefs;
-+    private final LinearLayout preview,content,fields,sample,feedback;
++    private final LinearLayout preview,content,fields,sample,extraTrial;
 +    private final ScrollView scroll;
-+    private final Button layoutButton,macTab,windowsTab;
++    private final Button macTab,windowsTab;
 +    private final TextView choice;
 +    private final Switch effect;
 +    private final TextView reduction;
@@ -17210,7 +17209,7 @@ index 0000000000000000000000000000000000000000..9237ee68e505fa25a6938d05aaf46d56
 +    private final EnumMap<KeyboardOptions.Finish,Button> swatches=new EnumMap<>(KeyboardOptions.Finish.class);
 +    private AlertDialog owner;
 +    private KeyboardOptions options;
-+    private boolean mac,pinned,details;
++    private boolean mac,pinned,previewShift,expanded;
 +
 +    static String summary(HandyUi ui) {
 +        KeyboardOptions saved=new KeyboardOptions(ui,false);
@@ -17260,14 +17259,21 @@ index 0000000000000000000000000000000000000000..9237ee68e505fa25a6938d05aaf46d56
 +        this.ui=ui;this.mac=mac;this.session=session;
 +        prefs=preferences(ui.context);
 +        setOrientation(VERTICAL);
-+        setBackground(ui.shape(ui.panel,18,ui.thin));
++        setBackground(ui.shape(ui.base,18,ui.thin));
 +        if(Build.VERSION.SDK_INT>=28)setAccessibilityPaneTitle("配列与配色");
-+        preview=ui.column();
-+        ui.pad(preview,0,10);
 +        LinearLayout header=ui.row();
-+        ui.pad(header,16,0);
++        header.addView(new View(ui.context),ui.box(64,1));
 +        TextView title=ui.label("配列与配色",17,ui.ink,true);
 +        if(Build.VERSION.SDK_INT>=28)title.setAccessibilityHeading(true);
++        title.setGravity(Gravity.CENTER);
++        header.addView(title,ui.weight(1,WRAP));
++        Button done=ui.button("完成",QUIET,this::dismiss);
++        done.setTextColor(ui.accent);
++        ui.pad(done,2,0);
++        header.addView(done,ui.box(64,WRAP));
++        addView(header,ui.box(FILL,WRAP));
++        preview=ui.column();
++        ui.pad(preview,16,14);
 +        LinearLayout tabs=ui.row();
 +        tabs.setBackground(ui.shape(ui.rail,13,0));
 +        ui.pad(tabs,4,4);
@@ -17277,61 +17283,34 @@ index 0000000000000000000000000000000000000000..9237ee68e505fa25a6938d05aaf46d56
 +            ui.pad(tab,2,0);
 +            tabs.addView(tab,ui.weight(1,44));
 +        }
-+        if(getResources().getConfiguration().fontScale>1.15f||ui.width()<320) {
-+            header.setOrientation(VERTICAL);
-+            header.addView(title,ui.box(FILL,WRAP));
-+            ui.gap(header,5);
-+            header.addView(tabs,ui.box(FILL,WRAP));
-+        } else {
-+            header.addView(title,ui.weight(1,WRAP));
-+            header.addView(tabs,ui.box(176,WRAP));
-+        }
-+        preview.addView(header,ui.box(FILL,WRAP));
-+        ui.gap(preview,10);
++        preview.addView(tabs,ui.box(FILL,WRAP));
++        ui.gap(preview,12);
 +        sample=ui.column();
 +        preview.addView(sample,ui.box(FILL,WRAP));
 +        choice=ui.label("",15,ui.ink,true);
 +        choice.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
-+        feedback=ui.row();
-+        ui.pad(feedback,16,0);
++        extraTrial=ui.column();
 +        effect=new Switch(ui.context);
 +        effect.setText("按键下沉特效");
 +        effect.setTextColor(ui.ink);
-+        effect.setTextSize(14);
-+        effect.setMinimumHeight(ui.dp(48));
++        effect.setTextSize(16);
++        WorkspaceTools.styleSwitch(ui,effect);
++        effect.setMinimumHeight(ui.dp(44));
 +        effect.setSwitchPadding(ui.dp(8));
 +        effect.setOnCheckedChangeListener((view,enabled)->{
 +            if(options.travel==enabled)return;
 +            prefs.edit().putBoolean(KeyboardOptions.PRESS,enabled).apply();
 +            paintSample();
 +        });
-+        feedback.addView(effect,ui.box(FILL,WRAP));
 +        reduction=ui.label("系统已开启减弱动态效果，当前仅显示高亮。",13,ui.muted,false);
-+        ui.pad(reduction,16,0);
++        ui.pad(reduction,0,4);
 +        fields=ui.column();
-+        ui.pad(fields,16,2);
++        ui.pad(fields,16,0);
 +        content=ui.column();
 +        content.addView(preview,ui.box(FILL,WRAP));
-+        content.addView(feedback,ui.box(FILL,WRAP));
-+        content.addView(reduction,ui.box(FILL,WRAP));
 +        content.addView(fields,ui.box(FILL,WRAP));
 +        scroll=ui.scroll(content);
 +        addView(scroll,ui.rest());
-+        LinearLayout footer=ui.row();
-+        ui.pad(footer,8,6);
-+        layoutButton=ui.button("查看完整配列",QUIET,()->{
-+            details=!details;
-+            refresh();
-+            scroll.scrollTo(0,0);
-+        });
-+        Button done=ui.button("完成",QUIET,this::dismiss);
-+        for(Button item:new Button[]{layoutButton,done}) {
-+            item.setTextColor(ui.accent);
-+            ui.pad(item,4,0);
-+            item.setMaxLines(2);
-+            footer.addView(item,ui.weight(1,WRAP));
-+        }
-+        addView(footer,ui.box(FILL,WRAP));
 +        refresh();
 +    }
 +    @Override protected void onConfigurationChanged(android.content.res.Configuration configuration) {
@@ -17341,17 +17320,11 @@ index 0000000000000000000000000000000000000000..9237ee68e505fa25a6938d05aaf46d56
 +
 +    @Override protected void onMeasure(int widthSpec,int heightSpec) {
 +        // In short windows keep the whole page scrollable, including the sample.
-+        int width=MeasureSpec.getSize(widthSpec);
-+        // At 320 dp, seven 44 dp targets leave just 6 dp on each side.
-+        // Give the sample the spare space before enabling horizontal scrolling.
-+        LayoutParams plate=(LayoutParams)sample.getLayoutParams();
-+        int margin=details?ui.dp(16):Math.max(0,Math.min(ui.dp(16),(width-7*ui.dp(44))/2-ui.dp(6)));
-+        plate.leftMargin=plate.rightMargin=margin;
 +        boolean pin=MeasureSpec.getSize(heightSpec)>=ui.dp(480);
 +        if(pin!=pinned) {
 +            pinned=pin;
 +            ((ViewGroup)preview.getParent()).removeView(preview);
-+            (pin?this:content).addView(preview,0,ui.box(FILL,WRAP));
++            (pin?this:content).addView(preview,pin?1:0,ui.box(FILL,WRAP));
 +        }
 +        super.onMeasure(widthSpec,heightSpec);
 +    }
@@ -17359,6 +17332,7 @@ index 0000000000000000000000000000000000000000..9237ee68e505fa25a6938d05aaf46d56
 +    private void platform(boolean value) {
 +        if(mac==value)return;
 +        mac=value;
++        previewShift=false;
 +        refresh();
 +        scroll.scrollTo(0,0);
 +    }
@@ -17371,31 +17345,21 @@ index 0000000000000000000000000000000000000000..9237ee68e505fa25a6938d05aaf46d56
 +            tab.setBackground(ui.touch(active?ui.panel:0,10,active?ui.thin:0));
 +            tab.setTextColor(active?ui.accent:ui.muted);
 +        }
-+        layoutButton.setText(details?"返回配色":"查看完整配列");
-+        feedback.setVisibility(details?GONE:VISIBLE);
-+        if(!details)swatches();
 +        paintSample();
-+        if(!details)return;
 +        LinearLayout layout=card();
 +        if(mac)region(layout);
 +        else windows(layout);
-+        // Keep the standard keyboard header identical on phones and tablets.
-+        // Android's additional input page is available from this secondary view.
-+        LinearLayout extra=card();
-+        Switch actions=new Switch(ui.context);
-+        actions.setText("在电脑键盘显示「操作」");
-+        actions.setTextSize(15);
-+        actions.setTextColor(ui.ink);
-+        actions.setMinimumHeight(ui.dp(48));
-+        actions.setSwitchPadding(ui.dp(12));
-+        actions.setChecked(options.extendedActions);
-+        tintActions(actions);
-+        actions.setOnCheckedChangeListener((button,enabled)->{
-+            prefs.edit().putBoolean(KeyboardOptions.EXTENDED_ACTIONS,enabled).apply();
-+            tintActions(actions);
-+        });
-+        extra.addView(actions,ui.box(FILL,WRAP));
-+        note(extra,"在键盘右上角打开批量输出、常用按键和快捷操作。关闭后只显示标准工具。");
++        ui.gap(layout,8);
++        View divider=new View(ui.context);
++        divider.setBackgroundColor(ui.border);
++        layout.addView(divider,ui.box(FILL,1));
++        ui.gap(layout,4);
++        for(View row:new View[]{effect,reduction}) {
++            if(row.getParent() instanceof ViewGroup old)old.removeView(row);
++            layout.addView(row,ui.box(FILL,WRAP));
++        }
++        swatches();
++        updateSelection();
 +        if(mac) {
 +            LinearLayout lettering=card();
 +            heading(lettering,"键帽文字");
@@ -17414,12 +17378,45 @@ index 0000000000000000000000000000000000000000..9237ee68e505fa25a6938d05aaf46d56
 +            lettering.addView(edit,ui.box(FILL,48));
 +        }
 +        note(fields,"设置保存在这台设备上。连接电脑时，Handy 会按被控系统选择对应的键盘。");
++        extensions();
++        ui.gap(fields,28);
 +    }
 +
-+    private void tintActions(Switch actions) {
-+        if(Build.VERSION.SDK_INT<23)return;
-+        actions.setThumbTintList(ColorStateList.valueOf(actions.isChecked()?ui.accent:ui.second));
-+        actions.setTrackTintList(ColorStateList.valueOf(actions.isChecked()?ui.accentLine:ui.control));
++    // Keep optional Android controls after the shared Apple layout. The
++    // two-row v80 color demo remains a local-only extended trial.
++    private void extensions() {
++        Button toggle=ui.button("Android 扩展",QUIET,()->{});
++        toggle.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
++        ui.pad(toggle,0,0);
++        fields.addView(toggle,ui.box(FILL,WRAP));
++        LinearLayout extra=card();
++        Switch actions=new Switch(ui.context);
++        actions.setText("在电脑键盘显示「操作」");
++        actions.setTextSize(15);
++        actions.setTextColor(ui.ink);
++        actions.setMinimumHeight(ui.dp(48));
++        actions.setSwitchPadding(ui.dp(12));
++        actions.setChecked(options.extendedActions);
++        WorkspaceTools.styleSwitch(ui,actions);
++        actions.setOnCheckedChangeListener((button,enabled)->
++                prefs.edit().putBoolean(KeyboardOptions.EXTENDED_ACTIONS,enabled).apply());
++        extra.addView(actions,ui.box(FILL,WRAP));
++        note(extra,"在键盘右上角打开批量输出、常用按键和快捷操作。关闭后只显示标准工具。");
++        if(extraTrial.getParent() instanceof ViewGroup old)old.removeView(extraTrial);
++        extra.addView(extraTrial,ui.box(FILL,WRAP));
++        toggle.setOnClickListener(v->{
++            expanded=!expanded;
++            showExtensions(toggle,extra);
++        });
++        showExtensions(toggle,extra);
++    }
++
++    private void showExtensions(Button toggle,LinearLayout extra) {
++        extra.setVisibility(expanded?VISIBLE:GONE);
++        toggle.setCompoundDrawablesRelative(null,null,
++                MobileIcons.drawable(ui.context,expanded?"chevron.up":"chevron.down",16,ui.muted),null);
++        toggle.setContentDescription(expanded?"收起 Android 扩展":"展开 Android 扩展");
++        if(expanded&&extraTrial.getChildCount()==0)extendedPreview();
 +    }
 +
 +    // Keep the focused swatch and switch attached when only the sample changes.
@@ -17427,15 +17424,16 @@ index 0000000000000000000000000000000000000000..9237ee68e505fa25a6938d05aaf46d56
 +        options=new KeyboardOptions(ui,mac);
 +        choice.setText(options.finish.family.title+" · "+options.finish.title);
 +        effect.setChecked(options.travel);
-+        if(Build.VERSION.SDK_INT>=23) {
-+            effect.setThumbTintList(ColorStateList.valueOf(options.travel?ui.accent:ui.second));
-+            effect.setTrackTintList(ColorStateList.valueOf(options.travel?ui.accentLine:ui.control));
-+        }
-+        reduction.setVisibility(!details&&options.reduceMotion?VISIBLE:GONE);
++        reduction.setVisibility(options.reduceMotion?VISIBLE:GONE);
 +        if(choice.getParent() instanceof ViewGroup old)old.removeView(choice);
 +        sample.removeAllViews();
-+        if(details)layoutPreview();
-+        else palettePreview();
++        layoutPreview();
++        extraTrial.removeAllViews();
++        if(expanded)extendedPreview();
++        updateSelection();
++    }
++
++    private void updateSelection() {
 +        for(KeyboardOptions.Finish item:swatches.keySet()) {
 +            Button tile=swatches.get(item);
 +            boolean active=item==options.finish;
@@ -17447,10 +17445,10 @@ index 0000000000000000000000000000000000000000..9237ee68e505fa25a6938d05aaf46d56
 +
 +    private LinearLayout card() {
 +        LinearLayout card=ui.column();
-+        ui.pad(card,12,10);
-+        card.setBackground(ui.shape(ui.panel,14,ui.thin));
++        ui.pad(card,16,12);
++        card.setBackground(ui.shape(ui.panel,16,0));
 +        fields.addView(card,ui.box(FILL,WRAP));
-+        ui.gap(fields,14);
++        ui.gap(fields,20);
 +        return card;
 +    }
 +    private void heading(LinearLayout parent,String title) {
@@ -17488,9 +17486,9 @@ index 0000000000000000000000000000000000000000..9237ee68e505fa25a6938d05aaf46d56
 +
 +    // The two seven-unit rows and the double-width final key are the
 +    // v80-keys trial area. No shortcuts or transport callbacks live here.
-+    private void palettePreview() {
++    private void extendedPreview() {
 +        LinearLayout rows=ui.column();
-+        rows.setContentDescription("试按键帽，不发送输入");
++        rows.setContentDescription("扩展试按键帽，不发送输入");
 +        rows.setMinimumWidth(ui.dp(44)*7);
 +        for(String[] tokens:new String[][]{{"Q","W","E","R","T","Y","U"},{"A","S","D","F","G","ENTER"}}) {
 +            LinearLayout row=ui.row();
@@ -17505,15 +17503,9 @@ index 0000000000000000000000000000000000000000..9237ee68e505fa25a6938d05aaf46d56
 +        HorizontalScrollView across=new HorizontalScrollView(ui.context);
 +        across.setFillViewport(true);
 +        across.addView(rows,new HorizontalScrollView.LayoutParams(WRAP,WRAP));
-+        sample.setBackground(surface());
-+        ui.pad(sample,6,6);
-+        LinearLayout line=ui.row();
-+        ui.pad(line,6,4);
-+        choice.setTextColor(options.colors.onPlate);
-+        line.addView(choice,ui.weight(1,WRAP));
-+        line.addView(ui.label("试按",12,options.colors.onPlate,false));
-+        sample.addView(line,ui.box(FILL,WRAP));
-+        sample.addView(across,ui.box(FILL,WRAP));
++        extraTrial.setBackground(surface());
++        ui.pad(extraTrial,6,6);
++        extraTrial.addView(across,ui.box(FILL,WRAP));
 +    }
 +
 +    private GradientDrawable surface() {
@@ -17524,29 +17516,48 @@ index 0000000000000000000000000000000000000000..9237ee68e505fa25a6938d05aaf46d56
 +        return background;
 +    }
 +    private void layoutPreview() {
-+        sample.setBackground(null);
-+        ui.pad(sample,0,0);
-+        LinearLayout plate=ui.column();
-+        ui.pad(plate,8,8);
-+        plate.setBackground(surface());
++        sample.setBackground(surface());
++        ui.pad(sample,10,10);
 +        LinearLayout title=ui.row();
-+        int ink=options.colors.onPlate;
-+        title.addView(ui.label(options.finish.family.title+" · "+options.finish.title,14,ink,true),ui.weight(1,WRAP));
-+        title.addView(ui.label("试按",12,ink,false));
-+        plate.addView(title,ui.box(FILL,WRAP));
-+        ui.gap(plate,7);
-+        LinearLayout row=ui.row();
-+        HorizontalScrollView across=new HorizontalScrollView(ui.context);
-+        across.setFillViewport(true);
++        choice.setTextColor(options.colors.onPlate);
++        title.addView(choice,ui.weight(1,WRAP));
++        title.addView(ui.label("试按",12,options.colors.onPlate,false));
++        sample.addView(title,ui.box(FILL,WRAP));
++        ui.gap(sample,10);
++
++        // Five equal keys until the letters reach 84 dp. Shift and Return
++        // share any remaining width, up to 132 dp each. Only sub-220 dp
++        // viewports need to scroll. This preview never receives an input sink.
++        LinearLayout row=new LinearLayout(ui.context) {
++            @Override protected void onMeasure(int widthSpec,int heightSpec) {
++                int min=ui.dp(44), maxLetter=ui.dp(84), maxEnd=ui.dp(132);
++                int available=MeasureSpec.getMode(widthSpec)==MeasureSpec.UNSPECIFIED?min*5:
++                        Math.max(min*5,MeasureSpec.getSize(widthSpec));
++                int used=Math.min(available,maxLetter*3+maxEnd*2);
++                int letter=Math.min(used/5,maxLetter);
++                int rest=used-letter*3;
++                for(int i=0;i<getChildCount();i++)
++                    getChildAt(i).getLayoutParams().width=i==0?rest/2:i==4?rest-rest/2:letter;
++                super.onMeasure(MeasureSpec.makeMeasureSpec(available,MeasureSpec.EXACTLY),heightSpec);
++            }
++        };
++        row.setOrientation(HORIZONTAL);
++        row.setGravity(Gravity.CENTER);
++        row.setContentDescription("试按键帽，不发送输入");
 +        DesktopKeyCap shift=new DesktopKeyCap(ui,"SHIFT",options,true);
++        shift.setSelected(previewShift);
 +        for(String token:new String[]{"SHIFT","A","C","V","ENTER"}) {
 +            DesktopKeyCap cap=token.equals("SHIFT")?shift:new DesktopKeyCap(ui,token,options,true);
-+            cap.setOnClickListener(v->shift.setSelected(v==shift&&!shift.isSelected()));
-+            row.addView(cap,new LayoutParams(ui.dp(44),ui.dp(52),cap==shift||token.equals("ENTER")?2:1));
++            cap.setOnClickListener(v->{
++                previewShift=v==shift&&!previewShift;
++                shift.setSelected(previewShift);
++            });
++            row.addView(cap,ui.box(44,52));
 +        }
++        HorizontalScrollView across=new HorizontalScrollView(ui.context);
++        across.setFillViewport(true);
 +        across.addView(row,new HorizontalScrollView.LayoutParams(WRAP,WRAP));
-+        plate.addView(across,ui.box(FILL,52));
-+        sample.addView(plate,ui.box(FILL,WRAP));
++        sample.addView(across,ui.box(FILL,52));
 +    }
 +
 +    private void windows(LinearLayout card) {
@@ -17565,7 +17576,7 @@ index 0000000000000000000000000000000000000000..9237ee68e505fa25a6938d05aaf46d56
 +        LinearLayout button=ui.row();
 +        button.addView(ui.label("键盘地区",15,ui.ink,true),ui.weight(1,WRAP));
 +        TextView current=ui.label(options.region.title,14,ui.accent,true);
-+        current.setCompoundDrawablesRelative(null,null,MobileIcons.drawable(ui.context,"chevron.down",14,ui.accent),null);
++        current.setCompoundDrawablesRelative(null,null,MobileIcons.drawable(ui.context,"chevron.up.chevron.down",14,ui.accent),null);
 +        current.setCompoundDrawablePadding(ui.dp(4));
 +        current.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);
 +        button.addView(current,ui.weight(1.5f,WRAP));
@@ -38581,7 +38592,7 @@ index 0000000000000000000000000000000000000000..7a07078fae60e9b3dc221e01ee040605
 +}
 diff --git a/app/src/main/java/com/limelight/control/TabletSessionTools.java b/app/src/main/java/com/limelight/control/TabletSessionTools.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..848c4dfb8171319feb55793e7f63bf6d7a0062bc
+index 0000000000000000000000000000000000000000..0fc9dc13a51b3d69464ecf2cfcc5289d932a26d4
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/TabletSessionTools.java
 @@ -0,0 +1,1148 @@
@@ -39350,11 +39361,11 @@ index 0000000000000000000000000000000000000000..848c4dfb8171319feb55793e7f63bf6d
 +    private TextView metric(LinearLayout content,String title,String symbol) {
 +        LinearLayout row=ui.row();
 +        row.setMinimumHeight(ui.dp(32));
-+        TextView name=ui.label(title,13,ui.muted,false);
-+        MobileIcons.leading(name,symbol,15);
++        TextView name=ui.label(title,16,ui.muted,false);
++        MobileIcons.leading(name,symbol,18);
 +        row.addView(name,ui.weight(1,WRAP));
 +        ui.gap(row,4);
-+        TextView value=ui.label("—",14,ui.ink,true);
++        TextView value=ui.label("—",16,ui.ink,false);
 +        value.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
 +        value.setFontFeatureSettings("tnum");
 +        value.setMaxWidth(ui.dp(124));
@@ -41497,10 +41508,10 @@ index 0000000000000000000000000000000000000000..52a3344edc498d44dbad41dd55e6ca0f
 +}
 diff --git a/app/src/main/java/com/limelight/control/WorkspaceTools.java b/app/src/main/java/com/limelight/control/WorkspaceTools.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..048ea949b5d953a3707e898234611b4a949fa709
+index 0000000000000000000000000000000000000000..af77cd4e0a531162f5edbac89e7317f439b04e10
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/WorkspaceTools.java
-@@ -0,0 +1,327 @@
+@@ -0,0 +1,330 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -41663,6 +41674,12 @@ index 0000000000000000000000000000000000000000..048ea949b5d953a3707e898234611b4a
 +        toggle.setMinimumHeight(ui.dp(54));
 +        toggle.setBackground(ui.touch(0,0,0));
 +        ui.pad(toggle,gutter,8);
++        styleSwitch(ui,toggle);
++        toggle.setChecked(preferences(context).getBoolean(key,initial));
++        toggle.setOnCheckedChangeListener((button,on)->preferences(context).edit().putBoolean(key,on).apply());
++        page.addView(toggle,ui.box(FILL,WRAP));
++    }
++    static void styleSwitch(HandyUi ui,Switch toggle) {
 +        toggle.setShowText(false);
 +        toggle.setSplitTrack(false);
 +        toggle.setSwitchMinWidth(ui.dp(54));
@@ -41678,9 +41695,6 @@ index 0000000000000000000000000000000000000000..048ea949b5d953a3707e898234611b4a
 +            track.addState(active?new int[]{android.R.attr.state_checked}:new int[]{},fill);
 +        }
 +        toggle.setTrackDrawable(track);
-+        toggle.setChecked(preferences(context).getBoolean(key,initial));
-+        toggle.setOnCheckedChangeListener((button,on)->preferences(context).edit().putBoolean(key,on).apply());
-+        page.addView(toggle,ui.box(FILL,WRAP));
 +    }
 +    private void settings() {
 +        title("本机与连接");

@@ -55,6 +55,38 @@ def test_each_apple_control_has_a_review_and_a_stable_address():
     assert next(r for r in rows if (r["page"], r["row"]) == ("M16", 6))["control"] == "收起键盘、弹出键盘"
 
 
+def test_mobile_review_links_still_point_into_their_android_class_and_test():
+    """Verify every citation using only tracked files, including after line shifts."""
+    directory = ROOT / "docs/collaboration"
+    audit = json.loads((directory / "android-v2-controls.json").read_text("utf-8"))
+    tag = audit["android"].rsplit("rc.", 1)[1]
+    assert tag.isdigit()
+    page = (directory / f"windows-apple-android-rc{tag}.md").read_text("utf-8")
+    rows = [line for line in page.splitlines() if re.match(r"^\| M\d\d\.\d+ ", line)]
+    assert len(rows) == len(audit["controls"])
+    patch = PATCH.splitlines()
+    files = {s.rsplit("/", 1)[-1]: i for i, s in enumerate(patch)
+             if s.startswith("+++ b/app/src/main/java/com/limelight/control/")}
+    tests = {}
+    for row, control in zip(rows, audit["controls"]):
+        key = f'{control["page"]}.{control["row"]}'
+        label = control["control"].replace("|", r"\|")
+        assert row.startswith(f"| {key} {label} | "), key
+        source, test = re.findall(r"\[([^\]]+)\]\(\.\./\.\./([^)]+)\)", row)
+        cls, first, last = re.fullmatch(r"(\w+\.java) (\d+)–(\d+)", source[0]).groups()
+        start, stop = map(int, re.fullmatch(r"patches/android\.patch#L(\d+)-L(\d+)", source[1]).groups())
+        base = files[cls] + 2
+        assert (start, stop) == (base + int(first), base + int(last)), key
+        assert 0 < start <= stop <= len(patch) and all(s.startswith("+") for s in patch[start-1:stop]), key
+        name, line = re.fullmatch(r"(\w+Test) (\d+)", test[0]).groups()
+        assert test[1] == f"tests/android/tablet/{name}.java#L{line}", key
+        if name not in tests:
+            tests[name] = (ROOT / f"tests/android/tablet/{name}.java").read_text("utf-8").splitlines()
+        body, index = tests[name], int(line) - 1
+        assert 0 <= index < len(body) and "void " in body[index], key
+        assert any("@Test" in s for s in body[max(0, index-4):index+1]), key
+
+
 def test_every_action_points_to_real_vector_artwork():
     icons = re.findall(r'^\+\s+case "([^"]+)": return R\.drawable\.(handy(?:77|_ui)_\w+);$', PATCH, re.M)
     assert len(icons) == len(dict(icons)) == 99

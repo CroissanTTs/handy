@@ -55,6 +55,15 @@ public class SessionChromeParityTest {
             root.layout(0,0,w,h);
         }
     }
+    private static void compare(View root,String name,int w,int h) throws Exception {
+        int lastW=root.getWidth(),lastH=root.getHeight();
+        try {
+            layout(root,w,h);
+            render(root,"compare-"+name);
+        } finally {
+            layout(root,lastW,lastH);
+        }
+    }
     private static void render(View root,String name) throws Exception {
         render(root,name,null);
     }
@@ -1124,6 +1133,7 @@ public class SessionChromeParityTest {
                 assertEquals(size[0],rail.getX()+rail.getWidth(),.5f);
                 assertEquals((size[1]-size[2])/2f,rail.getY()+30,.5f);
                 if(size[0]==390)render(root,"folded-"+theme);
+                if(size[0]==1180&&size[1]==820)render(root,"compare-screen-"+theme);
                 click(rail,"展开工具栏");
             }
             tools.close();
@@ -1216,6 +1226,7 @@ public class SessionChromeParityTest {
         layout(root,1024,768);
         assertEquals(316,flyout(root).getWidth());
         render(root,"resolution-1024");
+        compare(root,"resolution",1180,820);
         old.performClick();
         assertEquals(1,clicks[0]);
         tools.close();
@@ -1246,6 +1257,7 @@ public class SessionChromeParityTest {
         required(root,"还原画面");
         assertNull(find(root,"旋转"));
         render(root,"picture-768");
+        compare(root,"video",1180,820);
         field(a,"rateKbps",512);
         assertTrue(tools.show("画面 · 接收 1280 × 720\n电脑已在本地调整，以本地设置为准",
                 new String[]{"设置"},new Runnable[]{NONE},null));
@@ -1266,6 +1278,8 @@ public class SessionChromeParityTest {
         assertTrue(required(root,"标准").isSelected());
         assertEquals(298,flyout(root).getHeight());
         render(root,"pointer-390");
+        compare(root,"mouse",1180,820);
+        compare(root,"shortmouse",667,320);
         View touch=required(root,"使用触控");
         assertFalse(touch.isSelected());
         assertTrue(required(root,"使用鼠标").isSelected());
@@ -1362,11 +1376,15 @@ public class SessionChromeParityTest {
             required(root,text);
         assertNull(find(root,"累计 8 MB"));
         assertNull(find(root,"分阶段诊断"));
+        for(String label:new String[]{"TCP 往返","123 KB/s"})
+            assertEquals(16f,((TextView)required(root,label)).getTextSize(),.01f);
         render(root,"signal-1024");
+        compare(root,"signal",820,650);
         click(root,"详细诊断");
         layout(root,1024,768);
         assertEquals(536,panel.getWidth());
         render(root,"diagnostics-1024");
+        compare(root,"diag",820,650);
         required(root,"累计 8 MB");
         required(root,"分阶段诊断");
         assertNull(find(root,"设置"));
@@ -1392,6 +1410,11 @@ public class SessionChromeParityTest {
         assertTrue(tools.status("累计 0 B","暂无样本"));
         layout(root,320,568);
         render(root,"signal-320-light");
+        tools.rate("712.6 KB/s","60 帧/秒","累计 8 MB");
+        layout(root,320,568);
+        for(String item:new String[]{"下载","712.6 KB/s","接收帧率","60 帧/秒"})
+            assertEquals(item,1,((TextView)required(root,item)).getLineCount());
+        render(root,"signal-320-rate");
         assertEquals(44,required(root,"关闭连接状态").getWidth());
         tools.close();
     }
@@ -1535,6 +1558,7 @@ public class SessionChromeParityTest {
             assertNotNull(temp.getCompoundDrawablesRelative()[0]);
             render(screen,"waiting-tablet");
             screen.setTemporary(false);
+            compare(screen,"loading",820,650);
             layout(screen,568,320);
             assertNull(find(screen,"临时连接 · 不保存配对"));
             assertEquals(View.GONE,((ViewGroup)heading.getParent()).getChildAt(0).getVisibility());
@@ -1562,6 +1586,7 @@ public class SessionChromeParityTest {
             assertEquals(12,bar.getTop());
             assertTrue(cancel.getWidth()>=44&&cancel.getHeight()>=44);
             render(screen,"recovering");
+            compare(screen,"recovery",820,650);
             screen.showFailure("certificate",-2,"",false,false);
             screen.setTemporary(true);
             screen.showFailure("authorization",-4,"",false,false);
@@ -1883,6 +1908,12 @@ public class SessionChromeParityTest {
         held.owner.clear();
         held.tools.toolsCollapsed=false;
         held.tools.railY=.71f;
+        // Robolectric may reuse the class loader across separate Applications.
+        // Its previous weakly-held activities must not count as this app's windows.
+        Field observer=OfficeSessionMenu.class.getDeclaredField("visibility");
+        observer.setAccessible(true);
+        Object previous=observer.get(null);
+        observer.set(null,null);
         try {
             assertFalse(OfficeSessions.park(page,held));
             for(String name:new String[]{"displayPaused","pauseWanted","pauseNegotiated","displayStage","suspended"}) {
@@ -1891,9 +1922,7 @@ public class SessionChromeParityTest {
                 f.setBoolean(held.connection,true);
             }
             assertTrue(OfficeSessions.park(page,held));
-            Field f=OfficeSessionMenu.class.getDeclaredField("visibility");
-            f.setAccessible(true);
-            var callbacks=(Application.ActivityLifecycleCallbacks)f.get(null);
+            var callbacks=(Application.ActivityLifecycleCallbacks)observer.get(null);
             callbacks.onActivityStopped(page);
             ShadowLooper.idleMainLooper(2,TimeUnit.SECONDS);
             assertSame(held,OfficeSessions.find(held.id));
@@ -1903,11 +1932,24 @@ public class SessionChromeParityTest {
             assertFalse(held.connection.acceptsDisplayFrames());
             assertFalse(held.tools.toolsCollapsed);
             assertEquals(.71f,held.tools.railY,.001f);
+            Activity list=Robolectric.buildActivity(Activity.class).get();
+            callbacks.onActivityStarted(list);
             callbacks.onActivityStopped(page);
+            ShadowLooper.idleMainLooper(121,TimeUnit.SECONDS);
+            assertSame(held,OfficeSessions.find(held.id));
+            callbacks.onActivityStopped(list);
             ShadowLooper.idleMainLooper(121,TimeUnit.SECONDS);
             assertNull(OfficeSessions.find(held.id));
             assertTrue(held.closed);
-        } finally {OfficeSessions.clear();held.close();}
+        } finally {
+            Object current=observer.get(null);
+            if(current!=null) {
+                page.getApplication().unregisterActivityLifecycleCallbacks((Application.ActivityLifecycleCallbacks)current);
+                page.getApplication().unregisterComponentCallbacks((android.content.ComponentCallbacks)current);
+            }
+            observer.set(null,previous);
+            OfficeSessions.clear();held.close();
+        }
     }
 
     private static OfficeActivity.Session samplePage(Activity list,int index,boolean view,boolean parked,String title)

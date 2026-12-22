@@ -97,8 +97,12 @@ public class DragBadgeUiTest {
     @Test @Config(sdk=34,qualifiers="sw390dp-w390dp-h820dp-port-mdpi")
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     public void badgeOnSyntheticCanvas() throws Exception {
+        drawBadge(390);
+        drawBadge(1180);
+    }
+    private void drawBadge(int width) throws Exception {
         badge.setDragging(true);
-        size(390,820);
+        size(width,820);
         TextView view=bubble();
         checkPlacement(view);
         assertEquals(108,view.getWidth());
@@ -107,7 +111,7 @@ public class DragBadgeUiTest {
         // during pre-draw, after the overlay positions it. Do not capture before it.
         int left=view.getLeft(),top=view.getTop();
         view.getViewTreeObserver().dispatchOnPreDraw();
-        android.graphics.Bitmap frame=android.graphics.Bitmap.createBitmap(390,820,android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Bitmap frame=android.graphics.Bitmap.createBitmap(width,820,android.graphics.Bitmap.Config.ARGB_8888);
         try {
             android.graphics.Canvas canvas=new android.graphics.Canvas(frame);
             canvas.drawColor(0xff415064);
@@ -125,7 +129,7 @@ public class DragBadgeUiTest {
             if(path!=null) {
                 java.io.File dir=new java.io.File(path);
                 if(!dir.isDirectory())assertTrue(dir.mkdirs());
-                try(var output=new java.io.FileOutputStream(new java.io.File(dir,"drag-390.png"))) {
+                try(var output=new java.io.FileOutputStream(new java.io.File(dir,"drag-"+width+".png"))) {
                     assertTrue(frame.compress(android.graphics.Bitmap.CompressFormat.PNG,100,output));
                 }
             }

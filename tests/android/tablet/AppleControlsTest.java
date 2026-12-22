@@ -295,6 +295,41 @@ public class AppleControlsTest {
             assertFalse(dialog.isShowing());
         } finally {panel.close();owner.pause().stop().destroy();}
     }
+    @Test @Config(qualifiers="sw820dp-w1180dp-h820dp-land-mdpi")
+    public void busyPromptOnTabletUsesTheCurrentTwoActionCard() throws Exception {
+        var controller=Robolectric.buildActivity(Activity.class).setup();
+        Activity a=controller.get();
+        HandyUi.preferences(a).edit().putString("theme","dark").commit();
+        AlertDialog dialog=DesktopAlerts.show(a,"设备使用中","另一台设备正在控制「工作室主机」。继续将断开它的桌面连接。",
+                ()->fail("no action"),"断开并连接",()->fail("no takeover"));
+        try {
+            advance(320);
+            int width=dialog.getWindow().getAttributes().width;
+            assertEquals(396,width);
+            View card=((ViewGroup)dialog.getWindow().findViewById(android.R.id.content)).getChildAt(0);
+            card.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(820,View.MeasureSpec.AT_MOST));
+            layout(card,width,card.getMeasuredHeight());
+            assertEquals(dialog.getButton(-2).getWidth(),dialog.getButton(-1).getWidth(),1f);
+            assertEquals("返回",dialog.getButton(-2).getText().toString());
+            assertEquals("断开并连接",dialog.getButton(-1).getText().toString());
+            render(card,"busy-tablet");
+            String folder=System.getProperty("handyTabletFrames");
+            if(folder==null)return;
+            Bitmap image=Bitmap.createBitmap(1180,820,Bitmap.Config.ARGB_8888);
+            try(FileOutputStream output=new FileOutputStream(new File(folder,"apple82-compare-busy.png"))){
+                Canvas c=new Canvas(image);
+                c.drawColor(0xff415064);
+                c.drawColor(0x66000000);
+                c.translate((1180-width)/2f,(820-card.getHeight())/2f);
+                card.draw(c);
+                assertTrue(image.compress(Bitmap.CompressFormat.PNG,100,output));
+            } finally {image.recycle();}
+        } finally {
+            dialog.dismiss();
+            controller.pause().stop().destroy();
+        }
+    }
     @Test public void alertsUseOneSafeExitAndNeverDoubleSubmit()throws Exception {
         var controller=Robolectric.buildActivity(Activity.class).setup();
         Activity page=controller.get();

@@ -1,5 +1,9 @@
 # 在独立 Android 模拟器验证画面与输入
 
+Android RC 34 的 `DesktopKeyboardTest` 从设置页和已建立会话两处进入同一页。检查最窄 44 dp、键高 52 dp 的五键试按，切换 Windows 与 Mac 后重置试按状态。按键下沉特效、选色、展开 Android 扩展均不接通远端输入。用 `deck-m18-pcprefs-light.png` 和 `deck-m18-bookprefs-light.png` 对照两张 Apple 原稿。
+
+同尺寸对照沿用现有的渲染开关。平板占用提示 `apple82-compare-busy.png` 与重新授权 `workspace-compare-renew.png` 使用真实控件，放在合成背景上展示弹窗大小。状态以当前 M10 的授权要求为准。另检查 320 dp 窄屏有具体读数时的布局，恢复提示、侧栏、鼠标与触控和 72、86 键扩展均保留手机与平板用例。
+
 Android RC 33 在 `tablet/KeyboardParityTest.java` 模拟 Ctrl 与左右 Shift 连续选择、恢复原组合、撤销权限与重新授权。两个系统版本各用 Mac 和 Windows 两种模拟目标检查。启用离线渲染时，`cursor-tip-0.png`、`cursor-tip-1.png` 和 `cursor-tip-2.png` 分别为三档指针，以左上角为原点，热点为 (16, 16)。
 
 Android RC 32 在 `tablet/TabletUiTest.java` 复核 Apple 88 的光标形状与热点。覆盖 5 个窗口、3 种密度、4 种视口状态、3 档光标及两种权限下的指针绘制。JVM 的 `OfficeActivityLifecycleTest` 与 `OfficeDesktopLifecycleTest` 检查底图复用、累计确认顺序、源尺寸变化以及箭头轮廓复用，见[逐项依据](../../docs/collaboration/windows-apple-android-rc32.md)。

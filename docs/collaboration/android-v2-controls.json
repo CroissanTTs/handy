@@ -2,12 +2,12 @@
   "format": 1,
   "reference": {
     "repo": "CroissanTTs/handy",
-    "revision": "2e5073f9446e2788639027db27d7e8a7a90e64de",
+    "revision": "eadf0cb76399a10af19933495bf5884d049cdc56",
     "build": 88,
     "path": "docs/collaboration/handy-design-v2-controls.md",
     "sha256": "166bd72ac9ff1645c338e1f19d4b1fca40ed570418562b0b87e348914985c31d"
   },
-  "android": "0.15.0-rc.33",
+  "android": "0.15.0-rc.34",
   "scope": "移动控制端，手机与平板横竖屏。逐项比对设计、源码和所覆盖的自动化场景。没有将模拟截图视作实机验证。",
   "states": {
     "aligned": "控件和交互对齐",
@@ -147,7 +147,7 @@
     {"page":"M17","row":6,"control":"粘贴本机文字、剪贴板","state":"platform","evidence":"DesktopKeyboard 使用 Android 本机粘贴图标 44×44 和「剪贴板」58×44，未授权时同时隐藏。退回功能栏、切机或重新授权后旧按钮失效。InputDock 额外操作页也撤下本机粘贴，保留远端快捷键。iOS 15 用文字，16 起的虚线仅在设计样图标注系统槽位。"},
     {"page":"M17","row":7,"control":"键帽","state":"aligned","evidence":"DesktopKeys 以 44 dp 行高、44–72 dp 单位宽排布。DesktopKeyCap 为两类主机绘制四向箭头，Windows 空格键有字，Mac 留白。最多四个修饰键。设备不支持的键降至 36% 并禁用，按压动画不阻塞输入。"},
     {"page":"M18","row":1,"control":"虚拟键盘、配列与配色","state":"aligned","evidence":"KeyboardSettings.show 与会话入口共用本机设置，上限 620 dp，内容左右 16 dp。KeyboardOptions 分别保存 Windows、Mac，默认 86 键和中国大陆。"},
-    {"page":"M18","row":2,"control":"平台、试按","state":"platform","evidence":"KeyboardSettings 按 480 dp 高度固定或滚动预览。保留 V2 的 13 键试按和二级配列的 Shift、A、C、V、回车，键高 52、最窄 44，标题标明产品与配色。"},
+    {"page":"M18","row":2,"control":"平台、试按","state":"platform","evidence":"M18 与当前 iOS 同页。平台分段下依次为 Shift、A、C、V、回车，键高 52、最窄 44。高达 480 dp 固定预览，较短时整页滚动。Android 扩展另保留折叠的 13 键试按，所有试按仅在本机生效。"},
     {"page":"M18","row":3,"control":"键盘地区","state":"aligned","evidence":"KeyboardSettings.region 仅 Mac 显示五地区，香港另选英文、拼音、倉頡。DesktopKeyboard 按地区能力置灰，标识不改输入法。"},
     {"page":"M18","row":4,"control":"键盘配列","state":"aligned","evidence":"KeyboardSettings.windows 仅 Windows 显示 72、86、104 键分段，每格高 44，说明随配列改变，DesktopKeyboard 按本机选项更新。"},
     {"page":"M18","row":5,"control":"按键下沉特效","state":"aligned","evidence":"KeyboardSettings 的按键下沉特效整行可点，默认关。DesktopKeyCap 以 45/95 毫秒只移动键帽表面，Mac 1.5、Windows 3.5 dp。减弱动态时仅高亮并提示。"},
