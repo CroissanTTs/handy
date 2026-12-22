@@ -58,6 +58,35 @@ final class MacCaptureVideoTests: XCTestCase {
     }
 
     @MainActor
+    func testScaledSurfaceFollowsTheActualCaptureLimitAndWholeScene() throws {
+        guard #available(macOS 14, *) else { throw XCTSkip("Requires the streaming capture API") }
+        let original = try MacTestPicture.rgba(MacTestPicture.videoPlane(239, inputs: 69).image)
+        for (mode, limit) in [("opaque-900", MacCaptureLimit.balanced), ("opaque-720", .hd)] {
+            let geometry = try XCTUnwrap(MacCaptureGeometry(displayID: 1,
+                bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080),
+                pixelWidth: 1920, pixelHeight: 1080, limit: limit))
+            let source = try MacTestPicture.VideoSurfaces(mode: mode)
+            let picture = try source.picture(239, inputs: 69)
+            let w = Int(geometry.output.width), h = Int(geometry.output.height)
+            XCTAssertEqual(picture.image.width, w)
+            XCTAssertEqual(picture.image.height, h)
+            XCTAssertNotNil(picture.raster.opaqueVideoBuffer)
+            let scaled = try MacTestPicture.rgba(picture.image)
+            // Test marker bits, pixel boundaries, interior and the last row/column.
+            for y in [0, 4, 5, 6, 7, 10, 21, 27, h / 2, h - 1] {
+                for x in Array(stride(from: 0, to: w, by: 7)) + [w - 1] {
+                    let sx = (x * 2 + 1) * 1920 / (w * 2)
+                    let sy = (y * 2 + 1) * 1080 / (h * 2)
+                    let a = (y * w + x) * 4, b = (sy * 1920 + sx) * 4
+                    guard scaled[a..<(a + 4)] == original[b..<(b + 4)] else {
+                        return XCTFail("Unexpected scaled pixel at (\(x), \(y)) for \(mode)")
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
     func testSyntheticPoolMatchesTheWindowsGradientWithAndWithoutAnOpaqueTag() throws {
         guard #available(macOS 14, *) else { throw XCTSkip("Requires the streaming capture API") }
         for mode in ["pool", "opaque", "odd-copy", "odd-pool"] {

@@ -90,7 +90,7 @@ def test_weak_motion_is_an_explicit_release_check(monkeypatch):
 
 
 @pytest.mark.parametrize('rc', [31, 32])
-@pytest.mark.parametrize('source', [None, 'pool', 'opaque', 'odd-copy', 'odd-pool'])
+@pytest.mark.parametrize('source', [None, 'pool', 'opaque', 'odd-copy', 'odd-pool', 'opaque-900', 'opaque-720'])
 def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, rc, source):
     args = ['--rc15', f'--rc15-{rc}', '--sessions-only', 'video', '--release-motion', '--display-clock']
     if source:

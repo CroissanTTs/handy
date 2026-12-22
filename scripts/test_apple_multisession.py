@@ -366,11 +366,13 @@ def video16_response(viewer, downlink):
     from math import ceil
 
     source = os.environ.get("HANDY_PC_SYNTHETIC_SURFACE")
-    expected = (1661 if source in ("odd-copy", "odd-pool") else 1920, 1080)
+    expected = {"opaque-900": (1600, 900), "opaque-720": (1280, 720)}.get(
+        source, (1661 if source in ("odd-copy", "odd-pool") else 1920, 1080))
+    probes = [((48 + n * 32) * expected[1] // 1080, 16 * expected[1] // 1080) for n in range(8)]
 
     def marker(image):
         assert image.size == expected
-        return sum(1 << n for n in range(8) if image.getpixel((48 + n * 32, 16))[0] > 127)
+        return sum(1 << n for n, point in enumerate(probes) if image.getpixel(point)[0] > 127)
 
     def p95(values):
         return round(sorted(values)[ceil(.95 * len(values)) - 1], 2)

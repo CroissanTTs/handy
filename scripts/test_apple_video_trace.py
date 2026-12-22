@@ -6,14 +6,14 @@ from scripts.apple_video_trace import Receipt, feedback_rows, motion_trace, sche
 MS = 1_000_000
 
 
-@pytest.mark.parametrize("source, value", [("pool", 1), ("opaque", 2)])
+@pytest.mark.parametrize("source, value", [("pool", 1), ("opaque", 2), ("opaque-900", 2), ("opaque-720", 2)])
 def test_source_counts_join_accepted_frames_only(source, value):
     from scripts.apple_video_trace import surface_report
     presented = list(range(10, 970))
     sources = [[n, value if n >= 12 else 1] for n in range(9, 972)]
     report = surface_report(source, sources, presented)
     assert f"synthetic={source}" in report
-    assert ("direct_ack=958 pool_ack=2" if source == "opaque" else "direct_ack=0 pool_ack=960") in report
+    assert ("direct_ack=958 pool_ack=2" if value == 2 else "direct_ack=0 pool_ack=960") in report
 
 
 @pytest.mark.parametrize("source, value", [("odd-copy", 3), ("odd-pool", 1)])
@@ -31,6 +31,7 @@ def test_odd_surface_counts_keep_the_copy_control_separate(source, value):
 
 @pytest.mark.parametrize("source, problem", [
     ("opaque", "wrong"), ("pool", "wrong"), ("opaque", "low"), ("pool", "missing"),
+    ("opaque-900", "wrong"), ("opaque-720", "wrong"),
     ("pool", "duplicate"), ("opaque", "bool"), ("pool", "other"), ("unsafe", "mode")
 ])
 def test_source_counts_reject_unverified_results(source, problem):

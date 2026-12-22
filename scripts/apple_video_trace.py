@@ -24,7 +24,7 @@ def video_due(n, clocked):
 
 def surface_report(source, records, observed):
     """Check which encoder path actually produced the frames accepted during the 16 s window."""
-    if source not in ("pool", "opaque", "odd-pool", "odd-copy") or len(observed) < 800:
+    if source not in ("pool", "opaque", "opaque-900", "opaque-720", "odd-pool", "odd-copy") or len(observed) < 800:
         raise ValueError("Invalid synthetic surface comparison")
     by_sequence = {}
     for row in records:
@@ -41,7 +41,7 @@ def surface_report(source, records, observed):
     # untagged source, software fallback or partial stream as a direct run.
     if ((source in ("pool", "odd-pool") and (direct or pool < .95 * len(kinds))) or
             (source == "odd-copy" and (direct or pool or copy < .95 * len(kinds))) or
-            (source == "opaque" and direct < .95 * len(kinds))):
+            (source.startswith("opaque") and direct < .95 * len(kinds))):
         raise ValueError("Expected video surface path was not exercised")
     return (f"video16 synthetic={source} direct_ack={direct} pool_ack={pool} "
             f"copy_ack={copy} other_ack={kinds.count(0)}")

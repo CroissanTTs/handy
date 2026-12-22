@@ -691,6 +691,8 @@ nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc
 
 对比 1661 × 1080 时，将两条回环命令末尾的参数分别换成 `--synthetic-surface odd-copy` 与 `--synthetic-surface odd-pool`。两者用 1920 × 1080 图案中从左边起的 1661 列。首列和所有输入标记位置不变。控制组复制后提交，实验组直接写入编码池，均不借用采集帧。控制端每帧检查解码宽高。只有硬件 H.264 计入 `copy_ack`、`pool_ack` 或 `direct_ack`，其余计入 `other_ack`。可把预热偏移 8 ms 换成 3 或 13 ms，按组分开记录。[奇数宽度结果](../../docs/collaboration/handy-frame-efficiency.md#保留原尺寸的编码缓冲)。
 
+比较 Mac 发送上限时，另将 `--synthetic-surface opaque` 分别改为 `--synthetic-surface opaque-900`、`--synthetic-surface opaque-720`。依次对应 1920 × 1080、1600 × 900、1280 × 720。测试保持完整合成图案和相同的运动时间线，接收端按尺寸复核输入标记。只在取得的缓冲上比较，未测系统采集缩放的时间或实际面板。记录性能核周期占比，避免把调度变化当成单纯的缩放收益。
+
 ## Windows RC 32 首次滚动与桌面切换
 
 固定 Windows RC 32 的隔离源码，编码和接收各使用一个编解码工作线程。一次只运行一条命令。沿用本节前面的 Python 环境，首轮 Swift 发布配置构建用时较长。电脑热状态异常或另有构建时先暂停。本组只用合成画面、临时身份和回环连接。

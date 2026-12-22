@@ -111,20 +111,26 @@ enum MacTestPicture {
     }
 
     private static func fillVideoPlane(_ pixels: UnsafeMutablePointer<UInt32>, step: Int, inputs: Int,
-                                       width: Int = 1920, pitch: Int = 1920) {
+                                       width: Int = 1920, height: Int = 1080, pitch: Int = 1920) {
+        // Keep all 240 × 135 cells when lowering the capture limit. Rounded
+        // cell boundaries match nearest-neighbour sampling at pixel centres.
+        // The original odd-width fixture still crops the right edge.
+        let columns = height == 1080 ? (width + 7) / 8 : 240
+        func edge(_ cell: Int) -> Int { (cell * height + 67) / 135 }
         for y in 0..<135 {
-            let row = pixels + y * pitch * 8
+            let top = edge(y)
+            let row = pixels + top * pitch
             let sy = (y + 135 - step / 3 % 135) % 135
-            for x in 0..<((width + 7) / 8) {
+            for x in 0..<columns {
                 let sx = (x + 240 - step % 240) % 240
                 let red = (sx * 5 + sy) & 255, green = (sy * 4 + sx) & 255, blue = (sx + sy) & 255
                 var pixel = UInt32(0xff000000 | red << 16 | green << 8 | blue)
                 if y < 4, (4..<36).contains(x) {
                     pixel = inputs & (1 << ((x - 4) / 4)) == 0 ? 0xff000000 : 0xffffffff
                 }
-                for i in 0..<min(8, width - x * 8) { row[x * 8 + i] = pixel }
+                for i in edge(x)..<min(width, edge(x + 1)) { row[i] = pixel }
             }
-            for i in 1..<8 { (row + i * pitch).update(from: row, count: width) }
+            for i in 1..<(edge(y + 1) - top) { (row + i * pitch).update(from: row, count: width) }
         }
     }
 
@@ -136,17 +142,23 @@ enum MacTestPicture {
         private let limit = [kCVPixelBufferPoolAllocationThresholdKey: 4] as CFDictionary
         private let color: CGColorSpace
         private let width: Int
+        private let height: Int
         private let opaque: Bool
         private let forceCopy: Bool
 
         init(mode: String) throws {
-            guard ["pool", "opaque", "odd-copy", "odd-pool"].contains(mode) else { throw PCDecoder.Failure.header }
-            width = mode.hasPrefix("odd-") ? 1661 : 1920
-            opaque = mode == "opaque"
+            switch mode {
+            case "opaque-900": (width, height) = (1600, 900)
+            case "opaque-720": (width, height) = (1280, 720)
+            case "odd-copy", "odd-pool": (width, height) = (1661, 1080)
+            case "pool", "opaque": (width, height) = (1920, 1080)
+            default: throw PCDecoder.Failure.header
+            }
+            opaque = mode.hasPrefix("opaque")
             forceCopy = mode == "odd-copy"
             color = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
             let settings: [CFString: Any] = [
-                kCVPixelBufferWidthKey: width, kCVPixelBufferHeightKey: 1080,
+                kCVPixelBufferWidthKey: width, kCVPixelBufferHeightKey: height,
                 kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
                 kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary
             ]
@@ -163,7 +175,7 @@ enum MacTestPicture {
                   let value else { throw PCDecoder.Failure.image }
             let rowBytes = CVPixelBufferGetBytesPerRow(value)
             guard rowBytes >= width * 4, rowBytes.isMultiple(of: 4),
-                  rowBytes * 1080 <= CVPixelBufferGetDataSize(value) else { throw PCDecoder.Failure.image }
+                  rowBytes * height <= CVPixelBufferGetDataSize(value) else { throw PCDecoder.Failure.image }
             CVBufferRemoveAllAttachments(value)
             CVBufferSetAttachment(value, kCVImageBufferCGColorSpaceKey, color, .shouldPropagate)
             if opaque {
@@ -174,9 +186,9 @@ enum MacTestPicture {
                 defer { CVPixelBufferUnlockBaseAddress(value, []) }
                 guard let start = CVPixelBufferGetBaseAddress(value) else { throw PCDecoder.Failure.image }
                 fillVideoPlane(start.assumingMemoryBound(to: UInt32.self), step: step, inputs: inputs,
-                               width: width, pitch: rowBytes / 4)
+                               width: width, height: height, pitch: rowBytes / 4)
             }
-            var result = try HostPicture(raster: MacDisplayRaster(buffer: value, width: width, height: 1080), cursor: nil)
+            var result = try HostPicture(raster: MacDisplayRaster(buffer: value, width: width, height: height), cursor: nil)
             #if HANDY_VIDEO_TIMING
             result.forceVideoCopy = forceCopy
             #endif

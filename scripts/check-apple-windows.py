@@ -204,8 +204,8 @@ def main():
                         help="publish synthetic video surfaces at 60 Hz independently of desktop sampling")
     parser.add_argument("--source-age-ms", type=int, choices=(3, 8, 13),
                         help="shift the artificial display once during warm-up for matched phase comparisons")
-    parser.add_argument("--synthetic-surface", choices=("pool", "opaque", "odd-copy", "odd-pool"),
-                        help="compare tight 1920 or padded 1661 pixel synthetic video inputs against Windows RC 31 or RC 32")
+    parser.add_argument("--synthetic-surface", choices=("pool", "opaque", "odd-copy", "odd-pool", "opaque-900", "opaque-720"),
+                        help="compare 1080p, 900p, 720p or padded 1661 pixel inputs against Windows RC 31 or RC 32")
     parser.add_argument("--timer-only", action="store_true",
                         help="keep the synthetic 60 Hz offers but disable source phase tracking in the fixture")
     parser.add_argument("--release-motion", action="store_true",
