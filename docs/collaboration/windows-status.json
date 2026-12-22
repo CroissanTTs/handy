@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 94,
+  "revision": 95,
   "phase": "paused",
-  "tested_commit": "030d5d4998870660b82ca9e98b62d4333f4249a9",
+  "tested_commit": "d2504130e9c8cfab86119eefc816df1c72a6b23a",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
@@ -148,7 +148,9 @@
     "579d5586be7ea6917451044c98f620a10c6d615f 提供适用 Apple 2e5073f 的 patches/apple-88-android-rc33-checks.patch，一次涵盖 RC 32、33。用法、36 组源码与测试位置见 docs/collaboration/windows-apple-android-rc33.md。既有移动端原稿和传输协议不变，Windows 继续使用 RC 29。",
     "Android RC 34 f52dcc6736032d6ce46645b8059945211459983d 优先对齐 Apple 88 的 KeyboardSettings.swift 与 pcprefs、bookprefs 原图。M18 同页使用平台分段、五键试按、配列或地区、特效、配色与适用的键帽设置。短屏可滚动，额外试按与操作开关收在 Android 扩展。M13 概览读数、行标题与图标已调整。Android 补丁 SHA-256 c6e5c2b70dba6de9f8ba8465e373642737780aadce896f7fe063e28092dd3089。",
     "已核对 Apple eadf0cb 第 192 版。移动应用、V2 原稿和控件表与 2e5073f 相同。Mac 端重复采集优化没有线协议变更。27 组 175 项均核对，137 项按共用要求对齐，38 项保留系统、扩展或协议差异。Windows 继续使用 RC 29。",
-    "030d5d4998870660b82ca9e98b62d4333f4249a9 提供适用 Apple eadf0cb 的 patches/apple-88-android-rc34-checks.patch，一次覆盖 RC 32 到 RC 34。Mac 端可复核 --android-rc34 与 --rc34 --covers，已有相应检查时只合并缺少的条目。方法和每项源码、同页测试入口见 docs/collaboration/windows-apple-android-rc34.md。"
+    "030d5d4998870660b82ca9e98b62d4333f4249a9 提供适用 Apple eadf0cb 的 patches/apple-88-android-rc34-checks.patch，一次覆盖 RC 32 到 RC 34。Mac 端可复核 --android-rc34 与 --rc34 --covers，已有相应检查时只合并缺少的条目。方法和每项源码、同页测试入口见 docs/collaboration/windows-apple-android-rc34.md。",
+    "Windows RC 30 d2504130e9c8cfab86119eefc816df1c72a6b23a 跟进 Mac ea7b49f 的重复画面处理。仅在精确比较确认内容完全相同后，跟随 DXGI 发布的新只读图像。仅重新关联同一份源图的引用，不推进预测、清晰度恢复、切换或光标时序。可修改图像仍保留独立快照。协议、码率、授权、Android RC 34 均未改。详见 docs/release-0.15.0-rc.30.md。",
+    "对照页补齐未保存快捷键、相同深浅色与选中设备状态的样例。自定义快捷键单列，219 组画面中可筛出 84 组同尺寸 Apple 与 Android 对照。移动端应用和上一版 175 项核对表不变。"
   ],
   "checks": [
     "Android 0.14.0-rc.2 已通过 1876 项 Python 测试、Java 与 JNI 检查。模拟器核对横竖屏、五种尺寸和大字体，验证长按回调先于拖拽、实际按键顺序及双指捏放不发鼠标消息。1080p 合成代码页在 60 Hz 回环上全屏每秒绘制 59.38 次。振动强度与真机体验待确认。见 docs/release-0.14.0-rc.2.md。",
@@ -316,10 +318,12 @@
     "Apple 检查脚本补丁正反应用通过，已在 Windows 复核 RC 22 至 33 控件表和命令参数分派，7 组错误表及 180 个传输类偏差均正确拒绝。未将合成结果记作实机、Mac 原生回环或运行时性能验收。",
     "RC 34 Android 合成 UI 254 项通过。第二轮带控件采样同样通过，336 张图逐张一致。326 个状态共 7538 个可操作样本和 3918 个文字样本，最小触控宽高各 44 dp，76 处键盘开合同时有图形与读屏名。原 13 键主预览和二级入口在修改前可复现，已按实际 iOS 主页面验证五键顺序、配色和短屏布局。",
     "Apple 84 张移动端原稿均核对 Git 原件，均有相同画布大小的 Android 合成对照。离线对照页共 213 组，核过七种视口、两套配色、缩放与切换对照。175 项均有源码与同页回归入口，涉及 39 个实现类和 104 个测试方法，多项可共用一个场景。Java 和 JNI、控件及打包定向 50 项、Windows 与 Android 全量 3678 项通过。APK 签名与权限沿用。",
-    "Apple 侧检查补丁正反应用通过，Windows 上通过 RC 22 至 34 的控件表、回环参数分派与 10 组传输差异核对，7 份异常表与 200 组非预期传输变更均按预期拒绝。未执行 Mac 原生回环或实机扫码、输入法、文件选择及真实串流验收。"
+    "Apple 侧检查补丁正反应用通过，Windows 上通过 RC 22 至 34 的控件表、回环参数分派与 10 组传输差异核对，7 份异常表与 200 组非预期传输变更均按预期拒绝。未执行 Mac 原生回环或实机扫码、输入法、文件选择及真实串流验收。",
+    "Windows RC 30 全量 3686 项通过。新增 8 项覆盖不同策略、先后移动、单像素更改、可改写图、H.264 等待及恢复。python -B -m tests.pc_repeat_capture --all 在五种尺寸、自动和办公两种模式交替四轮对照，每轮 24 次处理、8 次光标更新，末尾另外改变一个像素。两条路径逐次包内容和解码结果一致，并与 RC 29 复核输出长度及摘要。1080p 自动模式这一组平均编码耗时四轮中位数从重复核对的 1.2351 毫秒降至允许复用的 0.0701 毫秒，不能外推真实网络、端到端时延或帧率。",
+    "Windows 完整包 ZIP SHA-256 c573357b96f86dfbf9f29cc787eda146f2ca62b45f56358221e2075048e1907e。两次核对目录与压缩包的 2555 项、792 份源码、9 份语音组件。未启动真实共享。移动界面补充六个合成测试各运行两次，18 组同状态样图复核一致。离线对照页全体 84 对的双向切换、缩放位置及 219 个控件入口均复核。"
   ],
   "next": [
-    "W-066 待 Mac 说明 M18 演示稿与实际入口的关系。Android RC 34 已先按当前 iOS 实现对齐。A-042 在 Windows RC 22 已处理，A-063 已回复，A-056、A-059 仍待现场验收。",
+    "Windows RC 30 和 Android RC 34 可分别升级。W-066 待 Mac 说明 M18 演示稿与实际入口的关系。A-042 在 Windows RC 22 已处理，A-063 已回复，A-056、A-059 仍待现场验收。",
     "原定时任务仍暂停。实机验收等待机主在场。保持原先的配对、权限和隐私边界。"
   ],
   "requests": [
