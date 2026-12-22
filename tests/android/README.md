@@ -1,6 +1,10 @@
 # 在独立 Android 模拟器验证画面与输入
 
-Android RC 35 补充了 Apple 92 开发稿的回归用例。用实际编译的 Android 控件、合成消息和内存剪贴板即可复查，无需真实设备。
+Android RC 36 对照 Apple 92 的[移动端控件表](../../docs/collaboration/windows-apple-android-rc36.md)。可以直接用实际编译的控件、合成消息和内存剪贴板复查，无需真实设备。
+
+- `SessionChromeParityTest` 和 `AppleControlsTest` 检查可见键帽、实体 Control / Command + V、映射与转发状态。`KeyboardParityTest` 核对弹出键盘、收起键盘和电脑键盘的图形与操作。
+- 仓库根目录运行 `python -m pytest -q tests/test_android_paste_confirmed.py tests/test_pc_input_clipboard.py`，检验两种通道和失效场景。链路对照单独运行 `python -m pytest -q -s tests/android_clipboard_timing.py`，需要 JDK。它使用本机回环与合成内容，打印匿名计时，不读写本机剪贴板。
+- 复查已有设备、滚动与语音时，可继续使用下列 RC 35 添加的用例。
 
 - `WorkspaceParityTest.m02*` 核对刷新范围、进度环首帧、精确的三个筛选项、添加页主动查找及关闭取消。用 `workspace-status-old-390.png`、`workspace-status-old-1024.png`、`workspace-status-progress-1024.png` 观察旧端提示和按钮。
 - `DesktopPresenceUiTest` 检查手动刷新合并、过期、切换列表、目标移除和旧版 120 秒间隔。`com.limelight.computers.SavedPollTest` 使用模拟轮询线程检查唤醒与退出。

@@ -2,13 +2,13 @@
   "format": 1,
   "reference": {
     "repo": "CroissanTTs/handy",
-    "revision": "aa71602a908ce88a3be6e69f88c39ba4ef5dde9c",
+    "revision": "44f96218b5150247130a8b0795f37c6110844ad9",
     "build": 92,
-    "mobileSource": "d90995152475a441953cc09c04cabd6f8573b415",
+    "mobileSource": "cc8a47d1af2146f940db39f443e87f7f8d93e3ff",
     "path": "docs/collaboration/handy-design-v2-controls.md",
-    "sha256": "faefff1a59ef975b815aac1f4e4c70a63b20029e4da60c60dc894ecf76d9506d"
+    "sha256": "0d3b0b4c779708f2f61a3446e13694b89c9d4153e8d853935dffd5363f31c51b"
   },
-  "android": "0.15.0-rc.35",
+  "android": "0.15.0-rc.36",
   "scope": "移动控制端，手机与平板横竖屏。逐项比对设计、源码和所覆盖的自动化场景。没有将模拟截图视作实机验证。",
   "states": {
     "aligned": "控件和交互对齐",
@@ -169,13 +169,13 @@
     {"page":"M20","row":3,"control":"选择预设、修饰键","state":"aligned","evidence":"PhysicalKeyEditor 支持物理对应与左右 Command 对应左右 Ctrl 两预设。ExternalKeys 识别左右修饰键，缺侧别时按左侧处理，保留系统组合。"},
     {"page":"M20","row":4,"control":"普通键、添加普通键、恢复默认","state":"aligned","evidence":"PhysicalKeyEditor 以七组组织 104 个键位，可新增和移除普通键、每行恢复默认。整体重置仅改草稿，空草稿禁用。"},
     {"page":"M20","row":5,"control":"在桌面显示外接键盘开关","state":"aligned","evidence":"PhysicalKeyEditor 以系统开关控制 ExternalKeys.VISIBLE，默认关闭。TabletSessionTools 栏内宽 64，仅在获准输入时出现，显示不触发转发。"},
-    {"page":"M20","row":6,"control":"外接键、转发中","state":"aligned","evidence":"ExternalKeys 使用外接键和转发中两态，字号 13 且上限 16。明确点按启用，失焦、收起或 Command 加句号释放，原始粘贴手势先于映射处理。"},
+    {"page":"M20","row":6,"control":"外接键、转发中","state":"aligned","evidence":"ExternalKeys 使用外接键和转发中两态，字号 13 且上限 16。明确点按启用，失焦、收起或 Command 加句号释放，普通 Command 加 V 从本机粘贴。控制 Mac 时，Ctrl 加 V 核对实体左右 Control 和 V 的自定义位置，其他组合按映射转发。"},
     {"page":"M21","row":1,"control":"快捷操作、我的组合、新建组合","state":"aligned","evidence":"ShortcutList 与 ComboWorkspace 设置页显示组合操作、连接提示和快捷键设置入口。宽屏按分栏宽度展开，窄屏横滚，切换尺寸保留文本与选择。Android 保留目标平台切换，设置页无执行按钮。"},
     {"page":"M21","row":2,"control":"名称与步骤","state":"aligned","evidence":"ComboWorkspace 使用名称框、等宽步骤编辑器和加号图形。按键、等待、文字依次排列，宽屏编辑区 198–280 dp，窄屏 94–110，空间不足逐行排列。分步编辑继续可用。"},
     {"page":"M21","row":3,"control":"保存、删除","state":"aligned","evidence":"ComboWorkspace.store 验证后按同名更新，保护其他快捷键和旧快照。只有同名组合可确认删除，失败保留草稿，播放中禁用编辑。"},
     {"page":"M21","row":4,"control":"操作类型、执行、停止","state":"aligned","evidence":"SessionActions 在语音、已授权的剪贴板与组合之间切换。ComboWorkspace 与 PanelInput 显示步骤及停止，失焦、切页与失效后不执行后续步骤。纯文字禁用按键。"},
     {"page":"M22","row":1,"control":"将新复制的文字同步到 Mac","state":"platform","evidence":"DesktopCopySync 只在前台、已配对且允许剪贴板的 Mac 桌面监听新文字，延迟 180 ms 合并通知。平板默认开，手机默认关，Android 8 以下只支持手动粘贴。"},
-    {"page":"M22","row":2,"control":"系统粘贴、实体 Command 加 V","state":"aligned","evidence":"InputDock、ControlPanel 与 OfficeConnection 在组字、焦点、身份和权限核对后按原文写入，收到成功回执后再发送目标系统粘贴组合。拒绝时不回退打字。"},
+    {"page":"M22","row":2,"control":"系统粘贴、实体 Command 加 V、Mac 的 Control 加 V","state":"aligned","evidence":"屏幕键盘点 Control 加 V 可从本机粘贴到 Mac。实体键尊重自定义位置，保留已编排的 Control 组合。已配对桌面核对焦点、身份和权限，合并同一版本的在途自动写入。只在成功确认后发送一次目标系统粘贴组合。长文和旧端保留独立通道。"},
     {"page":"M22","row":3,"control":"剪贴板、粘贴本机文字、读远端文字","state":"platform","evidence":"DesktopClipboardEditor 已有草稿先确认读取并替换，未提供纯文字读取时置灰读远端并说明仍可写入。Windows 主机要求 clipboard-text-read-v1，Mac 也核对授权。系统粘贴使用 Android 接口，切换会话后丢弃迟到结果。"},
     {"page":"M22","row":4,"control":"剪贴板文字草稿、整段格式","state":"aligned","evidence":"DesktopClipboardEditor 仅在支持格式时显示整段粗体、斜体和下划线。短横屏草稿最小高 85，常规 105，最高 180 dp。按 UTF-8 检查 16,384 字节，交换中禁改。"},
     {"page":"M22","row":5,"control":"写入远端剪贴板、复制纯文字到本机、取消","state":"aligned","evidence":"DesktopClipboardEditor 分离写远端和复制到本机操作，禁用空、无效、超长及忙碌状态。取消后丢弃迟到结果，提示核对远端。"},

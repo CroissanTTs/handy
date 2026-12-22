@@ -1659,7 +1659,7 @@ public class SessionChromeParityTest {
         layout.preset(true);
         layout.assign(0x11e,0x130);
         layout.assign(0x12f,0x11e);
-        route.begin(layout);
+        route.begin(layout,true);
         layout.preset(false);
         int[] pasted={0};
         Runnable paste=()->pasted[0]++;
@@ -1690,6 +1690,53 @@ public class SessionChromeParityTest {
         stroke(route,KeyEvent.KEYCODE_V,47,0,paste);
         assertEquals(List.of(0x11e,-0x11e),sent);
         assertEquals(1,pasted[0]);
+    }
+
+    @Test public void macControlPasteRespectsThePhysicalSideAndNeverRewritesSavedControlKeys() {
+        List<Integer> sent=new ArrayList<>();
+        ExternalKeys.Forwarder route=new ExternalKeys.Forwarder((key,down)->sent.add(down?key:-key));
+        PhysicalKeyEditor.Layout layout=new PhysicalKeyEditor.Layout();
+        int[] pasted={0};
+        Runnable paste=()->pasted[0]++;
+        int ctrl=KeyEvent.META_CTRL_ON;
+        route.begin(layout,true);
+        stroke(route,KeyEvent.KEYCODE_V,47,ctrl,paste);
+        stroke(route,KeyEvent.KEYCODE_V,47,KeyEvent.META_META_ON,paste);
+        assertEquals(2,pasted[0]);assertTrue(sent.isEmpty());
+        assertTrue(PasteShortcut.keycap(true,new int[]{0x11d,0x12f}));
+        assertTrue(PasteShortcut.keycap(true,new int[]{0x19d,0x12f}));
+        assertFalse(PasteShortcut.target(true,new int[]{0x11d,0x12f}));
+        assertFalse(PasteShortcut.keycap(true,new int[]{0x11d,0x12a,0x12f}));
+        layout.assign(0x19d,0x138);
+        assertNull(layout.mappedControlPaste(true,false));
+        assertNotNull(layout.mappedControlPaste(false,false)); // No side is ambiguous.
+        route.begin(layout,true);
+        route.route(physical(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_CTRL_LEFT,29,ctrl),paste);
+        stroke(route,KeyEvent.KEYCODE_V,47,ctrl,paste);
+        route.route(physical(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_CTRL_LEFT,29,0),paste);
+        assertEquals(3,pasted[0]);assertTrue(sent.isEmpty());
+        route.route(physical(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_CTRL_RIGHT,97,ctrl),paste);
+        stroke(route,KeyEvent.KEYCODE_V,47,ctrl,paste);
+        route.route(physical(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_CTRL_RIGHT,97,0),paste);
+        assertEquals(List.of(0x138,0x12f,-0x12f,-0x138),sent);
+        sent.clear();
+        stroke(route,KeyEvent.KEYCODE_V,47,ctrl|KeyEvent.META_CTRL_RIGHT_ON,paste);
+        assertEquals(List.of(0x138,0x12f,-0x12f,-0x138),sent);
+        sent.clear();
+        layout.assign(0x12f,0x11e);
+        route.begin(layout,true);
+        stroke(route,KeyEvent.KEYCODE_V,47,ctrl,paste);
+        assertEquals(List.of(0x11d,0x11e,-0x11e,-0x11d),sent);
+        assertEquals(3,pasted[0]);
+        sent.clear();
+        stroke(route,KeyEvent.KEYCODE_V,47,KeyEvent.META_META_ON,paste);
+        assertEquals(4,pasted[0]);assertTrue(sent.isEmpty());
+        stroke(route,KeyEvent.KEYCODE_V,47,ctrl|KeyEvent.META_SHIFT_ON,paste);
+        assertEquals(List.of(0x11d,0x12a,0x11e,-0x11e,-0x11d,-0x12a),sent);
+        assertEquals(4,pasted[0]);
+        route.begin(layout,false);
+        stroke(route,KeyEvent.KEYCODE_V,47,ctrl,paste);
+        assertEquals(5,pasted[0]); // Existing Android-to-Windows shortcut.
     }
 
     private static MenuItem menuItem(Menu menu,String title) {

@@ -185,6 +185,8 @@ def test_reviewed_source_list_matches_product_inputs():
             'docs/collaboration/windows-apple-android-rc33.md', 'docs/release-android-0.15.0-rc.33.md',
             'docs/collaboration/windows-apple-android-rc34.md', 'docs/release-android-0.15.0-rc.34.md',
             'docs/collaboration/windows-apple-android-rc35.md', 'docs/release-android-0.15.0-rc.35.md',
+            'docs/collaboration/windows-apple-android-rc36.md', 'docs/release-android-0.15.0-rc.36.md',
+            'docs/release-0.15.0-rc.32.md', 'tests/android_clipboard_timing.py', 'tests/test_pc_input_clipboard.py',
             'docs/collaboration/android-v2-controls.json', 'tests/test_android_v2_controls.py',
             'scripts/check_mobile_design.py', 'tests/test_check_mobile_design.py',
             'tests/android/tablet/AppleControlsTest.java',
@@ -299,10 +301,10 @@ def test_names_and_transport_compatibility():
     assert release.EXECUTABLE in intro
     assert release.product_name(release.BUILD, True)+'.zip' in intro
     assert release.android_filename(release.BUILD) in intro
-    assert release.BUILD == '0.15.0-rc.31'
-    assert release.ANDROID_BUILD == '0.15.0-rc.35'
-    assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.31'
-    assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.31'
+    assert release.BUILD == '0.15.0-rc.32'
+    assert release.ANDROID_BUILD == '0.15.0-rc.36'
+    assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.32'
+    assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.32'
     with pytest.raises(TypeError):
         release.package(pc=True)
     for path in ('windows/start.cmd', 'windows/rtsp-10s-baseline.cmd', 'windows/rtsp-60s-test.cmd',
@@ -365,7 +367,7 @@ def test_fixture_archive_and_source_scope(tmp_path, voice, windows_only, with_vo
         if not (tmp_path/filename).exists():
             put(tmp_path/filename, b'fixture')
     put(tmp_path/'scripts/package-sources.txt', '\n'.join(files).encode())
-    put(tmp_path/'docs/release-0.15.0-rc.31.md', b'new release')
+    put(tmp_path/'docs/release-0.15.0-rc.32.md', b'new release')
     for private in ('scripts/unreviewed.py', 'windows/user.key', 'docs/personal.md', 'tests/.cache/test.py',
                     'android/local.properties', 'windows/__pycache__/host.pyc', 'voice/injected.dll'):
         put(tmp_path/private, b'private')
@@ -381,7 +383,7 @@ def test_fixture_archive_and_source_scope(tmp_path, voice, windows_only, with_vo
         assert {name for name in entries if name.startswith('voice/')} == (
             {'voice/' + name for name in voice} if with_voice else set())
         assert {name for name in entries if name.startswith('source/')} == {
-            'source/' + name for name in files + ['docs/release-0.15.0-rc.31.md']}
+            'source/' + name for name in files + ['docs/release-0.15.0-rc.32.md']}
         assert {x for x in entries if x.endswith('.exe')} == set()
         assert {'start.cmd', 'firewall.ps1', 'Handy-桌面交互验收.html'} <= entries
         if windows_only:

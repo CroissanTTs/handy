@@ -313,7 +313,7 @@ final class OfficeConnection {
     final List<String> sent=new ArrayList<>();
     java.util.function.BooleanSupplier current;
     boolean canPasteLocal(){return allowed;}
-    void pasteLocal(String text,java.util.function.Consumer<Runnable> main,
+    void pasteLocal(String text,long revision,java.util.function.Consumer<Runnable> main,
                     java.util.function.BooleanSupplier focused,java.util.function.Consumer<String> error) {
         if(!allowed||!focused.getAsBoolean())throw new AssertionError("inactive paste");
         sent.add(text);current=focused;

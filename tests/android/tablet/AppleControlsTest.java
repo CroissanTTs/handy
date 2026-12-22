@@ -246,8 +246,9 @@ public class AppleControlsTest {
         boolean[] valid={true};
         DesktopCopySync sync=new DesktopCopySync(page,new DesktopCopySync.Target(){
             public boolean current(){return valid[0];}
-            public void write(String value,java.util.function.BooleanSupplier current){
-                assertTrue(current.getAsBoolean());sent.add(value);
+            public void write(String value,long version,java.util.function.BooleanSupplier current){
+                assertEquals(manager.getPrimaryClipDescription().getTimestamp(),version);
+                assertTrue(version>0&&current.getAsBoolean());sent.add(value);
             }
         });
         HandyUi.preferences(page).edit().putBoolean("mac_clipboard_sync",true).commit();

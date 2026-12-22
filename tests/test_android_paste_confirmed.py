@@ -1,6 +1,8 @@
 """Paste on a synthetic PC-authenticated Android desktop. No system input or clipboard."""
 from concurrent.futures import ThreadPoolExecutor
 import subprocess
+import threading
+import uuid
 import time
 
 import pytest
@@ -19,7 +21,7 @@ def test_android_paste_payload_whitespace_and_envelope(java):
 
 
 @pytest.mark.parametrize('platform,mode', [
-    ('windows','ok'), ('macos','ok'), ('macos','inline-advertised'), ('macos','blur'), ('windows','switch'),
+    ('windows','ok'), ('macos','ok'), ('macos','blur'), ('windows','switch'),
     ('windows','permission'), ('macos','denied'), ('windows','unexpected'),
     ('macos','lost'), ('windows','close'), ('macos','cancel'),
     ('windows','exact'), ('macos','exact'), ('windows','oversize'), ('macos','oversize'),
@@ -28,13 +30,24 @@ def test_android_paste_payload_whitespace_and_envelope(java):
     ('windows','panel-write'), ('macos','panel-styled'), ('windows','panel-styled'),
     ('windows','panel-files'), ('windows','panel-revoked'), ('macos','panel-hidden'),
     ('windows','panel-cancel'), ('windows','panel-malformed'),
+    ('macos','auto-join'), ('macos','auto-only'), ('macos','auto-finished'),
+    ('macos','auto-denied'), ('macos','auto-other-id'), ('macos','forget'),
+    *(('macos','inline-'+case) for case in (
+        'ok','denied','failed','unexpected','overlong','wrong','timeout','duplicate','blur','switch','close','cancel','forget',
+        'exact','escaped','panel-write','panel-read','panel-styled','auto-join','auto-only','auto-finished',
+        'auto-denied','auto-other-id','auto-other-text','auto-blur','auto-split','auto-stale')),
+    *(('windows','inline-'+case) for case in (
+        'ok','denied','exact','escaped','panel-write','panel-read','panel-styled','permission')),
 ])
 def test_confirmed_paste_only_on_original_authorized_desktop(service, java, platform, mode, monkeypatch):
     receiver, _, _, _, inputs, _, directory = service
     setup(receiver)
-    inline = mode == 'inline-advertised'
-    if inline:
-        mode = 'ok'
+    offered = mode.startswith('inline-')
+    mode = mode.removeprefix('inline-')
+    auto = mode.startswith('auto-')
+    attached = threading.Event()
+    receiver._input_clipboard_enabled = offered
+    receiver._desktop_available = lambda: True
     sent, written = [], []
     requests = record_requests(receiver, monkeypatch)
     original = receiver._write
@@ -44,10 +57,14 @@ def test_confirmed_paste_only_on_original_authorized_desktop(service, java, plat
     source = exact if mode in ('exact', 'text') else '联调 🖱\n下一行'
     sheet = mode.startswith('panel-')
     sends_clipboard = mode not in ('permission', 'oversize', 'text', 'panel-old', 'panel-revoked')
-    pastes = mode in ('ok', 'exact')
+    inline = offered and sends_clipboard and mode not in ('exact', 'escaped', 'panel-read', 'panel-styled')
+    pastes = mode in ('ok', 'exact', 'escaped', 'duplicate', 'auto-join', 'auto-finished')
+    count = 2 if mode == 'auto-finished' else 1
     reads = []
-    if sheet:
+    if sheet or auto:
         source = block
+    if mode == 'escaped':
+        source = '\n' * 4096
 
     def events():
         return [v for device in inputs for v in device.events if v['type'] == 'key']
@@ -68,7 +85,11 @@ def test_confirmed_paste_only_on_original_authorized_desktop(service, java, plat
                 raise ValueError('File selections are not text')
             return block
         assert not events() and value.encode() == source.encode()
-        if mode == 'denied':
+        if auto and mode != 'auto-finished':
+            assert attached.wait(5)
+        if mode in ('denied', 'auto-denied'):
+            raise PermissionError('Memory only')
+        if mode == 'failed':
             raise OSError('Memory only')
         written.append(value)
 
@@ -82,13 +103,38 @@ def test_confirmed_paste_only_on_original_authorized_desktop(service, java, plat
         if kind == b'J':
             if value.get('type') == 'ready':
                 value = dict(value, platform=platform)
-                if inline:
-                    assert {'input-v1', 'clipboard-v1'} <= set(value['capabilities'])
-                    value['capabilities'] = [*value['capabilities'], 'clipboard-input-v1']
+                if offered:
+                    assert ('clipboard-input-v1' in value['capabilities']) == sends_clipboard
                 if mode == 'panel-old' or platform == 'macos':
                     value['capabilities'] = [x for x in value['capabilities'] if x != 'clipboard-text-read-v1']
             if mode == 'panel-malformed' and value.get('type') == 'text':
                 value = dict(value, extra=True)
+            if value.get('type') == 'clipboard_result':
+                assert inline and not events()
+                if mode in ('denied', 'auto-denied', 'failed'):
+                    assert value['result'] == ('failed' if mode == 'failed' else 'denied')
+                else:
+                    assert value['result'] == 'ok' and written
+                    sent.append('ok')
+                # Swift UUID.uuidString is uppercase. The text is never echoed.
+                value = dict(value, id=value['id'].upper())
+                if mode == 'timeout':
+                    return
+                if mode == 'wrong':
+                    value['id'] = str(uuid.uuid4())
+                if mode == 'unexpected':
+                    value['extra'] = True
+                if mode == 'overlong':
+                    # Oversized JSON with otherwise valid fields.
+                    import json
+                    import struct
+                    raw = b'J' + json.dumps(value).encode() + b' ' * 256
+                    async with lock:
+                        writer.write(struct.pack('!I', len(raw)) + raw)
+                        await writer.drain()
+                    return
+                if mode == 'duplicate':
+                    await original(writer, lock, kind, value, *args, **kwargs)
             if value.get('type') == 'done':
                 assert written and not events()
                 sent.append('done')
@@ -115,6 +161,10 @@ def test_confirmed_paste_only_on_original_authorized_desktop(service, java, plat
                 assert receiver.pc_pairs.decide(row['id'], True,
                         access=pc_pairing.Access(control=True, files=True,
                                                 clipboard=mode not in ('permission','panel-revoked')))
+                if auto and mode != 'auto-finished':
+                    assert done.result(timeout=13).strip() == b'attached'
+                    attached.set()
+                    done = pool.submit(jvm.stdout.readline)
                 if done.result(timeout=13).strip() != b'finished':
                     pytest.fail(jvm.stderr.read().decode(errors='replace')[:500])
                 if pastes:
@@ -135,7 +185,8 @@ def test_confirmed_paste_only_on_original_authorized_desktop(service, java, plat
         [(modifier,True),(86,True),(86,False),(modifier,False)] if pastes else [])
     assert typed().encode() == (source.encode() if mode == 'text' else b'')
     assert [v['text'].encode() for _, v in requests if v['type'] == 'text'] == (
-        [source.encode()] if (not sheet and sends_clipboard) or mode in ('text','panel-write') else [])
+        [source.encode()] * count if not inline and (
+            (not sheet and sends_clipboard) or mode in ('text','panel-write')) else [])
     if sheet:
         is_read = sends_clipboard and mode not in ('panel-write','panel-styled')
         assert len(reads) == int(is_read)
@@ -144,11 +195,15 @@ def test_confirmed_paste_only_on_original_authorized_desktop(service, java, plat
         assert [v for _, v in requests if v['type']=='styled'] == (
             [dict(type='styled', text=block, runs=[dict(start=0,length=len(block.encode('utf-16-le'))//2,
                                                       style=7)])] if mode=='panel-styled' else [])
-    expected = [source] if sends_clipboard and mode != 'denied' and (
+    expected = [source] * count if sends_clipboard and mode not in ('denied','failed','auto-denied') and (
         not sheet or mode in ('panel-write','panel-styled')) else []
     assert written == expected and len(sent) == len(expected)
     proof = [(reader, p['codec']) for reader, p in requests if p['type']=='pc_auth']
     assert [codec for _, codec in proof] == (['pair', 'adaptive-v4', 'input-v1'] +
-                                             (['clipboard-v1'] if sends_clipboard else []))
+                                             (['clipboard-v1'] * count if sends_clipboard and not inline else []))
     assert len(set(reader for reader, _ in proof)) == len(proof)
-    assert not any(r['type'] == 'clipboard_write' for _, r in requests)
+    writes = [(reader, r) for reader, r in requests if r['type'] == 'clipboard_write']
+    assert len(writes) == (count if inline else 0)
+    assert len({uuid.UUID(r['id']) for _, r in writes}) == len(writes)
+    for reader, r in writes:
+        assert reader is proof[2][0] and r['text'].encode() == source.encode()

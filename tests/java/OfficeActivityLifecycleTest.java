@@ -201,6 +201,7 @@ public final class OfficeActivityLifecycleTest {
                     void close(){closed=true;}
                 }
                 static PcIdentity open(android.content.Context c,String h,java.security.cert.X509Certificate p,String id){return new PcIdentity();}
+                static java.util.function.BooleanSupplier clipboardSession(String client){return ()->true;}
                 String auth(String host,String nonce,String codec,String session){return "pc_auth";}
             }
             """);
@@ -305,7 +306,7 @@ public final class OfficeActivityLifecycleTest {
                 void setTemporaryPcPeer(PcProof proof){setPcPeer(proof);pcFiles=false;}
                 boolean manualDesktop,ended;
                 DesktopRelease release;
-                void setSavedPcPeer(PcProof proof,boolean manual){setPcPeer(proof);manualDesktop=manual;}
+                void setSavedPcPeer(PcProof proof,boolean manual,java.util.function.BooleanSupplier guard){setPcPeer(proof);manualDesktop=manual;}
                 boolean remoteEnded(){return ended;}
                 DesktopRelease takeDesktopRelease(){DesktopRelease v=release;release=null;return v;}
                 public boolean canReconfigure(){return !pc&&version2;}
@@ -537,7 +538,7 @@ public final class OfficeActivityLifecycleTest {
         sources.compute("com/limelight/control/SessionOverlay.java",(key,s)->s.replace("boolean fullMouse(){return true;}",
                 "Boolean fineScroll;void desktopScroll(boolean fine){fineScroll=fine;}TrackpadInput.Direct direct;boolean browse;void desktopMode(Runnable choose,boolean b,TrackpadInput.Direct d){direct=d;browse=b;}void reserveKeyboard(int bottom,int end){}boolean fullMouse(){return !browse;}"));
         sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("EditorListener l,OfficeConnection connection)","EditorListener l,OfficeConnection connection,OfficeConnection localPaste)"));
-        sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("public int textOpens;","public int textOpens,pastes;void pasteHere(){pastes++;}"));
+        sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("public int textOpens;","public int textOpens,pastes;void pasteHere(){pastes++;}int[] mappedControlPaste(android.view.KeyEvent event){return null;}"));
         sources.compute("com/limelight/control/OfficeDesktopView.java",(key,s)->s.replace("public void fitToScreen(){}",
                 "final DesktopViewport viewport=new DesktopViewport(); DesktopViewport viewport(){return viewport;}boolean canBrowse(){return true;}public void fitToScreen(){}"));
         // The real dialog is exercised by SessionChromeParityTest. Retain its

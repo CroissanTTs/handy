@@ -283,6 +283,7 @@ class _SplitSession:
     """One authenticated display and one input TLS stream. Owned by the event loop."""
     def __init__(self, cert, view, ready, worker):
         self.cert, self.view, self.ready, self.worker = cert, view, ready, worker
+        self.input_clipboard = None
         self.announced, self.bound, self.finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
         self.blocked = False
         self.replacement = self.fence = None
@@ -362,6 +363,69 @@ def _split_config(value, permitted=None):
     if not control and (value.get('adapt') is not False or 'display_target' in value):
         raise _SessionError(-2, 'Display changes not granted')
     return value, control
+
+
+class _InputClipboard:
+    """One pending write on the authorized input stream. Never inject a key here."""
+    def __init__(self, receiver, split, reader, writer, lock):
+        self.host, self.split, self.reader = receiver, split, reader
+        self.writer, self.lock = writer, lock
+        self.inbox = asyncio.Queue(maxsize=1)
+        self.closed = threading.Event()
+
+    async def reply(self, token, result):
+        await self.host._write(self.writer, self.lock, b'J',
+                               dict(type='clipboard_result', id=token, result=result))
+
+    async def submit(self, request):
+        # Reserve on the receiver loop, before waiting for I/O. Never queue
+        # behind another clipboard operation, including a legacy text or file read.
+        host = self.host
+        if host._pc_clipboard_owner is not None:
+            await self.reply(request['id'], 'denied')
+            return
+        host._pc_clipboard_owner = self
+        if host._release_desktop is not None:
+            host._release_desktop.clear()
+        self.inbox.put_nowait((request, self.split.worker.retired, time.monotonic() + 4))
+
+    def release(self):
+        if self.host._pc_clipboard_owner is self:
+            self.host._pc_clipboard_owner = None
+
+    def close(self):
+        self.closed.set()
+        self.release()
+
+    def authorize(self, retired, until):
+        host, side = self.host, self.split
+        view, worker = side.view, side.worker
+        viewer, lease, active = host.pc_viewer, view.pc_lease, host._release_desktop
+        if (self.closed.is_set() or retired.is_set() or time.monotonic() >= until
+                or host._pc_clipboard_owner is not self or host._pc_clipboard_view is not view
+                or viewer is None or viewer[0] != side.cert or viewer[1] is not view.claim or not viewer[3]
+                or lease is None or lease.public != side.cert or not lease.access.clipboard
+                or view.split is not side or not side.bound.is_set() or side.finished.is_set() or side.blocked
+                or view.worker is not worker or not worker.ready.is_set() or not side.ready.is_set()
+                or worker.closed.is_set() or worker.failed.is_set() or not view.first_packet
+                or not view.config['display'] or (view.pause is not None and view.pause.blocked)
+                or (active is not None and active.requested.is_set())
+                or self.reader.at_eof() or self.reader.exception() is not None or self.writer.is_closing()
+                or host.reviewing_files() or host.pc_pairs.reviews() or not host._desktop_available()):
+            raise PermissionError('Inactive clipboard input')
+        lease.check(refresh=True)
+
+    async def run(self):
+        from windows import pc_clipboard
+        while True:
+            request, retired, until = await self.inbox.get()
+            try:
+                result = await pc_clipboard.input_write(request['text'], partial(self.authorize, retired, until))
+                await self.reply(request['id'], result)
+            finally:
+                # Do not retain even a successful write while waiting for the next one.
+                del request
+                self.release()
 
 
 class _DisplayPause:
@@ -971,6 +1035,7 @@ async def _wait_claim_release(released):
 
 class OfficeReceiver:
     pc_split = True
+    allow_input_clipboard = True
     display_release_timeout = .4
 
     remember_device_hints = True
@@ -990,6 +1055,8 @@ class OfficeReceiver:
         self.mobile_clipboard = mobile_clipboard if input_factory is None else None
         self.pc_viewer = None
         self._pc_clipboard_view = None
+        self._pc_clipboard_owner = None
+        self._input_clipboard_enabled = input_factory is None
         self.capture_factory = capture_factory or (lambda: _default_capture(self._log))
         self.input_factory = input_factory or _default_input
         self.pc_input_totals = None
@@ -1214,6 +1281,14 @@ class OfficeReceiver:
         try:
             value = json.loads(raw[1:].decode('utf-8'), object_pairs_hook=_json_object,
                                parse_constant=lambda _: (_ for _ in ()).throw(ProtocolError('Invalid constant')))
+            if type(value) is dict and value.get('type') == 'clipboard_write':
+                # Bound the received JSON itself, including escapes and whitespace.
+                if (length - 1 > 8192 or set(value) != {'type', 'id', 'text'}
+                        or not isinstance(value['id'], str)
+                        or not re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', value['id'])
+                        or not isinstance(value['text'], str) or not value['text']
+                        or '\0' in value['text'] or len(value['text'].encode('utf-8')) > 4096):
+                    raise ProtocolError('Invalid input clipboard write')
         except (UnicodeError, ValueError, RecursionError) as exc:
             raise ProtocolError('Invalid JSON') from exc
         if type(value) is not dict:
@@ -1360,7 +1435,7 @@ class OfficeReceiver:
             return 'temporary_access'
         if self.reviewing_files() or self.pc_pairs.reviews():
             return 'approval_pending'
-        if self._release_transfers:
+        if self._release_transfers or self._pc_clipboard_owner is not None:
             return 'transfer_active'
         if self._active:
             legacy = self._name_sessions.get(self._active)
@@ -1555,6 +1630,9 @@ class OfficeReceiver:
         # No await between checking the ticket and claiming it. A rejected
         # second socket must not tear down or replace the first input owner.
         split.bound.set()
+        if (self.allow_input_clipboard and self._input_clipboard_enabled and
+                'clipboard-input-v1' in split.view.pc_ready.get('capabilities', ())):
+            split.input_clipboard = _InputClipboard(self, split, reader, writer, lock)
         last_seen = [time.monotonic()]
         tasks = []
         try:
@@ -1573,6 +1651,8 @@ class OfficeReceiver:
                      asyncio.create_task(split.resize_confirmations(
                          lambda msg: self._write(writer, lock, b'J', msg))),
                      asyncio.create_task(split.finished.wait())]
+            if split.input_clipboard is not None:
+                tasks.append(asyncio.create_task(split.input_clipboard.run()))
             active = self._release_desktop
             if active is not None and active.compatible and active.view is split.view:
                 tasks.append(asyncio.create_task(active.requested.wait()))
@@ -1585,6 +1665,9 @@ class OfficeReceiver:
                 task.result()
         finally:
             self._mobile_sessions.pop(session, None)
+            if split.input_clipboard is not None:
+                split.input_clipboard.close()
+                split.input_clipboard = None
             split.end()
             for task in tasks:
                 task.cancel()
@@ -1930,6 +2013,9 @@ class OfficeReceiver:
                 if clipboard:
                     from windows import pc_clipboard
                     authorize()
+                    if self._pc_clipboard_owner is not None:
+                        raise _SessionError(-8, 'Clipboard busy')
+                    self._pc_clipboard_owner = claim
                     source = self._pc_clipboard_view
                     owner = source.worker if source is not None else None
                     retired = owner.retired if owner else None
@@ -2092,6 +2178,10 @@ class OfficeReceiver:
                             if access.view and access.control and access.files:
                                 features.append('clipboard-runs-v1')
                                 self._pc_clipboard_view = view
+                                if (split_control and configuration['display'] and not visit and not selected_visit_name
+                                        and not self.pc_pairs.temporary_guest and self.allow_input_clipboard
+                                        and self._input_clipboard_enabled):
+                                    features.append('clipboard-input-v1')
                     view.pc_ready = dict(platform='windows', capabilities=features)
                 if (pc or mobile_pause) and version3 and not controller and configuration['display']:
                     view.pc_ready.setdefault('capabilities', []).append(DISPLAY_PAUSE)
@@ -2206,6 +2296,8 @@ class OfficeReceiver:
             closing.set()
             if claimed and visit:
                 self.pc_pairs.end_visit(visit)
+            if self._pc_clipboard_owner is claim:
+                self._pc_clipboard_owner = None
             if transfer:
                 self._release_transfers -= 1
             if active_desktop is not None and self._release_desktop is active_desktop:
@@ -2281,6 +2373,7 @@ class OfficeReceiver:
                     raise ProtocolError('Unexpected desktop end confirmation')
                 view.desktop_end_confirmed = True
                 continue  # Never an input, heartbeat or frame acknowledgment.
+            paste = value.get('type') == 'clipboard_write'
             pong = value.get('type') == 'pong'
             ack = value.get('type') == 'ack'
             config = value.get('type') == 'config'
@@ -2289,7 +2382,10 @@ class OfficeReceiver:
             display_pause = view.pause if view is not None else None
             if side and (config or ack or video_error):
                 raise ProtocolError('Unexpected media event on input channel')
-            if pause:
+            if paste:
+                if not side or view is None or view.split is None or view.split.input_clipboard is None:
+                    raise ProtocolError('Clipboard write requires a paired input channel')
+            elif pause:
                 if (side or display_pause is None or set(value) != {'type', 'paused'}
                         or type(value['paused']) is not bool):
                     raise ProtocolError('Invalid display pause')
@@ -2333,6 +2429,10 @@ class OfficeReceiver:
             if len(times) >= 500:
                 raise _SessionError(-1, 'Input rate exceeded')
             times.append(now)
+            if paste:
+                await view.split.input_clipboard.submit(value)
+                last_seen[0] = now
+                continue
             if pause:
                 display_pause.request(view, value['paused'])
                 last_seen[0] = now

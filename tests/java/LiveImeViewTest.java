@@ -17,12 +17,18 @@ public final class LiveImeViewTest {
     private static final class Receiver implements LiveImeView.Listener {
         boolean active = true;
         Runnable paste;
+        boolean mapped;
         int errors, dismissals;
         final List<String> sent = new ArrayList<>();
         public boolean active() { return active; }
         public void key(String key) { sent.add(key); }
         public void text(String value) { sent.add(":"+value); }
         public Runnable systemPaste() {return paste;}
+        public boolean mappedPaste(KeyEvent event) {
+            if(!mapped||!event.hasModifiers(KeyEvent.META_CTRL_ON))return false;
+            if(PasteShortcut.firstDown(event))sent.add("mapped");
+            return true;
+        }
         public void onError(String message) { errors++; }
         public void onDismiss() { dismissals++; }
         void expect(String... values) {
@@ -185,6 +191,11 @@ public final class LiveImeViewTest {
             check(!c.commitText("late",1));
         }
         BaseInputConnection c=attach(view);
+        r.mapped=true;
+        check(c.sendKeyEvent(hardware(KeyEvent.KEYCODE_V,KeyEvent.META_CTRL_ON,0)));
+        check(c.sendKeyEvent(hardware(KeyEvent.KEYCODE_V,KeyEvent.META_CTRL_ON,1)));
+        r.expect("mapped");
+        r.mapped=false;
         check(c.sendKeyEvent(hardware(KeyEvent.KEYCODE_V,KeyEvent.META_CTRL_ON|KeyEvent.META_SHIFT_ON,0)));
         check(c.sendKeyEvent(hardware(KeyEvent.KEYCODE_V,KeyEvent.META_META_ON|KeyEvent.META_SHIFT_ON,0)));
         check(c.sendKeyEvent(hardware(KeyEvent.KEYCODE_V,KeyEvent.META_CTRL_ON|KeyEvent.META_ALT_ON,0)));

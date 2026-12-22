@@ -221,6 +221,39 @@ def sequence():
     return c.WinDLL('user32').GetClipboardSequenceNumber()
 
 
+async def _write_authorized_text(value, authorize):
+    """The native worker rechecks under OpenClipboard and before publishing."""
+    stopped = threading.Event()
+
+    def guard():
+        if stopped.is_set() or authorize() is False or stopped.is_set():
+            raise PermissionError()
+
+    def publish():
+        guard()
+        clipboard(value)
+        guard()
+
+    snapshot = _incoming_text_guard.set(guard)
+    try:
+        await asyncio.to_thread(publish)
+        guard()
+    finally:
+        stopped.set()
+        _incoming_text_guard.reset(snapshot)
+
+
+async def input_write(value, authorize):
+    """A single receipt, independent of the keyboard and the media stream."""
+    try:
+        await _write_authorized_text(value, authorize)
+    except PermissionError:
+        return 'denied'
+    except (OSError, ValueError, c.ArgumentError):
+        return 'failed'
+    return 'ok'
+
+
 async def serve(data, writer, receive, send, authorize, *, check_active=None, authorize_styled=None):
     await send(dict(type='clipboard'))
     request = await receive()
@@ -312,20 +345,7 @@ async def serve(data, writer, receive, send, authorize, *, check_active=None, au
             raise ValueError()
         authorize()
         if isinstance(value, str) and authorize_styled is not None:
-            stopped = threading.Event()
-
-            def guard():
-                if stopped.is_set() or authorize_styled() is False or stopped.is_set():
-                    raise PermissionError()
-
-            guard()
-            snapshot = _incoming_text_guard.set(guard)
-            try:
-                await asyncio.to_thread(clipboard, value)
-                guard()
-            finally:
-                stopped.set()
-                _incoming_text_guard.reset(snapshot)
+            await _write_authorized_text(value, authorize_styled)
         else:
             await asyncio.to_thread(clipboard, value)
             authorize()

@@ -18,16 +18,20 @@ public final class PcConfirmedPasteTest implements OfficeConnection.Listener {
     final LinkedBlockingQueue<Runnable> main=new LinkedBlockingQueue<>();
     final AtomicInteger failures=new AtomicInteger();
     final OfficeConnection link;
+    final Context context;
+    final PcIdentity.Entry entry;
     volatile String error, note;
     static final String BLOCK="  甲  乙\n\n\n\t丙  \r\n\r\n丁　e\u0301🙂\n\n";
     static final String DENSE="\n".repeat(7900)+"\t".repeat(100)+BLOCK;
     static final String EXACT=" ".repeat(16384-DENSE.getBytes(StandardCharsets.UTF_8).length)+DENSE;
     boolean focused=true;
     PcConfirmedPasteTest(Context context,PcIdentity.Entry entry,int port) {
+        this.context=context;this.entry=entry;
         link=new OfficeConnection(context,entry.host,entry.pin,this,
                 (channel,host,pin,notify)->OfficeChannel.connect(channel,host,pin,notify,port));
         link.setSavedPcPeer((host,nonce,codec,session)->
-                PcIdentity.open(context,entry.host,entry.pin,entry.client).auth(host,nonce,codec,session),true);
+                PcIdentity.open(context,entry.host,entry.pin,entry.client).auth(host,nonce,codec,session),
+                true,PcIdentity.clipboardSession(entry.client));
     }
     public void onReady(int w,int h) {}
     public void onFrame(OfficeFrame frame) {link.acknowledgeFrame(frame.sequence);image.countDown();}
@@ -94,13 +98,99 @@ public final class PcConfirmedPasteTest implements OfficeConnection.Listener {
         check(operation.finish(expired,written,late)==ConfirmedPaste.Result.UNCONFIRMED);
         check(operation.finish(expired,written,late)==null);
     }
+    static void inputMatrix() throws Exception {
+        java.util.UUID id=java.util.UUID.randomUUID();
+        for(String text:Arrays.asList(BLOCK,"🙂".repeat(1024),"x".repeat(4096))) {
+            byte[] packet=OfficeAuth.inputClipboard(text,id);
+            check(packet!=null&&packet.length<=8192);
+            var parsed=OfficeAuth.parseMessage(packet);
+            check(parsed.size()==3&&"clipboard_write".equals(parsed.get("type"))&&
+                    id.toString().equals(parsed.get("id"))&&text.equals(parsed.get("text")));
+        }
+        check(OfficeAuth.inputClipboard("🙂".repeat(1024)+"a",id)==null);
+        check(OfficeAuth.inputClipboard("\n".repeat(4096),id)==null);
+        int base=OfficeAuth.inputClipboard("x",id).length-1;
+        String edge="\n".repeat((8192-base)/2)+((8192-base)%2==0?"":"x");
+        check(OfficeAuth.inputClipboard(edge,id).length==8192);
+        check(OfficeAuth.inputClipboard(edge+"x",id)==null);
+        for(String bad:Arrays.asList(null,"","\0","\ud800")) {
+            try {OfficeAuth.inputClipboard(bad,id);throw new AssertionError("invalid clipboard");}
+            catch(IOException expected){}
+        }
+        // A stalled writer cannot pick up an old marker after a cancellation.
+        ConfirmedPaste visible=new ConfirmedPaste();
+        OfficeInputQueue queue=new OfficeInputQueue(3);
+        ConfirmedPaste.Attempt old=visible.begin();
+        old.prepareInput(BLOCK,queue);
+        visible.cancel();
+        ConfirmedPaste.Attempt next=visible.begin();
+        next.prepareInput(BLOCK,queue);
+        check(visible.takeInput(queue.poll(),true)==null);
+        byte[] marker=queue.poll(),packet=visible.takeInput(marker,true);
+        check(packet!=null&&visible.takeInput(marker,true)==null);
+        String token=(String)OfficeAuth.parseMessage(packet).get("id");
+        visible.receipt(java.util.Map.of("type","clipboard_result","id",id.toString(),"result","denied"),100);
+        visible.receipt(java.util.Map.of("type","clipboard_result","id",token.toUpperCase(java.util.Locale.ROOT),"result","ok"),100);
+        visible.receipt(java.util.Map.of("type","clipboard_result","id",token,"result","denied"),100);
+        check(next.send(null,null,null,null,null,null)==ConfirmedPaste.Result.WRITTEN);
+        visible.cancel();
+        // A queued local write invalidated before dispatch must not be retried on another socket.
+        next=visible.begin();
+        next.prepareInput(BLOCK,queue);
+        check(visible.takeInput(queue.poll(),false)==null);
+        check(next.send(null,null,null,null,null,null)==ConfirmedPaste.Result.UNCONFIRMED);
+        visible.cancel();
+        for(int i=0;i<3;i++)check(queue.offer(new byte[]{1}));
+        next=visible.begin();
+        next.prepareInput(BLOCK,queue);
+        check(next.send(null,null,null,null,null,null)==ConfirmedPaste.Result.UNCONFIRMED);
+        visible.cancel();
+    }
+
+    void automatic(String mode) throws Exception {
+        boolean[] current={true};
+        link.syncText(BLOCK,41,main::add,()->current[0],message->failures.incrementAndGet());
+        Runnable first=null;
+        if(mode.equals("auto-finished"))first=waitReceipt();
+        if(!mode.equals("auto-only")) {
+            link.pasteLocal(mode.equals("auto-other-text")?"other":BLOCK,mode.equals("auto-other-id")?42:41,
+                            main::add,()->focused,message->failures.incrementAndGet());
+        }
+        if(mode.equals("auto-finished")) {first.run();first.run();}
+        if(mode.equals("auto-stale")) current[0]=false;
+        if(mode.equals("auto-blur"))focused=false;
+        if(!mode.equals("auto-finished")){System.out.println("attached");System.out.flush();}
+        Runnable receipt=waitReceipt();
+        if(mode.equals("auto-split")) {link.suspendInput(true);link.suspendInput(false);}
+        receipt.run();receipt.run();
+        check(failures.get()==(mode.equals("auto-other-id")||mode.equals("auto-other-text")||
+                mode.equals("auto-denied")?1:0));
+    }
+    /** Optional local timing probe. The parent samples both ends on one monotonic clock. */
+    void timing() throws Exception {
+        System.out.println("ready");System.out.flush();
+        for(long revision=1;;revision++) {
+            int mode=System.in.read();
+            if(mode=='!')return;
+            check(mode=='m'||mode=='s');
+            if(mode=='m')link.syncText(BLOCK,revision,main::add,()->true,s->failures.incrementAndGet());
+            link.pasteLocal(BLOCK,revision,main::add,()->true,s->failures.incrementAndGet());
+            waitReceipt().run();
+            check(failures.get()==0&&error==null);
+            System.out.println("queued");System.out.flush();
+        }
+    }
+
     void verify(String mode) throws Exception {
         link.start();
         try {
             check(image.await(6,TimeUnit.SECONDS));
             if(link.isVersion4())check(input.await(6,TimeUnit.SECONDS));
             check(error==null&&link.isInputChannelReady());
-            if(mode.startsWith("panel-")) {
+            if(mode.equals("timing")) {timing();return;}
+            if(mode.startsWith("auto-")) {
+                automatic(mode);
+            } else if(mode.startsWith("panel-")) {
                 boolean upload=mode.equals("panel-write")||mode.equals("panel-styled");
                 boolean unavailable=mode.equals("panel-old")||mode.equals("panel-revoked");
                 check(link.canReadClipboard()!=unavailable);
@@ -134,7 +224,7 @@ public final class PcConfirmedPasteTest implements OfficeConnection.Listener {
                 check(link.offerText(EXACT));
             } else {
                 check(link.canPasteLocal());
-                begin(mode.equals("exact")?EXACT:"联调 🖱\n下一行");
+                begin(mode.equals("exact")?EXACT:mode.equals("escaped")?"\n".repeat(4096):"联调 🖱\n下一行");
                 begin("duplicate");
                 check(failures.get()==1);
                 Runnable ui=waitReceipt();
@@ -143,9 +233,14 @@ public final class PcConfirmedPasteTest implements OfficeConnection.Listener {
                     case "switch":link.suspendInput(true);link.suspendInput(false);break;
                     case "cancel":link.cancelLocalPaste();break;
                     case "close":link.close();break;
+                    case "forget":
+                        var other=PcIdentity.clipboardSession("other");
+                        PcIdentity.forget(context,entry);
+                        check(!link.canPasteLocal()&&other.getAsBoolean());
+                        break;
                 }
                 ui.run();ui.run();
-                check(failures.get()==(mode.equals("denied")||mode.equals("unexpected")||mode.equals("lost")?2:1));
+                check(failures.get()==(Arrays.asList("denied","failed","unexpected","lost","timeout","wrong","overlong","forget").contains(mode)?2:1));
             }
             System.out.println("finished");System.out.flush();
             check(System.in.read()=='!');
@@ -153,6 +248,7 @@ public final class PcConfirmedPasteTest implements OfficeConnection.Listener {
     }
     public static void main(String[] args)throws Exception {
         matrix();
+        inputMatrix();
         if(args.length==0)return;
         Context context=new Context(new File(args[0]));
         int port=Integer.parseInt(args[1]);
