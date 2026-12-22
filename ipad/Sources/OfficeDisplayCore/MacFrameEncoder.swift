@@ -128,11 +128,43 @@ actor MacFrameEncoder {
         try copyNativeBGRA(MacDisplayRaster(image: image), into: context)
     }
 
+    enum NativeWrite: Equatable {
+        // No destination bytes were written. Keep the committed bitmap.
+        case unchanged
+        // The entire destination was written. Only complete tile bands
+        // already proved equal may be skipped when finding changes.
+        case copied(skipping: Int)
+    }
+
+    private static func matchingRows(_ source: UnsafeRawPointer, pitch: Int,
+                                     reference: CGContext) -> Int {
+        guard let old = reference.data else { return 0 }
+        let row = reference.bytesPerRow, height = reference.height
+        var y = 0
+        while y < height {
+            let end = min(y + 64, height)
+            if pitch == row {
+                if memcmp(source + y * row, old + y * row, (end - y) * row) != 0 { return y }
+            } else {
+                for line in y..<end {
+                    if memcmp(source + line * pitch, old + line * row, row) != 0 { return y }
+                }
+            }
+            y = end
+        }
+        return height
+    }
+
     /// ScreenCaptureKit supplies sRGB BGRA. In premultiplied storage its
     /// color channels are already the result of compositing over black.
     /// Generic images still require tight rows. Only a complete, unmodified
     /// surface may vouch for its padding. Never infer stride from a crop.
     static func copyNativeBGRA(_ raster: MacDisplayRaster, into context: CGContext) throws -> Bool {
+        try writeNative(raster, into: context, comparing: nil) != nil
+    }
+
+    static func writeNative(_ raster: MacDisplayRaster, into context: CGContext,
+                            comparing reference: CGContext?) throws -> NativeWrite? {
         let image = raster.image
         let w = image.width, h = image.height, pitch = image.bytesPerRow
         let order = CGBitmapInfo.byteOrder32Little.rawValue
@@ -148,7 +180,20 @@ actor MacFrameEncoder {
               context.bitmapInfo.rawValue == order | CGImageAlphaInfo.noneSkipFirst.rawValue,
               context.colorSpace?.name == CGColorSpace.sRGB,
               let data = image.dataProvider?.data, CFDataGetLength(data) == pitch * h,
-              let bytes = CFDataGetBytePtr(data) else { return false }
+              let bytes = CFDataGetBytePtr(data) else { return nil }
+        // Full equality against an opaque reference also proves the alpha
+        // byte. Differences (including skip bytes) still go through normal
+        // channel conversion. Padding never belongs to the visible rectangle.
+        var verified = 0
+        if pitch == raster.surfaceRowBytes, let reference, reference !== context,
+           reference.width == w, reference.height == h, reference.bytesPerRow == w * 4,
+           reference.bitsPerPixel == 32, reference.bitmapInfo == context.bitmapInfo,
+           reference.colorSpace?.name == CGColorSpace.sRGB {
+            verified = withExtendedLifetime((data, reference)) {
+                matchingRows(bytes, pitch: pitch, reference: reference)
+            }
+            if verified == h { return .unchanged }
+        }
         // Detach any snapshot taken for an earlier JPEG before writing
         // through the raw pointer. Never mutate the incoming surface.
         context.clear(CGRect(x: 0, y: 0, width: 1, height: 1))
@@ -160,7 +205,7 @@ actor MacFrameEncoder {
             vImageOverwriteChannelsWithScalar_ARGB8888(255, &source, &output, 0x01, vImage_Flags(kvImageDoNotTile))
         }
         guard result == kvImageNoError else { throw PCDecoder.Failure.image }
-        return true
+        return .copied(skipping: verified)
     }
 
     /// A CGContext borrowing a pool buffer is local to this encoder. Release
@@ -279,6 +324,10 @@ actor MacFrameEncoder {
         }
 
         mutating func draw(_ raster: MacDisplayRaster) throws {
+            _ = try draw(raster, comparing: nil)
+        }
+
+        mutating func draw(_ raster: MacDisplayRaster, comparing previous: Bitmap?) throws -> NativeWrite {
             let image = raster.image
             // Only draw() owns a context borrowing a CVPixelBuffer. It is
             // gone before unlock, and never created for a read-only mapping.
@@ -291,7 +340,12 @@ actor MacFrameEncoder {
             }
             defer { if mapping != nil { context.flush() } }
             fingerprints = nil
-            if try MacFrameEncoder.copyNativeBGRA(raster, into: context) { return }
+            let reference: CGContext?
+            if case .canvas(let prior) = previous?.storage { reference = prior }
+            else { reference = nil }
+            if let write = try MacFrameEncoder.writeNative(raster, into: context, comparing: reference) {
+                return write
+            }
             let rect = CGRect(x: 0, y: 0, width: width, height: height)
             switch image.alphaInfo {
             case .none, .noneSkipLast, .noneSkipFirst:
@@ -311,6 +365,7 @@ actor MacFrameEncoder {
             var destination = pixels
             guard vImageOverwriteChannelsWithScalar_ARGB8888(255, &pixels, &destination, 0x01,
                     vImage_Flags(kvImageDoNotTile)) == kvImageNoError else { throw PCDecoder.Failure.image }
+            return .copied(skipping: 0)
         }
 
         // Give thin light or dark strokes on a flat background more of the
@@ -337,14 +392,14 @@ actor MacFrameEncoder {
         }
 
         // Stop before PNG compression if too many blocks changed. A full V resets the cache.
-        func changes(from base: Bitmap) -> [Region]? {
+        func changes(from base: Bitmap, skipping verifiedRows: Int) -> [Region]? {
             // A context may detach its storage on a draw after makeImage(). Borrow only
             // during comparison, never retain the pointer across draws.
             let bytes = pixels, old = base.pixels
             var changes: [Region] = []
             var area = 0
             let row = width * 4
-            for y in stride(from: 0, to: height, by: 64) {
+            for y in stride(from: verifiedRows, to: height, by: 64) {
                 let h = min(64, height - y)
                 if memcmp(bytes + y * row, old + y * row, row * h) == 0 { continue }
                 for x in stride(from: 0, to: width, by: 64) {
@@ -830,6 +885,9 @@ actor MacFrameEncoder {
     // ScreenCaptureKit retains the latest immutable CGImage while the screen is still.
     // Track its identity without extending a capture surface's lifetime.
     private weak var previousImage: CGImage?
+    // Arm after a verified duplicate. Allow one intervening edit and its
+    // duplicate, then stop probing if new captures keep changing.
+    private(set) var nativeProbeBudget = 0
     private var previous: Bitmap?
     private var scratch: Bitmap?
     private var cursor: Cursor?
@@ -1194,6 +1252,7 @@ actor MacFrameEncoder {
             guard deltaLimit == nil else { throw NeedsDrain() }
             previous = nil
             previousImage = nil
+            nativeProbeBudget = 0
             scratch = nil
             cache = Cache()
             repair = nil
@@ -1207,11 +1266,13 @@ actor MacFrameEncoder {
         }
         // Do not draw over, or ever put into scratch, the committed reference
         // when the sampler supplies that very same surface for pointer or repair work.
-        let reused = canReusePixels(of: picture)
+        var reused = canReusePixels(of: picture)
+        var verifiedRows = 0
         var bitmap: Bitmap
         // Only an established, full-screen hardware session can borrow its
         // pool. Never stage rectangles, padded edges or an unapproved size.
         let smoothVideo = cadence == .smooth && dictionary && rateKbps >= 4096
+        if videoEncoder != nil || picture.raster.surfaceRowBytes == nil { nativeProbeBudget = 0 }
         if reused, let previous {
             bitmap = previous
         } else {
@@ -1221,7 +1282,18 @@ actor MacFrameEncoder {
                 bitmap = direct
             } else {
                 bitmap = try scratch ?? Bitmap(width: w, height: h)
-                try bitmap.draw(picture.raster)
+                let probe = nativeProbeBudget > 0 ? previous : nil
+                if nativeProbeBudget > 0 { nativeProbeBudget -= 1 }
+                switch try bitmap.draw(picture.raster, comparing: probe) {
+                case .unchanged:
+                    guard let probe else { throw PCDecoder.Failure.image }
+                    bitmap = probe
+                    reused = true
+                    nativeProbeBudget = 2
+                    previousImage = picture.image
+                case .copied(let count):
+                    verifiedRows = count
+                }
             }
         }
         // Pointer comparisons borrow the mapped storage until this sample is complete.
@@ -1232,6 +1304,7 @@ actor MacFrameEncoder {
         // identity changes. Recycle the comparison buffer as before.
         func rememberIdenticalSurface() {
             guard !reused else { return }
+            if videoEncoder == nil, picture.raster.surfaceRowBytes != nil { nativeProbeBudget = 2 }
             previousImage = picture.image
             scratch = bitmap.reusable
         }
@@ -1328,7 +1401,7 @@ actor MacFrameEncoder {
             // If the picture stops moving or becomes a small edit, resample after
             // the ACK instead of interleaving a cache or repair with rejected H data.
             guard let previous, let encoder = videoEncoder else { throw NeedsDrain() }
-            if let changes = reused ? [] : bitmap.changes(from: previous) {
+            if let changes = reused ? [] : bitmap.changes(from: previous, skipping: verifiedRows) {
                 // Two captures can straddle a delayed source refresh. Suppress
                 // the duplicate without advancing the predictor or its repair plan.
                 if changes.isEmpty, point == cursor {
@@ -1403,7 +1476,7 @@ actor MacFrameEncoder {
             }
             return nil
         }
-        if let previous, let regions = reused ? [] : bitmap.changes(from: previous) {
+        if let previous, let regions = reused ? [] : bitmap.changes(from: previous, skipping: verifiedRows) {
             // A cursor on an unchanged page is not desktop motion. At 60 Hz share
             // only the remainder of this tick with the pending lossless scan.
             let pointerRepair = cadence.permitsPointerRepair(rateKbps: rateKbps)

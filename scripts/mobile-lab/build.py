@@ -110,6 +110,19 @@ def with_scan_switch(body):
     return body.replace(original, original.replace(start, start + '\n            ' + gate) + old)
 
 
+def with_write_switch(body):
+    # Never bypass a pixel check. The control only prevents the first
+    # verified duplicate from arming the two-capture probe.
+    marker = 'private(set) var nativeProbeBudget = 0'
+    arm = 'if videoEncoder == nil, picture.raster.surfaceRowBytes != nil { nativeProbeBudget = 2 }'
+    hit = 'case .unchanged:\n                    guard let probe else { throw PCDecoder.Failure.image }'
+    if 'skippedWrites' in body or any(body.count(token) != 1 for token in (marker, arm, hit)):
+        raise ValueError('MacFrameEncoder capture comparison changed')
+    return (body.replace(marker, marker + '\n    private(set) var skippedWrites = 0')
+            .replace(arm, 'if !LabVideo.forceWrite, ' + arm[3:])
+            .replace(hit, hit + '\n                    skippedWrites += 1'))
+
+
 def with_repeat_switch(body):
     # Leave committed pictures, cursor state, prediction and scratch reuse alone.
     assignment = 'previousImage = picture.image'
@@ -378,7 +391,7 @@ if __name__ == '__main__':
             encoder = CORE/'MacFrameEncoder.swift'
             alternate = folder/'SurfaceEncoder.swift'
             body = with_offset_switch(with_tile_switch(encoder.read_text()))
-            alternate.write_text(with_scan_switch(with_repeat_switch(body)))
+            alternate.write_text(with_write_switch(with_scan_switch(with_repeat_switch(body))))
             sources = sorted(CORE.glob('*.swift'))
             sources[sources.index(encoder)] = alternate
             instrument_canvas(sources, folder, 'LabVideo')

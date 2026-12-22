@@ -122,6 +122,145 @@ final class MacDisplayFeedTests: XCTestCase {
         XCTAssertFalse(try MacFrameEncoder.copyNativeBGRA(raster(p3, padding: 0), into: output))
     }
 
+    @available(macOS 14, *)
+    @MainActor
+    private func desktop(_ width: Int, height: Int = 131, change: Int? = nil,
+                         padding: UInt8 = 0, alpha: UInt8 = 255) throws -> MacDisplayRaster {
+        var out: CVPixelBuffer?
+        let settings = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
+                        kCVPixelBufferBytesPerRowAlignmentKey: 64 as CFNumber] as CFDictionary
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        XCTAssertEqual(CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA,
+                                           settings, &out), kCVReturnSuccess)
+        let buffer = try XCTUnwrap(out)
+        CVBufferSetAttachment(buffer, kCVImageBufferCGColorSpaceKey, space, .shouldPropagate)
+        let pitch = CVPixelBufferGetBytesPerRow(buffer)
+        XCTAssertEqual(CVPixelBufferLockBaseAddress(buffer, []), kCVReturnSuccess)
+        do {
+            defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+            let start = try XCTUnwrap(CVPixelBufferGetBaseAddress(buffer))
+            for y in 0..<height {
+                let row = start.advanced(by: y * pitch)
+                memset(row, Int32(padding), pitch)
+                let p = row.assumingMemoryBound(to: UInt32.self)
+                for x in 0..<width { p[x] = UInt32(alpha) << 24 | 0x0030_2010 }
+                if change == y { p[width - 1] ^= 1 }
+            }
+        }
+        return try MacDisplayRaster(buffer: buffer, width: width, height: height)
+    }
+
+    @MainActor
+    func testComparisonSkipsOnlyCompleteMatchingBandsAndLeavesSpareUntouched() throws {
+        guard #available(macOS 14, *) else { throw XCTSkip("Requires macOS 14") }
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let order = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue
+        func canvas(_ w: Int) throws -> CGContext {
+            try XCTUnwrap(CGContext(data: nil, width: w, height: 131, bitsPerComponent: 8,
+                                    bytesPerRow: w * 4, space: space, bitmapInfo: order))
+        }
+        for width in [127, 128] {
+            let reference = try canvas(width), scratch = try canvas(width)
+            let original = try desktop(width)
+            XCTAssertTrue(try MacFrameEncoder.copyNativeBGRA(original, into: reference))
+            let length = width * 4 * 131
+            let bytes = try XCTUnwrap(scratch.data)
+            memset(bytes, 0x5a, length)
+            let duplicate = try desktop(width, padding: 255)
+            let before = Data(bytes: bytes, count: length)
+            XCTAssertEqual(try MacFrameEncoder.writeNative(duplicate, into: scratch, comparing: reference),
+                           .unchanged)
+            XCTAssertEqual(Data(bytes: try XCTUnwrap(scratch.data), count: length), before)
+            for y in [0, 63, 64, 65, 127, 128, 130] {
+                let edit = try desktop(width, change: y, padding: 37)
+                XCTAssertEqual(try MacFrameEncoder.writeNative(edit, into: scratch, comparing: reference),
+                               .copied(skipping: y / 64 * 64))
+                let pixel = (y * width + width - 1) * 4
+                XCTAssertEqual(try XCTUnwrap(scratch.data).load(fromByteOffset: pixel, as: UInt8.self), 0x11)
+                XCTAssertEqual(try XCTUnwrap(reference.data).load(fromByteOffset: pixel, as: UInt8.self), 0x10)
+            }
+            // A skipped or translucent channel must go through normal normalization.
+            let alpha = try desktop(width, alpha: 128)
+            XCTAssertEqual(try MacFrameEncoder.writeNative(alpha, into: scratch, comparing: reference),
+                           .copied(skipping: 0))
+            XCTAssertEqual(memcmp(try XCTUnwrap(scratch.data), try XCTUnwrap(reference.data), length), 0)
+            XCTAssertEqual(try MacFrameEncoder.writeNative(original, into: scratch, comparing: canvas(64)),
+                           .copied(skipping: 0))
+            let untrusted = MacDisplayRaster(image: original.image)
+            let plain = try MacFrameEncoder.writeNative(untrusted, into: scratch, comparing: reference)
+            if original.image.bytesPerRow == width * 4 { XCTAssertEqual(plain, .copied(skipping: 0)) }
+            else { XCTAssertNil(plain) }
+        }
+    }
+
+    @MainActor
+    func testNativeRepeatWindowPreservesCursorAndRejectsSpeculativeLastPixel() async throws {
+        guard #available(macOS 14, *) else { throw XCTSkip("Requires macOS 14") }
+        let encoder = MacFrameEncoder(), decoder = PCDecoder()
+        let still = try desktop(127)
+        let pointer = CGPoint(x: 31, y: 62)
+        func sample(_ raster: MacDisplayRaster, at point: CGPoint? = nil) -> HostPicture {
+            HostPicture(raster: raster, cursor: point)
+        }
+        func checkBudget(_ expected: Int) async {
+            let budget = await encoder.nativeProbeBudget
+            XCTAssertEqual(budget, expected)
+        }
+        let first = try await encoder.encode(sample(still), sequence: 1, at: 1)
+        let initial = try decoder.decode(.visual, XCTUnwrap(first).wire.dropFirst(5))
+        let preview = try MacTestPicture.rgba(XCTUnwrap(initial).image)
+        await checkBudget(0)
+        let same = sample(try desktop(127, padding: 255))
+        let idle = try await encoder.encode(same, sequence: 2, at: 1.005)
+        XCTAssertNil(idle)
+        await checkBudget(2)
+        let again = try await encoder.encode(same, sequence: 2, at: 1.010)
+        XCTAssertNil(again)
+        await checkBudget(2)
+        let moved = sample(try desktop(127, padding: 17), at: pointer)
+        let cursor = try await encoder.encode(moved, sequence: 2, at: 1.015)
+        XCTAssertEqual(cursor?.cursorOnly, true)
+        _ = try decoder.decode(.tiles, XCTUnwrap(cursor).wire.dropFirst(5))
+        await checkBudget(2)
+        let edit = sample(try desktop(127, change: 130), at: pointer)
+        do {
+            _ = try await encoder.encode(edit, sequence: 3, at: 1.020, deltaLimit: 24, earlyEdit: true)
+            XCTFail("The final pixel requires a real patch")
+        } catch is MacFrameEncoder.NeedsDrain {}
+        let rejected = await encoder.canReusePixels(of: edit)
+        let retained = await encoder.canReusePixels(of: moved)
+        XCTAssertFalse(rejected)
+        XCTAssertTrue(retained)
+        await checkBudget(1)
+        let update = try await encoder.encode(edit, sequence: 3, at: 1.03)
+        XCTAssertEqual(update?.patches, 1)
+        let frame = try decoder.decode(.tiles, XCTUnwrap(update).wire.dropFirst(5))
+        let observed = try MacTestPicture.rgba(XCTUnwrap(frame).image)
+        let expected = try MacTestPicture.rgba(edit.image)
+        // Only the newly transmitted edge tile is lossless until the
+        // outstanding JPEG repairs arrive. Its final RGB byte changed by one.
+        var patched = preview
+        for y in 128..<131 {
+            let start = (y * 127 + 64) * 4
+            let range = start..<(start + 63 * 4)
+            patched.replaceSubrange(range, with: expected[range])
+        }
+        XCTAssertEqual(observed, patched)
+        await checkBudget(0)
+        let duplicate = try await encoder.encode(sample(try desktop(127, change: 130), at: pointer),
+                                                 sequence: 4, at: 1.035)
+        XCTAssertNil(duplicate)
+        await checkBudget(2)
+        let repair = try await encoder.encode(sample(try desktop(127, change: 130, padding: 79), at: pointer),
+                                              sequence: 4, at: 2.1)
+        XCTAssertEqual(repair?.isRepair, true)
+        let complete = try decoder.decode(.tiles, XCTUnwrap(repair).wire.dropFirst(5))
+        XCTAssertEqual(try MacTestPicture.rgba(XCTUnwrap(complete).image), expected)
+        await checkBudget(2)
+        _ = try await encoder.encode(sample(try desktop(128)), sequence: 5, at: 2.2)
+        await checkBudget(0)
+    }
+
     @MainActor
     func testSurfaceConversionPreservesColorOrientationAndRejectsStaleGeometry() throws {
         guard #available(macOS 14, *) else { throw XCTSkip("Requires macOS 14") }

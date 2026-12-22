@@ -7,11 +7,13 @@ import Foundation
 /// Both use the same 16 phases, traversed forwards then backwards at 60 Hz.
 @MainActor
 final class CaptureSeries {
+    enum Pattern { case motion, paired, edge, blink }
     let frames: [MacDisplayRaster]
     let policy: String
     private var start: Double?
 
-    init(_ pictures: Pictures, width w: Int, height h: Int, policy: String = "native", paired: Bool = false) throws {
+    init(_ pictures: Pictures, width w: Int, height h: Int, policy: String = "native",
+         pattern: Pattern = .motion) throws {
         guard (1280...1920).contains(w), (720...1080).contains(h),
               ["native", "ordinary", "composite", "fresh"].contains(policy),
               let space = CGColorSpace(name: CGColorSpace.sRGB)
@@ -20,7 +22,14 @@ final class CaptureSeries {
         frames = try (0...15).map { tick in
             try autoreleasepool {
                 // The offline repeat study needs distinct capture objects with identical pixels.
-                try Self.surface(pictures.render(paired ? tick / 2 : tick), width: w, height: h, space: space)
+                let phase: Int, dot: Int?
+                switch pattern {
+                case .motion: (phase, dot) = (tick, nil)
+                case .paired: (phase, dot) = (tick / 2, nil)
+                case .edge: (phase, dot) = (0, tick)
+                case .blink: (phase, dot) = (0, tick / 2)
+                }
+                return try Self.surface(pictures.render(phase), width: w, height: h, space: space, dot: dot)
             }
         }
     }
@@ -50,7 +59,7 @@ final class CaptureSeries {
     /// Use integral source pixels. The fixture never scales a page to fit
     /// the test width, which would change the scroll detector's workload.
     private static func surface(_ image: CGImage, width w: Int, height h: Int,
-                                space: CGColorSpace) throws -> MacDisplayRaster {
+                                space: CGColorSpace, dot: Int?) throws -> MacDisplayRaster {
         let properties = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary
         var buffer: CVPixelBuffer?
         guard CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_32BGRA, properties, &buffer) == kCVReturnSuccess,
@@ -67,6 +76,12 @@ final class CaptureSeries {
             context.draw(image, in: CGRect(x: (w - image.width) / 2, y: (h - image.height) / 2,
                                            width: image.width, height: image.height))
             context.flush()
+            // Keep the rest of the page identical. Alternate the bottom-right
+            // pixel every capture or every other phase, including direction changes.
+            if let dot {
+                let offset = (h - 1) * context.bytesPerRow + (w - 1) * 4
+                base.storeBytes(of: UInt32(0xff00_0000) | UInt32(dot * 11), toByteOffset: offset, as: UInt32.self)
+            }
         }
         CVBufferSetAttachment(buffer, kCVImageBufferCGColorSpaceKey, space, .shouldPropagate)
         let raster = try MacDisplayRaster(buffer: buffer, width: w, height: h)

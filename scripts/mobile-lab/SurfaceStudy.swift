@@ -19,12 +19,28 @@ enum LabVideo {
         case canvas = "--compare-canvas"
         case identical = "--compare-repeat"
         case scan = "--compare-scan"
+        case write = "--compare-write"
+        case edge = "--compare-edge"
+        case blink = "--compare-blink"
+        case motion = "--compare-motion"
         #if COLUMN_STUDY
         case language = "--compare-language"
         #endif
+
+        var capture: CaptureSeries.Pattern {
+            switch self {
+            case .identical, .write: return .paired
+            case .edge: return .edge
+            case .blink: return .blink
+            default: return .motion
+            }
+        }
+
+        var checksWrites: Bool { self == .write || self == .edge || self == .blink || self == .motion }
     }
 
     @TaskLocal static var baseline: Comparison?
+    @TaskLocal static var forceWrite = false
     static var ordinaryTiles: Bool { baseline == .scroll }
     static var freshOffset: Bool { baseline == .offset }
     static var inPlace: Bool { baseline == .canvas }
@@ -80,7 +96,7 @@ private enum SurfaceStudy {
 
     private static func trial(_ frames: [MacDisplayRaster], useStride: Bool, scene: String,
                               comparison: LabVideo.Comparison?) async throws -> Evidence {
-        let compareRepeat = comparison == .identical
+        let compareRepeat = comparison?.capture == .paired
         #if COLUMN_STUDY
         let compareScan = comparison == .language
         #else
@@ -90,7 +106,11 @@ private enum SurfaceStudy {
                                       dictionary: true, cadence: .smooth)
         let warmup = 12, count = 120
         var timings = [Double](), packets = [Data]()
+        #if !COLUMN_STUDY
+        var warmupSkips = 0
+        #endif
         var fallbackTiles = 0, fallbackBytes = 0, exposedRows = 0
+        var repairs = 0
         var start = ControllerUsage(), videos = 0, scrolls = 0, reusedOffsets = 0, unchanged = 0
         timings.reserveCapacity(count)
         packets.reserveCapacity(warmup + count)
@@ -99,6 +119,8 @@ private enum SurfaceStudy {
             if i == warmup {
                 #if COLUMN_STUDY
                 _ = LabColumns.takeCounts()
+                #else
+                if comparison?.checksWrites == true { warmupSkips = await encoder.skippedWrites }
                 #endif
                 start = controllerUsage()
             }
@@ -125,6 +147,19 @@ private enum SurfaceStudy {
                         fallbackTiles += 1
                         fallbackBytes += result.wire.count
                     }
+                }
+            }
+            if i > 0, comparison == .blink || comparison == .edge {
+                let before = (i - 1) % 30
+                let changed = comparison == .edge ||
+                    min(before, 30 - before) / 2 != min(phase, 30 - phase) / 2
+                if changed {
+                    guard let result, !result.isRepair, result.patches > 0,
+                          !result.isVideo, !result.isScroll else { throw LabError.mismatch }
+                } else if let result {
+                    // A duplicate may still carry lossless JPEG repairs.
+                    guard result.isRepair, result.patches > 0 else { throw LabError.mismatch }
+                    if i >= warmup { repairs += 1 }
                 }
             }
             guard let result else {
@@ -211,6 +246,23 @@ private enum SurfaceStudy {
         row["language"] = rust ? "rust" : "swift"
         row["column_calls"] = columnCalls
         #endif
+        #if !COLUMN_STUDY
+        if let comparison, comparison.checksWrites {
+            let skipped = await encoder.skippedWrites - warmupSkips
+            let eligible = comparison == .write ? 30 : comparison == .blink ? 64 : 0
+            guard skipped == (LabVideo.forceWrite ? 0 : eligible),
+                  end.energy_nj > start.energy_nj else { throw LabError.mismatch }
+            if comparison == .blink {
+                guard packets.count == 62 + repairs, unchanged + repairs == 64,
+                      videos == 0, scrolls == 0 else { throw LabError.mismatch }
+                row["repair_packets"] = repairs
+            } else if comparison != .write {
+                guard packets.count == warmup + count, unchanged == 0 else { throw LabError.mismatch }
+            }
+            row["force_write"] = LabVideo.forceWrite
+            row["skipped_writes"] = skipped
+        }
+        #endif
         if compareScan {
             row["full_height"] = LabVideo.fullHeight
             row["exposed_rows"] = exposedRows
@@ -241,7 +293,7 @@ private enum SurfaceStudy {
     static func main() async {
         do {
             let args = CommandLine.arguments
-            guard args.count == 5 || args.count == 6,
+            guard (5...7).contains(args.count),
                   ["full60", "scroll60", "drag60"].contains(args[2]),
                   let w = Int(args[3]), let h = Int(args[4]) else { throw LabError.invalid }
             #if COLUMN_STUDY
@@ -251,20 +303,30 @@ private enum SurfaceStudy {
             let comparison: LabVideo.Comparison? = .language
             let reverse = args[5].hasSuffix("-baab")
             #else
-            let comparison = args.count == 6 ? LabVideo.Comparison(rawValue: args[5]) : nil
-            guard args.count == 5 || (args[2] == "scroll60" && comparison != nil) else { throw LabError.invalid }
-            let reverse = false
+            let comparison = args.count >= 6 ? LabVideo.Comparison(rawValue: args[5]) : nil
+            let reverse = args.count == 7
+            guard args.count == 5 || (comparison != nil && (args[2] == "scroll60" || comparison == .motion)),
+                  !reverse || (args[6] == "--reverse" && comparison?.checksWrites == true)
+            else { throw LabError.invalid }
             #endif
             let pictures = try Pictures(URL(fileURLWithPath: args[1]), args[2])
-            let frames = try CaptureSeries(pictures, width: w, height: h, paired: comparison == .identical).frames
+            let frames = try CaptureSeries(pictures, width: w, height: h, pattern: comparison?.capture ?? .motion).frames
             var reference: Evidence?
             for updated in [reverse, !reverse, !reverse, reverse] {
-                let result = try await LabVideo.$baseline.withValue(updated ? nil : comparison) {
-                    try await trial(frames, useStride: comparison != nil || updated, scene: args[2],
-                                    comparison: comparison)
+                // Keep both sides of the earlier identity-only study on the same write policy.
+                let copy = comparison == .identical || (comparison?.checksWrites == true && !updated)
+                let result = try await LabVideo.$forceWrite.withValue(copy) {
+                    try await LabVideo.$baseline.withValue(updated ? nil : comparison) {
+                        try await trial(frames, useStride: comparison != nil || updated, scene: args[2],
+                                        comparison: comparison)
+                    }
                 }
-                if let comparison, comparison != .scroll,
-                   let reference, reference != result { throw LabError.mismatch }
+                if let comparison, comparison != .scroll, let reference, reference != result {
+                    // Hardware video may use different bitstreams with identical decoded frames.
+                    guard comparison == .motion, args[2] != "scroll60", reference.pixels == result.pixels,
+                          reference.decoded == result.decoded, reference.scrolls == result.scrolls
+                    else { throw LabError.mismatch }
+                }
                 reference = result
             }
         } catch {

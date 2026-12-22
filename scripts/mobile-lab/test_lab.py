@@ -195,6 +195,19 @@ class Measurements(unittest.TestCase):
             with self.assertRaises(ValueError):
                 with_scan_switch(invalid)
 
+    def test_native_write_study_only_blocks_arming_and_counts_proven_duplicates(self):
+        from build import CORE, with_write_switch
+        source = (CORE / "MacFrameEncoder.swift").read_text()
+        altered = with_write_switch(source)
+        self.assertNotIn("LabVideo", source)
+        self.assertEqual(altered.count("LabVideo.forceWrite"), 1)
+        self.assertIn("LabVideo.forceWrite", altered.split("func rememberIdenticalSurface()", 1)[1])
+        self.assertEqual(altered.count("skippedWrites += 1"), 1)
+        self.assertIn("skippedWrites += 1", altered.split("case .unchanged:", 1)[1].split("case .copied", 1)[0])
+        for invalid in ["", altered, source + source, source.replace("case .unchanged:", "")]:
+            with self.assertRaises(ValueError):
+                with_write_switch(invalid)
+
     def test_repeat_control_only_omits_verified_equivalence(self):
         from build import CORE, with_repeat_switch
         source = (CORE / "MacFrameEncoder.swift").read_text()
