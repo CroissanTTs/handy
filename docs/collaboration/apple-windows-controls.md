@@ -1,5 +1,41 @@
 # Windows 与 Mac 双向控制
 
+## Apple 90 与 Windows RC 31、Android RC 34
+
+[Apple 90 源码](https://github.com/CroissanTTs/handy/tree/a5a48a03083eaddc4ca563b89340d7c15ad1e17d) · [Windows RC 31 说明](https://github.com/CroissanTTs/handy/blob/1e5ff8edce846ca03b5e285751290f6798bc7ebb/docs/release-0.15.0-rc.31.md) · [回放步骤](../../scripts/mobile-lab/README.md#windows-rc-31-的字典图块与反向滚动) · [实机检查](../apple-first-release.md#apple-90-实机检查)
+
+### W-068 的滚动复核
+
+检查基于 Windows 源码 `1e5ff8e`。核对 `2346e1a` 中独立补丁的 SHA-256 后，扩展了反向滚动和侧栏变化检查。Windows 编码同一组[合成图像](https://github.com/CroissanTTs/handy/blob/1e5ff8edce846ca03b5e285751290f6798bc7ebb/tests/pc_scroll_capture.py)时，提供和省略上一次滚动位移的两条路径逐包相同。下面统计含首帧的压缩 RGB 图块数量。
+
+| 尺寸 | 首帧分片 | 字典图块 | 独立图块 | 复用滚动判断 / 更新 |
+| --- | ---: | ---: | ---: | ---: |
+| 1366 × 768 | 1 | 176 | 46 | 14 / 18 |
+| 1661 × 1080 | 2 | 245 | 60 | 14 / 18 |
+| 1920 × 1080 | 2 | 289 | 61 | 14 / 18 |
+
+Apple 解码器收齐首帧分片后才输出图像。三组共 54 次更新，当前画面和保留的上一帧均匹配源图，结束后首帧仍完整。反向滚动、再次转向和最后一次侧栏单像素变化都走了重新检查。未协商字典时拒绝需要字典能力的更新。此前 18 组桌面的 288 次更新和五种尺寸各两种策略的 10 组重复采集也通过。每组重复采集包括 8 次仅指针更新、16 次静止不发包和末尾单点修改。
+
+Mac 双向合成 TLS 检查 93 项、[Windows 帧比较](https://github.com/CroissanTTs/handy/blob/1e5ff8edce846ca03b5e285751290f6798bc7ebb/tests/test_pc_frame_comparison.py) 65 项和版本选择 31 项通过。帧比较覆盖四侧边缘、采样点之间的改动、提示过期、输入可变和自动回退。
+
+手机和平板使用 Mac Catalyst 隐藏窗口，在 4 ms / 10 Mbps 和 180 ms / 1.6 Mbps 的本机回环中各复用一次配对、建立三个桌面和三个输入通道。Ctrl+C、Alt+Tab、左右修饰键、移动、点击、文字输入和暂停恢复通过。仅查看时没有输入通道。恢复后各确认两次粘贴、拒绝一次，Windows 分别只收到两次 Ctrl+V。
+
+### Mac 发送到 Windows 的取帧
+
+运动回环 6 项通过。整页滚动、固定栏内滚动和空间切换三段合成画面各 24 个阶段都取到。每段首张变化分别用时 19.56、30.57、32.96 ms，最长相邻间隔为 17.35、17.16、21.96 ms。固定栏内首张等待取样 9.82 ms。空间切换首张编码至提交 16.50 ms、查看端取帧 10.07 ms。没有实际切换系统桌面。
+
+1080p 全屏视频每轮计时 16 秒，模拟往返 4 ms、下行 10 Mbps，三轮各收到 71 个输入标记。下面的反馈从输入开始计到查看端取走对应图像。两列峰值分别使用计量段和整段会话内的滑动一秒 TLS 下行。
+
+| 轮次 | 确认帧 | 每秒取帧 | 反馈中位数 ms | 反馈 P95 ms | 相邻间隔 P95 ms | 平均 KB/s | 计量峰值 KB/s | 会话峰值 KB/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 959 | 59.94 | 32.97 | 42.40 | 25.17 | 438.89 | 449.039 | 449.039 |
+| 2 | 959 | 59.94 | 33.81 | 38.97 | 25.26 | 439.33 | 450.714 | 450.714 |
+| 3 | 960 | 60.00 | 29.33 | 36.01 | 23.27 | 439.04 | 449.237 | 469.059 |
+
+三个 P95 对应标记分别等待采样 10.40、13.38、10.36 ms，编码至提交用时 11.27、9.20、5.36 ms，链路用时 11.75、8.13、9.37 ms。每轮反馈 P95 都高于 30 ms。这里未计面板实际呈现和底层网络开销，不能按 60 Hz、总下载低于 700 KB/s 和反馈低于 30 ms 同时验收。Windows 接收端在 Mac 上执行，RC 31 的滚动改动作用于 Windows **发送**方向。
+
+[RC 31 记录](handy-device-check.html#apple90-padpc-rc31a34)和 [RC 30 记录](handy-device-check.html#apple90-padpc-rc30a34)按 Windows 端版本独立保存。两端都未变化的连接沿用原记录。Android RC 34 未更新，上一轮视频取帧耗时和流量仅适用于 [RC 30 回环](#apple-90-与-windows-rc-30android-rc-34)。本轮没有实机画面、网络、输入或电池测量。
+
 ## Apple 90 与 Windows RC 30、Android RC 34
 
 [Apple 90 源码](https://github.com/CroissanTTs/handy/tree/a5a48a03083eaddc4ca563b89340d7c15ad1e17d) · [Windows RC 30 源码](https://github.com/CroissanTTs/handy/tree/d2504130e9c8cfab86119eefc816df1c72a6b23a) · [实机检查](../apple-first-release.md#apple-90-实机检查) · [回放步骤](../../scripts/mobile-lab/README.md#windows-rc-30-的静止画面与光标)

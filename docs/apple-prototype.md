@@ -4,10 +4,11 @@
 
 ## Apple 90 的静止画面与光标
 
-[iPad 控制 Mac](collaboration/handy-device-check.html#apple90-pad-rc30a34) · [iPhone 控制 Windows](collaboration/handy-device-check.html#apple90-phonepc-rc30a34) · [Windows 控制 Mac](collaboration/handy-device-check.html#apple90-pcmac-rc30a34) · [Android 控制 Mac](collaboration/handy-device-check.html#apple90-androidmac-rc30a34)
+[iPad 控制 Mac](collaboration/handy-device-check.html#apple90-pad-rc31a34) · [iPhone 控制 Windows](collaboration/handy-device-check.html#apple90-phonepc-rc31a34) · [Windows 控制 Mac](collaboration/handy-device-check.html#apple90-pcmac-rc31a34) · [Android 控制 Mac](collaboration/handy-device-check.html#apple90-androidmac-rc31a34)
 
-- 本轮对应 Windows 0.15 RC 30 和 Android 0.15 RC 34。主要变化在 Mac 被控端。iPhone 和 iPad 仍支持 15.0，延续 89 的界面和交互。移动端运行 89 时可直接使用 Mac 90 的这项优化，无需重做配对。升级移动端时选原来安装的产品类型。
+- 本轮对应 Windows 0.15 RC 31 和 Android 0.15 RC 34。主要变化在 Mac 被控端。iPhone 和 iPad 仍支持 15.0，延续 89 的界面和交互。移动端运行 89 时可直接使用 Mac 90 的这项优化，无需重做配对。升级移动端时选原来安装的产品类型。
 - Mac 连续收到内容相同的新采集图时，先核对有效像素再决定是否写入画布。移动指针仍要更新，修复细字仍要继续。单点变化不会被当成静止画面，连续运动会停用这项额外检查。协议、权限与视频参数保持不变。
+- Windows RC 31 连续滚动的[跨端检查](collaboration/apple-windows-controls.md#apple-90-与-windows-rc-31android-rc-34)覆盖静止、转向、返回原位和正文以外的修改。仍在使用 RC 30 时可选[原版记录](collaboration/handy-device-check.html#apple90-padpc-rc30a34)。
 - [能耗对照](collaboration/handy-frame-efficiency.md#在写入画布前核对原生画面)列明了有效场景和代价。[实机记录](apple-first-release.md#apple-90-实机检查)按两端版本选择。测试结果不含真实锁屏和实机电池续航。
 
 ## Apple 89 的连续滚动和键盘粘贴

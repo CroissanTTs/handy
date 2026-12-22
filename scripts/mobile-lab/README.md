@@ -647,6 +647,24 @@ nice -n 19 python3 -B scripts/mobile-lab/write_result.py write "$folder/write-ab
 
 首个参数用 `write`、`blink`、`edge` 或 `--compare-motion` 对应的 `scroll60`、`drag60`、`full60`。每次只比较同尺寸、同场景的两批。工具检查试验次序、行宽、计数、总字节与解码摘要。拖窗和全屏视频允许同字节数下的硬件码流差异。若字节数或解码画面有差异，应单独评估码率和画质。重复画面有 30 次有效变化，允许其中一部分用无损图块表示。例如 1440 × 900 使用 26 次滚动加 4 次无损更新。`change_pct` 表示 B 相对 A 的变化，`batch_change_pct` 保留两批各自的结果，包括变化方向相反的情况。
 
+## Windows RC 31 的字典图块与反向滚动
+
+沿用 RC 30 的隔离目录和版本校验。固定 [Windows RC 31 源码](https://github.com/CroissanTTs/handy/tree/1e5ff8edce846ca03b5e285751290f6798bc7ebb)，按顺序运行以下命令，每次等待上一项结束。两项完整回环将临时副本的编解码工作线程限制为一个，仅用于功能检查。运动和视频也限制为单个编解码工作线程，使用优化编译的 Mac 发送端，另计同机取帧和流量。
+
+```sh
+nice -n 19 env PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/apple/bin/python -IB -m pytest -q -p no:cacheprovider scripts/test_apple_windows_releases.py
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-31 --sessions-only scroll
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-31 --sessions-only repeat
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-31 --low-load-interop
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15-link --rc15-31 --low-load-interop
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-31 --sessions-only motion --release-motion
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-31 --sessions-only video --release-motion
+```
+
+`scroll` 先核对原有 18 组桌面，再按 [RC 31 合成文档](https://github.com/CroissanTTs/handy/blob/1e5ff8edce846ca03b5e285751290f6798bc7ebb/tests/pc_scroll_capture.py)生成 1366 × 768、1661 × 1080 和 1920 × 1080 三组画面。协商图块字典，用相同的输入分别启用和省略上次滚动位移提示。每个分片应逐字节相同。每组 18 次更新，只有第 2 至 8 次及第 10 至 16 次应复用滚动判断。第 16 次回到首帧，第 17 次与第 1 次相同，第 18 次比第 2 次多改了滚动区域外的一个像素。
+
+Swift 解码器等首帧分片收齐才输出序号 0，每次更新核对当前帧及保留的上一帧，最后重验首帧。未协商字典的解码器应拒绝需要该能力的数据。另用 `repeat` 核对下节的只读与可写输入。详见[跨端结果](../../docs/collaboration/apple-windows-controls.md#apple-90-与-windows-rc-31android-rc-34)。
+
 ## Windows RC 30 的静止画面与光标
 
 以下检查用固定版本的 Windows 发送代码和 Apple `PCDecoder`。不接入正在运行的 Handy。先核对版本选择，再依次运行，不能并行。

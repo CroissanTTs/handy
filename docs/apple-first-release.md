@@ -1,14 +1,14 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。当前 Apple 构建 90 对照 Windows 0.15 RC 30、Android 0.15 RC 34。按实际连接的两个版本记录。旧版链接保留各自的验收结果。代码和核对方向见 [Apple 使用说明](apple-prototype.md#apple-90-的静止画面与光标)，跨端进度见[双方交接](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。当前 Apple 构建 90 对照 Windows 0.15 RC 31、Android 0.15 RC 34。按实际连接的两个版本记录。旧版链接保留各自的验收结果。代码和核对方向见 [Apple 使用说明](apple-prototype.md#apple-90-的静止画面与光标)，跨端进度见[双方交接](collaboration/apple-status.json)。
 
 ## Apple 90 实机检查
 
-[Windows 控制 Mac](collaboration/handy-device-check.html#apple90-pcmac-rc30a34) · [Android 控制 Mac](collaboration/handy-device-check.html#apple90-androidmac-rc30a34) · [Mac 控制 Windows](collaboration/handy-device-check.html#apple90-macpc-rc30a34) · [iPad 控制 Mac](collaboration/handy-device-check.html#apple90-pad-rc30a34) · [iPad 控制 Windows](collaboration/handy-device-check.html#apple90-padpc-rc30a34) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple90-phone-rc30a34) · [iPhone 控制 Windows](collaboration/handy-device-check.html#apple90-phonepc-rc30a34) · [Android 控制 Windows](collaboration/handy-device-check.html#apple90-androidpc-rc30a34)
+[Windows 控制 Mac](collaboration/handy-device-check.html#apple90-pcmac-rc31a34) · [Android 控制 Mac](collaboration/handy-device-check.html#apple90-androidmac-rc31a34) · [Mac 控制 Windows](collaboration/handy-device-check.html#apple90-macpc-rc31a34) · [iPad 控制 Mac](collaboration/handy-device-check.html#apple90-pad-rc31a34) · [iPad 控制 Windows](collaboration/handy-device-check.html#apple90-padpc-rc31a34) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple90-phone-rc31a34) · [iPhone 控制 Windows](collaboration/handy-device-check.html#apple90-phonepc-rc31a34) · [Android 控制 Windows](collaboration/handy-device-check.html#apple90-androidpc-rc31a34)
 
-1. **新旧设备组合。** 核对两台设备显示的实际构建。只升级 Mac 时可用[移动 89 与 Mac 90](collaboration/handy-device-check.html#apple89mac90-pad-rc30a34)。选错组合会把成绩保存在另一份记录里。保留正式版和预览版各自的配对身份。
-2. **重复画面。** 在右下角有小标记的非敏感测试页，停住几秒，只移动指针，然后单独改变标记。确认原本的文字会变清晰、指针无尾迹、标记及时更新。再反向滚动、拖窗和切换桌面，检查最右列及最后一行。Windows 被控时用办公和自动两档各试一次。
-3. **能耗和低延迟。** 沿用下节的同场景交替测试，分开记录静止、间歇变化、持续滚动与全屏视频。实机同一时间窗的目标仍为总下载滑动一秒峰值低于 700 KB/s、每秒实际显示 60 帧、输入到可见反馈 P95 低于 30 ms。[同机结果](collaboration/apple-windows-controls.md#apple-90-与-windows-rc-30android-rc-34)的取帧延迟已超过目标，[进程能耗](collaboration/handy-frame-efficiency.md#在写入画布前核对原生画面)只用于比较特定算法。
+1. **新旧设备组合。** 核对两台设备显示的实际构建。只升级 Mac 时可用[移动 89 与 Mac 90](collaboration/handy-device-check.html#apple89mac90-pad-rc31a34)。选错组合会把成绩保存在另一份记录里。保留正式版和预览版各自的配对身份。
+2. **重复画面。** 在右下角有小标记的非敏感测试页，停住几秒，只移动指针，然后单独改变标记。确认原本的文字会变清晰、指针无尾迹、标记及时更新。再反向滚动、拖窗和切换桌面，检查最右列及最后一行。Windows 被控时用办公和自动两档各试一次。按 [RC 31 回放](collaboration/apple-windows-controls.md#apple-90-与-windows-rc-31android-rc-34)的场景，保持侧栏固定，往返滚动正文，再改变侧栏中的小标记。观察正文是否回到原位，侧栏是否及时更新。
+3. **能耗和低延迟。** 沿用下节的同场景交替测试，分开记录静止、间歇变化、持续滚动与全屏视频。实机同一时间窗的目标仍为总下载滑动一秒峰值低于 700 KB/s、每秒实际显示 60 帧、输入到可见反馈 P95 低于 30 ms。[RC 31 三轮同机结果](collaboration/apple-windows-controls.md#mac-发送到-windows-的取帧)的取帧延迟 P95 均超过目标，[进程能耗](collaboration/handy-frame-efficiency.md#在写入画布前核对原生画面)只用于比较特定算法。
 4. **保护与恢复。** 机主在场时分别测试息屏、系统锁屏、解锁后恢复。仅记录现象和待恢复时长。进入保护状态必须停发旧桌面，不能残留输入或显示此前内容。沿用下节的剪贴板和实机授权限制。
 
 ## Apple 89 实机检查
