@@ -15,10 +15,14 @@ BATCH_TARGET = 65536
 TILE = 64
 
 
-def snapshot(image):
+def is_frozen(image):
     # Only the capture owner marks frames it never modifies after publication.
+    return getattr(image, '_handy_frozen', False)
+
+
+def snapshot(image):
     # Callers using ordinary mutable Pillow images still get an independent copy.
-    return image if getattr(image, '_handy_frozen', False) else image.copy()
+    return image if is_frozen(image) else image.copy()
 
 
 def _changed_bands(old, new):
@@ -406,8 +410,13 @@ class TileEncoder:
         if not reset and (change is None or change.old is not self.previous or change.new is not image):
             change = FrameChange(self.previous, image)
         box = None if reset else change.box
-        if not reset and box is None and cursor == self.cursor:
-            return []
+        if not reset and box is None:
+            # After exact comparison, follow the latest immutable surface.
+            # DXGI returns it again on idle ticks and pointer-only updates.
+            if self.previous is not image and is_frozen(image):
+                self.previous = image
+            if cursor == self.cursor:
+                return []
         copies = []
         copy = None
         if reset:

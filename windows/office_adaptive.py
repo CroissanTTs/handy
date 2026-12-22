@@ -13,7 +13,7 @@ import time
 from PIL import Image, ImageChops
 
 from windows.office_delta import (FrameChange, TileEncoder, TileRepair, MAX_FRAME, TILE,
-                                  PATCH, HEADER as PNG_HEADER, snapshot, unchanged_outside)
+                                  PATCH, HEADER as PNG_HEADER, is_frozen, snapshot, unchanged_outside)
 from windows.office_budget import ALLOWED_RATES, DEFAULT_BURST_BYTES
 
 VIDEO_HEADER = struct.Struct('!BBIHHHHBI')
@@ -1638,6 +1638,13 @@ class AdaptiveEncoder:
         changed = resized or motion or change.box is not None
         if changed:
             self.last_change = now
+        elif self.previous is not image and is_frozen(image):
+            # FrameChange proved every pixel equal. Rebind only exact aliases
+            # of the source, preserving separate preview/repair baselines.
+            for tiles in (self.tiles, self._cost_tiles):
+                if tiles.previous is self.previous:
+                    tiles.previous = image
+            self.previous = image
         if resized:
             self._force_png = self._force_png or self.video_encoder is not None
             self._repair = None

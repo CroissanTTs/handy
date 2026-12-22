@@ -6,6 +6,7 @@ import pytest
 from PIL import Image, ImageChops
 
 from tests.test_office_delta import Decoder
+from windows import office_delta
 from windows.office_adaptive import AdaptiveEncoder
 from windows.office_delta import HEADER, TileEncoder
 from windows.office_video import H264Encoder
@@ -46,6 +47,108 @@ def test_frozen_capture_does_no_pixel_work_on_pointer_only_update():
     assert kind == b'F' and len(data) == HEADER.size
     assert HEADER.unpack(data)[5:] == (7, 14, 1, 0, 0)
     encoder.close()
+
+
+@pytest.mark.parametrize('strategy', ['office', 'auto', 'video'])
+@pytest.mark.parametrize('move_first', [False, True])
+def test_identical_frozen_replacement_is_compared_once(strategy, move_first):
+    # A DXGI present can return a new surface with the same pixels. Later
+    # timeouts and pointer events keep returning this second object.
+    first = Image.new('RGB', (715, 389), 'navy')
+    replacement = first.copy()
+    first._handy_frozen = replacement._handy_frozen = True
+    e, d = adaptive(), Decoder()
+    e.mobile_tiles = e.mobile_60 = True
+    e.configure_strategy('office', 4096)
+    try:
+        assert e.encode(first, now=0)[0][0] == b'V'
+        full = e.encode(first, now=.45)
+        assert full and not e.lossy
+        assert d.apply([raw for _, raw in full]).tobytes() == first.tobytes()
+        e.configure_strategy(strategy, 4096)
+        seq = e.sequence
+        cursor = (11, 17, True)
+        with patch.object(office_delta, '_changed_bands', wraps=office_delta._changed_bands) as scans:
+            initial = e.encode(replacement, cursor if move_first else (0, 0, False), now=.51)
+            assert bool(initial) == move_first and scans.call_count == 1
+            assert not e.encode(replacement, cursor if move_first else (0, 0, False), now=.52)
+            [(kind, body)] = e.encode(replacement, (13, 17, True), now=.53)
+            assert kind == b'F' and len(body) == HEADER.size
+            assert HEADER.unpack(body)[5:] == (13, 17, 1, 0, 0)
+            assert e.sequence == seq + int(move_first) + 1 and e.last_change == 0
+            assert scans.call_count == 1
+        assert e.previous is e.tiles.previous is e._cost_tiles.previous
+        # Equality on the last frame cannot hide a single unsampled pixel,
+        # even if the next source is a mutable image reused by its caller.
+        mutable = replacement.copy()
+        assert not e.encode(mutable, (13, 17, True), now=.54)
+        assert e.previous is not mutable
+        mutable.putpixel((714, 388), (0, 0, 127))
+        packets = e.encode(mutable, (13, 17, True), now=.55)
+        assert packets and all(kind == b'F' for kind, _ in packets)
+        assert d.apply([raw for _, raw in packets]).tobytes() == mutable.tobytes()
+        if strategy != 'office':
+            assert e.last_change == .55
+    finally:
+        e.close()
+
+
+def test_identical_frozen_replacement_preserves_mobile_repair_and_packets():
+    base = Image.new('RGB', (641, 385), 'white')
+    base.paste(Image.frombytes('RGB', (240, 160), random.Random(13).randbytes(240*160*3)), (147, 103))
+    base._handy_frozen = True
+
+    def play(frozen):
+        e = adaptive()
+        e.mobile_tiles = e.mobile_60 = e.dict_tiles = True
+        replacement = base.copy()
+        replacement._handy_frozen = frozen
+        try:
+            packets = [e.encode(base, now=0)]
+            assert packets[0][0][0] == b'V' and e._repair is not None
+            for i in range(1, 128):
+                packets.append(e.encode(replacement, (i, 3, True), now=i / 60))
+                if not e.lossy:
+                    assert e._repair is None and e.tiles.previous is e.previous
+                    break
+            assert not e.lossy
+            assert not e.encode(replacement, e.cursor, now=3)
+            return packets
+        finally:
+            e.close()
+
+    normal = play(False)
+    with patch.object(office_delta, '_changed_bands', wraps=office_delta._changed_bands) as scans:
+        assert play(True) == normal
+        assert scans.call_count == 1
+
+
+def test_identical_frozen_replacement_keeps_avc_until_the_normal_repair():
+    e = adaptive()
+    e.mobile_tiles = e.mobile_60 = e.dict_tiles = e.regions = True
+    images = [Image.frombytes('RGB', (384, 360), random.Random(seed).randbytes(384*360*3))
+              for seed in (1, 2)]
+    for im in images:
+        im._handy_frozen = True
+    same = images[1].copy()
+    same._handy_frozen = True
+    try:
+        assert e.encode(images[0], now=0)[0][0] == b'V'
+        assert e.encode(images[1], now=.045)[0][0] == b'H'
+        codec, seq, canvas = e.video_encoder, e.sequence, e.tiles.previous
+        assert codec is not None
+        with patch.object(office_delta, '_changed_bands', wraps=office_delta._changed_bands) as scans:
+            for now in (.09, .13, .15):
+                assert not e.encode(same, now=now)
+                assert e.video_encoder is codec and e.sequence == seq
+                assert e.tiles.previous is canvas and e.last_change == .045
+            assert scans.call_count == 1
+            assert e.encode(same, now=.76)[0][0] == b'V'
+            assert e.video_encoder is None and e._repair is not None
+            assert e.encode(same, now=.80)[0][0] == b'F'
+            assert scans.call_count == 1
+    finally:
+        e.close()
 
 
 @pytest.mark.parametrize('dy', [-75, -64, -63, -1, 1, 8, 63, 65])
