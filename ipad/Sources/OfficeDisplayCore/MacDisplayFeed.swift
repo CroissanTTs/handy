@@ -101,10 +101,51 @@ private final class DisplayOutput: NSObject, SCStreamOutput, SCStreamDelegate, @
 public struct MacDisplayRaster: Sendable {
     public let image: CGImage
     let surfaceRowBytes: Int?
+    private let opaqueSurface: OpaqueSurface?
+
+    // ScreenCaptureKit hands out completed immutable frames. Keep the producer's
+    // reference for the lifetime of the read. A generic CGImage cannot claim it.
+    private struct OpaqueSurface: @unchecked Sendable {
+        let buffer: CVPixelBuffer
+
+        init?(_ source: CVPixelBuffer) {
+            guard let opaque = CVBufferCopyAttachment(source, kCVImageBufferAlphaChannelIsOpaque, nil),
+                  CFGetTypeID(opaque) == CFBooleanGetTypeID(), CFEqual(opaque, kCFBooleanTrue),
+                  CVPixelBufferGetIOSurface(source) != nil else { return nil }
+            buffer = source
+        }
+    }
+
+    // Only a packed, unchanged sRGB capture can skip compositing. Additional
+    // attachments (transfer function, clean aperture, matrix, etc.) could
+    // change how VideoToolbox interprets the input compared with our own pool.
+    var opaqueVideoBuffer: CVPixelBuffer? {
+        guard let source = opaqueSurface?.buffer,
+              let marker = CVBufferCopyAttachment(source, kCVImageBufferAlphaChannelIsOpaque, nil),
+              CFGetTypeID(marker) == CFBooleanGetTypeID(), CFEqual(marker, kCFBooleanTrue),
+              let color = CVBufferCopyAttachment(source, kCVImageBufferCGColorSpaceKey, nil),
+              CFGetTypeID(color) == CGColorSpace.typeID, (color as! CGColorSpace).name == CGColorSpace.sRGB
+        else { return nil }
+        for mode in [CVAttachmentMode.shouldPropagate, .shouldNotPropagate] {
+            if let values = CVBufferCopyAttachments(source, mode) {
+                for (key, value) in values as NSDictionary {
+                    guard let name = key as? String else { return nil }
+                    if name == kCVImageBufferAlphaChannelIsOpaque as String ||
+                        name == kCVImageBufferCGColorSpaceKey as String { continue }
+                    // Core Video also supplies a neutral disparity on ordinary 2D images.
+                    if #available(macOS 14, *), name == kCMFormatDescriptionExtension_HorizontalDisparityAdjustment as String,
+                       (value as? NSNumber)?.doubleValue == 0 { continue }
+                    return nil
+                }
+            }
+        }
+        return source
+    }
 
     public init(image: CGImage) {
         self.image = image
         surfaceRowBytes = nil
+        opaqueSurface = nil
     }
 
     @available(macOS 14, *)
@@ -112,6 +153,7 @@ public struct MacDisplayRaster: Sendable {
     init(buffer: CVPixelBuffer, width: Int, height: Int) throws {
         image = try MacDisplayFeed.convert(buffer, width: width, height: height)
         surfaceRowBytes = CVPixelBufferGetBytesPerRow(buffer)
+        opaqueSurface = OpaqueSurface(buffer)
     }
 }
 

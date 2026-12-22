@@ -22,6 +22,8 @@ public struct MacHostMetrics {
     public private(set) var lastJPEGBytes = 0, softenedPreviews = 0
     /// Video is included in fullFrames. Report the last encoder's actual acceleration, if available.
     public private(set) var videoFrames = 0, videoBytes = 0, skippedVideoFrames = 0
+    /// Locally counted subset of submitted video frames. No pixel data is retained.
+    public private(set) var directVideoFrames = 0
     public private(set) var hardwareVideo: Bool?
     public private(set) var videoFallback = false
     public private(set) var patches = 0, references = 0
@@ -65,6 +67,7 @@ public struct MacHostMetrics {
             }
             if packet.isVideo {
                 videoFrames += 1
+                if packet.usedCaptureSurface { directVideoFrames += 1 }
                 videoBytes += packet.wire.count
                 hardwareVideo = packet.hardwareVideo
             }

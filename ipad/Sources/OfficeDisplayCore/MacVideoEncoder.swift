@@ -172,16 +172,20 @@ final class MacVideoEncoder {
         try compress(buffer(bitmap, area: area), region: area != nil, restart: restart)
     }
 
-    func encodeFull(_ pixels: CVPixelBuffer) throws -> Picture {
+    func encodeFull(_ pixels: CVPixelBuffer, captured: Bool = false) throws -> Picture {
         guard CVPixelBufferGetWidth(pixels) == width, CVPixelBufferGetHeight(pixels) == height,
               CVPixelBufferGetPixelFormatType(pixels) == kCVPixelFormatType_32BGRA,
               width.isMultiple(of: 2), height.isMultiple(of: 2) else { throw Self.invalid }
-        return try compress(pixels, region: false, restart: false)
+        return try compress(pixels, region: false, restart: false, captured: captured)
     }
 
-    private func compress(_ pixels: CVPixelBuffer, region: Bool, restart: Bool) throws -> Picture {
-        CVBufferSetAttachment(pixels, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_601_4,
-                              .shouldPropagate)
+    private func compress(_ pixels: CVPixelBuffer, region: Bool, restart: Bool, captured: Bool = false) throws -> Picture {
+        // The session already specifies BT.601. Never write attachments to a
+        // capture. Even a separate wrapper can share them via the IOSurface.
+        if !captured {
+            CVBufferSetAttachment(pixels, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_601_4,
+                                  .shouldPropagate)
+        }
         // The region header needs eight additional bytes. A padded picture
         // that cannot fit must be discarded, never relabelled as full H1.
         let limit = self.limit - (region ? 8 : 0)

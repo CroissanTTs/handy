@@ -91,6 +91,7 @@ actor MacFrameEncoder {
         let softened: Bool
         let early: MacFrameWindow.EarlyUpdate?
         let usedVideoSurface: Bool
+        var usedCaptureSurface = false
         var repeatedScrollScan: Range<Int>?
         var earlyCursor: Bool { early == .cursor }
         var isVideo: Bool { wire[4] == OfficeWire.Kind.h264.rawValue }
@@ -214,10 +215,13 @@ actor MacFrameEncoder {
     private final class SurfaceMapping {
         let buffer: CVPixelBuffer
         let base: UnsafeMutableRawPointer
-        let flags: CVPixelBufferLockFlags
+        enum Usage { case drawing, capture, reference }
+        let usage: Usage
+        private let flags: CVPixelBufferLockFlags
         private var locked = true
 
-        init(_ buffer: CVPixelBuffer, flags: CVPixelBufferLockFlags) throws {
+        init(_ buffer: CVPixelBuffer, usage: Usage) throws {
+            let flags: CVPixelBufferLockFlags = usage == .drawing ? [] : .readOnly
             guard CVPixelBufferLockBaseAddress(buffer, flags) == kCVReturnSuccess else {
                 throw PCDecoder.Failure.image
             }
@@ -228,10 +232,11 @@ actor MacFrameEncoder {
             self.buffer = buffer
             self.base = base
             self.flags = flags
+            self.usage = usage
         }
 
-        func finishDrawing() throws {
-            guard locked, flags.isEmpty else { throw PCDecoder.Failure.image }
+        func finishForSubmission() throws {
+            guard locked, usage != .reference else { throw PCDecoder.Failure.image }
             locked = false
             guard CVPixelBufferUnlockBaseAddress(buffer, flags) == kCVReturnSuccess else {
                 throw PCDecoder.Failure.image
@@ -292,8 +297,29 @@ actor MacFrameEncoder {
             }
         }
 
+        // The converted image must reference this exact capture. No crops,
+        // padded edges, alternate colors or alpha normalisation are allowed.
+        init?(borrowing raster: MacDisplayRaster) {
+            let image = raster.image, w = image.width, h = image.height
+            let order = CGBitmapInfo.byteOrder32Little.rawValue
+            guard w.isMultiple(of: 2), h.isMultiple(of: 2), raster.surfaceRowBytes == w * 4,
+                  image.bytesPerRow == w * 4, image.bitsPerComponent == 8, image.bitsPerPixel == 32,
+                  image.alphaInfo == .noneSkipFirst || image.alphaInfo == .premultipliedFirst,
+                  image.bitmapInfo.rawValue == order | image.alphaInfo.rawValue,
+                  image.colorSpace?.name == CGColorSpace.sRGB, image.decode == nil, image.utType == nil,
+                  let source = raster.opaqueVideoBuffer, CVPixelBufferGetDataSize(source) >= w * h * 4,
+                  let mapping = try? SurfaceMapping(source, usage: .capture),
+                  let data = image.dataProvider?.data, CFDataGetLength(data) == w * h * 4,
+                  let address = CFDataGetBytePtr(data),
+                  UnsafeRawPointer(address) == UnsafeRawPointer(mapping.base)
+            else { return nil }
+            self.width = w
+            self.height = h
+            storage = .surface(mapping)
+        }
+
         init(drawing raster: MacDisplayRaster, into surface: CVPixelBuffer) throws {
-            try self.init(width: raster.image.width, height: raster.image.height, mapping: SurfaceMapping(surface, flags: []))
+            try self.init(width: raster.image.width, height: raster.image.height, mapping: SurfaceMapping(surface, usage: .drawing))
             try draw(raster)
         }
 
@@ -311,14 +337,14 @@ actor MacFrameEncoder {
         var reusable: Self? { mapping == nil ? self : nil }
 
         mutating func compress(_ encoder: MacVideoEncoder, area: PCRegion?, reused: Bool) throws -> MacVideoEncoder.Picture {
-            guard !reused, area == nil, let mapping, mapping.flags.isEmpty else {
+            guard !reused, area == nil, let mapping, mapping.usage != .reference else {
                 return try encoder.encode(independentCanvas(), area: area)
             }
-            try mapping.finishDrawing()
+            try mapping.finishForSubmission()
             // On failure discard the unmapped surface. JPEG fallback redraws
             // from the original capture, never from a stale base address.
-            let picture = try encoder.encodeFull(mapping.buffer)
-            let reference = try SurfaceMapping(mapping.buffer, flags: .readOnly)
+            let picture = try encoder.encodeFull(mapping.buffer, captured: mapping.usage == .capture)
+            let reference = try SurfaceMapping(mapping.buffer, usage: .reference)
             self = try Bitmap(width: width, height: height, mapping: reference)
             return picture
         }
@@ -335,7 +361,7 @@ actor MacFrameEncoder {
             switch storage {
             case .canvas(let owned): context = owned
             case .surface(let mapping):
-                guard mapping.flags.isEmpty else { throw PCDecoder.Failure.image }
+                guard mapping.usage == .drawing else { throw PCDecoder.Failure.image }
                 context = try Self.canvas(width, height, data: mapping.base)
             }
             defer { if mapping != nil { context.flush() } }
@@ -908,6 +934,8 @@ actor MacFrameEncoder {
     private var videoScrollCheck: ScrollCheck?
     private var committedScroll: ScrollCheck?
     private var videoEncoder: MacVideoEncoder?
+    // One rejected source is enough to prefer our own pool for this session.
+    private var acceptsCapturedVideo = true
     // One short-lived hardware session after a quiet repair. The viewer
     // may have discarded every video reference, so require an IDR on reuse.
     private static let standbySeconds: TimeInterval = 3
@@ -1276,7 +1304,11 @@ actor MacFrameEncoder {
         if reused, let previous {
             bitmap = previous
         } else {
-            if smoothVideo, regionBasis == nil, w * h >= 1280 * 720,
+            let fullVideo = smoothVideo && regionBasis == nil && w * h >= 1280 * 720
+            if fullVideo, acceptsCapturedVideo, videoEncoder?.hardware == true,
+               let capture = Bitmap(borrowing: picture.raster) {
+                bitmap = capture
+            } else if fullVideo,
                let surface = videoEncoder?.makeFullSurface(),
                let direct = try? Bitmap(drawing: picture.raster, into: surface) {
                 bitmap = direct
@@ -1296,6 +1328,7 @@ actor MacFrameEncoder {
                 }
             }
         }
+        let captureInput = bitmap.mapping?.usage == .capture
         // Pointer comparisons borrow the mapped storage until this sample is complete.
         defer { withExtendedLifetime(bitmap.mapping) {} }
         // A newer capture can contain exactly the committed pixels. After a
@@ -1388,11 +1421,11 @@ actor MacFrameEncoder {
                 previousImage = picture.image
             }
             cursor = point
+            let onSurface = kind == .h264 && area == nil && !reused && bitmap.mapping?.usage == .reference
             return Encoded(wire: wire, patches: patches, references: references, isRepair: isRepair,
                            isScroll: scroll != nil, hardwareVideo: videoEncoder?.hardware, videoFailed: videoFailed,
                            jpegCharge: kind == .visual ? charge : nil, softened: softened, early: earlyEdit ? .edit : nil,
-                           usedVideoSurface: kind == .h264 && area == nil && !reused
-                               && bitmap.mapping?.flags.contains(.readOnly) == true,
+                           usedVideoSurface: onSurface && !captureInput, usedCaptureSurface: onSurface && captureInput,
                            repeatedScrollScan: scroll?.exposedRows)
         }
 
@@ -1434,6 +1467,7 @@ actor MacFrameEncoder {
                 if !reused { scratch = bitmap.reusable }
                 throw drop
             } catch {
+                if bitmap.mapping?.usage == .capture { acceptsCapturedVideo = false }
                 // VideoToolbox may have advanced even if the outgoing picture did not fit.
                 // Recreate it for a fresh IDR. Never queue or retry the oversized bytes.
                 videoEncoder = nil
@@ -1567,10 +1601,12 @@ actor MacFrameEncoder {
                 return packet(.h264, body: key.body, idr: key.idr)
             }
             standby = nil
+            func startVideo() throws -> MacVideoEncoder {
+                try MacVideoEncoder(width: w, height: h, rateKbps: rateKbps, extendedGroup: dictionary,
+                                    cadence: cadence, submitFrame: submitVideo)
+            }
             do {
-                let encoder = try videoEncoder ?? MacVideoEncoder(width: w, height: h, rateKbps: rateKbps,
-                                                                  extendedGroup: dictionary, cadence: cadence,
-                                                                  submitFrame: submitVideo)
+                let encoder = try videoEncoder ?? startVideo()
                 let area = localArea()
                 let picture = try bitmap.compress(encoder, area: area, reused: reused)
                 videoEncoder = encoder
@@ -1585,9 +1621,19 @@ actor MacFrameEncoder {
             } catch {
                 // Never send a later P-picture after dropping a reference, even for an oversized IDR.
                 videoEncoder = nil
-                if bitmap.mapping != nil {
+                if let usage = bitmap.mapping?.usage {
+                    // A driver can reject an external surface even if it accepts
+                    // the same BGRA format in its own pool. The mapping may be
+                    // unlocked. Redraw from the source and restart exactly once.
+                    let retry = usage == .capture
+                    if retry { acceptsCapturedVideo = false }
                     bitmap = try Bitmap(width: w, height: h)
                     try bitmap.draw(picture.raster)
+                    if retry, let own = try? startVideo(),
+                       let independent = try? own.encode(bitmap.independentCanvas()), independent.idr {
+                        videoEncoder = own
+                        return packet(.h264, body: independent.body, idr: true)
+                    }
                 }
                 // No reference has been sent on a failed first attempt.
                 // Allow a normal transition after the independent JPEG.
