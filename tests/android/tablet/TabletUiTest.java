@@ -927,7 +927,7 @@ public class TabletUiTest {
         image.recycle();pointer.close();desktop.close();overlay.close();
     }
 
-    @Test public void cursorTipTracksThePixelCenterAcrossRotationZoomAndKeyboardInsets() {
+    @Test public void cursorTipTracksThePixelCenterAcrossRotationZoomAndKeyboardInsets() throws Exception {
         for (int dpi : new int[]{160,320,420}) {
             Context app=RuntimeEnvironment.getApplication();
             Configuration config=new Configuration(app.getResources().getConfiguration());
@@ -937,7 +937,7 @@ public class TabletUiTest {
         }
     }
 
-    private static void checkPointer(Context activity,int dpi) {
+    private static void checkPointer(Context activity,int dpi) throws Exception {
         OfficeDesktopView desktop=new OfficeDesktopView(activity);
         OfficeCursorOverlay cursor=new OfficeCursorOverlay(activity,desktop);
         cursor.setDesktop(1661,1080);
@@ -977,6 +977,15 @@ public class TabletUiTest {
                             cursor.draw(c);
                             assertTrue(w+"x"+h+" mode "+state+" size "+size+" viewer "+viewer,
                                     expected.sameAs(actual));
+                            String frames=System.getProperty("handyTabletFrames");
+                            if(frames!=null&&!viewer&&dpi==420&&w==390&&state==0) {
+                                File dir=new File(frames);
+                                if(!dir.isDirectory())assertTrue(dir.mkdirs()||dir.isDirectory());
+                                File file=new File(dir,"cursor-tip-"+size+".png");
+                                try(FileOutputStream out=new FileOutputStream(file)) {
+                                    assertTrue(actual.compress(Bitmap.CompressFormat.PNG,100,out));
+                                }
+                            }
                         }
                     }
                 }

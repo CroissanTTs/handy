@@ -141,7 +141,7 @@ public class KeyboardParityTest {
         final List<String> sent=new ArrayList<>();
         boolean allowed=true,full=true;
         int positionCount;
-        public void positions(int[] codes){positionCount++;}
+        int[] last; public void positions(int[] codes){positionCount++;last=codes.clone();}
         Runnable onPanel;
         int bottom;
         public boolean active(){return true;}
@@ -955,5 +955,45 @@ public class KeyboardParityTest {
             click(actions,"新建快捷操作");actions.requestClose();
             assertFalse(actions.pending());
         } finally {controller.pause().stop().destroy();}
+    }
+
+    @Test @Config(sdk={21,34})
+    public void queuedModifierActionBelongsToTheExactSelectionEvenWhenRestored() {
+        for(boolean mac:new boolean[]{false,true}) {
+            OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
+            Commands host=new Commands();
+            FrameLayout root=new FrameLayout(activity);
+            InputDock dock=new InputDock(activity,root,host);
+            dock.setMacPeer(mac);dock.tabletRail(true);dock.setAvailable(true);
+            layout(root,844,390);dock.keyboard();layout(root,844,390);
+            click(root,"打开电脑键盘");layout(root,844,390);
+            click(root,mac?"左 Control":"左 Ctrl");layout(root,844,390);
+            View oneSend=required(root,"单发修饰键"),oneClear=required(root,"取消已选修饰键");
+            click(root,"右 Shift");layout(root,844,390);
+            View twoSend=required(root,"单发修饰键"),twoClear=required(root,"取消已选修饰键");
+            oneSend.performClick();
+            assertEquals("an older send must not take a different chord",0,host.positionCount);
+            oneClear.performClick();
+            assertSame(twoClear,required(root,"取消已选修饰键"));
+            click(root,"右 Shift");layout(root,844,390);
+            oneClear.performClick();twoClear.performClick();
+            oneSend.performClick();twoSend.performClick();
+            assertEquals(0,host.positionCount);
+            View beforeGrantSend=required(root,"单发修饰键");
+            View beforeGrantClear=required(root,"取消已选修饰键");
+            host.allowed=false;dock.refreshPaste();
+            host.allowed=true;dock.refreshPaste();layout(root,844,390);
+            beforeGrantSend.performClick();beforeGrantClear.performClick();
+            assertEquals(0,host.positionCount);
+            required(root,"取消已选修饰键");
+            click(root,"左 Shift");layout(root,844,390);
+            View current=required(root,"单发修饰键");
+            assertTrue(current.performClick());current.performClick();
+            assertEquals(1,host.positionCount);
+            assertArrayEquals(new int[]{DesktopKeys.position("CTRL"),DesktopKeys.position("SHIFT")},host.last);
+            assertTrue(host.sent.isEmpty());
+            assertNotNull(required(root,"粘贴本机文字"));
+            dock.close();
+        }
     }
 }

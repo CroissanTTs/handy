@@ -1,5 +1,7 @@
 # 在独立 Android 模拟器验证画面与输入
 
+Android RC 33 在 `tablet/KeyboardParityTest.java` 模拟 Ctrl 与左右 Shift 连续选择、恢复原组合、撤销权限与重新授权。两个系统版本各用 Mac 和 Windows 两种模拟目标检查。启用离线渲染时，`cursor-tip-0.png`、`cursor-tip-1.png` 和 `cursor-tip-2.png` 分别为三档指针，以左上角为原点，热点为 (16, 16)。
+
 Android RC 32 在 `tablet/TabletUiTest.java` 复核 Apple 88 的光标形状与热点。覆盖 5 个窗口、3 种密度、4 种视口状态、3 档光标及两种权限下的指针绘制。JVM 的 `OfficeActivityLifecycleTest` 与 `OfficeDesktopLifecycleTest` 检查底图复用、累计确认顺序、源尺寸变化以及箭头轮廓复用，见[逐项依据](../../docs/collaboration/windows-apple-android-rc32.md)。
 
 Android RC 31 在 `tablet/KeyboardParityTest.java` 中对照 Apple 构建 87 的横竖屏标题、修饰键与两种粘贴操作。授权切换额外覆盖 API 21 和 34。所有输入、目标和授权均为模拟数据，详见 [A-063 逐项记录](../../docs/collaboration/windows-apple-android-rc31.md)。

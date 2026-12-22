@@ -7,7 +7,7 @@
     "path": "docs/collaboration/handy-design-v2-controls.md",
     "sha256": "166bd72ac9ff1645c338e1f19d4b1fca40ed570418562b0b87e348914985c31d"
   },
-  "android": "0.15.0-rc.32",
+  "android": "0.15.0-rc.33",
   "scope": "移动控制端，手机与平板横竖屏。逐项比对设计、源码和所覆盖的自动化场景。没有将模拟截图视作实机验证。",
   "states": {
     "aligned": "控件和交互对齐",
@@ -143,7 +143,7 @@
     {"page":"M17","row":2,"control":"主键盘、导航与数字","state":"aligned","evidence":"DesktopKeyboard.page 和 DesktopKeys.Layout 按 Mac 地区显示主区，导航与数字和主键盘互换图文，保留物理跨度及地区键限制。"},
     {"page":"M17","row":3,"control":"功能与数字、数字与菜单、104 键","state":"aligned","evidence":"DesktopKeys 支持 72、默认 86 与 104 键。DesktopKeyboard 只显示适用扩展页，104 键只显示文字。DesktopKeyboardTest 校验键位和命中。"},
     {"page":"M17","row":4,"control":"配列与配色","state":"platform","evidence":"DesktopKeyboard.sizeHeader 在 320 dp 起的标准栏保留 12 dp 外边距和 4 dp 间距。370 dp 以下缩为「配色」。Android 可选操作栏或更小窗口空间不足时保留 44 dp 图标与读屏名，进入配色页前清空待发修饰键。"},
-    {"page":"M17","row":5,"control":"取消、单独发送","state":"aligned","evidence":"DesktopKeyboard.updateHeaderActions 选中修饰键时撤下两项剪贴板操作，替换为「取消」「单独发送」。切机、收起、退出修饰态时移除旧监听，单独发送仅取走本次选择一次。"},
+    {"page":"M17","row":5,"control":"取消、单独发送","state":"aligned","evidence":"DesktopKeyboard.updateHeaderActions 选中修饰键时撤下两项剪贴板操作，替换为「取消」「单独发送」。切机、收起、退出修饰态时移除旧监听，单独发送仅取走本次选择一次。DesktopKeyboard.press 在组合内容变化时作废旧的取消与单发操作，即使随后选回原组合也要使用当前按钮。"},
     {"page":"M17","row":6,"control":"粘贴本机文字、剪贴板","state":"platform","evidence":"DesktopKeyboard 使用 Android 本机粘贴图标 44×44 和「剪贴板」58×44，未授权时同时隐藏。退回功能栏、切机或重新授权后旧按钮失效。InputDock 额外操作页也撤下本机粘贴，保留远端快捷键。iOS 15 用文字，16 起的虚线仅在设计样图标注系统槽位。"},
     {"page":"M17","row":7,"control":"键帽","state":"aligned","evidence":"DesktopKeys 以 44 dp 行高、44–72 dp 单位宽排布。DesktopKeyCap 为两类主机绘制四向箭头，Windows 空格键有字，Mac 留白。最多四个修饰键。设备不支持的键降至 36% 并禁用，按压动画不阻塞输入。"},
     {"page":"M18","row":1,"control":"虚拟键盘、配列与配色","state":"aligned","evidence":"KeyboardSettings.show 与会话入口共用本机设置，上限 620 dp，内容左右 16 dp。KeyboardOptions 分别保存 Windows、Mac，默认 86 键和中国大陆。"},
