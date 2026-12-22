@@ -1,0 +1,41 @@
+diff --git a/scripts/check-android-mac-lock.py b/scripts/check-android-mac-lock.py
+--- a/scripts/check-android-mac-lock.py
++++ b/scripts/check-android-mac-lock.py
+@@ -50,2 +50,3 @@
+ RC35_RC36 = (RC34_RC35[-1], ("902266685c4d2f60a4e44bcf4ec3dc3dcb72a10b", "bd37b77c327b7dfabfefad6f0deccfcdfa436c1a6ddf105c3d0ee553df2c7ab4"))
++RC36_RC37 = (RC35_RC36[-1], ("d973ce0932cdb8285e71389cba7d80ce987bda21", "6b448947c60c6f595772202509aaff890777dac539ca0c35c1d4f1b14df62257"))
+ REVIEWED = {
+@@ -55,3 +56,3 @@
+     30: RC29_RC30, 31: RC30_RC31,
+-    32: RC31_RC32, 33: RC32_RC33, 34: RC33_RC34, 35: RC34_RC35, 36: RC35_RC36,
++    32: RC31_RC32, 33: RC32_RC33, 34: RC33_RC34, 35: RC34_RC35, 36: RC35_RC36, 37: RC36_RC37,
+ }
+@@ -59,3 +60,4 @@
+                     35: {"DesktopPresence", "OfficeChannel"},
+-                    36: {"ConfirmedPaste", "OfficeAuth", "OfficeConnection", "PcIdentity"}}
++                    36: {"ConfirmedPaste", "OfficeAuth", "OfficeConnection", "PcIdentity"},
++                    37: {"ConfirmedPaste", "OfficeConnection"}}
+ PROVIDER = "986b0fb92ec10e0c66b43e036ce0077e6150cfaecd1db9fb92b56672e157afe5"
+@@ -208,6 +210,6 @@
+     parser.add_argument("--video-rows", action="store_true",
+-                        help="decode an odd-width Mac 91 AVC sequence on the reviewed RC 34, 35 or 36 transport")
++                        help="decode an odd-width Mac 91 AVC sequence on the reviewed RC 34, 35, 36 or 37 transport")
+     args = parser.parse_args()
+-    if args.video_rows and (args.rc not in (34, 35, 36) or args.policy == "office" or args.idle or args.covers):
+-        parser.error("--video-rows needs --rc34, --rc35 or --rc36 and --policy auto or video without --idle or --covers")
++    if args.video_rows and (args.rc not in (34, 35, 36, 37) or args.policy == "office" or args.idle or args.covers):
++        parser.error("--video-rows needs --rc34, --rc35, --rc36 or --rc37 and --policy auto or video without --idle or --covers")
+     if args.covers and (args.rc < 13 or args.policy != "office" or args.idle):
+diff --git a/scripts/check-handy-mobile-controls.py b/scripts/check-handy-mobile-controls.py
+--- a/scripts/check-handy-mobile-controls.py
++++ b/scripts/check-handy-mobile-controls.py
+@@ -184,2 +184,4 @@
+          '3f2b610515701e73b2bf9826192fbb002a591645aefbcb4dd47e4f547b5a31b6'),
++    37: ('d973ce0932cdb8285e71389cba7d80ce987bda21', 'aed89c9d866894ed1c417f7b2a39f641133a416b', 93,
++         '341d690a1b01d3b8cec408dc5ba01c09e54b019f29d9df3cd909827b9c33bb5c'),
+ }
+@@ -249,3 +251,3 @@
+           'Missing Android evidence or inconsistent totals')
+-    if 25 <= rc <= 36:
++    if 25 <= rc <= 37:
+         # RC 29 adds zoom controls. RC 30 adds the switcher, compact toolbar and session tabs.

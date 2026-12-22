@@ -219,6 +219,7 @@ def test_reviewed_source_list_matches_product_inputs():
             'patches/apple-88-android-rc34-checks.patch',
             'patches/apple-92-android-rc35-checks.patch',
             'patches/apple-92-android-rc36-checks.patch',
+            'patches/apple-214-android-rc37-checks.patch',
             'patches/apple-89-windows-rc30-checks.patch',
             'patches/apple-90-windows-rc31-checks.patch',
             'patches/apple-92-windows-rc32-checks.patch',
