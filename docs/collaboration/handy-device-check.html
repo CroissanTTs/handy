@@ -109,6 +109,19 @@ footer{padding:20px 2px}
 <div class="title"><h1>真机功能验收</h1>
 <div class="selectors">
  <select id="build" aria-label="Apple 构建">
+ <option value="89">Apple 89</option>
+ <option value="89mac88">移动 89 · Mac 88</option><option value="89mac87">移动 89 · Mac 87</option>
+ <option value="89mac86">移动 89 · Mac 86</option><option value="89mac85">移动 89 · Mac 85</option>
+ <option value="89mac84">移动 89 · Mac 84</option><option value="89mac83">移动 89 · Mac 83</option>
+ <option value="89mac82">移动 89 · Mac 82</option><option value="89mac81">移动 89 · Mac 81</option>
+ <option value="89mac80">移动 89 · Mac 80</option><option value="89mac79">移动 89 · Mac 79</option>
+ <option value="89mac78">移动 89 · Mac 78</option><option value="88mac89">移动 88 · Mac 89</option>
+ <option value="87mac89">移动 87 · Mac 89</option><option value="86mac89">移动 86 · Mac 89</option>
+ <option value="85mac89">移动 85 · Mac 89</option><option value="84mac89">移动 84 · Mac 89</option>
+ <option value="83mac89">移动 83 · Mac 89</option><option value="82mac89">移动 82 · Mac 89</option>
+ <option value="81mac89">移动 81 · Mac 89</option><option value="80mac89">移动 80 · Mac 89</option>
+ <option value="79mac89">移动 79 · Mac 89</option><option value="78mac89">移动 78 · Mac 89</option>
+ <option value="75mac89">移动 75 · Mac 89</option>
  <option value="88">Apple 88</option>
  <option value="88mac87">移动 88 · Mac 87</option><option value="88mac86">移动 88 · Mac 86</option>
  <option value="88mac85">移动 88 · Mac 85</option><option value="88mac84">移动 88 · Mac 84</option>
@@ -826,6 +839,12 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
   ['revoke','停止与撤权',macHost&&hostBuild>=55?'机主停止接收，原会话应断开，配对仍在。重新接收后可重连。机主在设备列表取消配对，原会话应结束，再次连接需重新批准。':macHost?'机主点「停止接收并撤销授权」。重新共享后，旧目标仍能选，未批准前不能继续控制。':'在 Windows 接收端撤销这台设备的授权。旧会话应停止，未经重新确认不能再控制。',true]
  ]
  const extra=[
+ ...(macHost&&hostBuild>=89?[
+   ['edges89','滚动边缘与细字','在有固定边栏的测试文档里上下滚动，观察刚露出的首尾行和最右列。突然反向、改变速度、遮挡一角再停住。确认细字和单像素标记没有错行或残留。短暂停留后再次移动指针，不应带出旧画面。']
+ ]:[]),
+ ...(appleMobile&&build>=89?[
+   ['header89','键盘粘贴与取消','在空白测试框粘贴一段自造的多行文字，核对首尾空格、空行和表情，确认只粘贴一次。选择修饰键或切换目标后，先前未完成的粘贴应失效。松开修饰键后重新点击才发送。旧操作未能复现时单独记为待测。']
+ ]:[]),
  ...(macHost&&hostBuild>=88?[
    ['offer88','连续画面与输入反馈','在可安全操作的测试页选择 60 帧，先连续滚动或播放全屏视频，再做有明确视觉反馈的输入。记录总下行峰值、实际显示帧率与输入到可见变化的 P95。切到 30 帧或限速后复查有无突发补帧。未测到实显时留为待测。']
  ]:[]),
