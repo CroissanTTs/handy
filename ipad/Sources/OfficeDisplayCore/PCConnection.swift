@@ -109,7 +109,7 @@ public final class PCConnection {
         clipboardWorker = nil
     }
 
-    private func startClipboardIfReady() {
+    private func startClipboardIfReady(recoverOnce: Bool = true) {
         guard clipboardActive, let clipboardSource else { return }
         guard clipboardNegotiated else {
             if legacyRevision == nil { legacyRevision = clipboardSource.revision() }
@@ -134,10 +134,19 @@ public final class PCConnection {
             }, validate: validateBinding)
         clipboardChannel = channel
         link.start(queue: queue)
-        clipboardWorker = Task { [identity] in
+        clipboardWorker = Task { [weak self, identity] in
             await withTaskCancellationHandler {
                 await channel.connect(pin: pin, parent: parent, key: identity, trust: trust)
             } onCancel: { link.cancel() }
+            // Keep the desktop alive. Replace the link once with a new proof
+            // and baseline. Never carry a packet, receipt or paste into it.
+            guard recoverOnce, channel.interrupted else { return }
+            do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+            guard !Task.isCancelled, let self, self.generation == token, self.clipboardChannel === channel,
+                  self.clipboardParent == parent, self.clipboardNegotiated, self.clipboardActive else { return }
+            self.revisionBeforePause = channel.observedRevision
+            self.clipboardChannel = nil
+            self.startClipboardIfReady(recoverOnce: false)
         }
     }
     #endif

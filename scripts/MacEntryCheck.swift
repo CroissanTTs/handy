@@ -1657,6 +1657,59 @@ struct MacEntryCheck {
             throw Failure("Automatic text copy must reject files and private pasteboard items")
         }
         print("Synthetic styled pasteboard item passed without system clipboard access")
+        try checkClipboardExchange()
+    }
+
+    /// Exercise actual AppKit change counts, including a fresh copy of identical
+    /// text. Both boards are private and all wire packets remain in this process.
+    private static func checkClipboardExchange() throws {
+        let local = NSPasteboard.withUniqueName(), target = NSPasteboard.withUniqueName()
+        defer { local.releaseGlobally(); target.releaseGlobally() }
+        func copy(_ text: String, to board: NSPasteboard) throws {
+            board.clearContents()
+            guard board.setString(text, forType: .string) else { throw Failure("Private copy failed") }
+        }
+        func deliver(_ updates: [PCClipboardUpdate], to recipient: MacClipboardSync) throws -> [PCClipboardUpdate] {
+            try updates.flatMap { try recipient.receive(PCClipboardUpdate.decode($0.packet().dropFirst(5))) }
+        }
+        let first = "甲  \r\n\r\n\t ", second = "乙\n\n\n  e\u{301}"
+        try copy(first, to: local)
+        try copy(second, to: target)
+        let viewer = MacClipboardSync(controller: DeviceClipboard.syncSource(board: local))
+        let host = MacClipboardSync(host: DeviceClipboard.syncSource(board: target))
+        defer { viewer.close(); host.close() }
+        guard try deliver([host.greeting()], to: viewer).isEmpty,
+              !viewer.hasLocalChange, !host.hasLocalChange else { throw Failure("Initial copy leaked") }
+        let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 360, height: 120))
+        editor.isRichText = false
+        func paste(_ expected: String, from board: NSPasteboard) throws {
+            let before = (local.changeCount, target.changeCount)
+            editor.string = ""
+            guard editor.readSelection(from: board, type: .string), editor.string.utf8.elementsEqual(expected.utf8),
+                  !viewer.hasLocalChange, !host.hasLocalChange,
+                  before == (local.changeCount, target.changeCount) else { throw Failure("Wrong text or echo") }
+        }
+        try copy(first, to: local)
+        let put = try viewer.poll()
+        guard put.count == 1, try deliver(deliver(put, to: host), to: viewer).isEmpty,
+              viewer.canPasteNatively else { throw Failure("First revision was not confirmed") }
+        try paste(first, from: target)
+        try copy(second, to: target)
+        let update = try host.poll()
+        guard update.count == 1, try deliver(update, to: viewer).isEmpty else { throw Failure("Reverse copy failed") }
+        try paste(second, from: local)
+        for _ in 0..<2 {
+            var confirmed = false
+            guard try viewer.paste({ confirmed = $0 }).isEmpty, confirmed else { throw Failure("Repeated write") }
+            try paste(second, from: target)
+        }
+        try copy(first, to: local)
+        var confirmed = false
+        let next = try viewer.paste { confirmed = $0 }
+        guard next.count == 1, !confirmed, try deliver(deliver(next, to: host), to: viewer).isEmpty,
+              confirmed else { throw Failure("Fresh copy ignored") }
+        try paste(first, from: target)
+        print("AppKit two private boards: native paste A/B/B/A, reverse B, no initial upload or echo")
     }
 
     private static func checkInvitationCode() throws {

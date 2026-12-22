@@ -13,6 +13,7 @@ final class MacClipboardChannel {
     private let validate: () -> Bool
     private var poller: Task<Void, Never>?
     private var closed = false
+    private(set) var interrupted = false
     private var queued = 0
     private var waiting: (id: UUID, since: TimeInterval)?
     var ready: Bool { !closed && sync.ready }
@@ -33,6 +34,14 @@ final class MacClipboardChannel {
         poller = nil
         stream.link.cancel()
         sync.close()
+    }
+
+    /// Only an established channel lost to transport can be replaced. A local
+    /// close, failed admission or malformed reply never requests another dial.
+    private func lostTransport() {
+        guard !closed else { return }
+        interrupted = ready
+        close()
     }
 
     private func check() throws {
@@ -69,6 +78,8 @@ final class MacClipboardChannel {
             guard case .ready = grant else { throw PCClipboardError.denied }
             try enqueue(sync.receive(grant))
             try await run()
+        } catch TransferError.transport, TransferError.timeout {
+            lostTransport()
         } catch { /* The desktop stays connected. Never retry an uncertain write. */ }
     }
 
@@ -87,7 +98,9 @@ final class MacClipboardChannel {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(125)) } catch { return }
                 guard let self else { return }
-                do { try self.observe() } catch { return self.close() }
+                do { try self.observe() }
+                catch TransferError.timeout { return self.lostTransport() }
+                catch { return self.close() }
             }
         }
         var began = ProcessInfo.processInfo.systemUptime, count = 0
@@ -109,7 +122,7 @@ final class MacClipboardChannel {
     private func observe() throws {
         guard !closed, current() else { throw PCClipboardError.denied }
         if let waiting, ProcessInfo.processInfo.systemUptime - waiting.since >= 8 {
-            throw PCClipboardError.unconfirmed
+            throw TransferError.timeout
         }
         // Idle observes a counter only. Never reload credentials or clipboard data on every tick.
         guard sync.hasLocalChange else { return }
@@ -130,7 +143,7 @@ final class MacClipboardChannel {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.queued -= 1
-                    if error != nil { self.close() }
+                    if error != nil { self.lostTransport() }
                 }
             })
         }

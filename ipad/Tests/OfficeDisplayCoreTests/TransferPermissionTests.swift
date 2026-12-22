@@ -723,13 +723,104 @@ final class TransferPermissionTests: XCTestCase {
         try await waitForHost { !desktop.synchronizingClipboard }
         mac.copy("after revocation")
         other.copy("private")
-        try await Task.sleep(for: .milliseconds(240))
+        try await Task.sleep(for: .milliseconds(1100))
+        XCTAssertFalse(desktop.synchronizingClipboard)
+        XCTAssertTrue(desktop.prepareClipboardPaste { results.append($0) })
+        XCTAssertEqual(results.last, false)
         XCTAssertEqual(mac.text, "after revocation")
         XCTAssertEqual(other.text, "private")
         XCTAssertEqual(mac.writes, 3)
         XCTAssertEqual(other.writes, 1)
         desktop.input(.relative(3, 4))
         try await waitForHost { input == [.relative(3, 4)] }
+    }
+
+    func testClipboardSyncRecoversAnInterruptedChannelWithoutReplayingAnUnconfirmedPaste() async throws {
+        let picture = try MacTestPicture.draw(128, 64)
+        let mac = MacClipboardSyncTests.Board(), other = MacClipboardSyncTests.Board()
+        let board = mac.source
+        var available = true
+        // Lose the connection between a successful local write and its receipt.
+        let source = MacClipboardSource(revision: board.revision, read: board.read, write: { value, base in
+            let count = try board.write(value, base)
+            available = false
+            return count
+        }, permitted: { available })
+        let access = MacClipboardAccess(read: { throw PCClipboardError.local },
+                                        write: { _ in XCTFail("Unexpected fallback") }, sync: source)
+        var input = [PCInput](), results = [Bool]()
+        let (host, _, key, port, pin) = try await fixture(folder: nil, display: true, clipboard: access,
+            remember: true, capture: { picture }, input: { if let value = $0 { input.append(value) } })
+        defer { host.stop() }
+        let desktop = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+                                   mode: .desktop, pair: false, validateBinding: { true }) { _ in }
+        desktop.clipboardSource = other.source
+        defer { desktop.stop() }
+        desktop.start()
+        try await waitForHost { desktop.synchronizingClipboard }
+        other.copy("written once")
+        XCTAssertTrue(desktop.prepareClipboardPaste { results.append($0) })
+        try await waitForHost { results == [false] && !desktop.synchronizingClipboard }
+        XCTAssertEqual(mac.writes, 1)
+        mac.copy("newer local copy")
+        available = true
+        desktop.input(.relative(2, 1))
+        try await waitForHost { input == [.relative(2, 1)] }
+        try await waitForHost { desktop.synchronizingClipboard }
+        guard desktop.synchronizingClipboard else { return }
+        try await Task.sleep(for: .milliseconds(270))
+        XCTAssertEqual(mac.text, "newer local copy")
+        XCTAssertEqual(other.text, "written once")
+        XCTAssertEqual(mac.reads + other.reads, 1)
+        XCTAssertEqual(results, [false])
+        mac.copy("by menu after recovery")
+        try await waitForHost { other.text == "by menu after recovery" }
+        XCTAssertTrue(desktop.prepareClipboardPaste { results.append($0) })
+        XCTAssertEqual(results, [false, true])
+        XCTAssertEqual(mac.writes, 1)
+        XCTAssertEqual(input, [.relative(2, 1)])
+        // A flapping peer must not start a background reconnect loop.
+        other.copy("lost again")
+        XCTAssertTrue(desktop.prepareClipboardPaste { results.append($0) })
+        try await waitForHost { results == [false, true, false] && !desktop.synchronizingClipboard }
+        available = true
+        try await Task.sleep(for: .milliseconds(1100))
+        XCTAssertFalse(desktop.synchronizingClipboard)
+        XCTAssertEqual(mac.writes, 2)
+        XCTAssertEqual(other.writes, 1)
+        XCTAssertEqual(results, [false, true, false])
+    }
+
+    func testClipboardSyncRecoveryRequiresTheSameActiveBinding() async throws {
+        let picture = try MacTestPicture.draw(128, 64)
+        for pause in [true, false] {
+            let mac = MacClipboardSyncTests.Board(), other = MacClipboardSyncTests.Board()
+            let board = mac.source
+            var available = true, bound = true, checks = 0
+            let source = MacClipboardSource(revision: board.revision, read: board.read, write: board.write,
+                                            permitted: { available })
+            let access = MacClipboardAccess(read: { throw PCClipboardError.local },
+                                            write: { _ in XCTFail("Unexpected fallback") }, sync: source)
+            let (host, _, key, port, pin) = try await fixture(folder: nil, display: true, clipboard: access,
+                remember: true, capture: { picture }, input: { _ in })
+            defer { host.stop() }
+            let desktop = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+                                       mode: .desktop, pair: false, validateBinding: { checks += 1; return bound }) { _ in }
+            desktop.clipboardSource = other.source
+            defer { desktop.stop() }
+            desktop.start()
+            try await waitForHost { desktop.synchronizingClipboard }
+            available = false
+            try await waitForHost { !desktop.synchronizingClipboard }
+            if pause { desktop.enterBackground() } else { bound = false }
+            let before = checks
+            available = true
+            other.copy("private")
+            try await Task.sleep(for: .milliseconds(1100))
+            XCTAssertFalse(desktop.synchronizingClipboard)
+            XCTAssertEqual(checks - before, pause ? 0 : 1)
+            XCTAssertEqual(mac.reads + mac.writes + other.reads + other.writes, 0)
+        }
     }
 
     func testLegacyPasteOnlyWritesANewLocalRevisionAndNeverPollsTheHost() async throws {
