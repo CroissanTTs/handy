@@ -227,6 +227,11 @@ footer .footnote b:before{background:currentColor;border-radius:100%;content:"";
 #v80 dialog{background:var(--paper);color:var(--ink);border:none;border-radius:21px;padding:24px;width:min(396px,92vw);box-shadow:0 20px 60px #1114}
 #v80 dialog[open]{animation:present80 .18s ease-out}
 #v80 dialog::backdrop{background:#10111473;animation:fade80 .14s ease-out}
+#scan80[aria-busy] svg{opacity:.5}
+@media(prefers-reduced-motion:no-preference){
+  #scan80[aria-busy] svg{animation:refresh92 .65s linear}
+  @keyframes refresh92{to{transform:rotate(360deg)}}
+}
 #v80 dialog p{margin:10px 0 22px;font-size:15px}
 #v80 .choices80{display:flex;gap:10px}
 #v80 .choices80 button{flex:1;padding-inline:5px}
@@ -342,7 +347,7 @@ footer .footnote b:before{background:currentColor;border-radius:100%;content:"";
   <section id="computers80" class="scene80 directory80">
     <div class="devices80">
       <h2>我的电脑</h2>
-      <div class="bar80">全部设备　4<button id="scan80" aria-label="刷新设备状态"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button></div>
+      <div class="bar80">全部设备　4<button id="scan80" aria-label="刷新已知设备状态"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button></div>
       <div id="rows80"></div>
     </div>
     <div id="detail80">
@@ -745,7 +750,7 @@ function loadImage(id){
 // A-057 / A-058. Local examples only. All routes share the existing artwork.
 const devices80=[
   ['随身笔记本','pro','idle','空闲'],['工作电脑','tower','busy','控制中'],
-  ['客厅电脑','imac','offline','离线'],['备用电脑','laptop','unknown','状态未知']
+  ['客厅电脑','imac','offline','离线'],['备用电脑','laptop','unknown','不支持查询']
 ];
 const finishes80={
   mac:[['深空黑','202126'],['Neo 银色','c5c6c8','e5e5e6','343539'],['桃粉色','e8c9cc','f4dfe1','593c45'],
@@ -755,7 +760,7 @@ const finishes80={
        ['雾蓝','8798aa','e9eff5','25374f','b7c9df','355b87'],['松绿','768d84','e9efeb','203e36','b8d1c7','31634c'],
        ['灰紫','9692a6','f0eef7','453b58','d1c9e4','665188'],['炭灰橙','202124','363638','f6f5f3','4e4e53','af4718']]
 };
-let target80='mac',selected80=0,rescan80;
+let target80='mac',selected80=0;
 const choices80={mac:0,win:0};
 const path80=name=>embedded['art-'+name]||'../../AppleApp/DeviceArt/'+name+'.png';
 const move80=route=>{location.hash='v80'+(route?'-'+route:'')};
@@ -764,7 +769,7 @@ function pick80(n) {
   const [label,icon,state,status]=devices80[n];
   $('device80').src=path80(icon);
   set('name80',label);set('status80',status);$('status80').className='mark80 '+state;
-  set('tip80',['可以直接连接','连接时核对当前控制设备','上次检查未能连接，可重试','旧版未提供桌面状态'][n]);
+  set('tip80',['可以直接连接','连接时核对当前控制设备','上次检查未能连接，可重试','这台电脑未提供状态查询，仍可尝试连接。请更新电脑上的 Handy 并使用常规接收。'][n]);
   [...$('rows80').children].forEach((b,i)=>toggle(b,n===i));
 }
 devices80.forEach(([label,icon,state,status],i)=>{
@@ -781,10 +786,16 @@ devices80.forEach(([label,icon,state,status],i)=>{
 });
 $('toList80').onclick=()=>$('computers80').classList.remove('detail80');
 $('scan80').onclick=()=>{
-  clearTimeout(rescan80);
-  const marks=[...$('rows80').querySelectorAll('[data-state]')];
-  marks.forEach(m=>{m.className='mark80';m.textContent='检测中'});
-  rescan80=setTimeout(()=>marks.forEach((m,n)=>{m.className='mark80 '+m.dataset.state;m.textContent=devices80[n][3]}),650);
+  const refresh=$('scan80');
+  if(refresh.disabled)return;
+  refresh.disabled=true;
+  refresh.setAttribute('aria-label','正在刷新设备状态');
+  refresh.setAttribute('aria-busy','true');
+  setTimeout(()=>{
+    refresh.disabled=false;
+    refresh.setAttribute('aria-label','刷新已知设备状态');
+    refresh.removeAttribute('aria-busy');
+  },650);
 };
 $('connect80').onclick=()=>{
   if(selected80===1)return move80('busy');
@@ -910,11 +921,12 @@ function palette80(platform){
     for(const [prop,tone] of Object.entries({plate,cap,letter:ink,alt,special,specialInk}))shared.setProperty('--'+prop,'#'+tone);
     for(const item of $('finishes80').querySelectorAll('button'))toggle(item,Number(item.dataset.finish)===n);
   }
-  const keys=(mac?['⇧','A','C','V','↩']:['Shift','A','C','V','Enter']).map((text,i)=>
+  const keys=(mac?['⇧','A','C','V','']:['Shift','A','C','V','Enter']).map((text,i)=>
     button(text,()=>toggle(keys[0],i===0&&keys[0].getAttribute('aria-pressed')!=='true')));
   toggle(keys[0],false);
   keys[0].setAttribute('aria-label','左 Shift');
   keys[4].setAttribute('aria-label',mac?'主回车 Return':'主回车 Enter');
+  if(mac)keys[4].innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5v9H4m5-5-5 5 5 5"/></svg>';
   caps.replaceChildren(...keys);
   const finishes=$('finishes80');
   finishes.replaceChildren();

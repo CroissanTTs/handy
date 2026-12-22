@@ -46,7 +46,13 @@ async function run() {
       await page.waitForSelector('#v80 [data-state="idle"]');
       await layout();
       const states = page.locator('#v80 [data-state]');
-      assert.deepEqual(await states.allTextContents(),['空闲','控制中','离线','状态未知']);
+      const labels = ['空闲','控制中','离线','不支持查询'];
+      assert.deepEqual(await states.allTextContents(),labels);
+      const refresh = page.getByRole('button',{name:'刷新已知设备状态'});
+      await refresh.click();
+      assert.ok(await page.locator('#scan80').isDisabled());
+      assert.deepEqual(await states.allTextContents(),labels);
+      await page.waitForSelector('#scan80:enabled');
       assert.equal(new Set(await states.evaluateAll(es=>es.map(e=>getComputedStyle(e).color))).size,4);
       await page.click('#v80-busy-device');
       assert.ok(await page.locator('#takeover80').isHidden());
@@ -125,7 +131,8 @@ async function run() {
         assert.doesNotMatch(await page.innerText('#keys80'),/查看完整配列/);
         assert.deepEqual(await page.locator('#keys80 .tabs80 button').allTextContents(),['Windows','Mac']);
         const keys=page.locator('#caps80 button');
-        assert.deepEqual(await keys.allTextContents(),target==='mac'?['⇧','A','C','V','↩']:['Shift','A','C','V','Enter']);
+        assert.deepEqual(await keys.allTextContents(),target==='mac'?['⇧','A','C','V','']:['Shift','A','C','V','Enter']);
+        assert.equal(await keys.nth(4).locator('svg path').count(),target==='mac'?1:0);
         const boxes=await keys.evaluateAll(buttons=>buttons.map(b=>{
           const {top,width,height}=b.getBoundingClientRect();return {top,width,height};
         }));

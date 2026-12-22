@@ -1,5 +1,18 @@
 # Windows 与 Mac 双向控制
 
+## A-065 已知设备刷新与短文字粘贴
+
+移动 92 的[共用设计](handy-design-v2.md#92-的已知设备和输入)覆盖设备列表、双指起步和回车图标。Windows RC 23 不提供状态通道。已配对目标通过证书和 hello 核对却没有协商状态通道时，显示「不支持查询」，保留连接入口。一般传输错误不能推断版本。RC 24 起普通接收支持状态和占用查询。使用 `scripts/check-apple-windows.py --rc15 --rc15-23 --sessions-only presence` 检查旧端，分别换成 `--rc15-24`、`--rc15-31` 检查新端。三组都只建立合成配对并核对状态，无桌面输入。
+
+### 小段文字写入提案
+
+手动粘贴当前需要另建 TCP、TLS、签名认证，收到写入确认后才发快捷键。提议复用已独立签名并绑定该桌面的输入连接，在一次往返内确认一小段纯文字。先在 Apple 两端实施，旧主机与 Windows、Android 继续使用 `clipboard-v1`，不强制跟版。
+
+1. 仅已配对、可输入、允许剪贴板的主桌面，且已启用独立输入时，由接收端在原能力列表中同时声明 `input-v1`、`clipboard-v1`、`clipboard-input-v1`。需要三者和已就绪的独立输入通道。临时、仅显示、仅控制、锁屏和后台保留会话都不能写入。
+2. 输入连接的 J 消息包含 `{"type":"clipboard_write","id":"本次 UUID","text":"一段文字"}`。每次生成独立的 UUID。上限为 UTF-8 正文 4096 字节、JSON 正文 8192 字节，不允许空文、附件、格式或额外字段。保留连续换行、空格和原始 Unicode。更大内容、富文本和读取仍走独立剪贴板连接。任何一端都不能把剪贴板正文写入日志。
+3. 接收端逐次复核现有桌面、输入绑定、身份、授权、前台与可操作状态，与其他剪贴板操作互斥。写入成功后才在同一输入连接返回 `{"type":"clipboard_result","id":"原 UUID","result":"ok"}`，拒绝和写入失败分别返回 `denied` 和 `failed`。未核实成功时禁止粘贴。
+4. 一次只等一条。发出后不重试、不改用第二条链路。切换设备、断开、超时、撤权或回包不匹配，丢弃旧回调。自动同步只写剪贴板，同一版本的主动粘贴可合并进在途同步。只有明确请求粘贴且确认时原会话与输入仍有效，才由控制端发送一次目标系统粘贴快捷键。不得假定已同步过的剪贴板一直没有被其他应用修改。
+
 ## Mac 91、移动 90 与 Windows RC 31、Android RC 34
 
 [Mac 91 源码](https://github.com/CroissanTTs/handy/tree/29f98029bc8ad62a4cdf72a1ac608b48fe4c9d7e) · [移动 90 源码](https://github.com/CroissanTTs/handy/tree/a5a48a03083eaddc4ca563b89340d7c15ad1e17d) · [Windows RC 31](https://github.com/CroissanTTs/handy/tree/1e5ff8edce846ca03b5e285751290f6798bc7ebb) · [实机记录](../apple-first-release.md#mac-91-与移动-90-实机检查) · [V2 统计项](handy-design-v2.md#91-的-mac-画面统计)
