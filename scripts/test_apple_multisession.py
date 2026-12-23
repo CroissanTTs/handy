@@ -677,12 +677,12 @@ def test_swift_switches_windows(tmp_path):
         for kind, field, value in [("key", "code", 0x19d), ("key", "code", 0x12a), ("button", "button", 1)]:
             assert [e["down"] for e in events if e["type"] == kind and e[field] == value] == [True, False]
         assert [e["type"] for e in events].count("key") == 4
-        trace.check_return(2)
+        trace.check_return(3)
         elapsed = trace.intervals[0][0]
-        assert elapsed > 15 and len(sources) == 3 and all(c.closed for c in sources)
+        assert elapsed > 15 and len(sources) == 4 and all(c.closed for c in sources)
         print(f"Swift viewer: pause {elapsed:.2f}s, 0 bytes, "
               f"pongs {trace.pongs['adaptive-v4']}/{trace.pongs['input-v1']}, "
-              "two independent replacements and matching post-ACK input replies")
+              "three independent replacements including a switch during the input fence")
 
 
 class MacStream:

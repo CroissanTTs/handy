@@ -6,12 +6,23 @@ struct PCDisplayPause {
     static let capability = "display-pause-v1"
     private(set) var paused = false
     private(set) var pending: Bool?
-    var blocksMedia: Bool { paused || pending != nil }
+    // A switch discards the local canvas immediately. If the preceding
+    // Windows input marker has not arrived, the next pause must wait for
+    // its pong even if the viewer comes back before then.
+    private var refreshAfterFence = false
+    var blocksMedia: Bool { paused || pending != nil || refreshAfterFence }
 
-    mutating func request(_ desired: Bool) -> Bool? {
-        guard pending == nil, desired != paused else { return nil }
-        pending = desired
-        return desired
+    mutating func request(_ desired: Bool, waitingForFence: Bool = false) -> Bool? {
+        guard pending == nil else { return nil }
+        if waitingForFence {
+            if desired { refreshAfterFence = true }
+            return nil
+        }
+        let pause = desired || refreshAfterFence
+        guard pause != paused else { return nil }
+        refreshAfterFence = false
+        pending = pause
+        return pause
     }
 
     mutating func confirm(_ value: Bool) throws {

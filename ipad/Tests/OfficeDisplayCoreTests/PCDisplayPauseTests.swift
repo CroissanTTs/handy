@@ -102,6 +102,40 @@ final class PCDisplayPauseTests: XCTestCase {
         XCTAssertTrue(resume.fence())
     }
 
+    func testReturningBeforeWindowsInputFenceStillRequiresOneFreshBase() throws {
+        var state = PCDisplayPause()
+        XCTAssertNil(state.request(false, waitingForFence: true))
+        XCTAssertFalse(state.blocksMedia)
+        for _ in 0..<6 {
+            XCTAssertNil(state.request(true, waitingForFence: true))
+            XCTAssertTrue(state.blocksMedia)
+            XCTAssertNil(state.pending)
+            XCTAssertNil(state.request(false, waitingForFence: true))
+            XCTAssertTrue(state.blocksMedia)
+        }
+        XCTAssertThrowsError(try state.confirm(true))
+        XCTAssertEqual(state.request(false), true)
+        XCTAssertNil(state.request(false))
+        try state.confirm(true)
+        XCTAssertEqual(state.request(false), false)
+        XCTAssertTrue(state.blocksMedia)
+        try state.confirm(false)
+        XCTAssertNil(state.request(false))
+        XCTAssertFalse(state.blocksMedia)
+    }
+
+    func testStayingInBackgroundThroughFenceDoesNotWakeTheHost() throws {
+        var state = PCDisplayPause()
+        XCTAssertNil(state.request(true, waitingForFence: true))
+        XCTAssertEqual(state.request(true), true)
+        try state.confirm(true)
+        XCTAssertNil(state.request(true))
+        XCTAssertTrue(state.blocksMedia)
+        XCTAssertEqual(state.request(false), false)
+        try state.confirm(false)
+        XCTAssertFalse(state.blocksMedia)
+    }
+
     func testOnlyExplicitDisplayCapabilityChangesTheWire() throws {
         let name = PCDisplayPause.capability
         for platform in ["macos", "windows"] {

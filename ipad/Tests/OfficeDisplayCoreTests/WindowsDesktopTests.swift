@@ -190,7 +190,14 @@ final class WindowsDesktopTests: XCTestCase {
         try await wait("A replacement") { frames[0] > initial }
         XCTAssertTrue(suspended) // Host deliberately delays its fence.
         a.input(.text("too early"))
-        try await wait("A fence") { !suspended }
+        // Drop the replacement while its Windows input fence is still on
+        // the other socket. No later motion is available to unstick the UI.
+        let interrupted = frames[0]
+        a.enterBackground()
+        a.enterForeground()
+        a.input(.text("old replacement"))
+        try await wait("fresh A after switching during the input fence") { frames[0] > interrupted && !suspended }
+        XCTAssertEqual(changes, [true, false])
         a.input(.text("first"))
         try await marker("returned")
 

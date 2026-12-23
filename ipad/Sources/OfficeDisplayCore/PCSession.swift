@@ -817,13 +817,16 @@ public final class PCSession {
         }
     }
 
-    private func updateDisplayPause() throws {
+    private func updateDisplayPause(afterInputFence: Bool = false) throws {
         // A second pause can retire a Windows marker already in flight on
         // the other TLS stream. Finish that round trip before the next cycle.
-        guard supportsDisplayPause, stage == .streaming, !inputResume.waitingForFence,
-              let desired = displayPause.request(inBackground) else { return }
+        guard supportsDisplayPause, stage == .streaming,
+              let desired = displayPause.request(inBackground, waitingForFence: inputResume.waitingForFence)
+        else { return }
         if desired {
-            if inputResume.pause() { event(.waitingForInput(true)) }
+            // A second cycle continues the existing input hold. Do not
+            // publish a spurious enabled state or two consecutive holds.
+            if inputResume.pause(), !afterInputFence { event(.waitingForInput(true)) }
             try invalidateDisplay()
             mediaStream.discardDisplay()
             firstFrameDeadline = nil
@@ -994,7 +997,7 @@ public final class PCSession {
                 // Pong is now ahead of every subsequent input on this lane.
                 if message.fence != nil, session.inputResume.fence() {
                     session.fenceDeadline = nil
-                    try session.updateDisplayPause()
+                    try session.updateDisplayPause(afterInputFence: true)
                     if !session.inputResume.waiting {
                         session.event(.waitingForInput(false))
                     }
