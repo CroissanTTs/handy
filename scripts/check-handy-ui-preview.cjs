@@ -16,7 +16,7 @@ async function run(){
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
   await page.goto(sheet)
   const checkDefaultSheet=async()=>{
-    assert.equal(await page.inputValue("#build"),"95")
+    assert.equal(await page.inputValue("#build"),"96")
     assert.equal(await page.inputValue("#suite"),"rc35a38")
   }
   await checkDefaultSheet()
@@ -33,6 +33,36 @@ async function run(){
   }
   const predecessors=[90,89,88,87,86,85,84,83,82,81,80,79,78,75]
   const apple92=['92',...[91,...predecessors].map(n=>'92mac'+n),...predecessors.map(n=>n+'mac92')]
+  if(process.argv.length===2||process.argv.includes('--apple96')){
+    for(const build of ['96','96mac95','95mac96','96mac94','94mac96','96mac92','92mac96','95mac94']){
+      const [mobile,mac=mobile]=build.split('mac').map(Number)
+      for(const route of routes75){
+        const host=['phone','pad','pcmac','androidmac'].includes(route)
+        const controller=route==='macpc'?mac:['phone','pad','phonepc','padpc'].includes(route)?mobile:0
+        const expected=await openRelease(build,route,'rc35a38')
+        const current=await openRelease(build,route,'')
+        assert.equal(current.key,expected.key)
+        assert.equal(current.ids.includes('switch96'),controller===96)
+        assert.equal(current.ids.includes('scroll96'),host&&mac===96)
+        assert.equal(current.ids.includes('restoreWin35'),!host)
+        assert.equal(new Set(current.ids).size,current.ids.length)
+      }
+    }
+    for(const [route,item] of [['padpc','switch96'],['pcmac','scroll96'],['phone','switch96']]){
+      const current=await openRelease('96',route,'')
+      await page.click('[data-id='+item+'] [data-status=issue]')
+      await page.reload()
+      assert.equal(await page.getAttribute('[data-id='+item+'] [data-status=issue]','aria-pressed'),'true')
+      const before=await openRelease('95mac94',route,'')
+      assert.notEqual(before.key,current.key)
+      assert.equal(before.ids.includes(item),false)
+      await openRelease('96',route,'')
+      await page.click('[data-id='+item+'] [data-status=pending]')
+    }
+    assert.deepEqual(bad,[])
+    console.log('Apple 96, 64 endpoint combinations, rapid switches, variable scrolling and separate histories passed')
+    if(process.argv.includes('--apple96'))return
+  }
   if(process.argv.length===2||process.argv.includes('--apple95')){
    const added=['copyOrder95','copyAgain95','menuRace95']
    for(const build of ['95','95mac94','94mac95','95mac93','93mac95','95mac92','92mac95','94']){

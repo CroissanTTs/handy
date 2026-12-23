@@ -109,6 +109,10 @@ footer{padding:20px 2px}
 <div class="title"><h1>真机功能验收</h1>
 <div class="selectors">
  <select id="build" aria-label="Apple 构建">
+ <option value="96">Apple 96</option>
+ <option value="96mac95">移动 96 · Mac 95</option><option value="95mac96">移动 95 · Mac 96</option>
+ <option value="96mac94">移动 96 · Mac 94</option><option value="94mac96">移动 94 · Mac 96</option>
+ <option value="96mac92">移动 96 · Mac 92</option><option value="92mac96">移动 92 · Mac 96</option>
  <option value="95">Apple 95</option>
  <option value="95mac94">移动 95 · Mac 94</option><option value="94mac95">移动 94 · Mac 95</option>
  <option value="95mac93">移动 95 · Mac 93</option><option value="93mac95">移动 93 · Mac 95</option>
@@ -666,6 +670,12 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
   '试把右 Ctrl 改为右 '+(macHost?'⌘':'Win')+'，右 Shift 改为 Esc。核对左侧不变，切走即松键。检查取消、保存、重启和恢复默认，切换目标平台应使用独立配置。'
  const overlapping='将右 Ctrl 映射为右 '+(macHost?'⌘':'Win')+'，实体右 ⌘ 保持默认。按住两键，松开右 Ctrl，目标键应仍保持按下。最后松开右 ⌘ 时，目标键才应松开。交换按下、松开顺序再试。切换布局或失焦也应松键。'
  const required=[
+ ...(!android&&id!=='pcmac'&&build>=96?[
+   ['switch96','连续切换两台电脑','用两台已配对的测试电脑。切到另一台，刚回到原桌面就再切走，等 16 秒再回来。核对后台画面暂停，回到前台能看到完整的新画面。只在空白草稿中试一个按键，确认没有漏按或重发。',true]
+ ]:[]),
+ ...(macHost&&hostBuild>=96?[
+   ['scroll96','变速滚动与首次画面','首次连接后在有固定顶栏、底栏的长网页上先慢后快滚动，减速并反向，再停下。检查首帧等待、正文边缘、细小文字和光标。记录最长停顿、漏行或残影。',true]
+ ]:[]),
  ...(!macHost&&windowsBuild>=35?[
    ['restoreWin35','Windows 停下后的最后一帧','用自动画面档播放无隐私内容的测试视频，随后暂停在有明显标记的画面。保持鼠标静止，确认两端最后一帧相同。记录开始播放时的停顿、暂停后等待时间及画面是否恢复清晰。',true]
  ]:[]),
