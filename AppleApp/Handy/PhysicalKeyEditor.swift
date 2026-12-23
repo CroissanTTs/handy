@@ -6,10 +6,6 @@ struct PhysicalKeyPreferences: DynamicProperty {
     @AppStorage("keyboard.windows.positions.v1") private var windows = PCKeyLayout()
     @AppStorage("keyboard.mac.positions.v1") private var mac = PCKeyLayout()
 
-    // SwiftUI and UITextField shortcut events do not report a modifier's
-    // side. Defer to custom mappings when either Control or V was changed.
-    var acceptsControlPaste: Bool { mac[59] == 59 && mac[62] == 62 && mac[9] == 9 }
-
     subscript(_ destination: PhysicalKeyEditor.Destination) -> PCKeyLayout {
         get { destination == .windows ? windows : mac }
         nonmutating set {

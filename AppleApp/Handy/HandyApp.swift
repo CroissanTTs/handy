@@ -2179,12 +2179,25 @@ struct Desktop: View {
         .background {
             if remote.mode == .desktop, remote.canInput, !remote.isTemporary, !showDraft,
                !draftFocused, !remote.keyboardDock.localEditor, remote.fileTarget == nil, remote.actionToken == nil {
-                if remote.features?.macOS == true, !remote.typingDirectly, keyPreferences.acceptsControlPaste {
-                    Button("用 Control 粘贴本机文字", action: remote.routedPaste)
+                let mac = remote.features?.macOS == true
+                let keys = keyPreferences[mac ? .mac : .windows].controlEditingKeys(mac: mac)
+                let send = remote.routedInput
+                if keys["c"] == .copy {
+                    Button("远端复制") { PCKeys.chord(RemoteEditingKey.copy.codes(mac: false)).forEach(send) }
+                        .keyboardShortcut("c", modifiers: .control)
+                        .frame(width: 0, height: 0).clipped().accessibilityHidden(true)
+                }
+                if keys["x"] == .cut {
+                    Button("远端剪切") { PCKeys.chord(RemoteEditingKey.cut.codes(mac: false)).forEach(send) }
+                        .keyboardShortcut("x", modifiers: .control)
+                        .frame(width: 0, height: 0).clipped().accessibilityHidden(true)
+                }
+                if keys["v"] == .paste {
+                    Button("粘贴", action: remote.routedPaste)
                         .keyboardShortcut("v", modifiers: .control)
                         .frame(width: 0, height: 0).clipped().accessibilityHidden(true)
                 }
-                Button("粘贴本机文字", action: remote.routedPaste)
+                Button("粘贴", action: remote.routedPaste)
                     .keyboardShortcut("v", modifiers: .command)
                     .frame(width: 0, height: 0).clipped().accessibilityHidden(true)
             }

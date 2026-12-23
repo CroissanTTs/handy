@@ -52,10 +52,11 @@ def test_isolated_session_selects_correct_peer(monkeypatch, rc, mode):
     assert select(monkeypatch, ['--rc15', f'--rc15-{rc}', '--sessions-only', mode]) == runner[f'REVIEWED_015_RC{rc}']
 
 
+@pytest.mark.parametrize('rc', [32, 33, 34, 35])
 @pytest.mark.parametrize('flags', [[], ['--paste-input']])
-def test_rc32_isolated_paste_selects_reviewed_source(monkeypatch, flags):
-    args = ['--rc15-link', '--rc15-32', '--paste-only', *flags]
-    assert select(monkeypatch, args) == runner['REVIEWED_015_RC32']
+def test_isolated_paste_selects_reviewed_source(monkeypatch, rc, flags):
+    args = ['--rc15-link', f'--rc15-{rc}', '--paste-only', *flags]
+    assert select(monkeypatch, args) == runner[f'REVIEWED_015_RC{rc}']
 
 
 def test_clipboard_preview_is_explicit_and_only_in_the_private_archive(monkeypatch):
@@ -74,12 +75,13 @@ def test_menu_copy_uses_the_unmodified_post_rc32_shortcut_implementation(monkeyp
     assert 'HANDY_TEST_MENU_PASTE' not in os.environ
 
 
-def test_rc33_sync_and_menu_use_the_same_unmodified_source(monkeypatch):
-    args = ['--rc15', '--rc15-33', '--sessions-only', 'clipboard']
+@pytest.mark.parametrize('rc', [33, 34, 35])
+def test_sync_and_menu_use_the_same_unmodified_source(monkeypatch, rc):
+    args = ['--rc15', f'--rc15-{rc}', '--sessions-only', 'clipboard']
     for extra in ([], ['--clipboard-menu-fix']):
         inherited = dict(HANDY_SYNC_RC33='1', HANDY_TEST_MENU_PASTE='1', HANDY_SYNC_PREVIEW='1',
                          HANDY_TEST_SYNC_VIEWER='1')
-        assert select(monkeypatch, args + extra, inherited=inherited) == runner['REVIEWED_015_RC33']
+        assert select(monkeypatch, args + extra, inherited=inherited) == runner[f'REVIEWED_015_RC{rc}']
         assert not inherited.keys() & os.environ.keys()
 
 
@@ -153,6 +155,13 @@ def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, rc, sour
     ['--rc15', '--rc15-33', '--sessions-only', 'video', '--release-motion', '--clipboard-menu-fix'],
     ['--rc15', '--rc15-33', '--sessions-only', 'clipboard', '--preview-clipboard-sync'],
     ['--rc15', '--rc15-33', '--low-load-interop'],
+    ['--rc15-link', '--rc15-35'],
+    ['--rc15-link', '--rc15-34', '--paste-only', '--clipboard-menu-fix'],
+    ['--rc15-link', '--rc15-35', '--paste-only', '--preview-clipboard-sync'],
+    ['--rc15-link', '--rc15-35', '--paste-only', '--sessions-only', 'clipboard'],
+    ['--rc15', '--rc15-34', '--sessions-only', 'clipboard', '--preview-clipboard-sync'],
+    ['--rc15', '--rc15-35', '--low-load-interop'],
+    ['--rc15', '--rc15-34', '--rc15-35'],
     ['--rc15', '--rc15-31', '--rc15-32'],
     ['--rc15-link', '--rc15-31', '--paste-only', '--paste-input'],
     ['--rc15-link', '--rc15-32', '--paste-input'],

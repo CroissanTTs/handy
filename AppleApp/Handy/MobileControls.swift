@@ -140,8 +140,8 @@ struct MobileControls<Stats: View, Sender: View>: View {
                 .id(remote.inputGeneration)
         } else if remote.typingDirectly {
             DirectTypingPanel(remote: remote, generation: remote.inputGeneration,
-                              controlPaste: remote.mode == .desktop && keyDestination == .mac &&
-                                  keyPreferences.acceptsControlPaste)
+                              controlKeys: remote.mode == .desktop ?
+                                  keyPreferences[keyDestination].controlEditingKeys(mac: keyDestination == .mac) : [:])
                 .id(remote.inputGeneration)
         } else { normal }
         #else
@@ -501,7 +501,8 @@ struct MobileControls<Stats: View, Sender: View>: View {
 
     private var hardwareButton: some View {
         HardwareKeyboardButton(layout: keyPreferences[keyDestination], send: remote.routedInput,
-                               paste: remote.mode == .desktop ? remote.routedPaste : nil, mac: keyDestination == .mac)
+                               paste: remote.mode == .desktop ? remote.routedPaste : nil, mac: keyDestination == .mac,
+                               shareWindows: { [weak remote] in remote?.needsWindowsClipboardWrite == true })
     }
 
     @State private var rotationHint = false

@@ -76,15 +76,16 @@ public struct PCHardwareKeyboard {
     }
 
     /// Nil leaves the chord with the normal physical key mapping.
-    public mutating func consumePaste(_ usage: Int, modifiers: Modifiers, mac: Bool) -> [PCInput]? {
+    public mutating func consumePaste(_ usage: Int, modifiers: Modifiers, mac: Bool,
+                                      shareWindows: @autoclosure () -> Bool = false) -> [PCInput]? {
         guard usage == 0x19 else { return nil } // HID V
         if modifiers == .command { return consumeLocalCommand() }
-        // On a Mac desktop only, an unmapped Ctrl+V is an alias for local
-        // paste. Respect custom keys and keep Windows' literal Ctrl+V.
-        guard mac, modifiers == .control, keyboard.layout[9] == 9,
+        // On Windows keep literal Ctrl+V unless this controller has a newer
+        // copy. Only consult the clipboard counter for an unmodified shortcut.
+        guard modifiers == .control, keyboard.layout[9] == 9,
               explicit.isSubset(of: [59, 62]) else { return nil }
         let sides: Set<UInt16> = explicit.isEmpty ? [59, 62] : explicit
-        guard sides.allSatisfy({ keyboard.layout[$0] == $0 }) else { return nil }
+        guard sides.allSatisfy({ keyboard.layout[$0] == $0 }), mac || shareWindows() else { return nil }
         // A physical Ctrl can already be down on the host. Release before
         // the async write so that the resulting ⌘V does not become Ctrl+⌘V.
         commandTap = nil

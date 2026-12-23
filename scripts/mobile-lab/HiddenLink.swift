@@ -99,6 +99,22 @@ final class HiddenLink {
             return reads == 1 && !alreadyMirrored ? (LabPaste.short ? LabPaste.sentence : LabPaste.button) : "not committed"
         }
         let explicitRead = remote.testClipboardRead
+        if remote.features?.macOS == false {
+            // Exercise the actual shortcut buttons before the first mobile
+            // write. A stale tablet copy must neither be read nor sent.
+            step = "Windows Ctrl+C then Ctrl+V"
+            guard remote.beginShortcuts(generation: remote.inputGeneration) else { throw LabError.invalid }
+            let generation = remote.inputGeneration
+            let copy = SavedShortcut(target: .windows, keys: [59, 8])
+            let paste = SavedShortcut(target: .windows, keys: [59, 9])
+            guard remote.sendSavedShortcut(copy, generation: generation),
+                  remote.sendSavedShortcut(paste, generation: generation),
+                  reads == 0, remote.pasteNotice == nil else { throw LabError.invalid }
+            try await wait("native Windows paste") {
+                FileManager.default.fileExists(atPath: folder.appendingPathComponent("native").path)
+            }
+            remote.endShortcuts(generation: generation)
+        }
         var mirrored = 0
         remote.testClipboardRead = { mirrored += 1; return LabPaste.mirroredText }
         // Simulate copying in another app. Wait for the host to park the

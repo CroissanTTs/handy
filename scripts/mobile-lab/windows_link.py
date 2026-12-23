@@ -15,6 +15,15 @@ from hidden import check_evidence, finish, SIZES
 from windows_clock import match_pair, Source, temporary_peer
 
 
+def key_chord(modifier, key):
+    return [dict(type='key', code=code, down=down)
+            for code, down in [(modifier, True), (key, True), (key, False), (modifier, False)]]
+
+
+# Ctrl+C from a saved physical shortcut, then the target's semantic Paste.
+NATIVE_PASTE = key_chord(0x11d, 0x12e) + key_chord(17, 86)
+
+
 def validate_events(events):
     expected = [dict(type='key', code=code, down=down)
                 for code, down in [(17, True), (67, True), (67, False), (17, False),
@@ -112,7 +121,12 @@ async def connect(binary, endpoint, shape, rtt, kbps, *, default_scope=False, pa
                         raise ValueError('Mobile client exited before the two paste receipts')
                     if paste_trace.hold is not None and not (mobile/'parked').exists():
                         (mobile/'parked').touch()
-                    received = sum(len(target.events) for target in endpoint[4])
+                    events = [event for target in endpoint[4] for event in target.events]
+                    if len(events) == len(NATIVE_PASTE) and not (mobile/'native').exists():
+                        if events != NATIVE_PASTE:
+                            raise ValueError('Windows copy and native paste keys out of order')
+                        (mobile/'native').touch()
+                    received = len(events) - len(NATIVE_PASTE)
                     if received == 4 and not (mobile/'first').exists():
                         (mobile/'first').touch()
                     if received >= 8:
@@ -192,8 +206,7 @@ def check_paste(binary, service, folder, shape, *, paste_input=False):
     from windows import pc_clipboard
 
     writes = []
-    chord = [dict(type='key', code=code, down=state)
-             for code, state in [(17, True), (86, True), (86, False), (17, False)]]
+    chord = key_chord(17, 86)
     # Keep these byte-identical to LabPaste in LabShared.swift.
     samples = ['\n  Handy 中🙂  \r\n\r\n\tsecond   line　e\u0301  \n\n\n' * 240,
                '\t   virtual 键盘  \n\n\n\n\n\n\n\n  末尾   \t\n', 'not committed']
@@ -202,7 +215,7 @@ def check_paste(binary, service, folder, shape, *, paste_input=False):
         # No reads, file objects, styled writes or OS clipboard operations.
         if value is None or len(writes) >= len(samples) or value != samples[len(writes)]:
             raise ValueError('Unexpected synthetic paste')
-        if sum(len(t.events) for t in endpoint[4]) != len(writes) * len(chord):
+        if sum(len(t.events) for t in endpoint[4]) != len(NATIVE_PASTE) + len(writes) * len(chord):
             raise ValueError('Paste before receipt or overlapping operations')
         writes.append(value)
         if len(writes) == 3:
@@ -225,10 +238,10 @@ def check_paste(binary, service, folder, shape, *, paste_input=False):
     inline = 2 if paste_input else 0
     if (auth != ['pair', 'adaptive-v4', 'input-v1'] + ['clipboard-v1'] * (3 - inline) or not acks
             or len(short_writes) != inline or len(set(short_writes)) != inline
-            or len(settings) != 1 or streams != 6 - inline or writes != samples or events != chord*2
+            or len(settings) != 1 or streams != 6 - inline or writes != samples or events != NATIVE_PASTE + chord*2
             or payload != {'confirmed': 2, 'rejected': 1, 'resumed': True}):
-        raise ValueError('Clipboard or keyboard events differ from the expected two confirmed pastes')
-    print(f'Hidden {shape} / Windows: resumed, 2 confirmed pastes, 1 rejected, exactly 2 Ctrl+V chords, '
+        raise ValueError('Expected one native paste followed by two confirmed mobile pastes')
+    print(f'Hidden {shape} / Windows: native Ctrl+C then Ctrl+V, resumed, 2 confirmed mobile pastes, 1 rejected, '
           f'{inline} input clipboard requests', flush=True)
 
 

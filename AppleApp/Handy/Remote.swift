@@ -632,6 +632,7 @@ final class Remote: ObservableObject {
         keyboardTouchEnabled = enabled
         if !enabled && keyboardOnDesktop {
             displayFrames.releaseMouse()
+            clipboardModifiers.removeAll()
             session?.releaseInputs()
         }
     }
@@ -1572,8 +1573,17 @@ final class Remote: ObservableObject {
             }
         case .features(let value):
             #if os(iOS)
-            if features?.clipboard != value.clipboard || features?.macOS != value.macOS {
+            if features?.clipboard != value.clipboard || features?.macOS != value.macOS ||
+                features?.input != value.input {
                 keyboardGrantRevision &+= 1
+                clipboardModifiers.removeAll()
+                desktopPaste = nil
+                // Windows Ctrl+V starts with the desktop. Never import text
+                // copied before this grant through a plain shortcut.
+                if value.input, value.clipboard, !value.macOS, mode == .desktop, savesBinding,
+                   let revision = localRevision {
+                    desktopPaste = (connectionID, keyboardGrantRevision, revision)
+                }
             }
             if !value.clipboard || !value.macOS { stopMirroring() }
             if !value.clipboard { cancelPaste() }
@@ -2009,9 +2019,11 @@ final class Remote: ObservableObject {
     private var pasteID = UUID()
     private static weak var mirroringDesktop: Remote?
     private var clipboardRevision: Int?
-    // The last successful write, scoped to one desktop and permission grant.
-    // No contents, hashes or history survive the operation.
-    private var confirmedCopy: (connection: UUID, grant: UInt, revision: Int)?
+    // After a desktop copy/cut or a confirmed mobile write, leave the
+    // desktop clipboard alone until this device actually copies again.
+    // Store only a local change counter for this connection and grant.
+    private var desktopPaste: (connection: UUID, grant: UInt, revision: Int)?
+    private var clipboardModifiers = Set<UInt16>()
     private var queuedChange: Task<Void, Never>?
     // Reuse the redacted value already owned by the in-flight write. Clear
     // it on every completion, cancellation and foreground change.
@@ -2122,6 +2134,51 @@ final class Remote: ObservableObject {
             actionToken == nil && (normalControls || typingDirectly || showingShortcuts)
     }
 
+    /// Observe only keys already accepted for delivery, after user mappings.
+    /// Physical keys can span callbacks. Buttons and recipes send whole chords.
+    private func observeDesktopKey(_ code: Int, down: Bool) {
+        guard mode == .desktop, let key = PCKeys.macKey(code) else { return }
+        if PCKeyLayout.modifiers.contains(key) {
+            if down { clipboardModifiers.insert(key) } else { clipboardModifiers.remove(key) }
+            return
+        }
+        guard down, key == 8 || key == 7, // C or X
+              !clipboardModifiers.isEmpty, let features,
+              clipboardModifiers.isSubset(of: features.macOS ? [55, 54] : [59, 62]),
+              savesBinding, features.clipboard, let revision = localRevision else { return }
+        // A queued mirror or a late receipt from before Copy must not
+        // replace the desktop selection or trigger another Paste.
+        cancelPaste()
+        if Self.mirroringDesktop === self { clipboardRevision = revision }
+        desktopPaste = (connectionID, keyboardGrantRevision, revision)
+    }
+
+    /// Forward raw Windows Ctrl+V as before unless there was a new mobile
+    /// copy during this grant. In particular, do not import pre-session data.
+    var needsWindowsClipboardWrite: Bool {
+        guard features?.macOS == false, features?.clipboard == true, savesBinding,
+              pasteAllowed(inputGeneration), let desktopPaste, desktopPaste.connection == connectionID,
+              desktopPaste.grant == keyboardGrantRevision,
+              let revision = localRevision else { return false }
+        return revision != desktopPaste.revision
+    }
+
+    /// A keyboard shortcut follows the latest copy on this desktop. An
+    /// explicitly named local button or a UIKit payload always selects this device.
+    @discardableResult
+    func pasteShortcut(generation: UUID) -> Bool {
+        guard pasteAllowed(generation) else { return false }
+        if pasteTask == nil, savesBinding, features?.clipboard == true,
+           let desktopPaste, desktopPaste.connection == connectionID,
+           desktopPaste.grant == keyboardGrantRevision, desktopPaste.revision == localRevision,
+           let session {
+            pasteStatus(nil)
+            PCKeys.chord(RemoteEditingKey.paste.codes(mac: features?.macOS == true)).forEach(session.input)
+            return true
+        }
+        return pasteLocal(generation: generation)
+    }
+
     /// Explicit paste can join a pending write of the same clipboard revision.
     /// An automatic foreground sync never generates a keystroke by itself.
     @discardableResult
@@ -2147,22 +2204,15 @@ final class Remote: ObservableObject {
             pasteStatus("未获准共享剪贴板，请在被控电脑开启")
             return false
         }
-        // A shortcut refers to the live clipboard. UIKit may instead supply
+        // The button refers to the live clipboard. UIKit may instead supply
         // literal text, which is an explicit insertion with no revision proof.
         let revision = read == nil ? localRevision : nil
-        if let revision, let confirmedCopy, confirmedCopy.connection == connectionID,
-           confirmedCopy.grant == keyboardGrantRevision, confirmedCopy.revision == revision,
-           let session {
-            pasteStatus(nil)
-            PCKeys.chord(RemoteEditingKey.paste.codes(mac: features?.macOS == true)).forEach(session.input)
-            return true
-        }
         #if HANDY_ENTRY_CHECK
-        let source = read ?? testClipboardRead
+        let text = (read ?? testClipboardRead)?()
         #else
-        let source = read
+        let text = (read ?? { DeviceClipboard.localText(from: .general) })()
         #endif
-        guard let text = (source ?? { DeviceClipboard.localText(from: .general) })(), !text.isEmpty else {
+        guard let text, !text.isEmpty else {
             pasteStatus("未读取到本机文字，请检查复制内容和粘贴权限")
             return false
         }
@@ -2210,7 +2260,7 @@ final class Remote: ObservableObject {
                 try await self.writePaste(value, current: current)
                 #endif
                 guard !Task.isCancelled, current(), let session = self.session else { return }
-                if let revision { self.confirmedCopy = (connection, grant, revision) }
+                if let revision { self.desktopPaste = (connection, grant, revision) }
                 self.pasteStatus(nil)
                 if self.pasteAfterSync {
                     PCKeys.chord(RemoteEditingKey.paste.codes(mac: mac)).forEach(session.input)
@@ -2232,8 +2282,11 @@ final class Remote: ObservableObject {
     }
 
     var routedPaste: () -> Void {
-        let generation = inputGeneration
-        return { [weak self] in self?.pasteLocal(generation: generation) }
+        let generation = inputGeneration, grant = keyboardGrantRevision
+        return { [weak self] in
+            guard let self, self.keyboardGrantRevision == grant else { return }
+            self.pasteShortcut(generation: generation)
+        }
     }
     #endif
 
@@ -2275,10 +2328,10 @@ final class Remote: ObservableObject {
         // Preserve custom recipes that deliberately send a literal Ctrl+V.
         let controlV = keycap && features.macOS && (button.keys == [59, 9] || button.keys == [62, 9])
         if mode == .desktop && (button.isPaste || controlV) {
-            return pasteLocal(generation: generation)
+            return pasteShortcut(generation: generation)
         }
         #endif
-        events.forEach(session.input)
+        events.forEach { forwardInput($0, to: session) }
         return true
     }
 
@@ -2339,7 +2392,7 @@ final class Remote: ObservableObject {
               (1...5).contains(keys.count), keys.allSatisfy({ (1...254).contains($0) }),
               Set(keys.compactMap(PCKeys.macKey)).count == keys.count,
               features?.legacyMacKeyboard != true || keys.allSatisfy(PCKeys.legacyMacSupports) else { return false }
-        PCKeys.chord(keys).forEach(session.input)
+        PCKeys.chord(keys).forEach { forwardInput($0, to: session) }
         return true
     }
 
@@ -2470,12 +2523,12 @@ final class Remote: ObservableObject {
         case .key(.enter) where mode == .text:
             session.input(.text("\n"))
         case .key(.paste) where mode == .desktop:
-            return pasteLocal(generation: generation)
+            return pasteShortcut(generation: generation)
         case .pasteText(let text):
             return pasteLocal(generation: generation, read: { text })
         case let .key(key):
             guard mode != .text else { throw ActionRecipe.Failure.textOnly }
-            PCKeys.chord(key.codes(mac: features?.macOS == true)).forEach(session.input)
+            PCKeys.chord(key.codes(mac: features?.macOS == true)).forEach { forwardInput($0, to: session) }
         }
         return true
     }
@@ -2495,7 +2548,15 @@ final class Remote: ObservableObject {
         sendInput(event)
     }
 
+    private func forwardInput(_ event: PCInput, to link: any DesktopInputLink) {
+        #if os(iOS)
+        if case let .key(code, down) = event { observeDesktopKey(code, down: down) }
+        #endif
+        link.input(event)
+    }
+
     private func sendInput(_ event: PCInput) {
+        guard let session else { return }
         #if os(iOS)
         if keyboardOnDesktop && !typingWithPointer {
             switch event {
@@ -2504,11 +2565,11 @@ final class Remote: ObservableObject {
             }
         }
         if mode == .desktop, mobilePointing == .mouse || usingFullPad {
-            if let value = displayFrames.routeMouse(event, hover: mouseHover) { session?.input(value) }
+            if let value = displayFrames.routeMouse(event, hover: mouseHover) { forwardInput(value, to: session) }
             return
         }
         #endif
-        session?.input(event)
+        forwardInput(event, to: session)
     }
 
     /// Keep callbacks from an old canvas or touch sequence out of a new link.
@@ -2535,6 +2596,7 @@ final class Remote: ObservableObject {
         #if os(iOS)
         restoreKeyboardBar = false
         if keyboardDock != .hidden { keyboardDock = .hidden }
+        clipboardModifiers.removeAll()
         cancelPaste()
         displayFrames.releaseMouse()
         #endif
@@ -2566,7 +2628,7 @@ final class Remote: ObservableObject {
         if features?.legacyMacKeyboard == true {
             for case let .key(code, _) in events where !PCKeys.legacyMacSupports(code) { return false }
         }
-        events.forEach(session.input)
+        events.forEach { forwardInput($0, to: session) }
         return true
     }
 

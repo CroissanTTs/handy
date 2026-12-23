@@ -2,7 +2,7 @@ import XCTest
 import OfficeDisplayCore
 
 final class PCHardwareKeyboardTests: XCTestCase {
-    func testMacControlPasteReleasesEitherSideAndPreservesTheNextChord() {
+    func testControlPasteReleasesEitherSideAndPreservesTheNextChord() {
         for (usage, code) in [(0xe0, 0x11d), (0xe4, 0x19d)] {
             var keyboard = PCHardwareKeyboard(command: .system)
             XCTAssertEqual(keyboard.press(usage), [.key(code, true)])
@@ -10,6 +10,13 @@ final class PCHardwareKeyboardTests: XCTestCase {
             XCTAssertTrue(keyboard.lift(0x19).isEmpty)
             XCTAssertEqual(keyboard.press(4, modifiers: .control), [.key(code, true), .key(0x11e, true)])
             XCTAssertEqual(keyboard.release(), [.key(0x11e, false), .key(code, false)])
+            XCTAssertEqual(keyboard.press(usage), [.key(code, true)])
+            XCTAssertEqual(keyboard.press(6, modifiers: .control), [.key(0x12e, true)])
+            XCTAssertEqual(keyboard.lift(6), [.key(0x12e, false)])
+            XCTAssertEqual(keyboard.consumePaste(0x19, modifiers: .control, mac: false, shareWindows: true),
+                           [.key(code, false)])
+            XCTAssertTrue(keyboard.lift(0x19).isEmpty)
+            XCTAssertTrue(keyboard.lift(usage).isEmpty)
         }
     }
 
@@ -18,6 +25,7 @@ final class PCHardwareKeyboardTests: XCTestCase {
         XCTAssertEqual(keyboard.consumePaste(0x19, modifiers: .command, mac: false), [])
         XCTAssertEqual(keyboard.consumePaste(0x19, modifiers: .control, mac: true), [])
         XCTAssertNil(keyboard.consumePaste(0x19, modifiers: .control, mac: false))
+        XCTAssertNil(keyboard.consumePaste(0x19, modifiers: [.control, .shift], mac: false, shareWindows: true))
         XCTAssertNil(keyboard.consumePaste(0x19, modifiers: [.control, .shift], mac: true))
         XCTAssertNil(keyboard.consumePaste(0x19, modifiers: [.command, .control], mac: true))
         XCTAssertNil(keyboard.consumePaste(0x1a, modifiers: .control, mac: true))
@@ -27,12 +35,14 @@ final class PCHardwareKeyboardTests: XCTestCase {
         XCTAssertNil(mapped.consumePaste(0x19, modifiers: .control, mac: true))
         XCTAssertEqual(mapped.press(0xe4), [.key(0x138, true)])
         XCTAssertNil(mapped.consumePaste(0x19, modifiers: .control, mac: true))
+        XCTAssertNil(mapped.consumePaste(0x19, modifiers: .control, mac: false, shareWindows: true))
         XCTAssertEqual(mapped.lift(0xe4), [.key(0x138, false)])
         XCTAssertEqual(mapped.press(0xe0), [.key(0x11d, true)])
         XCTAssertEqual(mapped.consumePaste(0x19, modifiers: .control, mac: true), [.key(0x11d, false)])
         layout[9] = 4
         var swapped = PCHardwareKeyboard(command: .system, layout: layout)
         XCTAssertNil(swapped.consumePaste(0x19, modifiers: .control, mac: true))
+        XCTAssertNil(swapped.consumePaste(0x19, modifiers: .control, mac: false, shareWindows: true))
     }
 
     func testLocalPasteConsumesEitherCommandWithoutLeavingWindowsKeyDown() {

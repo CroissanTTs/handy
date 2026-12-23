@@ -11,16 +11,29 @@ enum DirectPasteSource {
     case computer, local, unavailable
 }
 
+extension PCKeyLayout {
+    /// UIKit does not identify the side of Control. Leave mapped positions
+    /// to the physical keyboard, and keep Mac Control+C/X literal.
+    func controlEditingKeys(mac: Bool) -> [String: RemoteEditingKey] {
+        guard self[59] == 59, self[62] == 62 else { return [:] }
+        var commands: [String: RemoteEditingKey] = [:]
+        if self[9] == 9 { commands["v"] = .paste }
+        if !mac, self[8] == 8 { commands["c"] = .copy }
+        if !mac, self[7] == 7 { commands["x"] = .cut }
+        return commands
+    }
+}
+
 struct DirectTypingPanel: View {
     static let height: CGFloat = 44
     @ObservedObject var remote: Remote
     let generation: UUID
-    var controlPaste = false
+    var controlKeys: [String: RemoteEditingKey] = [:]
     @State private var warning: String?
     @StateObject private var responder = DesktopIMEReference()
 
     private var input: some View {
-        DirectKeyboard(allowDeletion: remote.mode != .text, controlPaste: controlPaste,
+        DirectKeyboard(allowDeletion: remote.mode != .text, controlKeys: controlKeys,
                        pasteSource: remote.mode != .desktop ? .computer :
                           (remote.savesBinding && remote.features?.clipboard == true ? .local : .unavailable),
                        reference: remote.mode == .text ? nil : responder,
@@ -99,7 +112,7 @@ private final class DesktopIMEReference: ObservableObject {
 
 private struct DirectKeyboard: UIViewRepresentable {
     let allowDeletion: Bool
-    let controlPaste: Bool
+    let controlKeys: [String: RemoteEditingKey]
     let pasteSource: DirectPasteSource
     let reference: DesktopIMEReference?
     let onHide: () -> Void
@@ -114,7 +127,7 @@ private struct DirectKeyboard: UIViewRepresentable {
         return field
     }
 
-    func updateUIView(_ view: DirectTextField, context: Context) { view.controlPaste = controlPaste }
+    func updateUIView(_ view: DirectTextField, context: Context) { view.controlKeys = controlKeys }
     static func dismantleUIView(_ view: DirectTextField, coordinator: ()) { view.finish() }
 }
 
@@ -225,17 +238,22 @@ final class DirectTextField: UITextField, UITextFieldDelegate {
         super.replace(range, withText: text)
     }
 
-    var controlPaste = false
+    var controlKeys: [String: RemoteEditingKey] = [:]
     override var keyCommands: [UIKeyCommand]? {
-        guard controlPaste, remoteEditing, pasteSource != .computer else { return super.keyCommands }
-        let command = UIKeyCommand(input: "v", modifierFlags: .control, action: #selector(controlPasteCommand(_:)))
-        command.wantsPriorityOverSystemBehavior = true
-        return [command] + (super.keyCommands ?? [])
+        guard !controlKeys.isEmpty, remoteEditing, pasteSource != .computer,
+              markedTextRange == nil else { return super.keyCommands }
+        let commands = controlKeys.keys.sorted().map { input in
+            let command = UIKeyCommand(input: input, modifierFlags: .control, action: #selector(controlEdit(_:)))
+            command.wantsPriorityOverSystemBehavior = true
+            return command
+        }
+        return commands + (super.keyCommands ?? [])
     }
 
-    @objc private func controlPasteCommand(_ command: UIKeyCommand) {
-        guard controlPaste, remoteEditing, pasteSource != .computer else { return }
-        press(.paste)
+    @objc private func controlEdit(_ command: UIKeyCommand) {
+        guard remoteEditing, pasteSource != .computer, command.modifierFlags == .control,
+              let input = command.input, let edit = controlKeys[input] else { return }
+        press(edit)
     }
 
     override func paste(_ sender: Any?) {

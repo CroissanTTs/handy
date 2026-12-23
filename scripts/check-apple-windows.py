@@ -50,6 +50,8 @@ REVIEWED_015_RC30 = "d2504130e9c8cfab86119eefc816df1c72a6b23a"
 REVIEWED_015_RC31 = "1e5ff8edce846ca03b5e285751290f6798bc7ebb"
 REVIEWED_015_RC32 = "902266685c4d2f60a4e44bcf4ec3dc3dcb72a10b"
 REVIEWED_015_RC33 = "900816fdde0c12744f075f17589cda57f5fb0265"
+REVIEWED_015_RC34 = "755333819fa8755ede3f0ba1e78c05866cf631b5"
+REVIEWED_015_RC35 = "e7193f5177af67b210ca00050ad8438272b1f190"
 REVIEWED_MENU_FIX = "71364838631e0af13cfa1a422ba46152e693df16"
 # Only explicitly reviewed pins can be selected, even if new RCs appear remotely.
 REVIEWED_HOSTS = {
@@ -66,7 +68,9 @@ REVIEWED_HOSTS = {
     30: (REVIEWED_015_RC30, "with verified duplicate captures"),
     31: (REVIEWED_015_RC31, "with verified PC and mobile scroll updates"),
     32: (REVIEWED_015_RC32, "with optional short clipboard writes on the input channel"),
-    33: (REVIEWED_015_RC33, "desktop clipboard v1 and motion, onset or video with --rc15 --sessions-only"),
+    33: (REVIEWED_015_RC33, "desktop clipboard v1, mobile paste, motion, onset or video"),
+    34: (REVIEWED_015_RC34, "desktop clipboard recovery and mobile paste"),
+    35: (REVIEWED_015_RC35, "desktop clipboard recovery and mobile paste"),
 }
 REVIEWED_015_DISPLAY_PHASE = "cfbee367b9953d2fc1c2904776246363d657d993"
 ROOT = Path(__file__).resolve().parents[1]
@@ -108,7 +112,7 @@ def mobile_peer(folder):
 def limit_interop_codecs(peer, reviewed):
     """Only the reviewed private functional fixture can use the one-worker codecs."""
     if reviewed != REVIEWED_MENU_FIX and not any(reviewed == sha for sha, _ in REVIEWED_HOSTS.values()):
-        raise ValueError("A single codec worker requires a reviewed RC 20–33 fixture")
+        raise ValueError("A single codec worker requires a reviewed RC 20–35 fixture")
     for filename, old, new, expected in (
         ("office_video.py", "self.workers = 4 if width * height >= 1280 * 720 and (os.cpu_count() or 1) >= 8 else 2",
          "self.workers = 1", 1),
@@ -201,7 +205,7 @@ def main():
     candidate.add_argument("--pc-phase", choices=("off", "on"),
                            help="W-031, fixed experimental peer and prepared mobile video only")
     parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "caret", "handoff", "presence", "clipboard", "selected", "motion", "onset", "video", "scroll", "repeat", "both"), const="both",
-                        help="test isolated TLS desktops with RC 12 or RC 14–32, RC 33 clipboard and motion, or reviewed scroll and capture fixtures")
+                        help="test isolated TLS desktops with RC 12 or RC 14–32, RC 33–35 clipboard, RC 33 motion, or reviewed scroll and capture fixtures")
     parser.add_argument("--display-clock", action="store_true",
                         help="publish synthetic video surfaces at 60 Hz independently of desktop sampling")
     parser.add_argument("--source-age-ms", type=int, choices=(3, 8, 13),
@@ -215,9 +219,9 @@ def main():
     parser.add_argument("--low-load-interop", action="store_true",
                         help="extend RC 20–32 desktop or Catalyst checks with one video worker in the disposable copy")
     parser.add_argument("--paste-only", action="store_true",
-                        help="exercise explicit mobile Paste against the in-memory 0.15 RC 19–32 receiver")
+                        help="exercise native and mobile Paste against the in-memory 0.15 RC 19–35 receiver")
     parser.add_argument("--paste-input", action="store_true",
-                        help="require one legacy and two short writes on the RC 32 synthetic paste endpoint")
+                        help="require one legacy and two short writes on the RC 32–35 synthetic paste endpoint")
     parser.add_argument("--input-only", action="store_true",
                         help="check paired desktop pointer, shortcuts and input recovery only (with --rc15)")
     parser.add_argument("--source-cadence", action="store_true",
@@ -231,19 +235,21 @@ def main():
     parser.add_argument("--preview-clipboard-sync", action="store_true",
                         help="use only the reviewed RC 32 private copy with the proposed A-067 text extension")
     parser.add_argument("--clipboard-menu-fix", action="store_true",
-                        help="test legacy paste with the post-RC 32 fix or RC 33 when a host lacks independent sync")
+                        help="test legacy paste with the post-RC 32 fix or RC 33–35 without independent sync")
     parser.add_argument("--preload-decoder", action="store_true",
                         help="measure a single PyAV import during the release onset idle interval")
     args = parser.parse_args()
     host_rc = args.host_rc or 0
-    product_clipboard = host_rc == 33 and args.sessions_only == "clipboard"
-    if host_rc == 33 and not (args.rc15 and args.sessions_only in ("clipboard", "motion", "onset", "video")):
-        parser.error("--rc15-33 needs --rc15 --sessions-only clipboard, motion, onset or video")
+    product_clipboard = host_rc in (33, 34, 35) and args.sessions_only == "clipboard"
+    mobile_paste = args.rc15_link and args.paste_only and not args.sessions_only
+    if host_rc >= 33 and not (mobile_paste or (args.rc15 and product_clipboard) or
+                              (host_rc == 33 and args.rc15 and args.sessions_only in ("motion", "onset", "video"))):
+        parser.error(f"--rc15-{host_rc} requires a reviewed desktop session or --rc15-link --paste-only")
     if args.preview_clipboard_sync and not (args.rc15 and host_rc == 32 and args.sessions_only == "clipboard"):
         parser.error("--preview-clipboard-sync requires --rc15 --rc15-32 --sessions-only clipboard")
-    if args.clipboard_menu_fix and not (args.rc15 and host_rc in (32, 33) and args.sessions_only == "clipboard"
+    if args.clipboard_menu_fix and not (args.rc15 and host_rc in (32, 33, 34, 35) and args.sessions_only == "clipboard"
                                         and not args.preview_clipboard_sync):
-        parser.error("--clipboard-menu-fix requires --rc15 with --rc15-32 or --rc15-33 "
+        parser.error("--clipboard-menu-fix requires --rc15 with --rc15-32 through --rc15-35 "
                      "and --sessions-only clipboard without the preview")
     host_selected = host_rc >= 28
     native_end = host_rc >= 24
@@ -256,7 +262,7 @@ def main():
     caret_peer = args.rc15_17 or args.rc15_18 or full_keys
     pause_peer = args.rc15_12 or args.rc15_14 or args.rc15_15 or args.rc15_16 or caret_peer
     if args.sessions_only and (not args.rc15 or not pause_peer or args.input_only):
-        parser.error("--sessions-only requires --rc15 and --rc15-12 or --rc15-14 through --rc15-32 without --input-only")
+        parser.error("--sessions-only requires --rc15 and a reviewed desktop version without --input-only")
     if args.synthetic_surface and (not args.display_clock or host_rc not in (31, 32, 33)):
         parser.error("--synthetic-surface requires --display-clock and --rc15-31 through --rc15-33")
     if args.source_age_ms is not None and not args.display_clock:
@@ -282,7 +288,7 @@ def main():
     if args.sessions_only == "selected" and host_rc < 27:
         parser.error("--sessions-only selected requires --rc15 and --rc15-27 through --rc15-32")
     if args.sessions_only == "clipboard" and host_rc < 25:
-        parser.error("--sessions-only clipboard requires --rc15 and --rc15-25 through --rc15-33")
+        parser.error("--sessions-only clipboard requires --rc15 and --rc15-25 through --rc15-35")
     if args.sessions_only == "presence" and not handoff_peer:
         parser.error("--sessions-only presence requires --rc15 and --rc15-20 through --rc15-32")
     if args.sessions_only == "handoff" and not handoff_peer:
@@ -290,9 +296,9 @@ def main():
     if args.sessions_only == "caret" and not caret_peer:
         parser.error("--sessions-only caret requires --rc15 and --rc15-17 through --rc15-32")
     if args.paste_only and not (args.rc15_link and full_keys):
-        parser.error("--paste-only requires --rc15-link and --rc15-19 through --rc15-32")
-    if args.paste_input and not (args.rc15_link and args.paste_only and host_rc == 32):
-        parser.error("--paste-input requires --rc15-link --rc15-32 --paste-only")
+        parser.error("--paste-only requires --rc15-link and --rc15-19 through --rc15-35")
+    if args.paste_input and not (mobile_paste and host_rc in (32, 33, 34, 35)):
+        parser.error("--paste-input requires --rc15-link --paste-only and RC 32 through RC 35")
     if args.input_only and not args.rc15:
         parser.error("--input-only requires --rc15")
     film = args.rc15_video or args.rc15_video_mobile
@@ -433,7 +439,8 @@ def main():
                 if not entry.isfile() or not (entry.name.endswith(".py") or entry.name in design):
                     raise ValueError("Unexpected receiver archive entry")
                 archive.extract(entry, peer, filter="data")
-        if host_rc == 32 and args.sessions_only in ("swift", "windows", "lock"):
+        if (mobile_paste and host_rc in REVIEWED_HOSTS) or (
+                host_rc == 32 and args.sessions_only in ("swift", "windows", "lock")):
             limit_interop_codecs(peer, reviewed)
         elif args.low_load_interop or args.sessions_only in ("motion", "onset", "video", "clipboard", "selected"):
             limit_interop_codecs(peer, reviewed)
@@ -460,12 +467,12 @@ def main():
         (peer / "tests/__init__.py").touch()
         sys.path[:0] = [str(peer), str(ROOT)]
         if args.clipboard_menu_fix:
-            if reviewed != (REVIEWED_015_RC33 if product_clipboard else REVIEWED_MENU_FIX):
+            if reviewed != (REVIEWED_HOSTS[host_rc][0] if product_clipboard else REVIEWED_MENU_FIX):
                 raise ValueError("Unexpected clipboard shortcut peer")
             os.environ["HANDY_TEST_MENU_PASTE"] = "1"
         elif product_clipboard:
-            if reviewed != REVIEWED_015_RC33:
-                raise ValueError("Unexpected RC 33 clipboard peer")
+            if reviewed != REVIEWED_HOSTS[host_rc][0]:
+                raise ValueError("Unexpected desktop clipboard peer")
             os.environ["HANDY_SYNC_RC33"] = "1"
         elif args.preview_clipboard_sync:
             if reviewed != REVIEWED_015_RC32:

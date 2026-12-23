@@ -942,6 +942,124 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         print("Mac ISO/JIS input negotiation, modifier ordering, stale events and closed keyboard passed")
     }
 
+    private static func checkDesktopCopies(_ cg: CGImage, _ defaults: UserDefaults) throws {
+        for platform in ["windows", "macos"] {
+            let mac = platform == "macos"
+            let remote = Remote(preferences: defaults), sink = LayoutInput()
+            let features = try PCFeatures(platform: platform, capabilities: ["input", "input-v1", "clipboard-v1"],
+                                          splitMode: .desktop)
+            let paste = PCKeys.chord(RemoteEditingKey.paste.codes(mac: mac))
+            var revision = 5, reads = 0, writes = 0
+            var receipt: CheckedContinuation<Void, Never>?
+            defer { receipt?.resume(); remote.disconnect() }
+            remote.testClipboardRevision = { revision }
+            remote.testClipboardRead = { reads += 1; return "mobile" }
+            remote.testClipboardWrite = { _ in writes += 1; await withCheckedContinuation { receipt = $0 } }
+            remote.attachFixture(sink)
+            remote.fixtureEvent(.features(features))
+            remote.fixtureEvent(.frame(PCFrame(sequence: 1, image: cg, x: 1, y: 2, visible: true)))
+            guard !remote.needsWindowsClipboardWrite else { throw Failure(detail: "Imported pre-session content") }
+            func checkNative(_ entry: String) throws {
+                let before = reads
+                sink.edits = []
+                remote.routedPaste()
+                remote.routedPaste()
+                guard sink.edits == paste + paste, reads == before, remote.pasteNotice == nil,
+                      !remote.needsWindowsClipboardWrite else {
+                    throw Failure(detail: "Stale mobile board after " + entry + " on " + platform)
+                }
+            }
+            sink.edits = []
+            if !mac { try checkNative("pre-session tablet text or a Windows menu copy") }
+            let modifiers: [UInt16] = mac ? [55, 54] : [59, 62]
+            let target: SavedShortcut.Target = mac ? .mac : .windows
+            for (side, usage) in zip(modifiers, mac ? [0xe3, 0xe7] : [0xe0, 0xe4]) {
+                revision += 1
+                guard remote.needsWindowsClipboardWrite == !mac else {
+                    throw Failure(detail: "New mobile copy missed by physical Ctrl+V")
+                }
+                var keyboard = PCHardwareKeyboard(command: .system)
+                let send = remote.routedInput
+                keyboard.press(usage).forEach(send)
+                keyboard.press(0x06, modifiers: mac ? .command : .control).forEach(send)
+                keyboard.lift(0x06).forEach(send)
+                keyboard.lift(usage).forEach(send)
+                try checkNative("external keyboard copy")
+                revision += 1
+                guard remote.beginDirectTyping(generation: remote.inputGeneration),
+                      try remote.sendDirect(.key(.copy), generation: remote.inputGeneration) else {
+                    throw Failure(detail: "Direct copy unavailable")
+                }
+                try checkNative("direct copy")
+                revision += 1
+                guard remote.setKeyboardDock(.computer, generation: remote.inputGeneration),
+                      remote.sendKeyboardKey(SavedShortcut(target: target, keys: [side, 7]),
+                                             generation: remote.inputGeneration, keycap: true) else {
+                    throw Failure(detail: "Computer keycap cut unavailable")
+                }
+                try checkNative("virtual cut")
+                remote.releaseInputs()
+            }
+            // Losing the grant invalidates the copy and any pending routing.
+            let retired = remote.routedPaste
+            let denied = try PCFeatures(platform: platform, capabilities: ["input", "input-v1"], splitMode: .desktop)
+            remote.fixtureEvent(.features(denied))
+            sink.edits = []
+            retired()
+            guard reads == 0, sink.edits == [], !remote.needsWindowsClipboardWrite else {
+                throw Failure(detail: "Clipboard shortcut outlived grant")
+            }
+            remote.fixtureEvent(.features(features))
+            retired()
+            guard reads == 0, sink.edits == [] else {
+                throw Failure(detail: "Old Paste callback used a replacement grant on " + platform)
+            }
+            // A modified command and a held key from a retired route must not
+            // claim a copy. The only valid write is still pending when Cut wins.
+            revision += 1
+            remote.chord([mac ? 91 : 17, 16, 67])
+            remote.input(.key(mac ? 91 : 17, true))
+            remote.releaseInputs()
+            remote.chord([67])
+            sink.edits = []
+            remote.routedPaste()
+            let deadline = ProcessInfo.processInfo.systemUptime + 2
+            while receipt == nil, ProcessInfo.processInfo.systemUptime < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            }
+            guard reads == 1, writes == 1, receipt != nil, sink.edits == [] else {
+                throw Failure(detail: "Modified or stale copy took ownership on " + platform)
+            }
+            remote.chord(RemoteEditingKey.cut.codes(mac: mac))
+            sink.edits = []
+            receipt?.resume()
+            receipt = nil
+            RunLoop.current.run(until: Date().addingTimeInterval(0.03))
+            guard sink.edits == [] else { throw Failure(detail: "Late receipt pasted over Cut") }
+            try checkNative("cut during mobile write")
+            guard remote.beginDirectTyping(generation: remote.inputGeneration),
+                  remote.setKeyboardDock(.computer, generation: remote.inputGeneration) else {
+                throw Failure(detail: "Missing explicit mobile keyboard")
+            }
+            // iOS 15's named Paste from this device button must still obey its label.
+            let header = ComputerKeyHeader(remote: remote, generation: remote.inputGeneration,
+                                           keys: .constant(ComputerKeys()))
+            sink.edits = []
+            remote.testClipboardWrite = { _ in writes += 1 }
+            guard header.paste(), reads == 2, sink.edits == [] else {
+                throw Failure(detail: "Explicit local button pasted desktop data on " + platform)
+            }
+            let limit = ProcessInfo.processInfo.systemUptime + 2
+            while sink.edits == [], ProcessInfo.processInfo.systemUptime < limit {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            }
+            guard writes == 2, sink.edits == paste else {
+                throw Failure(detail: "Explicit mobile write lost its one paste")
+            }
+        }
+        print("Desktop copy ownership, left/right physical keys, cut, pending receipt and explicit mobile button passed")
+    }
+
     private static func checkDesktopPaste() throws {
         try checkRegionalInput()
         let suite = "HandyPasteFixture." + UUID().uuidString
@@ -951,6 +1069,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         let image = UIGraphicsImageRenderer(size: CGSize(width: 180, height: 120)).image { _ in }
         guard let cg = image.cgImage else { throw Failure(detail: "Missing paste canvas") }
         try checkRetiredKeyboardActions(cg, defaults)
+        try checkDesktopCopies(cg, defaults)
         let sample = "\n  第一行🙂  \r\n\r\n\tsecond  line \n\n\n" + String(repeating: "  缩进　e\u{301}  \t\n\n", count: 64)
         func waitFor(_ condition: () -> Bool) {
             let deadline = ProcessInfo.processInfo.systemUptime + 2
@@ -990,13 +1109,33 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         var aliases: [DirectEdit] = []
         let control = DirectTextField(allowDeletion: true, pasteSource: .local,
                                       onFocusLost: {}, active: { _ in true }) { aliases.append($0); return true }
-        control.controlPaste = true
+        control.controlKeys = PCKeyLayout().controlEditingKeys(mac: true)
+        guard control.controlKeys == ["v": .paste] else {
+            throw Failure(detail: "Mac terminal commands were reinterpreted")
+        }
         guard let command = control.keyCommands?.first(where: { $0.input == "v" && $0.modifierFlags == .control })
         else { throw Failure(detail: "Missing Ctrl+V while typing on Mac") }
         _ = control.perform(command.action, with: command)
-        control.controlPaste = false
+        control.controlKeys = [:]
         _ = control.perform(command.action, with: command)
         guard aliases == [.key(.paste)] else { throw Failure(detail: "Stale or duplicate Control paste") }
+        aliases = []
+        control.controlKeys = PCKeyLayout().controlEditingKeys(mac: false)
+        for letter in ["c", "v", "x", "v"] {
+            guard let key = control.keyCommands?.first(where: { $0.input == letter && $0.modifierFlags == .control })
+            else { throw Failure(detail: "Missing Windows Ctrl+" + letter + " while typing") }
+            _ = control.perform(key.action, with: key)
+        }
+        guard aliases == [.key(.copy), .key(.paste), .key(.cut), .key(.paste)] else {
+            throw Failure(detail: "Windows editing commands did not follow the current desktop")
+        }
+        var custom = PCKeyLayout()
+        custom[8] = 0
+        guard custom.controlEditingKeys(mac: false) == ["v": .paste, "x": .cut] else {
+            throw Failure(detail: "Custom C mapping was shadowed")
+        }
+        custom[62] = 58
+        guard custom.controlEditingKeys(mac: false).isEmpty else { throw Failure(detail: "Mapped Ctrl was shadowed") }
         control.finish()
 
         var bulk: [DirectEdit] = []
@@ -1087,6 +1226,41 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         waitFor { hides == 1 }
         guard hides == 1, fieldEdits.count == 3 else { throw Failure(detail: "IME hide did not park the bar") }
         desktop.finish()
+        // First action on a new desktop, before any successful mobile write.
+        // The iPad can be empty or still contain an unrelated unsent copy.
+        for initial in [nil, "old mobile text"] as [String?] {
+            let remote = Remote(preferences: defaults), sink = LayoutInput()
+            defer { remote.disconnect() }
+            sink.edits = []
+            var revision = 22, reads = 0, writes: [String] = []
+            remote.testClipboardRevision = { revision }
+            remote.testClipboardRead = { reads += 1; return revision == 23 ? initial : sample }
+            remote.testClipboardWrite = { writes.append($0.text) }
+            remote.attachFixture(sink)
+            remote.fixtureEvent(.features(try PCFeatures(platform: "windows",
+                capabilities: ["input", "input-v1", "clipboard-v1"], splitMode: .desktop)))
+            remote.fixtureEvent(.frame(PCFrame(sequence: 1, image: cg, x: 1, y: 2, visible: true)))
+            let copy = SavedShortcut(target: .windows, keys: [59, 8])
+            let paste = SavedShortcut(target: .windows, keys: [59, 9])
+            let chord = PCKeys.chord([17, 86])
+            revision += 1 // A newer, still unsent tablet copy exists before Ctrl+C.
+            guard remote.beginShortcuts(generation: remote.inputGeneration),
+                  remote.sendSavedShortcut(copy, generation: remote.inputGeneration),
+                  sink.edits == copy.events(mac: false) else { throw Failure(detail: "Windows copy was lost") }
+            sink.edits = []
+            guard remote.sendSavedShortcut(paste, generation: remote.inputGeneration),
+                  sink.edits == chord, reads == 0, writes.isEmpty, remote.pasteNotice == nil else {
+                throw Failure(detail: "First Windows Ctrl+C then Ctrl+V tried the iPad clipboard")
+            }
+            revision += 1
+            sink.edits = []
+            guard remote.sendSavedShortcut(paste, generation: remote.inputGeneration),
+                  sink.edits == [] else { throw Failure(detail: "New iPad copy skipped its receipt") }
+            waitFor { sink.edits?.isEmpty == false }
+            guard sink.edits == chord, reads == 1, writes == [sample] else {
+                throw Failure(detail: "New iPad copy did not take precedence after Windows Ctrl+C")
+            }
+        }
         for platform in ["macos", "windows"] {
             let remote = Remote(preferences: defaults), sink = LayoutInput()
             sink.edits = []
@@ -1268,9 +1442,21 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         peer.testClipboardRead = { replayReads += 1; return sample }
         peer.testClipboardWrite = { _ in writes += 1 }
         output.edits = []
-        guard peer.pasteLocal(generation: generation), replayReads == 0, writes == 1,
+        guard peer.pasteShortcut(generation: generation), replayReads == 0, writes == 1,
               output.edits == PCKeys.chord(RemoteEditingKey.paste.codes(mac: true)) else {
             throw Failure(detail: "A confirmed mirror must not overwrite a newer Mac menu copy")
+        }
+        revision += 1
+        peer.clipboardChanged()
+        guard try peer.sendDirect(.key(.copy), generation: generation) else {
+            throw Failure(detail: "Copy while foreground mirror was queued")
+        }
+        output.edits = []
+        peer.clipboardChanged()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        guard try peer.sendDirect(.key(.paste), generation: generation), replayReads == 0, writes == 1,
+              output.edits == PCKeys.chord(RemoteEditingKey.paste.codes(mac: true)) else {
+            throw Failure(detail: "A debounced foreground mirror overtook Mac copy")
         }
         peer.disconnect()
 
@@ -1287,10 +1473,11 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 capabilities: ["input", "input-v1", "clipboard-v1"], splitMode: .desktop)))
             controller.fixtureEvent(.frame(PCFrame(sequence: 1, image: cg, x: 1, y: 2, visible: true)))
             let shortcut = PCKeys.chord(RemoteEditingKey.paste.codes(mac: platform == "macos"))
+            counter += 1 // The user copies a new mobile value on this live desktop.
             for i in 0..<4 {
                 if i == 3 { counter += 1 }
                 sink.edits = []
-                guard controller.pasteLocal(generation: controller.inputGeneration) else {
+                guard controller.pasteShortcut(generation: controller.inputGeneration) else {
                     throw Failure(detail: "Missing explicit shortcut on " + platform)
                 }
                 waitFor { sink.edits?.isEmpty == false }
@@ -1303,12 +1490,12 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             sink.edits = []
             counter += 1
             controller.testClipboardRead = { counter += 1; return sample }
-            guard !controller.pasteLocal(generation: controller.inputGeneration), writes == 2 else {
+            guard !controller.pasteShortcut(generation: controller.inputGeneration), writes == 2 else {
                 throw Failure(detail: "Accepted changing clipboard data on " + platform)
             }
             controller.testClipboardRead = { sample }
             controller.testClipboardWrite = { _ in writes += 1; counter += 1 }
-            guard controller.pasteLocal(generation: controller.inputGeneration) else {
+            guard controller.pasteShortcut(generation: controller.inputGeneration) else {
                 throw Failure(detail: "Failed to start receipt check on " + platform)
             }
             waitFor { writes == 3 }
