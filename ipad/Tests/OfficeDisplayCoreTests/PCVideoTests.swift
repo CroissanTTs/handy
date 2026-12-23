@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreMedia
 import CryptoKit
 import XCTest
 @testable import OfficeDisplayCore
@@ -363,6 +364,56 @@ final class PCVideoTests: XCTestCase {
             XCTAssertTrue(try rgb(snapshot.image) == snapshot.pixels, "Modified snapshot \(index + 1)")
         }
         XCTAssertTrue(saved[3].pixels == saved[10].pixels)
+    }
+
+    func testSlicedAnnexBProducesOneIndependentLengthPrefixedBlock() throws {
+        // Delimiters of different lengths, an escaped start code and trailing zero bytes.
+        let aud: [UInt8] = [9, 0xf0]
+        let sets: [[UInt8]] = [[0x67, 66, 0, 42], [0x68, 0xce]]
+        let first: [UInt8] = [0x65, 0x80, 0, 0, 3, 1, 0x1f]
+        let second: [UInt8] = [0x65, 0x40, 0x05]
+        var wire = Data(repeating: 0xaa, count: 19)
+        for (index, nal) in ([aud] + sets + [first, second]).enumerated() {
+            wire.append(contentsOf: Array(repeating: UInt8(0), count: 2 + index % 3))
+            wire.append(1)
+            wire.append(contentsOf: nal)
+        }
+        wire.append(contentsOf: [0, 0, 0])
+        let unit = try AVCAccessUnit(wire.dropFirst(19))
+        wire.resetBytes(in: 0..<wire.count)
+        XCTAssertTrue(unit.isIDR)
+        XCTAssertEqual(unit.types, [9, 7, 8, 5, 5])
+        XCTAssertEqual(unit.sps, Data(sets[0]))
+        XCTAssertEqual(unit.pps, Data(sets[1]))
+        var expected = Data()
+        for nal in [aud, first, second] {
+            expected.append(contentsOf: [0, 0, 0, UInt8(nal.count)])
+            expected.append(contentsOf: nal)
+        }
+        var decoded = Data(count: CMBlockBufferGetDataLength(unit.block))
+        let status = decoded.withUnsafeMutableBytes {
+            CMBlockBufferCopyDataBytes(unit.block, atOffset: 0, dataLength: $0.count, destination: $0.baseAddress!)
+        }
+        XCTAssertEqual(status, noErr)
+        XCTAssertEqual(decoded, expected)
+    }
+
+    func testAnnexBGuardsAllDelimitersAndUnitLimitsBeforeDecoding() throws {
+        let frame = Data([0, 0, 1, 0x41, 0x80])
+        for tail in [[0, 0, 1], [0, 0, 1, 1], [0, 0, 1, 1, 0], [0, 0, 1, 1, 128]] as [[UInt8]] {
+            XCTAssertThrowsError(try AVCAccessUnit(frame + Data(tail)))
+        }
+        for invalid in [Data(repeating: 0, count: 100), Data(repeating: 1, count: 98),
+                        Data([0, 1]) + frame, Data([0, 0, 1]) + frame] {
+            XCTAssertThrowsError(try AVCAccessUnit(invalid))
+        }
+        let sei = Data([0, 0, 1, 6, 0x80])
+        let maximum = (0..<255).reduce(into: Data()) { result, _ in result.append(sei) } + frame
+        XCTAssertEqual(try AVCAccessUnit(maximum).types.count, 256)
+        XCTAssertThrowsError(try AVCAccessUnit(sei + maximum))
+        let longest = frame + Data(repeating: 0x33, count: 1_048_576 - frame.count)
+        XCTAssertEqual(CMBlockBufferGetDataLength(try AVCAccessUnit(longest).block), 1_048_577)
+        XCTAssertThrowsError(try AVCAccessUnit(longest + Data([0x11])))
     }
 
     func testRejectsIncompleteOrJoinedPicturesAndDimensionMismatch() throws {

@@ -10,34 +10,57 @@ struct AVCAccessUnit {
     let types: [Int]
     let isIDR: Bool
     let sps, pps: Data?
-    let sample: Data
+    let block: CMBlockBuffer
 
     init(_ data: Data) throws {
+        guard (5...1_048_576).contains(data.count) else { throw PCDecoder.Failure.video }
+        self = try data.withUnsafeBytes { try Self(bytes: $0.bindMemory(to: UInt8.self)) }
+    }
+
+    // Skip nonzero runs without materializing the entire access unit as
+    // [UInt8]. All offsets are relative to this view, even for a Data slice.
+    private static func nalRanges(_ bytes: UnsafeBufferPointer<UInt8>) throws -> [Range<Int>] {
         let invalid = PCDecoder.Failure.video
-        guard (5...1_048_576).contains(data.count) else { throw invalid }
-        let bytes = [UInt8](data)
-        var starts = [(prefix: Int, body: Int)]()
-        var zeros = 0
-        for (i, byte) in bytes.enumerated() {
-            if byte == 0 { zeros += 1; continue }
-            if byte == 1 && zeros >= 2 {
-                guard starts.count < 256 else { throw invalid }
-                starts.append((i - zeros, i + 1))
+        guard let base = bytes.baseAddress else { throw invalid }
+        var ranges = [Range<Int>]()
+        var start = 0, cursor = 0, end = bytes.count
+        while cursor < end, let zero = memchr(base + cursor, 0, end - cursor) {
+            let prefix = UnsafeRawPointer(base).distance(to: zero)
+            cursor = prefix + 1
+            while cursor < end && bytes[cursor] == 0 { cursor += 1 }
+            if cursor == end {
+                end = prefix // Annex B trailing_zero_8bits
+                break
             }
-            zeros = 0
+            if cursor - prefix >= 2 && bytes[cursor] == 1 {
+                if start == 0 {
+                    guard prefix == 0 else { throw invalid }
+                } else {
+                    guard ranges.count < 255, prefix - start >= 2 else { throw invalid }
+                    ranges.append(start..<prefix)
+                }
+                start = cursor + 1
+            }
+            cursor += 1
         }
-        guard starts.first?.prefix == 0 else { throw invalid }
+        guard start != 0, end - start >= 2 else { throw invalid }
+        ranges.append(start..<end)
+        return ranges
+    }
+
+    private init(bytes: UnsafeBufferPointer<UInt8>) throws {
+        let invalid = PCDecoder.Failure.video
         var sps, pps: Data?
         var types = [Int]()
-        var sample = Data()
-        sample.reserveCapacity(bytes.count)
+        var payload = [Range<Int>]()
+        var count = 0
         var pictureType: Int?
         var previousMacroblock = -1
-        for (index, start) in starts.enumerated() {
-            let end = index + 1 < starts.count ? starts[index + 1].prefix : bytes.count - zeros
-            guard start.body + 1 < end, bytes[start.body] & 0x80 == 0 else { throw invalid }
-            let type = Int(bytes[start.body] & 31)
-            let nal = bytes[start.body..<end]
+        for (index, range) in try Self.nalRanges(bytes).enumerated() {
+            let header = bytes[range.lowerBound]
+            guard header & 0x80 == 0 else { throw invalid }
+            let type = Int(header & 31)
+            let nal = bytes[range]
             types.append(type)
             switch type {
             case 7:
@@ -60,9 +83,8 @@ struct AVCAccessUnit {
             case 6, 12: break
             default: throw invalid
             }
-            var length = UInt32(nal.count).bigEndian
-            withUnsafeBytes(of: &length) { sample.append(contentsOf: $0) }
-            sample.append(contentsOf: nal)
+            payload.append(range)
+            count += 4 + range.count
         }
         guard let pictureType, (sps == nil && pps == nil) || (pictureType == 5 && sps != nil && pps != nil)
         else { throw invalid }
@@ -70,11 +92,31 @@ struct AVCAccessUnit {
         self.pps = pps
         self.types = types
         self.isIDR = pictureType == 5
-        self.sample = sample
+        // Write directly to one owned, contiguous Core Media allocation.
+        // Source pointers never escape withUnsafeBytes or outlive the packet.
+        var storage: CMBlockBuffer?
+        var address: UnsafeMutablePointer<Int8>?
+        var contiguous = 0
+        guard let base = bytes.baseAddress,
+              CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil,
+                blockLength: count, blockAllocator: kCFAllocatorDefault, customBlockSource: nil,
+                offsetToData: 0, dataLength: count, flags: kCMBlockBufferAssureMemoryNowFlag,
+                blockBufferOut: &storage) == noErr, let storage,
+              CMBlockBufferGetDataPointer(storage, atOffset: 0, lengthAtOffsetOut: &contiguous,
+                totalLengthOut: nil, dataPointerOut: &address) == noErr,
+              let address, contiguous == count else { throw invalid }
+        var output = UnsafeMutableRawPointer(address)
+        for range in payload {
+            var length = UInt32(range.count).bigEndian
+            memcpy(output, &length, 4)
+            memcpy(output + 4, base + range.lowerBound, range.count)
+            output += 4 + range.count
+        }
+        self.block = storage
     }
 
     /// first_mb_in_slice is an unsigned Exp-Golomb code. Never accept a second picture in one H.
-    private static func firstMacroblock(_ bytes: ArraySlice<UInt8>) throws -> Int {
+    private static func firstMacroblock(_ bytes: Slice<UnsafeBufferPointer<UInt8>>) throws -> Int {
         var prefix = 0, remaining: Int?, value = 0
         for byte in bytes.prefix(4) {
             for shift in (0...7).reversed() {
@@ -228,19 +270,10 @@ final class PCVideoDecoder {
         timing = nil
         let invalid = PCDecoder.Failure.video
         guard width == self.width, height == self.height else { throw invalid }
-        let count = unit.sample.count
-        var block: CMBlockBuffer?
-        guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil,
-                blockLength: count, blockAllocator: kCFAllocatorDefault, customBlockSource: nil,
-                offsetToData: 0, dataLength: count, flags: 0, blockBufferOut: &block) == noErr,
-              let block else { throw invalid }
-        let copy = unit.sample.withUnsafeBytes {
-            CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block,
-                                          offsetIntoDestination: 0, dataLength: count)
-        }
+        let count = CMBlockBufferGetDataLength(unit.block)
         var sample: CMSampleBuffer?
-        guard copy == noErr, CMSampleBufferCreateReady(allocator: kCFAllocatorDefault,
-                dataBuffer: block, formatDescription: format, sampleCount: 1,
+        guard CMSampleBufferCreateReady(allocator: kCFAllocatorDefault,
+                dataBuffer: unit.block, formatDescription: format, sampleCount: 1,
                 sampleTimingEntryCount: 0, sampleTimingArray: nil,
                 sampleSizeEntryCount: 1, sampleSizeArray: [count], sampleBufferOut: &sample) == noErr,
               let sample else { throw invalid }
