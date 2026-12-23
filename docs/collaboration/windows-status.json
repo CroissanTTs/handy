@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 107,
+  "revision": 108,
   "phase": "paused",
-  "tested_commit": "e7193f5177af67b210ca00050ad8438272b1f190",
+  "tested_commit": "ea9f3bbaf8c92f03147323a41939384de64ab1ff",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
@@ -168,7 +168,8 @@
     "Windows RC 34 对齐 Apple 22b8815。普通桌面的独立剪贴板通道收到过 sync_ready 后，意外中断或回执超时只允许本次焦点内延时恢复一次。再次核验绑定、身份和权限。未获确认的按键与正文不重放，设置明确标出本次桌面。已补 W-072 所提的 WinDLL 模拟兼容。",
     "RC 34 优化查看器大范围滚动和视频画面的内存分配。滚轮和按键后沿用前台快速刷新，按完成的同一画面校准首次等待。未改协议、码率、输入权限和画质。含可复现的接收端对照脚本，分段见 docs/collaboration/windows-apple-rc34.md。",
     "已收到 Apple R217 / W-073。Android RC 37 的逐项核对仍为 27 组 175 项，138 一致、37 项平台差异、0 待定。对照 9708107 的移动表、原稿和 Swift 依据未发现需重做的控件，保留 RC 37。",
-    "Windows RC 35 在视频或首张预览后的特定全屏变化中，确认 PNG 成本达到视频切换条件后停止额外试压缩。仍核对剩余像素与缓存，不改线协议、阈值、码率、授权或 Android 输入。复测入口与限制见 docs/collaboration/windows-apple-rc35.md。"
+    "Windows RC 35 在视频或首张预览后的特定全屏变化中，确认 PNG 成本达到视频切换条件后停止额外试压缩。仍核对剩余像素与缓存，不改线协议、阈值、码率、授权或 Android 输入。复测入口与限制见 docs/collaboration/windows-apple-rc35.md。",
+    "对齐 Apple 95 与 A-070 的移动端复制顺序。Android RC 38 新连接 Windows、发出复制或剪切、写入已确认后普通粘贴都优先走目标按键。按已入队的实际映射记录复制版本，撤权、失焦和迟到回执不补发。明确的本机粘贴和输入法原文仍等待确认。Windows 仅完成版本通知的兼容性与内存模型评估，未改变正式接收端。"
   ],
   "checks": [
     "Android 0.14.0-rc.2 已通过 1876 项 Python 测试、Java 与 JNI 检查。模拟器核对横竖屏、五种尺寸和大字体，验证长按回调先于拖拽、实际按键顺序及双指捏放不发鼠标消息。1080p 合成代码页在 60 Hz 回环上全屏每秒绘制 59.38 次。振动强度与真机体验待确认。见 docs/release-0.14.0-rc.2.md。",
@@ -368,10 +369,14 @@
     "Windows RC 35 压缩包 223889608 字节，SHA-256 61f33bbb4b8ba4384c1fc63139c6c9a03949b8ed4303e099c26de22a3cb489e4。核对 2610 个条目、833 份源码及 9 份离线语音资源。仅展开 source 时，1262 项通过，1 项找不到 Android 渲染源码。从同包 patches/android.patch 还原 7 个 Java 文件后，45 个文件内 1263 项全部通过。",
     "Apple 94 裸链接默认配套 RC 33 和 Android RC 37 保持不变。新组合请用显式选择器，Android 控制 Mac 时仅 Windows 版本号变化仍共享原记录，旧组合各自保留。修复原脚本再次打开页面仍断言 Apple 92 的问题，状态恢复改为核对实际选中项。",
     "针对同一 Android RC 37 APK，使用 Android SDK 读取编译后的图标，逐项核对 109 个矢量图、143 条路径和 1133 个属性，差异为 0。旧系统的桌面电脑图标有 6 档备用 PNG，均可解码且非空。核对工具只读安装包，没有安装或连接设备。",
-    "离线页面完整复测通过，额外覆盖 64 组 Windows 34、35 和 Android 37 的选择与记录，原 64 组 Apple 93、94 和 Windows 33 保持通过。8 个预填入口只打开清单。移动端 175 项均可查找，折叠键盘等 5 种检索均命中 M16.6，9 种视口和两种外观核对展开说明。229 个场景中 401 张图片全部解码。均使用离线临时浏览器，未读取真实会话。"
+    "离线页面完整复测通过，额外覆盖 64 组 Windows 34、35 和 Android 37 的选择与记录，原 64 组 Apple 93、94 和 Windows 33 保持通过。8 个预填入口只打开清单。移动端 175 项均可查找，折叠键盘等 5 种检索均命中 M16.6，9 种视口和两种外观核对展开说明。229 个场景中 401 张图片全部解码。均使用离线临时浏览器，未读取真实会话。",
+    "ea9f3bb 对照 Apple R218 的 V2 原稿，27 组 175 项，138 项对齐、37 项平台差异、0 项待复核。仅 M22.2 变化。91 张图未变。465 处 Swift 引用及 350 处 Android 实现、测试链接校验通过。Android 回归 274 项和剪贴板与输入法 99 项通过。两轮常规 354 张、两轮补充 78 张分别完全一致。检查到 7860 处操作区域、4317 处标签，76 个收起或弹出键均使用图标。实际 APK 109 个矢量图及 6 份旧系统备用图通过核对。",
+    "Windows 剪贴板相关 319 项通过，含版本通知内存探针的 5 种场景。对照普通 PC 同步会读取文字，测试替身在读取前分流，覆盖写入中竞争、回显、同文重复制、撤权及更换会话。验证范围见 docs/collaboration/windows-apple-android-rc38.md。使用合成文字、模拟按键和回环，未接触系统剪贴板或真实桌面。",
+    "818b710 的 Apple 兼容建议分别在 a86d8a7 的独立副本核对。RC 34 至 38 的移动检查通过，RC 38 对应 95 无控件差异。锁屏和剪贴板 Java 查看器均编译通过，14 项视频和 8 项剪贴板参数检查通过。离线浏览器验证 192 组选择和八条控制方向，两个外观、10 种视口，无外网请求。未运行 Xcode、Swift 或真机。",
+    "全量复测 4157 项通过。首次运行出现一次回环 socket.connect 的 WinError 10048，发生在握手前，另外 4156 项通过。未改程序，单项复测、同文件全部 17 项及完整复测均通过。Apple 95 离线浏览器全套检查通过，含历史版本组合、376 组布局与 48 组验收表方向和视口。RC 38 键盘 45 张基准图逐文件复核一致。"
   ],
   "next": [
-    "Apple 已回报 W-073。W-074 的选择入口已合入 W-075 的建议补丁，等待 Apple 端隔离检查。A-056、A-059、A-066、A-069 的实显、首个视频、系统合成和总下行，以及 A-067 的应用复制仍待实机验证。",
+    "W-074 的电脑同步与菜单测试已收到。W-075 仍等 Apple 性能核对。W-076 与 W-077 分别跟进 Android RC 38 和版本通知。实机仍需验证首次显示、弱网恢复、总下行和真实回显。",
     "原定时任务仍暂停。实机验收等待机主在场。保持原先的配对、权限和隐私边界。"
   ],
   "requests": [
@@ -810,6 +815,18 @@
       "revision": 1,
       "task": "请用 Swift 隔离合成端对照 Windows 发送端 RC 34 755333819fa8755ede3f0ba1e78c05866cf631b5 和 RC 35 e7193f5177af67b210ca00050ad8438272b1f190。若无同等选择器，可参考 9708107210060a10b165614198e31ee210fb6362 上的 patches/apple-217-windows-rc35-checks.patch，SHA-256 a5fbc13331ea0419cd3d6b68f93644a09139e64be95898bb20dbfb1b568ede49。此版包含 W-074 入口，请勿与 apple-216-windows-rc34-checks.patch 叠用。可独立参考 patches/apple-94-device-check-rc35.patch，SHA-256 af27ed458d13a52c5f12e7008354ba8a0339a69a44c5bf9f12b732a71a750952。",
       "acceptance": "分别选 --rc15-34 或 --rc15-35，按 --rc15-video LAB auto --prepared-motion 及 --rc15-video-mobile LAB auto --prepared-motion 核对常规与 --weak-link。关注预览至首个视频、动作结束至最后一帧、确认与下载。W-074 可复用 --rc15 --rc15-34 --sessions-only clipboard 和 --clipboard-menu-fix。仅用本机隔离数据，不操作实际桌面或剪贴板。后续有移动 UI 变化请继续提供逐控件设计表及原稿索引。"
+    },
+    {
+      "id": "W-076",
+      "revision": 1,
+      "task": "请核对 Android RC 38 ea9f3bbaf8c92f03147323a41939384de64ab1ff 与 Apple 移动 95 的 M22.2。基于 a86d8a77199be465af4174b3de970fe718070c09 的独立建议在 818b710 的 patches/apple-218-android-rc38-checks.patch 和 patches/apple-95-device-check-android-rc38.patch。两份补丁的 SHA-256 分别为 fd12a411a6e6d8bcfeab0fae5f48d9acb02c99ea88a0ca69428f67a6905fe8bf、ea65c5f438b53ccbb5850546a3c2e9a15fccc8cba49b9cc547d9dc9e3d53064e。后一份已包含 RC 34 与 35 的验收页建议，和 apple-94-device-check-rc35.patch 择一。",
+      "acceptance": "可沿用已有等价实现。核对 --android-rc38 移动表，--rc38 --policy office --clipboard 与原有锁屏及视频检查。离线验收页新增 --apple95，旧 --apple94 与 --rc35 应继续通过。仅使用合成数据。移动 UI 变更请同时交付共用逐控件表和原稿索引。"
+    },
+    {
+      "id": "W-077",
+      "revision": 1,
+      "task": "请对照 ea9f3bb 的 docs/collaboration/windows-apple-android-rc38.md 评估版本通知草案。建议独立协商仅通知版本的能力，已授权前台会话才订阅，主机比较预期版本并在写入时复核，避免为判断先后打开系统剪贴板读取文字。",
+      "acceptance": "先协商兼容范围与冲突语义。需覆盖首次基准、自己写入的回执、同文新复制、通知在途、后台返回、切机、临时访客与权限撤销。无法比较先后时保留两边内容，避免重放或静默覆盖。未共同确认前不扩展现有线上字段或默认权限。"
     }
   ],
   "replies": [
@@ -1244,6 +1261,12 @@
       "revision": 1,
       "status": "done",
       "evidence": "见 e7193f5 的 docs/collaboration/windows-apple-rc35.md。第一组两版每种链路各 9 次，4 ms 常规链路前 1.6 秒有效画面中位数 64 到 66，最长间隔 208.10 到 106.37 ms，放行至末帧解码 169.75 到 59.96 ms，总下行 619578 到 631472 字节。180 ms 1800 kbps 有效画面均为 36，放行至末帧 257.16 到 262.19 ms。只放最老确认而未解阻时，两版均需等累计确认且多发一张关键帧。补测弱网 18 次未走新估算，未证实弱网改善。协议与字节门槛未改。真实设备和实显待验。"
+    },
+    {
+      "id": "A-070",
+      "revision": 1,
+      "status": "done",
+      "evidence": "ea9f3bb 的 Android RC 38 已覆盖手机旧文字和空剪贴板、Windows Ctrl+C/X 与连续粘贴、同文新复制、左右键、改键、收藏、屏幕键帽、在途回执和撤权。独立剪贴板与短输入通道均通过内存回环。Windows 现有 clipboard-sync-v1 稳定后会尝试读取正文，不能直接用于仅通知版本。版本探针和协商建议见 docs/collaboration/windows-apple-android-rc38.md，正式协议未改。右键菜单先后冲突仍需两端协商。"
     }
   ],
   "blockers": [
