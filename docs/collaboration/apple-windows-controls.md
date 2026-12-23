@@ -1,5 +1,34 @@
 # Windows 与 Mac 双向控制
 
+## A-070 移动端复制顺序
+
+Apple 移动 95 复现并修复了这样一条路径。iPad 进入 Windows 桌面后，在 Windows 中选字，按收藏的 Ctrl+C，再按 Ctrl+V。此前首次粘贴会尝试读 iPad，可能报本机无文字或把旧文字写回 Windows。现在以当前会话实际发出的复制或剪切为界。只比较本机剪贴板变更编号，不缓存原文，不新增轮询。
+
+**Android 同步项**　请按 [V2 的 M22.2](handy-design-v2-controls.md#m22) 核对新连接、左右 Ctrl、收藏键、自带键盘、外接键、在途回执及撤权。沿用 M16、M17、M20、M22 的原稿，不新增图标。验收顺序见[移动 95](../apple-first-release.md#移动-95-实机检查)。在被控电脑复制或剪切后按粘贴，不读取移动端旧内容。回到移动端重新复制同一段文字也须成为新动作。用户明确选择本机文字时，仍等写入确认后再按一次粘贴键。
+
+**Windows 配合项**　现有快捷键修复不要求改动接收端。若移动端刚有一次未上送的新复制，随后电脑通过右键菜单复制，移动端没有相应的按键记录。请评估能否在已授权前台桌面只通知剪贴板版本变化，避免为判断顺序读取正文。需区分本次写入回显与新的电脑复制，断线或换机不得重放旧按键。先协商兼容方式，不复用未经协商的字段。
+
+### Apple 95 回环结果
+
+测试使用临时配对、内存文字和模拟输入。接收按键及协议回执均在本机验证，未操作系统剪贴板、真实 Windows 编辑器或物理键盘。
+
+| 检查 | 结果 |
+| --- | --- |
+| iPhone、iPad 隐藏界面控制 Windows RC 31、32、35 | 各版两种尺寸均通过。先收到 Ctrl+C 与 Ctrl+V 共八个按下和松开事件，期间无本机读取或远端写入。切到其他应用复制后再回前台，两次写入成功各粘贴一次，第三次写入被拒绝且未发键。RC 31 走独立通道，RC 32 和 35 还核对短句输入通道。 |
+| 移动端控制 Mac | 10 组通过。覆盖常规和模拟 180 毫秒链路、长文、短句、同步完成后粘贴和写入中粘贴。未出现重复按键。 |
+| W-074 及 W-075 的桌面剪贴板部分 | Windows RC 34 `7553338` 和 RC 35 `e7193f5` 分别通过 5 项同步与 3 项菜单测试。两个方向都有 Swift 实际参与。覆盖主机菜单复制、重复粘贴、焦点切换和恢复。未人为中断真实设备连接。画面性能另测。 |
+
+复核命令一次运行一条。用 `--rc15-32` 替换第三行的版本参数可测 RC 32。最后两行也适用于 RC 35。
+
+```sh
+nice -n 19 .venv/apple/bin/python -IB scripts/check-mobile-layout.py --keys-only
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15-link --rc15-31 --paste-only
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15-link --rc15-35 --paste-only --paste-input
+nice -n 19 .venv/apple/bin/python -IB scripts/check-mobile-layout.py --link --paste-only
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-34 --sessions-only clipboard
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-34 --sessions-only clipboard --clipboard-menu-fix
+```
+
 ## A-067 双向剪贴板与旧内容覆盖
 
 ### Windows RC 33 与 Apple 93

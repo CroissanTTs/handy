@@ -1,6 +1,14 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。当前回归组合为 Mac 94、移动 94、Windows 0.15 RC 33 和 Android 0.15 RC 37。按实机显示的构建号选记录页，旧版结果分别保存。见 [Apple 使用说明](apple-prototype.md#apple-94-的复制和画面恢复)和[跨端进度](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。移动 95 增加复制顺序回归，原有组合为 Mac 94、移动 94、Windows 0.15 RC 33 和 Android 0.15 RC 37。按实机显示的构建号选记录页，旧版结果分别保存。见 [Apple 使用说明](apple-prototype.md#apple-移动-95-的复制和粘贴)和[跨端进度](collaboration/apple-status.json)。
+
+## 移动 95 实机检查
+
+仅使用无隐私测试文字、已授权的桌面和空白编辑器。记录版本、入口、顺序是否正确和有无多余提示，不记录原文。
+
+1. iPad 先复制甲，连接 Windows。选中电脑上的乙，按已保存的 Ctrl+C，换位置连按两次 Ctrl+V。应得到两次乙，期间不要求读取 iPad 文字。再用本机无文字的情况复核。
+2. 在 iPad 的其他应用复制丙，回到 Handy 按 Ctrl+V。应得到丙。接着在 Windows 剪切丁并粘贴，应得到丁。iPad 再次复制丙后应恢复使用丙。测试键盘栏、自带键盘与外接键盘，覆盖左右 Ctrl 和按住不松。
+3. 重复用 iPhone 连接。被控端换成 Mac 后使用 ⌘C、⌘X 和 ⌘V。另测「粘贴本机」、显式系统文字、换机和撤权。原桌面的迟到回执不能在新桌面触发粘贴。
 
 ## Apple 94 实机检查
 

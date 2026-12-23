@@ -2,6 +2,19 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
+## Apple 移动 95 的复制和粘贴
+
+在已配对且允许控制和共享剪贴板的桌面，直接按原来的快捷键即可。
+
+| 最近的操作 | 下一次粘贴 |
+| --- | --- |
+| 连接 Windows 后还没有新的本机复制，或刚在 Windows 按 Ctrl+C、Ctrl+X | 在 Windows 按 Ctrl+V。直接使用电脑当前内容，重复粘贴也不会读入旧的 iPad 文字。 |
+| 在 Mac 远程桌面按 ⌘C、⌘X | 按 ⌘V，使用 Mac 当前内容。 |
+| 后来在 iPad 或 iPhone 复制了一段新文字 | 回到前台桌面，按目标电脑的粘贴快捷键。首次写入等电脑确认，保留换行和空格。再次复制相同文字也有效。 |
+| 想明确发送本机文字，例如连接 Windows 前已复制 | 在自带键盘点「粘贴本机」或系统粘贴按钮。要明确使用电脑内容，可点「远端粘贴」。 |
+
+只记录本次授权内的变更编号。移动端不通过轮询读取电脑剪贴板。在两端都发生新复制、电脑只通过右键菜单复制时，移动端无法确定两次操作的先后。见[共用控件表](collaboration/handy-design-v2-controls.md#m22)与[实机步骤](apple-first-release.md#移动-95-实机检查)。
+
 ## Apple 94 的复制和画面恢复
 
 - **电脑之间**。Mac 93 及以上配合 Windows 0.15 RC 33 及以上。使用已配对、允许桌面控制和剪贴板的连接，保持这台远程电脑在前台。确认连接可操作后，在任一端复制一段新纯文字，就可以在另一端粘贴。无需手动打开剪贴板面板。连接前或后台旧内容不会自动写入。
