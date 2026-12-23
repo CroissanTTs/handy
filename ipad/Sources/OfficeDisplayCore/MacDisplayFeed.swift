@@ -22,19 +22,53 @@ public struct MacCaptureRestriction: Error {
 /// Serial capture callbacks race the main-actor sampler. Keep one unconsumed
 /// surface, never a queue of historical frames or work items.
 final class MacLatestSurface<Surface>: @unchecked Sendable {
+    private typealias Waiters = [UUID: AsyncStream<Void>.Continuation]
     private let lock = NSLock()
     private var closed = false
     private var restricted = false
     private var pending: Surface?
+    private var waiters = Waiters()
+
+    var waitingCount: Int { lock.withLock { waiters.count } }
+
+    /// Wait only while the first raster is missing. A signal never owns a
+    /// pixel buffer. The main actor must still check cancellation, restrictions
+    /// and the newest surface after waking, even if the deadline won the race.
+    func waitForChange(until deadline: ContinuousClock.Instant) async throws {
+        try Task.checkCancellation()
+        let (signal, continuation) = AsyncStream<Void>.makeStream()
+        let id = UUID()
+        let registered = lock.withLock {
+            guard !closed, pending == nil else { return false }
+            waiters[id] = continuation
+            return true
+        }
+        guard registered else { return }
+        let timeout = Task {
+            try await Task.sleep(until: deadline, clock: .continuous)
+            continuation.finish()
+        }
+        defer {
+            timeout.cancel()
+            _ = lock.withLock { waiters.removeValue(forKey: id) }
+        }
+        // Finishing is idempotent and also works before iteration starts.
+        for await _ in signal {}
+        try Task.checkCancellation()
+    }
 
     /// Only the first outstanding surface needs a wake-up.
     func offer(_ surface: Surface) -> Bool {
-        lock.withLock {
+        var ready = Waiters()
+        let wake = lock.withLock {
             guard !closed else { return false }
             let wake = pending == nil
             pending = surface
+            if !waiters.isEmpty { swap(&ready, &waiters) }
             return wake
         }
+        for waiter in ready.values { waiter.finish() }
+        return wake
     }
 
     func take() throws -> Surface? {
@@ -47,11 +81,14 @@ final class MacLatestSurface<Surface>: @unchecked Sendable {
     }
 
     func close(restricted: Bool = false) {
+        var ready = Waiters()
         lock.withLock {
             self.restricted = self.restricted || restricted
             closed = true
             pending = nil
+            swap(&ready, &waiters)
         }
+        for waiter in ready.values { waiter.finish() }
     }
 }
 
@@ -232,15 +269,15 @@ public final class MacDisplayFeed {
     public func image() async throws -> CGImage { try await raster().image }
 
     public func raster() async throws -> MacDisplayRaster {
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = last == nil ? ContinuousClock.now + .seconds(2) : nil
         while !stopped {
             try Task.checkCancellation()
             if let buffer = try output.samples.take() {
                 last = try MacDisplayRaster(buffer: buffer, width: width, height: height)
             }
             if let last { return last }
-            guard ContinuousClock.now < deadline else { throw PCDecoder.Failure.image }
-            try await Task.sleep(for: .milliseconds(4))
+            guard let deadline, ContinuousClock.now < deadline else { throw PCDecoder.Failure.image }
+            try await output.samples.waitForChange(until: deadline)
         }
         throw CancellationError()
     }

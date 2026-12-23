@@ -5,6 +5,73 @@ import XCTest
 @testable import OfficeDisplayCore
 
 final class MacDisplayFeedTests: XCTestCase {
+    private func waitForRegistration(_ samples: MacLatestSurface<Int>, _ count: Int) async throws {
+        let deadline = ContinuousClock.now + .seconds(1)
+        while samples.waitingCount != count {
+            guard ContinuousClock.now < deadline else { throw RegistrationTimeout() }
+            await Task.yield()
+        }
+    }
+
+    private struct RegistrationTimeout: Error {}
+
+    func testFirstSurfaceWakesAllSamplersWithoutConsumingOrQueuingPixels() async throws {
+        let samples = MacLatestSurface<Int>()
+        let deadline = ContinuousClock.now + .seconds(2)
+        async let first: Void = samples.waitForChange(until: deadline)
+        async let second: Void = samples.waitForChange(until: deadline)
+        try await waitForRegistration(samples, 2)
+        XCTAssertTrue(samples.offer(1))
+        XCTAssertFalse(samples.offer(2))
+        _ = try await (first, second)
+        XCTAssertLessThan(ContinuousClock.now, deadline)
+        XCTAssertEqual(samples.waitingCount, 0)
+        // A callback between the initial empty read and registration cannot get lost.
+        try await samples.waitForChange(until: .now)
+        XCTAssertEqual(try samples.take(), 2)
+        XCTAssertNil(try samples.take())
+    }
+
+    func testStopAndRevocationWakeFirstSampleWithoutRestoringAFrame() async throws {
+        for restricted in [false, true] {
+            let samples = MacLatestSurface<Int>()
+            let deadline = ContinuousClock.now + .seconds(2)
+            async let waiting: Void = samples.waitForChange(until: deadline)
+            try await waitForRegistration(samples, 1)
+            samples.close(restricted: restricted)
+            samples.close()
+            try await waiting
+            XCTAssertLessThan(ContinuousClock.now, deadline)
+            try await samples.waitForChange(until: .now)
+            XCTAssertFalse(samples.offer(1))
+            XCTAssertEqual(samples.waitingCount, 0)
+            XCTAssertThrowsError(try samples.take()) {
+                XCTAssertTrue(restricted ? $0 is MacCaptureRestriction : $0 is CancellationError)
+            }
+        }
+    }
+
+    func testCancelledAndTimedOutSamplersLeaveNoWaiterOrStolenFrame() async throws {
+        let samples = MacLatestSurface<Int>()
+        let cancelled = Task { try await samples.waitForChange(until: .now + .seconds(2)) }
+        async let active: Void = samples.waitForChange(until: .now + .seconds(2))
+        try await waitForRegistration(samples, 2)
+        cancelled.cancel()
+        do {
+            try await cancelled.value
+            XCTFail("Expected cancellation")
+        } catch is CancellationError {}
+        XCTAssertEqual(samples.waitingCount, 1)
+        let deadline = ContinuousClock.now + .milliseconds(10)
+        try await samples.waitForChange(until: deadline)
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now, deadline)
+        XCTAssertEqual(samples.waitingCount, 1)
+        XCTAssertTrue(samples.offer(3))
+        try await active
+        XCTAssertEqual(samples.waitingCount, 0)
+        XCTAssertEqual(try samples.take(), 3)
+    }
+
     func testCaptureRefusalSurvivesStreamTeardownWithoutConflatingDisplaySleep() throws {
         guard #available(macOS 14, *) else { throw XCTSkip("Requires macOS 14") }
         for code: SCStreamError.Code in [.userDeclined, .userStopped, .missingEntitlements] {
