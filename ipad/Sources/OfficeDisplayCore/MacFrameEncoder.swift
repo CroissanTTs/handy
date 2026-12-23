@@ -535,23 +535,54 @@ actor MacFrameEncoder {
                   offset != 0, abs(offset) < height else { return nil }
             let x = p.x * 4, size = p.width * 4
             let current = lines, previous = base.lines
-            func same(_ y: Int) -> Bool {
-                memcmp(current[y] + x, previous[y] + x, size) == 0
+            func matches(_ y: Int, _ shift: Int) -> Bool {
+                memcmp(current[y] + x, previous[y + shift] + x, size) == 0
             }
-            let overlap = max(0, -offset)..<min(height, height - offset)
-            var top = overlap.lowerBound, end = overlap.upperBound
-            while top < end && same(top) { top += 1 }
-            while top < end && same(end - 1) { end -= 1 }
-            guard end - top >= 64 else { return nil }
-            for y in top..<end {
-                guard memcmp(current[y] + x, previous[y + offset] + x, size) == 0 else { return nil }
+            func verified(_ shift: Int) -> Scroll? {
+                let overlap = max(0, -shift)..<min(height, height - shift)
+                var top = overlap.lowerBound, end = overlap.upperBound
+                while top < end && matches(top, 0) { top += 1 }
+                while top < end && matches(end - 1, 0) { end -= 1 }
+                guard end - top >= 64 else { return nil }
+                // A fixed toolbar can move the exposed strip inside the
+                // display. Walk from the opposite edge and leave that strip
+                // to the exact residual comparison, never to the COPY.
+                var exposed = shift > 0 ? overlap.upperBound..<height : 0..<overlap.lowerBound
+                if shift > 0 {
+                    for y in top..<end where !matches(y, shift) {
+                        guard end - y <= shift, y - top >= 64 else { return nil }
+                        end = y
+                        exposed = end..<height
+                        break
+                    }
+                } else {
+                    for y in (top..<end).reversed() where !matches(y, shift) {
+                        guard y + 1 - top <= -shift, end - y - 1 >= 64 else { return nil }
+                        top = y + 1
+                        exposed = 0..<top
+                        break
+                    }
+                }
+                let target = Region(x: p.x, y: top, width: p.width, height: end - top)
+                return Scroll(destination: target, offset: shift, changed: columns, exposedRows: exposed)
             }
-            let target = Region(x: p.x, y: top, width: p.width, height: end - top)
-            // The two same() scans proved the margins at their original
-            // positions. The loop proved every row between them after COPY.
-            // Only the strip without a source row still needs comparison.
-            let exposed = offset > 0 ? overlap.upperBound..<height : 0..<overlap.lowerBound
-            return Scroll(destination: target, offset: offset, changed: columns, exposedRows: exposed)
+            if let exact = verified(offset) { return exact }
+
+            // During acceleration and deceleration, the next displacement
+            // often differs by a few rows. Probe a small interior strip to
+            // nominate at most one alternative before the full search.
+            guard p.height >= 64 else { return nil }
+            let center = p.y + p.height / 2
+            let strip = (center - 6)..<(center + 7)
+            guard let changed = strip.first(where: { !matches($0, 0) }) else { return nil }
+            for delta in [-1, 1, -2, 2, -3, 3, -4, 4] {
+                let shift = offset + delta
+                guard shift * offset > 0, abs(shift) <= 512,
+                      strip.lowerBound + shift >= 0, strip.upperBound + shift <= height,
+                      matches(changed, shift), strip.allSatisfy({ matches($0, shift) }) else { continue }
+                return verified(shift)
+            }
+            return nil
         }
 
         // Fingerprints only nominate a vertical shift. Never use them as proof of equality.

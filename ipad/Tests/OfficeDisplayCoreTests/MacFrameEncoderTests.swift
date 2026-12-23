@@ -296,6 +296,73 @@ final class MacFrameEncoderTests: XCTestCase {
         }
     }
 
+    func testChangingScrollSpeedRechecksTheDocumentInBothDirections() async throws {
+        let measure = ProcessInfo.processInfo.environment["HANDY_SCROLL_TRIAL"] == "1"
+        let (w, h) = measure ? (1920, 1080) : (768, 448)
+        let steps = [5, 6, 8, 11, 14, 16, 17, 15, 12, 9, 7, 6]
+        let repeats = measure ? 5 : 1
+        let forwards = Array(repeating: steps, count: repeats).flatMap { $0 }
+        let deltas = forwards + forwards.reversed().map { -$0 }
+        func page(_ offset: Int, edited: Bool = false) throws -> HostPicture {
+            try MacTestPicture.draw(w, h) { c in
+                c.setFillColor(gray: 1, alpha: 1)
+                c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+                c.setFillColor(gray: 0, alpha: 1)
+                c.clip(to: CGRect(x: 64, y: 29, width: w-128, height: h-73))
+                for y in stride(from: 0, to: h + offset, by: 13) {
+                    c.fill(CGRect(x: 64, y: y-offset, width: 256 + y*29 % (w-418), height: 5))
+                    c.fill(CGRect(x: w-68, y: y-offset, width: 4, height: 5))
+                }
+                if edited {
+                    c.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+                    c.fill(CGRect(x: 207, y: 215, width: 1, height: 1))
+                }
+            }
+        }
+        let encoder = MacFrameEncoder(dictionary: true, cadence: .smooth)
+        let decoder = PCDecoder(dictionary: true)
+        let initial = try page(0)
+        let preview = try await encoder.encode(initial, sequence: 1, at: 0)
+        var last = try decode(XCTUnwrap(preview), decoder, .visual, 1)
+        for tick in 1...12 {
+            let n = last.sequence + 1
+            if let packet = try await encoder.encode(initial, sequence: n, at: Double(tick)) {
+                last = try decode(packet, decoder, .tiles, n)
+            }
+        }
+        XCTAssertEqual(try rgb(last.image), try rgb(initial.image))
+        var offset = 0, fast = 0, bytes = 0
+        var elapsed = [Double]()
+        for (i, delta) in deltas.enumerated() {
+            offset += delta
+            let next = try page(offset, edited: !measure && i == 6)
+            let n = last.sequence + 1
+            let start = ProcessInfo.processInfo.systemUptime
+            let encoded = try await encoder.encode(next, sequence: n, at: 13 + Double(i) / 60)
+            elapsed.append((ProcessInfo.processInfo.systemUptime - start) * 1000)
+            let packet = try XCTUnwrap(encoded)
+            XCTAssertTrue(packet.isScroll, "step \(i)")
+            if let rows = packet.repeatedScrollScan {
+                fast += 1
+                // Include the fixed footer/header when newly exposed pixels
+                // are inside the document rather than at the display edge.
+                XCTAssertEqual(delta > 0 ? rows.upperBound : rows.lowerBound, delta > 0 ? h : 0)
+                XCTAssertLessThanOrEqual(rows.count, abs(delta) + (delta > 0 ? 44 : 29))
+            }
+            if !measure && [0, 6, 7, forwards.count].contains(i) { XCTAssertNil(packet.repeatedScrollScan) }
+            bytes += packet.wire.count
+            last = try decode(packet, decoder, .tiles, n)
+            XCTAssertEqual(try rgb(last.image), try rgb(next.image), "step \(i)")
+        }
+        if measure {
+            let sorted = elapsed.sorted()
+            print("scroll-speed frames=\(deltas.count) fast=\(fast) bytes=\(bytes) " +
+                  "median_ms=\(sorted[sorted.count/2]) p95_ms=\(sorted[sorted.count*95/100])")
+        } else {
+            XCTAssertGreaterThanOrEqual(fast, deltas.count - 5)
+        }
+    }
+
     func testRepeatedScrollKeepsBothEndsOfAnExposedStripWiderThanOneTile() async throws {
         let w = 577, h = 419, distance = 65
         func page(_ offset: Int, mark rows: Range<Int>? = nil) throws -> HostPicture {
