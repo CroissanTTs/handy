@@ -53,7 +53,7 @@ public final class ClipboardViewer implements OfficeConnection.Listener {
         if (failed) throw new IOException("failed at " + stage);
     }
 
-    private void verify(Path session) throws Exception {
+    private void verify(Path session, boolean shortcuts) throws Exception {
         link.start();
         try {
             await("first frame", () -> Files.isRegularFile(session.resolve("ack")) && link.isInputChannelReady());
@@ -62,11 +62,25 @@ public final class ClipboardViewer implements OfficeConnection.Listener {
                 // The receiver performs a local menu copy after the first V-down.
                 // Only the last request is a new mobile copy of the same text.
                 Path observed = session.resolve("pasted-" + index);
-                link.pasteLocal("  A中\r\n\n\n\t🙂  ", index == 3 ? 2 : 1, ui::add, () -> true, note -> failed = true);
+                if (shortcuts && index == 1) {
+                    // Losing focus must consume the shortcut without pressing V. A temporarily
+                    // unreadable mobile revision is not evidence of a newer mobile copy.
+                    if (!link.pasteIfConfirmed(1, () -> false, () -> failed = true, note -> failed = true)
+                            || !link.pasteIfConfirmed(-1, () -> true, null, note -> failed = true)) {
+                        throw new IOException("shortcut lost desktop precedence");
+                    }
+                } else {
+                    if (shortcuts && index == 3
+                            && link.pasteIfConfirmed(2, () -> false, null, note -> failed = true)) {
+                        throw new IOException("new mobile revision ignored");
+                    }
+                    link.pasteLocal("  A中\r\n\n\n\t🙂  ", index == 3 ? 2 : 1, ui::add, () -> true, note -> failed = true);
+                }
                 await("paste " + index, () -> Files.isRegularFile(observed));
             }
             Files.createFile(session.resolve("done"));
             System.out.println("Android JVM: 4 paste chords, host menu copy, same-text new revision");
+            if (shortcuts) System.out.println("Android JVM: focus loss and unavailable revision checked");
         } finally {
             link.close();
         }
@@ -76,6 +90,7 @@ public final class ClipboardViewer implements OfficeConnection.Listener {
         Path session = Path.of(args[0]);
         Context context = new Context(session.toFile());
         int port = Integer.parseInt(Files.readString(session.resolve("port")));
-        new ClipboardViewer(context, port, LockViewer.pair(session, context, port)).verify(session);
+        new ClipboardViewer(context, port, LockViewer.pair(session, context, port))
+                .verify(session, args.length > 1 && args[1].equals("shortcuts"));
     }
 }

@@ -49,17 +49,18 @@ RC33_RC34 = (RC32_RC33[-1], ("f52dcc6736032d6ce46645b8059945211459983d", "c6e5c2
 RC34_RC35 = (RC33_RC34[-1], ("b2a567828ae8d4a9b1401ffe72991a63e16eda7a", "a70c6b73ef0857c535f9fd96b39bf6d84f0c95be18b2b2126361b4432b68681d"))
 RC35_RC36 = (RC34_RC35[-1], ("902266685c4d2f60a4e44bcf4ec3dc3dcb72a10b", "bd37b77c327b7dfabfefad6f0deccfcdfa436c1a6ddf105c3d0ee553df2c7ab4"))
 RC36_RC37 = (RC35_RC36[-1], ("d973ce0932cdb8285e71389cba7d80ce987bda21", "6b448947c60c6f595772202509aaff890777dac539ca0c35c1d4f1b14df62257"))
+RC37_RC38 = (RC36_RC37[-1], ("ea9f3bbaf8c92f03147323a41939384de64ab1ff", "a6ffa57e4d6eacff4e4ae33dc6a374803c5eea82e009f124c5ce289d253d1daf"))
 REVIEWED = {
     11: PATCHES, 13: RC12_RC13, 14: RC14, 16: RC15_RC16, 17: RC16_RC17,
     20: RC19_RC20, 21: RC21, 22: RC21_RC22, 23: RC22_RC23, 24: RC23_RC24,
     25: RC24_RC25, 26: RC25_RC26, 27: RC26_RC27, 28: RC27_RC28, 29: RC28_RC29,
     30: RC29_RC30, 31: RC30_RC31,
-    32: RC31_RC32, 33: RC32_RC33, 34: RC33_RC34, 35: RC34_RC35, 36: RC35_RC36, 37: RC36_RC37,
+    32: RC31_RC32, 33: RC32_RC33, 34: RC33_RC34, 35: RC34_RC35, 36: RC35_RC36, 37: RC36_RC37, 38: RC37_RC38,
 }
 EXPECTED_CHANGES = {23: {"PcPairing"}, 27: {"OfficeConnection", "PcPairing"},
                     35: {"DesktopPresence", "OfficeChannel"},
                     36: {"ConfirmedPaste", "OfficeAuth", "OfficeConnection", "PcIdentity"},
-                    37: {"ConfirmedPaste", "OfficeConnection"}}
+                    37: {"ConfirmedPaste", "OfficeConnection"}, 38: {"OfficeConnection"}}
 PROVIDER = "986b0fb92ec10e0c66b43e036ce0077e6150cfaecd1db9fb92b56672e157afe5"
 SOURCES = """ChineseUi ConfirmedPaste DesktopRelease FileTransfer HostAddress MobileSyncLink
 OfficeAuth OfficeChannel OfficeConnection OfficeFrame OfficeFrameOrder OfficeInputQueue
@@ -170,7 +171,9 @@ def run(temporary, provider, idle, policy, rc, covers=False, video_rows=False, c
     if covers:
         cmd = ["bash", "scripts/check-mac-entry.sh", "--android-covers"]
     mode = "idle" if idle else "quick"
-    if covers:
+    if clipboard and rc >= 38:
+        mode = "shortcuts"
+    elif covers:
         mode = "covers14" if references else "covers"
     elif video_rows:
         mode = "rows"
@@ -217,8 +220,8 @@ def main():
     parser.add_argument("--video-rows", action="store_true",
                         help="decode an odd-width Mac AVC sequence on a reviewed RC 34 or later transport")
     args = parser.parse_args()
-    if args.clipboard and (args.rc != 37 or args.policy != "office" or args.idle or args.covers or args.video_rows):
-        parser.error("--clipboard needs --rc37 and the isolated office test")
+    if args.clipboard and (args.rc not in (37, 38) or args.policy != "office" or args.idle or args.covers or args.video_rows):
+        parser.error("--clipboard needs --rc37 or --rc38 and the isolated office test")
     if args.video_rows and (args.rc < 34 or args.policy == "office" or args.idle or args.covers):
         parser.error("--video-rows needs a reviewed RC 34 or later and --policy auto or video without --idle or --covers")
     if args.covers and (args.rc < 13 or args.policy != "office" or args.idle):

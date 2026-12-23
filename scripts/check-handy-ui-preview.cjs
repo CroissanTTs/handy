@@ -15,21 +15,101 @@ async function run(){
   page.setDefaultTimeout(6000)
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
   await page.goto(sheet)
-  assert.equal(await page.inputValue("#build"),"94")
-  assert.equal(await page.inputValue("#suite"),"rc33a37")
+  const checkDefaultSheet=async()=>{
+    assert.equal(await page.inputValue("#build"),"95")
+    assert.equal(await page.inputValue("#suite"),"rc35a38")
+  }
+  await checkDefaultSheet()
   const routes75=['androidmac','pcmac','phone','pad','androidpc','macpc','phonepc','padpc']
   // RC 23 and Android 14 have their own history. Old hashes must still
   // decode using the original schema, even after another build is selected.
   const openRelease = async(build,route,suite='rc23a14')=>{
     await page.goto(sheet+'#apple'+build+'-'+route+(suite?'-'+suite:''))
     const newest=Math.max(...build.split('mac').map(Number))
-    const expected=suite||(newest>=93?'rc33a37':newest>=90?'rc31a34':newest>=89?'rc29a34':newest>=88?'rc29a31':newest>=87?'rc29a29':newest>=86?'rc28a25':newest>=85?'rc27a22':newest>=84?'rc26a20':newest>=83?'rc25a17':newest>=81?'rc24a16':newest>=79?'rc23a14':'rc22a13')
+    const expected=suite||(newest>=95?'rc35a38':newest>=93?'rc33a37':newest>=90?'rc31a34':newest>=89?'rc29a34':newest>=88?'rc29a31':newest>=87?'rc29a29':newest>=86?'rc28a25':newest>=85?'rc27a22':newest>=84?'rc26a20':newest>=83?'rc25a17':newest>=81?'rc24a16':newest>=79?'rc23a14':'rc22a13')
     await page.waitForFunction(([b,r,s])=>$('build').value===b&&$('route').value===r&&$('suite').value===s,[build,route,expected])
     return page.evaluate(id=>({ids:[...document.querySelectorAll('#list [data-id]')].map(el=>el.dataset.id),
       key:storeKey(id),version:version(id),input:!$('inputModeField').hidden}),route)
   }
   const predecessors=[90,89,88,87,86,85,84,83,82,81,80,79,78,75]
   const apple92=['92',...[91,...predecessors].map(n=>'92mac'+n),...predecessors.map(n=>n+'mac92')]
+  if(process.argv.length===2||process.argv.includes('--apple95')){
+   const added=['copyOrder95','copyAgain95','menuRace95']
+   for(const build of ['95','95mac94','94mac95','95mac93','93mac95','95mac92','92mac95','94']){
+    for(const route of routes75){
+     const mobile=!['macpc','pcmac'].includes(route)
+     const android=route.startsWith('android')
+     const newer=Number(build.slice(0,2))===95
+     const original=await openRelease(build,route,'rc35a37')
+     for(const step of added)assert.equal(original.ids.includes(step),mobile&&!android&&newer)
+     const current=await openRelease(build,route,'rc35a38')
+     assert.equal(current.key===original.key,!android)
+     for(const step of added)assert.equal(current.ids.includes(step),mobile&&(android||newer))
+     assert.equal(current.version.includes('Android 0.15 RC 38'),android)
+     assert.equal(new Set(current.ids).size,current.ids.length)
+     const def=await openRelease(build,route,'')
+     if(build!=='94')assert.equal(def.key,current.key)
+     for(const rc of [33,34]){
+      const lower=await openRelease(build,route,'rc'+rc+'a38')
+      assert.equal(lower.key===current.key,!route.includes('pc'))
+      assert.equal(lower.ids.includes('restoreWin35'),false)
+     }
+    }
+   }
+   for(const route of ['padpc','phone','androidmac','androidpc']){
+    const id='copyOrder95'
+    const saved=await openRelease('95',route,'rc35a38')
+    await page.click('[data-id='+id+'] [data-status=issue]')
+    await page.reload()
+    assert.equal(await page.getAttribute('[data-id='+id+'] [data-status=issue]','aria-pressed'),'true')
+    assert.match(await page.inputValue('#note'),/复制或剪切后连续粘贴　有问题/)
+    const previous=await openRelease('94',route,'rc35a37')
+    assert.notEqual(previous.key,saved.key)
+    assert.equal(previous.ids.includes(id),false)
+    await openRelease('95',route,'rc35a38')
+    await page.click('[data-id='+id+'] [data-status=pending]')
+   }
+   assert.deepEqual(bad,[])
+   console.log('Apple 95 and Android RC 38, 64 endpoint combinations, clipboard order, default selection and history passed')
+   if(process.argv.includes('--apple95'))return
+  }
+  if(process.argv.length===2||process.argv.includes('--rc35')){
+    for(const build of ['93','94','94mac93','93mac94']){
+      for(const route of routes75){
+        const macHost=['pcmac','androidmac','phone','pad'].includes(route)
+        const desktop=['macpc','pcmac'].includes(route)
+        const old=await openRelease(build,route,'rc33a37')
+        for(const rc of [34,35]){
+          const {ids,key,version}=await openRelease(build,route,'rc'+rc+'a37')
+          assert.equal(ids.includes('restoreWin35'),!macHost&&rc>=35)
+          assert.equal(ids.includes('clipboardResume34'),route==='pcmac')
+          assert.equal(ids.includes('keyboardIcons37'),!desktop)
+          assert.equal(ids.includes('desktopSync93'),desktop)
+          assert.equal(version.includes('Windows 0.15 RC '+rc),route.includes('pc'))
+          assert.equal(key===old.key,!route.includes('pc'),route+' '+key)
+          assert.equal(new Set(ids).size,ids.length)
+        }
+      }
+    }
+    for(const [route,item] of [['macpc','restoreWin35'],['pcmac','clipboardResume34'],['androidpc','keyboardIcons37']]){
+      const current=await openRelease('94',route,'rc35a37')
+      await page.click('[data-id='+item+'] [data-status=issue]')
+      await page.reload()
+      assert.equal(await page.getAttribute('[data-id='+item+'] [data-status=issue]','aria-pressed'),'true')
+      assert.match(await page.inputValue('#note'),/　有问题(?:\r?\n|$)/)
+      for(const rc of [33,34]){
+        const old=await openRelease('94',route,'rc'+rc+'a37')
+        assert.notEqual(current.key,old.key)
+        assert.equal(await page.locator('[data-id='+item+'] [data-status=issue][aria-pressed=true]').count(),0)
+        assert.doesNotMatch(await page.inputValue('#note'),/　有问题(?:\r?\n|$)/)
+      }
+      await openRelease('94',route,'rc35a37')
+      await page.click('[data-id='+item+'] [data-status=pending]')
+    }
+    assert.deepEqual(bad,[])
+    console.log('64 explicit Windows RC 34/35 routes, Android RC 37, mobile keyboard icons and saved endpoints passed')
+    if(process.argv.includes('--rc35'))return
+  }
   if(process.argv.length===2||process.argv.includes('--apple94')){
     for(const build of ['93','94','92mac93','93mac92','94mac92','92mac94','94mac93','93mac94']){
       for(const route of routes75){
@@ -53,7 +133,8 @@ async function run(){
       assert(!previous.ids.includes('newCopy93'))
       await openRelease('94',route,'rc33a37')
       await page.reload()
-      assert.match(await page.inputValue('#note'),/有问题/)
+      assert.equal(await page.getAttribute('[data-id='+item+'] [data-status=issue]','aria-pressed'),'true')
+      assert.match(await page.inputValue('#note'),/　有问题(?:\r?\n|$)/)
       await page.click('[data-id='+item+'] [data-status=pending]')
     }
     await openRelease('92','pad','')
@@ -1678,8 +1759,7 @@ async function run(){
   await page.goto(pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href)
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
-  assert.equal(await page.inputValue("#build"),"92")
-  assert.equal(await page.inputValue("#suite"),"rc31a34")
+  await checkDefaultSheet()
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{
     await page.goto(sheet+'#apple'+build+'-'+route)
