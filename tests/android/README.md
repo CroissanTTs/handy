@@ -1,6 +1,6 @@
 # 在独立 Android 模拟器验证画面与输入
 
-Android RC 37 对照 Apple 93 的[移动端控件表](../../docs/collaboration/windows-apple-android-rc37.md)。可以直接用实际编译的控件、合成消息和内存剪贴板复查，无需真实设备。
+Android RC 38 对照 Apple 95 的[移动端控件表](../../docs/collaboration/windows-apple-android-rc38.md)。可以直接用实际编译的控件、合成消息和内存剪贴板复查，无需真实设备。
 
 - `SessionChromeParityTest` 和 `AppleControlsTest` 检查可见键帽、实体 Control / Command + V、映射与转发状态。`KeyboardParityTest` 核对弹出键盘、收起键盘和电脑键盘的图形与操作。
 - `SessionChromeParityTest.railFitsBothDevicesWithFixedCollapseAndRealIcons` 校验前台控制条的实际矢量图、方向和尺寸。`WorkspaceParityTest.fileSelectionReviewAndNarrowerGrantsKeepTheCurrentFolderClear` 在 5 种宽高上检查跨页选择、上传位置与撤权。渲染开启后生成 10 个 `workspace-transfer-*.png` 离线状态。

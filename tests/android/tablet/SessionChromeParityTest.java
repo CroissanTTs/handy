@@ -1752,9 +1752,161 @@ public class SessionChromeParityTest {
         stroke(route,KeyEvent.KEYCODE_V,47,ctrl|KeyEvent.META_SHIFT_ON,paste);
         assertEquals(List.of(0x11d,0x12a,0x11e,-0x11e,-0x11d,-0x12a),sent);
         assertEquals(4,pasted[0]);
+        sent.clear();
         route.begin(layout,false);
         stroke(route,KeyEvent.KEYCODE_V,47,ctrl,paste);
-        assertEquals(5,pasted[0]); // Existing Android-to-Windows shortcut.
+        assertEquals(4,pasted[0]); // A remapped V also stays literal on Windows.
+        assertEquals(List.of(0x11d,0x11e,-0x11e,-0x11d),sent);
+    }
+
+    @org.robolectric.annotation.Implements(android.app.Activity.class)
+    public static class FocusedDesktop extends org.robolectric.shadows.ShadowActivity {
+        @org.robolectric.annotation.Implementation public boolean hasWindowFocus(){return true;}
+    }
+    private static void checkQueuedKeys(OfficeInputQueue queue,int... keys) throws Exception {
+        for(int key:keys) {
+            byte[] event=queue.poll();
+            assertNotNull(event);
+            assertEquals("{\"type\":\"key\",\"code\":"+Math.abs(key)+",\"down\":"+(key>0)+"}",
+                    new String(event,java.nio.charset.StandardCharsets.UTF_8));
+        }
+        assertEquals(0,queue.size());
+    }
+    @Test @Config(shadows=FocusedDesktop.class)
+    public void desktopClipboardRoutesThroughActivityAndOnlyAcceptedMappedInputWins() throws Exception {
+        OfficeActivity a=Robolectric.buildActivity(OfficeActivity.class).get();
+        a.getWindow().getDecorView();
+        OfficeActivity.Session session=new OfficeActivity.Session(a,"test.invalid",new TabletUiTest.Token(87));
+        field(a,"session",session);field(a,"pcClient","memory");
+        field(a,"resumed",true);field(a,"windowFocused",true);
+        session.firstRendered=true;session.controlsEnabled=true;
+        boolean[] grant={true};
+        OfficeConnection link=session.connection;
+        for(Object[] pair:new Object[][]{{"inputReady",true},{"pcClipboard",true},{"clipboardDesktop","memory"},
+                {"retainedPairing",(java.util.function.BooleanSupplier)()->grant[0]}}) {
+            Field f=OfficeConnection.class.getDeclaredField((String)pair[0]);
+            f.setAccessible(true);f.set(link,pair[1]);
+        }
+        Field inputs=OfficeConnection.class.getDeclaredField("inputs");inputs.setAccessible(true);
+        OfficeInputQueue queue=(OfficeInputQueue)inputs.get(link);
+        var pointer=OfficeActivity.class.getDeclaredMethod("pointerInput",OfficeConnection.class);
+        pointer.setAccessible(true);
+        org.json.JSONArray shortcuts=new org.json.JSONArray();
+        for(String key:new String[]{"X","V"})
+            shortcuts.put(new org.json.JSONObject().put("label","action"+key).put("macro","key RCTRL+"+key));
+        ComboLibrary.write(a,false,shortcuts);
+        ControlPanel panel=new ControlPanel(a,new FrameLayout(a),(RemoteInput)pointer.invoke(a,link),editing->{},null,link);
+        field(a,"panel",panel);
+        var board=a.getSystemService(android.content.ClipboardManager.class);
+        try {
+            board.setPrimaryClip(android.content.ClipData.newPlainText("test","old"));
+            panel.setReady(true);
+            ShadowLooper.idleMainLooper();
+            assertTrue(a.ownsLocalPaste(panel,link));
+            assertFalse(link.needsWindowsBaseline());
+            assertFalse(panel.needsWindowsWrite());
+            int ctrl=KeyEvent.META_CTRL_ON|KeyEvent.META_CTRL_RIGHT_ON;
+            for(int action:new int[]{KeyEvent.ACTION_DOWN,KeyEvent.ACTION_UP})
+                assertTrue(a.dispatchKeyEvent(physical(action,KeyEvent.KEYCODE_V,47,ctrl)));
+            checkQueuedKeys(queue,17,86,-86,-17);
+            org.robolectric.shadows.ShadowLooper.idleMainLooper(50,java.util.concurrent.TimeUnit.MILLISECONDS);
+            board.setPrimaryClip(android.content.ClipData.newPlainText("test","old"));
+            assertTrue(panel.needsWindowsWrite());
+            session.controlsEnabled=false;
+            panel.editShortcut(physical(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_C,46,ctrl),true);
+            assertEquals(0,queue.size());
+            session.controlsEnabled=true;
+            assertTrue(panel.needsWindowsWrite()); // Rejected C must not change the source.
+            for(int action:new int[]{KeyEvent.ACTION_DOWN,KeyEvent.ACTION_UP})
+                assertTrue(a.dispatchKeyEvent(physical(action,KeyEvent.KEYCODE_C,46,ctrl)));
+            checkQueuedKeys(queue,0x19d,0x12e,-0x12e,-0x19d);
+            assertFalse(panel.needsWindowsWrite());
+            panel.pasteShortcut();panel.pasteShortcut();
+            checkQueuedKeys(queue,17,86,-86,-17,17,86,-86,-17);
+            Field row=ControlPanel.class.getDeclaredField("customRow");row.setAccessible(true);
+            View favorites=(View)row.get(panel);
+            board.clearPrimaryClip();
+            click(favorites,"actionX");
+            checkQueuedKeys(queue,0x80a3,0x8058,-0x8058,-0x80a3);
+            click(favorites,"actionV");click(favorites,"actionV");
+            checkQueuedKeys(queue,17,86,-86,-17,17,86,-86,-17);
+            Field dock=ControlPanel.class.getDeclaredField("dock");dock.setAccessible(true);
+            Field host=InputDock.class.getDeclaredField("host");host.setAccessible(true);
+            InputDock.Host keyboard=(InputDock.Host)host.get(dock.get(panel));
+            org.robolectric.shadows.ShadowLooper.idleMainLooper(50,java.util.concurrent.TimeUnit.MILLISECONDS);
+            board.setPrimaryClip(android.content.ClipData.newPlainText("test","old"));
+            assertTrue(panel.needsWindowsWrite());
+            keyboard.positions(new int[]{0x11d,0x12e});
+            keyboard.positions(new int[]{0x11d,0x12f});
+            checkQueuedKeys(queue,0x11d,0x12e,-0x12e,-0x11d,17,86,-86,-17);
+            assertFalse(panel.needsWindowsWrite());
+            grant[0]=false;
+            panel.pasteShortcut();
+            assertEquals(0,queue.size());
+            assertFalse(link.canPasteLocal());
+        } finally {panel.close();session.close();}
+    }
+
+    @Test public void windowsCopyAndCutKeepEitherPhysicalControlUntilANewerPhoneCopy() {
+        for(boolean right:new boolean[]{false,true}) {
+            List<Integer> sent=new ArrayList<>();
+            ExternalKeys.Forwarder route=new ExternalKeys.Forwarder((key,down)->sent.add(down?key:-key));
+            PhysicalKeyEditor.Layout layout=new PhysicalKeyEditor.Layout();
+            int key=right?KeyEvent.KEYCODE_CTRL_RIGHT:KeyEvent.KEYCODE_CTRL_LEFT;
+            int scan=right?97:29,control=right?0x19d:0x11d;
+            int mask=KeyEvent.META_CTRL_ON|(right?KeyEvent.META_CTRL_RIGHT_ON:KeyEvent.META_CTRL_LEFT_ON);
+            int[] reads={0},pastes={0};
+            Runnable paste=()->pastes[0]++;
+            route.begin(layout,false);
+            assertTrue(route.route(physical(KeyEvent.ACTION_DOWN,key,scan,mask),paste));
+            stroke(route,KeyEvent.KEYCODE_C,46,mask,paste);
+            stroke(route,KeyEvent.KEYCODE_X,45,mask,paste);
+            KeyEvent down=physical(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_V,47,mask);
+            KeyEvent up=physical(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_V,47,mask);
+            for(int n=0;n<2;n++) {
+                assertTrue(route.route(down,paste,()->{reads[0]++;return false;}));
+                assertTrue(route.route(up,paste,()->{throw new AssertionError();}));
+            }
+            assertEquals(List.of(control,0x12e,-0x12e,0x12d,-0x12d,0x12f,-0x12f,0x12f,-0x12f),sent);
+            sent.clear();
+            assertTrue(route.route(down,()->{assertEquals(List.of(-control),sent);paste.run();},()->{reads[0]++;return true;}));
+            assertTrue(route.route(KeyEvent.changeTimeRepeat(down,3,1),paste,()->{throw new AssertionError();}));
+            assertTrue(route.route(up,paste,()->{throw new AssertionError();}));
+            stroke(route,KeyEvent.KEYCODE_V,47,mask,paste);
+            assertTrue(route.route(physical(KeyEvent.ACTION_UP,key,scan,0),paste));
+            assertEquals(List.of(-control,control,0x12f,-0x12f,-control),sent);
+            assertEquals(3,reads[0]);assertEquals(1,pastes[0]);
+
+            // On raw keyboards a side and V may only have scan positions.
+            sent.clear();
+            layout.assign(control,0x138);
+            route.begin(layout,false);
+            route.route(physical(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_UNKNOWN,scan,0),paste);
+            route.route(physical(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_UNKNOWN,47,0),paste,()->{throw new AssertionError();});
+            route.route(physical(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_UNKNOWN,47,0),paste);
+            route.route(physical(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_UNKNOWN,scan,0),paste);
+            assertEquals(List.of(0x138,0x12f,-0x12f,-0x138),sent);
+            assertEquals(1,pastes[0]);
+        }
+    }
+
+    @Test public void desktopCopyRequiresTheMappedLetterAndOnlyTheTargetModifier() {
+        for(int key:new int[]{'C','X',(short)0x8043,(short)0x8058,0x12e,0x12d}) {
+            assertTrue(PasteShortcut.desktopCopy(false,key,2));
+            assertTrue(PasteShortcut.desktopCopy(true,key,8));
+            assertFalse(PasteShortcut.desktopCopy(false,key,8));
+            assertFalse(PasteShortcut.desktopCopy(true,key,2));
+            assertFalse(PasteShortcut.desktopCopy(false,key,3));
+            assertFalse(PasteShortcut.desktopCopy(true,key,0));
+        }
+        for(int key:new int[]{'V',0x12f,0x11d,0x19d,0x11e,0x143,0x158})
+            assertFalse(PasteShortcut.desktopCopy(false,key,2));
+        PhysicalKeyEditor.Layout layout=new PhysicalKeyEditor.Layout();
+        layout.assign(0x12e,0x11e);
+        layout.assign(92,0x11d);
+        assertTrue(java.util.Arrays.equals(new int[]{0x19d,0x11e},layout.mappedEdit(false,0x12e,false,true)));
+        assertTrue(java.util.Arrays.equals(new int[]{0x11d,0x12d},layout.mappedEdit(true,0x12d,false,true)));
+        assertNull(layout.mappedEdit(true,0x12d,true,false));
     }
 
     private static MenuItem menuItem(Menu menu,String title) {

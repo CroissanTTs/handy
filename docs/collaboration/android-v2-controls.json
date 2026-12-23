@@ -2,13 +2,13 @@
   "format": 1,
   "reference": {
     "repo": "CroissanTTs/handy",
-    "revision": "22b8815745cb32796b1aec01299364697c5924fc",
-    "build": 93,
-    "mobileSource": "c82805e0953eb0feb191f4d835b0a474cd260878",
+    "revision": "a86d8a77199be465af4174b3de970fe718070c09",
+    "build": 95,
+    "mobileSource": "26ac28c5d074f43d04d601a79bc4e1eba42df053",
     "path": "docs/collaboration/handy-design-v2-controls.md",
-    "sha256": "71305c1a8c0090ede0435ae2f18c7c962198e10c54c158820ed86e1c2c2ee0e3"
+    "sha256": "615f7d2c4fabbf90a8c3fd04ea40ad8c382d3677e665bd328333e2e58fb3d394"
   },
-  "android": "0.15.0-rc.37",
+  "android": "0.15.0-rc.38",
   "scope": "移动控制端，手机与平板横竖屏。逐项比对设计、源码和所覆盖的自动化场景。没有将模拟截图视作实机验证。",
   "states": {
     "aligned": "控件和交互对齐",
@@ -175,7 +175,7 @@
     {"page":"M21","row":3,"control":"保存、删除","state":"aligned","evidence":"ComboWorkspace.store 验证后按同名更新，保护其他快捷键和旧快照。只有同名组合可确认删除，失败保留草稿，播放中禁用编辑。"},
     {"page":"M21","row":4,"control":"操作类型、执行、停止","state":"aligned","evidence":"SessionActions 在语音、已授权的剪贴板与组合之间切换。ComboWorkspace 与 PanelInput 显示步骤及停止，失焦、切页与失效后不执行后续步骤。纯文字禁用按键。"},
     {"page":"M22","row":1,"control":"将新复制的文字同步到 Mac","state":"platform","evidence":"DesktopCopySync 只在前台、已配对且允许剪贴板的 Mac 桌面监听新文字，延迟 180 ms 合并通知。平板默认开，手机默认关，Android 8 以下只支持手动粘贴。"},
-    {"page":"M22","row":2,"control":"系统粘贴、实体 Command 加 V、Mac 的 Control 加 V","state":"aligned","evidence":"屏幕键盘点 Control 加 V 可从本机粘贴到 Mac。实体键尊重自定义位置，保留已编排的 Control 组合。同次授权的前台桌面合并同一版本的在途写入，确认后只发送目标粘贴键，保留电脑随后复制的内容。再次复制同文按新版本处理。输入法提供的正文独立写入。无可靠版本时逐次确认，长文和旧端保留独立通道。"},
+    {"page":"M22","row":2,"control":"复制、剪切、粘贴快捷键和系统粘贴","state":"aligned","evidence":"刚连 Windows 或在电脑复制、剪切后，普通粘贴只发目标按键，不读取本机旧文字。识别已送出的左右 Control 或 Command 组合，尊重改键。Mac 保留未改键的 Control 加 V 别名。手机再次复制同文也等本次写入，确认后只发送目标粘贴键。明确选择本机和输入法原文单独处理。失焦、换机、撤权与过期回执都不补发。无可靠版本时保留明确的本机入口。"},
     {"page":"M22","row":3,"control":"剪贴板、粘贴本机文字、读远端文字","state":"platform","evidence":"DesktopClipboardEditor 已有草稿先确认读取并替换，未提供纯文字读取时置灰读远端并说明仍可写入。Windows 主机要求 clipboard-text-read-v1，Mac 也核对授权。系统粘贴使用 Android 接口，切换会话后丢弃迟到结果。"},
     {"page":"M22","row":4,"control":"剪贴板文字草稿、整段格式","state":"aligned","evidence":"DesktopClipboardEditor 仅在支持格式时显示整段粗体、斜体和下划线。短横屏草稿最小高 85，常规 105，最高 180 dp。按 UTF-8 检查 16,384 字节，交换中禁改。"},
     {"page":"M22","row":5,"control":"写入远端剪贴板、复制纯文字到本机、取消","state":"aligned","evidence":"DesktopClipboardEditor 分离写远端和复制到本机操作，禁用空、无效、超长及忙碌状态。取消后丢弃迟到结果，提示核对远端。"},

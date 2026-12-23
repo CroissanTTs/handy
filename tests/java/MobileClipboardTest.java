@@ -258,6 +258,30 @@ public final class MobileClipboardTest implements MobileClipboard.Listener {
         os.reading=null;allowed=true;
         check(bridge.start());os.notifyChange();check(texts.isEmpty());bridge.stop();
     }
+    private void desktopFirst() {
+        OfficeConnection office=new OfficeConnection();
+        int[] resets={0};
+        Runnable paste=()->LocalPaste.paste(phone,office,()->allowed,()->resets[0]++);
+        office.desktop=true;
+        // No local clipboard exists. The desktop may still have copied or cut.
+        paste.run();paste.run();
+        check(office.reused==2&&os.reads==0&&resets[0]==2);
+        os.copy(plain("甲"));
+        office.confirmed=os.data.description.getTimestamp();
+        paste.run();paste.run();
+        check(office.reused==4&&os.reads==0&&office.sent.isEmpty());
+        LocalPaste.paste(phone,office,()->allowed,()->resets[0]++,true);
+        check(os.reads==1&&office.sent.remove(0).equals("甲")&&office.reused==4);
+        os.copy(plain("甲"));
+        paste.run();
+        check(os.reads==2&&office.sent.remove(0).equals("甲"));
+        office.confirmed=office.last;
+        paste.run();
+        check(os.reads==2&&office.reused==5);
+        allowed=false;paste.run();allowed=true;
+        office.allowed=false;paste.run();office.allowed=true;
+        check(os.reads==2&&office.reused==5);
+    }
     private void repeatPaste() {
         OfficeConnection office=new OfficeConnection();
         int[] resets={0};
@@ -324,6 +348,7 @@ public final class MobileClipboardTest implements MobileClipboard.Listener {
     public static void main(String[] args) {
         new MobileClipboardTest().explicitPaste();
         new MobileClipboardTest().repeatPaste();
+        new MobileClipboardTest().desktopFirst();
         new MobileClipboardTest().changes();
         new MobileClipboardTest().protection();
         new MobileClipboardTest().incoming();
@@ -340,17 +365,22 @@ final class OfficeConnection {
     boolean allowed=true;
     final List<String> sent=new ArrayList<>();
     java.util.function.BooleanSupplier current;
+    boolean desktop;
     long confirmed,last;
     int reused;
     boolean canPasteLocal(){return allowed;}
     boolean pasteIfConfirmed(long revision,java.util.function.BooleanSupplier focused,Runnable reset,
                              java.util.function.Consumer<String> error) {
-        if(revision<=0||revision!=confirmed)return false;
+        if((revision<=0&&!desktop)||revision!=confirmed)return false;
         if(focused.getAsBoolean()) {
             reset.run();
             if(focused.getAsBoolean())reused++;
         }
         return true;
+    }
+    void pasteSelected(String text,long revision,java.util.function.Consumer<Runnable> main,
+                       java.util.function.BooleanSupplier focused,java.util.function.Consumer<String> error) {
+        pasteLocal(text,revision,main,focused,error);
     }
     void pasteLocal(String text,long revision,java.util.function.Consumer<Runnable> main,
                     java.util.function.BooleanSupplier focused,java.util.function.Consumer<String> error) {

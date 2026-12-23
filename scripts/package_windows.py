@@ -21,7 +21,7 @@ from windows import EXECUTABLE, PRODUCT_NAME, voice_engine
 from windows.host_core import safe_extract, verify_digest
 
 BUILD = '0.15.0-rc.35'
-ANDROID_BUILD = '0.15.0-rc.37'
+ANDROID_BUILD = '0.15.0-rc.38'
 MODELS = ('base-encoder.int8.onnx', 'base-decoder.int8.onnx', 'base-tokens.txt')
 LIBRARIES = ('onnxruntime.dll', 'sherpa-onnx-c-api.dll')
 NOTICES = ('sherpa-onnx-LICENSE.txt', 'Whisper-LICENSE.txt',

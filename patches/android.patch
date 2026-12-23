@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..3a9388169af00b84b49bf597cc3f3d16f74a7981 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..2b33af33f3ca3014e801bc12810bd3caeef03a54 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,47 @@
@@ -58,8 +58,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..3a9388169af00b84b49bf597cc3f3d16
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.15.0-rc.37"
-+        versionCode = 76
++        versionName "0.15.0-rc.38"
++        versionCode = 77
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -5505,10 +5505,10 @@ index 0000000000000000000000000000000000000000..8f651477e45c5e66b922cc706abfc325
 +}
 diff --git a/app/src/main/java/com/limelight/control/ControlPanel.java b/app/src/main/java/com/limelight/control/ControlPanel.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..f0e8e8f89da18a08dfa827bddb8e1bc0f2e960eb
+index 0000000000000000000000000000000000000000..e63b37ec45639865cde25a2b11a0aa85be9b0499
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/ControlPanel.java
-@@ -0,0 +1,1404 @@
+@@ -0,0 +1,1440 @@
 +package com.limelight.control;
 +
 +import com.limelight.ui.HandyUi;
@@ -5657,25 +5657,17 @@ index 0000000000000000000000000000000000000000..f0e8e8f89da18a08dfa827bddb8e1bc0
 +                if(textOnly()||!active())return;
 +                // Reject the complete chord, including its modifiers, on older hosts.
 +                if(!macPeer||!regional)for(int code:stroke)if(RegionalKey.is(code))return;
-+                if(localPasteDesktop()&&PasteShortcut.keycap(macPeer,stroke)){pasteHere();return;}
++                if(localPasteDesktop()&&PasteShortcut.keycap(macPeer,stroke)){pasteShortcut();return;}
 +                cancelLocalPaste();
 +                input.tapPositions(stroke);
 +            }
 +            public boolean hasPaste(){return localPaste!=null||phonePaste!=null;}
 +            public boolean canPaste(){return usable()&&(phonePaste!=null&&!pasting||canPasteLocal());}
-+            public Runnable systemPaste(){return localPasteDesktop()?ControlPanel.this::pasteHere:null;}
-+            public boolean mappedPaste(android.view.KeyEvent event){
-+                int[] keys=mappedControlPaste(event);
-+                if(keys==null)return false;
-+                if(active()&&!textOnly()&&PasteShortcut.firstDown(event)) {
-+                    cancelLocalPaste();
-+                    input.tapPositions(keys);
-+                }
-+                return true;
-+            }
++            public Runnable systemPaste(){return localPasteDesktop()?ControlPanel.this::pasteShortcut:null;}
++            public boolean mappedPaste(android.view.KeyEvent event){return editShortcut(event,true);}
 +            public boolean document(String value){
 +                if(!localPasteDesktop())return false;
-+                pasteHere(value);
++                pasteHere(value,true);
 +                return true;
 +            }
 +            public Runnable clipboard(){
@@ -6111,7 +6103,7 @@ index 0000000000000000000000000000000000000000..f0e8e8f89da18a08dfa827bddb8e1bc0
 +        clearSelection();
 +        if(combo.length()==0)return;
 +        String chord=combo.toString();
-+        if(localPasteDesktop()&&PasteShortcut.target(macPeer,PanelInput.checkedKeys(chord,macPeer)))pasteHere();
++        if(localPasteDesktop()&&PasteShortcut.target(macPeer,PanelInput.checkedKeys(chord,macPeer)))pasteShortcut();
 +        else input.tap(chord);
 +    }
 +    private void refreshModifiers() {
@@ -6156,12 +6148,51 @@ index 0000000000000000000000000000000000000000..f0e8e8f89da18a08dfa827bddb8e1bc0
 +        ++pasteGeneration;
 +        localPaste.cancelLocalPaste();
 +    }
-+    int[] mappedControlPaste(android.view.KeyEvent event) {
-+        if(!macPeer||!localPasteDesktop()||event.getKeyCode()!=android.view.KeyEvent.KEYCODE_V||
-+                !event.hasModifiers(android.view.KeyEvent.META_CTRL_ON))return null;
++    // Raw-key forwarding has first refusal. The bare desktop only claims
++    // unmodified editing shortcuts. An active editor may use its actual map.
++    boolean editShortcut(android.view.KeyEvent event,boolean editor) {
++        if(!localPasteDesktop())return false;
++        boolean paste=PasteShortcut.hardware(event);
++        boolean command=event.hasModifiers(android.view.KeyEvent.META_META_ON);
++        if(!paste&&(!PasteShortcut.copyOrCut(event)||command!=macPeer))return false;
 +        int meta=event.getMetaState();
-+        return PhysicalKeyEditor.read(activity,true).mappedControlPaste(
-+                (meta&android.view.KeyEvent.META_CTRL_LEFT_ON)!=0,(meta&android.view.KeyEvent.META_CTRL_RIGHT_ON)!=0);
++        boolean left=(meta&(command?android.view.KeyEvent.META_META_LEFT_ON:android.view.KeyEvent.META_CTRL_LEFT_ON))!=0;
++        boolean right=(meta&(command?android.view.KeyEvent.META_META_RIGHT_ON:android.view.KeyEvent.META_CTRL_RIGHT_ON))!=0;
++        int letter=paste?0x12f:event.getKeyCode()==android.view.KeyEvent.KEYCODE_C?0x12e:0x12d;
++        int[] mapped=event.hasNoModifiers()||paste&&command?null:
++                PhysicalKeyEditor.read(activity,macPeer).mappedEdit(command,letter,left,right);
++        if(!editor&&mapped!=null)return false;
++        if(editor&&paste&&mapped==null)return false; // LiveImeView owns system paste.
++        if(!PasteShortcut.firstDown(event)||!usable()||textOnly()||!activity.hasWindowFocus()||dialog!=null)return true;
++        if(paste&&mapped==null){pasteShortcut();return true;}
++        int modifier=command?(right&&!left?92:91):(right&&!left?0x19d:0x11d);
++        cancelLocalPaste();
++        input.tapPositions(mapped==null?new int[]{modifier,letter}:mapped);
++        return true;
++    }
++    private boolean clipboardOwner() {
++        return dialog==null&&clipboardFocused()&&canPasteLocal()
++                &&((OfficeActivity)activity).ownsLocalPaste(this,localPaste);
++    }
++    private void beginShortcutSession() {
++        if(macPeer||localPaste==null||!localPaste.needsWindowsBaseline()||!clipboardOwner())return;
++        long revision=LocalPaste.revision(activity);
++        if(clipboardOwner()&&localPaste.needsWindowsBaseline())localPaste.preferDesktop(revision);
++    }
++    boolean needsWindowsWrite() {
++        if(macPeer||!clipboardOwner())return false;
++        long revision=LocalPaste.revision(activity);
++        return clipboardOwner()&&localPaste.needsWindowsWrite(revision);
++    }
++    void acceptedKey(short code,byte modifiers) {
++        if(localPaste==null||!PasteShortcut.desktopCopy(macPeer,code,modifiers))return;
++        activity.runOnUiThread(()->{
++            if(!clipboardOwner())return;
++            long revision=LocalPaste.revision(activity);
++            if(!clipboardOwner())return;
++            if(macCopy!=null)macCopy.preferDesktop(revision);
++            localPaste.preferDesktop(revision);
++        });
 +    }
 +    boolean externalMac(){return macPeer;}
 +    boolean localPasteDesktop() {
@@ -6214,8 +6245,9 @@ index 0000000000000000000000000000000000000000..f0e8e8f89da18a08dfa827bddb8e1bc0
 +                (focus==null||focus instanceof LiveImeView||!focus.onCheckIsTextEditor())&&
 +                ((OfficeActivity)activity).ownsLocalPaste(this,localPaste);
 +    }
-+    void pasteHere() {pasteHere(null);}
-+    private void pasteHere(String document) {
++    void pasteHere() {pasteHere(null,true);}
++    void pasteShortcut() {pasteHere(null,false);}
++    private void pasteHere(String document,boolean explicitLocal) {
 +        if(dialog!=null||!clipboardFocused()||!dock.canPasteDocument())return;
 +        if(macCopy!=null)macCopy.discard();
 +        if(phonePaste!=null&&document==null){pastePhone();return;}
@@ -6231,7 +6263,10 @@ index 0000000000000000000000000000000000000000..f0e8e8f89da18a08dfa827bddb8e1bc0
 +        }
 +        input.cancel();
 +        refreshModifiers();
-+        if(document==null)LocalPaste.paste(activity,localPaste,()->pasteFocused(focus,generation),dock::resetContext);
++        if(document==null) {
++            if(!explicitLocal)beginShortcutSession();
++            LocalPaste.paste(activity,localPaste,()->pasteFocused(focus,generation),dock::resetContext,explicitLocal);
++        }
 +        else {
 +            dock.resetContext();
 +            if(pasteFocused(focus,generation))
@@ -6240,6 +6275,7 @@ index 0000000000000000000000000000000000000000..f0e8e8f89da18a08dfa827bddb8e1bc0
 +    }
 +    private void refreshUi() {
 +        if(closed)return;
++        beginShortcutSession();
 +        if(macCopy!=null)macCopy.refresh();
 +        dock.setAvailable(usable());
 +        for(Button b:sendButtons){b.setEnabled(usable());b.setAlpha(usable()?1f:.55f);}
@@ -6833,7 +6869,7 @@ index 0000000000000000000000000000000000000000..f0e8e8f89da18a08dfa827bddb8e1bc0
 +                if(usable()&&dialog==null&&activity.hasWindowFocus()&&actions.optJSONObject(index)==item) {
 +                    try {
 +                        Macro macro=Macro.parse(item.optString("macro"));
-+                        if(localPasteDesktop()&&PasteShortcut.saved(macPeer,macro))pasteHere();
++                        if(localPasteDesktop()&&PasteShortcut.saved(macPeer,macro))pasteShortcut();
 +                        else {cancelLocalPaste();input.run(macro);}
 +                    }
 +                    catch(IllegalArgumentException unavailable){toast(unavailable.getMessage());}
@@ -7466,10 +7502,10 @@ index 0000000000000000000000000000000000000000..b0c6021aaeb6323ec811ce045c1c1bf3
 +}
 diff --git a/app/src/main/java/com/limelight/control/DesktopCopySync.java b/app/src/main/java/com/limelight/control/DesktopCopySync.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..76b2b61b8053cf106c0bf775ba50436f453ea84d
+index 0000000000000000000000000000000000000000..5d3ade7ffaba1847304c1a539181cb2372130f82
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/DesktopCopySync.java
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,110 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -7561,6 +7597,11 @@ index 0000000000000000000000000000000000000000..76b2b61b8053cf106c0bf775ba50436f
 +            ClipDescription now=manager.getPrimaryClipDescription();
 +            return MobileClipboard.shareable(now)&&now.getTimestamp()==time&&ready(session)&&seen==time;
 +        } catch(RuntimeException unavailable){return false;}
++    }
++    void preferDesktop(long revision){
++        discard();
++        // A platform notification for this same copy may still be queued.
++        if(listener!=null&&revision>0)seen=revision;
 +    }
 +    void discard(){
 +        if(pending!=null)main.removeCallbacks(pending);
@@ -10732,10 +10773,10 @@ index 0000000000000000000000000000000000000000..345fd8363c92887459aa77a0acfc4d0c
 +}
 diff --git a/app/src/main/java/com/limelight/control/ExternalKeys.java b/app/src/main/java/com/limelight/control/ExternalKeys.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..1e942fe9cc99bb3187ffafff6f2d500c0fd431e5
+index 0000000000000000000000000000000000000000..808350c1c071bf739258d444a5f1ba28201afec0
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/ExternalKeys.java
-@@ -0,0 +1,320 @@
+@@ -0,0 +1,327 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -10847,13 +10888,13 @@ index 0000000000000000000000000000000000000000..1e942fe9cc99bb3187ffafff6f2d500c
 +                ||e.getKeyCode()==KeyEvent.KEYCODE_BACK){cancel();return true;}
 +        if(device!=-1&&device!=e.getDeviceId())return false;
 +        if(e.isCanceled()){cancel();return true;}
-+        boolean captured=keys.route(e,panel.localPasteDesktop()?panel::pasteHere:null);
++        boolean captured=keys.route(e,panel.localPasteDesktop()?panel::pasteShortcut:null,panel::needsWindowsWrite);
 +        if(captured&&forwarding)device=e.getDeviceId();
 +        return captured;
 +    }
 +
 +    /** Focus owns one immutable snapshot of the target's mapping. Physical
-+     * local system shortcuts and Command-V take priority. Mac Ctrl-V respects the mapping. */
++     * local system shortcuts and Command-V take priority. Ctrl-V respects both layouts. */
 +    static final class Forwarder {
 +        private static final int[][] FAMILIES={
 +                {0x11d,0x19d,KeyEvent.META_CTRL_ON,KeyEvent.META_CTRL_LEFT_ON,KeyEvent.META_CTRL_RIGHT_ON},
@@ -10900,7 +10941,7 @@ index 0000000000000000000000000000000000000000..1e942fe9cc99bb3187ffafff6f2d500c
 +            inferred.addAll(wanted);
 +        }
 +        private boolean customControl(KeyEvent event) {
-+            if(!mac||event.getKeyCode()==KeyEvent.KEYCODE_PASTE||event.isMetaPressed())return false;
++            if(event.getKeyCode()==KeyEvent.KEYCODE_PASTE||event.isMetaPressed())return false;
 +            boolean left=explicit.contains(0x11d),right=explicit.contains(0x19d);
 +            if(!left&&!right) {
 +                int meta=KeyEvent.normalizeMetaState(event.getMetaState());
@@ -10911,6 +10952,9 @@ index 0000000000000000000000000000000000000000..1e942fe9cc99bb3187ffafff6f2d500c
 +            return !ordinary.isEmpty()||layout.mappedControlPaste(left,right)!=null;
 +        }
 +        boolean route(KeyEvent event,Runnable paste) {
++            return route(event,paste,()->false);
++        }
++        boolean route(KeyEvent event,Runnable paste,java.util.function.BooleanSupplier shareWindows) {
 +            int source=position(event.getScanCode());
 +            if(source==0&&event.getScanCode()==0)source=logicalPosition(event.getKeyCode());
 +            boolean down=event.getAction()==KeyEvent.ACTION_DOWN;
@@ -10919,7 +10963,11 @@ index 0000000000000000000000000000000000000000..1e942fe9cc99bb3187ffafff6f2d500c
 +                if(down)physical.consume();
 +                return false;
 +            }
-+            boolean local=pasteEnabled&&physical.paste(event,source)&&!customControl(event);
++            // Windows keeps literal Ctrl+V (including the held side) until
++            // a newer local copy requires the write/acknowledgement path.
++            boolean local=pasteEnabled&&physical.paste(event,source)&&!customControl(event)
++                    &&(mac||event.isMetaPressed()||event.getKeyCode()==KeyEvent.KEYCODE_PASTE
++                    ||(down&&PasteShortcut.firstDown(event)&&shareWindows.getAsBoolean()));
 +            if(local&&down) {
 +                if(PasteShortcut.firstDown(event)) {
 +                    physical.consume();
@@ -18982,10 +19030,10 @@ index 0000000000000000000000000000000000000000..beefafbad140f7698b32d5e96107f8f4
 +}
 diff --git a/app/src/main/java/com/limelight/control/LiveImeView.java b/app/src/main/java/com/limelight/control/LiveImeView.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..702f8eb8b2c5b67bea626e2e4ddd24c8c8077da5
+index 0000000000000000000000000000000000000000..c7dc2d3ef8aa9697a9bdc878d5999f34919bfd7e
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/LiveImeView.java
-@@ -0,0 +1,590 @@
+@@ -0,0 +1,594 @@
 +package com.limelight.control;
 +
 +import android.annotation.TargetApi;
@@ -19400,7 +19448,11 @@ index 0000000000000000000000000000000000000000..702f8eb8b2c5b67bea626e2e4ddd24c8
 +        }
 +        if (action == KeyEvent.ACTION_MULTIPLE && !TextUtils.isEmpty(event.getCharacters()))
 +            return consumeDocument(event.getCharacters())||edit(e -> e.commitText(event.getCharacters(),1));
++        if (PasteShortcut.copyOrCut(event)&&listener.systemPaste()!=null) {
++            if (!canUseShortcut()||listener.mappedPaste(event)) return true;
++        }
 +        if (PasteShortcut.hardware(event)) {
++            if (!canUseShortcut()&&listener.systemPaste()!=null) return true;
 +            if (listener.mappedPaste(event)) return true;
 +            Runnable paste = listener.systemPaste();
 +            if (paste != null) {
@@ -19578,10 +19630,10 @@ index 0000000000000000000000000000000000000000..702f8eb8b2c5b67bea626e2e4ddd24c8
 +}
 diff --git a/app/src/main/java/com/limelight/control/LocalPaste.java b/app/src/main/java/com/limelight/control/LocalPaste.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..06b3cea72cd92bd60669d784a71cf108ceb000fa
+index 0000000000000000000000000000000000000000..792f94c2b8abfcaa148f2edc731c3a80bcde6523
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/LocalPaste.java
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,131 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -19597,8 +19649,28 @@ index 0000000000000000000000000000000000000000..06b3cea72cd92bd60669d784a71cf108
 +final class LocalPaste {
 +    private LocalPaste() {}
 +
++    // A timestamp is metadata, never a hash of the text. Zero means a known
++    // empty clipboard. A missing counter must not import a pre-session copy.
++    private static long revision(ClipDescription description) {
++        if(Build.VERSION.SDK_INT<26)return -1;
++        if(description==null)return 0;
++        long value=description.getTimestamp();
++        return value>0?value:-1;
++    }
++    static long revision(Activity activity) {
++        if(Build.VERSION.SDK_INT<26||!activity.hasWindowFocus())return -1;
++        try {
++            ClipboardManager manager=(ClipboardManager)activity.getSystemService(Context.CLIPBOARD_SERVICE);
++            return manager==null?-1:revision(manager.getPrimaryClipDescription());
++        } catch(RuntimeException restricted){return -1;}
++    }
++
 +    static void paste(Activity activity, OfficeConnection connection, BooleanSupplier focused,
 +                      Runnable resetEditor) {
++        paste(activity,connection,focused,resetEditor,false);
++    }
++    static void paste(Activity activity, OfficeConnection connection, BooleanSupplier focused,
++                      Runnable resetEditor,boolean explicitLocal) {
 +        BooleanSupplier current=()->!activity.isFinishing()&&!activity.isDestroyed()
 +                &&activity.hasWindowFocus()&&focused.getAsBoolean();
 +        if(!current.getAsBoolean())return;
@@ -19613,12 +19685,20 @@ index 0000000000000000000000000000000000000000..06b3cea72cd92bd60669d784a71cf108
 +            ClipboardManager manager=(ClipboardManager)activity.getSystemService(Context.CLIPBOARD_SERVICE);
 +            ClipDescription description=manager==null?null:manager.getPrimaryClipDescription();
 +            if(!current.getAsBoolean()||!connection.canPasteLocal())return;
++            long stamp=manager==null?-1:revision(description);
++            // An ordinary shortcut can belong entirely to the desktop, even
++            // when Android has no text. Check this before reading any item.
++            if(!explicitLocal&&connection.pasteIfConfirmed(stamp,()->{
++                if(!current.getAsBoolean()||!connection.canPasteLocal())return false;
++                try {
++                    return (manager==null||revision(manager.getPrimaryClipDescription())==stamp)
++                            &&current.getAsBoolean()&&connection.canPasteLocal();
++                } catch(RuntimeException unavailable){return false;}
++            },resetEditor,note))return;
 +            if(!MobileClipboard.shareable(description)){note.accept("请先复制可共享的文字");return;}
-+            long version=Build.VERSION.SDK_INT>=26?description.getTimestamp():0;
-+            // Reuse only platform metadata. The first copy is still checked as plain text.
++            long version=Math.max(0,stamp);
 +            live=()->current.getAsBoolean()&&connection.canPasteLocal()&&unchanged(manager,version)
 +                    &&current.getAsBoolean()&&connection.canPasteLocal();
-+            if(version>0&&connection.pasteIfConfirmed(version,live,resetEditor,note))return;
 +            selected=selection(manager,description,()->current.getAsBoolean()&&connection.canPasteLocal());
 +        } catch(RuntimeException unavailable) {
 +            if(current.getAsBoolean())note.accept("无法访问剪贴板，请重新复制后再试");
@@ -19639,7 +19719,8 @@ index 0000000000000000000000000000000000000000..06b3cea72cd92bd60669d784a71cf108
 +        if(!live.getAsBoolean())return;
 +        resetEditor.run();
 +        if(!live.getAsBoolean())return;
-+        connection.pasteLocal(text,selected.version,activity::runOnUiThread,live,note);
++        if(explicitLocal)connection.pasteSelected(text,selected.version,activity::runOnUiThread,live,note);
++        else connection.pasteLocal(text,selected.version,activity::runOnUiThread,live,note);
 +    }
 +
 +    private static boolean unchanged(ClipboardManager manager,long version) {
@@ -21984,10 +22065,10 @@ index 0000000000000000000000000000000000000000..90c0e5a18f0cd6fefffee32f3cb60983
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeActivity.java b/app/src/main/java/com/limelight/control/OfficeActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..f0cdeaa6fbba59f58f78cab4171d3ce7be9f9e6b
+index 0000000000000000000000000000000000000000..63f2488cc785a24b5ce0000fff2f18d16a3b133e
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeActivity.java
-@@ -0,0 +1,2754 @@
+@@ -0,0 +1,2751 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -22638,8 +22719,9 @@ index 0000000000000000000000000000000000000000..f0cdeaa6fbba59f58f78cab4171d3ce7
 +                if (connection.isVersion2()) local.scroll(0,n); else connection.sendMouseHighResHScroll(n);
 +            }
 +            public void sendKeyboardInput(short key,byte direction,byte mods,byte flags) {
-+                if (ownsInput()&&((target.controlsEnabled&&purpose!=Purpose.TEXT)||direction==com.limelight.nvstream.input.KeyboardPacket.KEY_UP))
-+                    connection.sendKeyboardInput(key,direction,mods,flags);
++                if (ownsInput()&&((target.controlsEnabled&&purpose!=Purpose.TEXT)||direction==com.limelight.nvstream.input.KeyboardPacket.KEY_UP)
++                        &&connection.offerKeyboardInput(key,direction)&&direction==com.limelight.nvstream.input.KeyboardPacket.KEY_DOWN
++                        &&panel!=null)panel.acceptedKey(key,mods);
 +            }
 +            public void sendUtf8Text(String text) {
 +                if(!displayOnly&&(!ownsInput()||!target.controlsEnabled||!connection.offerText(text)))
@@ -23809,19 +23891,15 @@ index 0000000000000000000000000000000000000000..f0cdeaa6fbba59f58f78cab4171d3ce7
 +    }
 +    @Override public boolean dispatchKeyEvent(KeyEvent event) {
 +        // Editors and the opt-in raw keyboard own their events first. The bare
-+        // desktop accepts only the system paste gesture, never general typing.
-+        if(!PasteShortcut.hardware(event))return super.dispatchKeyEvent(event);
++        // desktop accepts only editing chords, never general typing.
++        if(!PasteShortcut.hardware(event)&&!PasteShortcut.copyOrCut(event))return super.dispatchKeyEvent(event);
 +        Session target=session;
 +        ControlPanel source=panel;
 +        View focus=getCurrentFocus();
 +        if(super.dispatchKeyEvent(event))return true;
 +        if(source==null||target==null||target!=session||focus!=getCurrentFocus()||
 +                focus!=null&&focus.onCheckIsTextEditor()||!ownsLocalPaste(source,target.connection))return false;
-+        // Without explicit forwarding, a bare desktop must not read the clipboard
-+        // or send arbitrary mapped positions in response to a custom Ctrl+V.
-+        if(source.mappedControlPaste(event)!=null)return false;
-+        if(PasteShortcut.firstDown(event))source.pasteHere();
-+        return true;
++        return source.editShortcut(event,false);
 +    }
 +    @Override public void onWindowFocusChanged(boolean hasFocus) {
 +        super.onWindowFocusChanged(hasFocus);windowFocused=hasFocus;
@@ -25704,10 +25782,10 @@ index 0000000000000000000000000000000000000000..1c972b59f02fdba42ffb42aa6dd4a842
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeConnection.java b/app/src/main/java/com/limelight/control/OfficeConnection.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..c5a23754ea129c4576daa4a963364cd421d1da59
+index 0000000000000000000000000000000000000000..446204e895821122f4ca9a89e124ca9cd2be4336
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeConnection.java
-@@ -0,0 +1,1575 @@
+@@ -0,0 +1,1627 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -25844,6 +25922,10 @@ index 0000000000000000000000000000000000000000..c5a23754ea129c4576daa4a963364cd4
 +    // M22.2. One copy marker per desktop grant. No text, digest or clipboard history.
 +    private String confirmedDesktop;
 +    private long confirmedRevision;
++    // Unlike an in-flight request, the desktop's precedence survives a
++    // foreground round trip on the same authenticated connection.
++    private String shortcutDesktop;
++    private long shortcutRevision;
 +    private volatile boolean pcClipboard;
 +    private volatile boolean pcReadText,pcRuns,pcInputClipboard;
 +    private volatile boolean adaptive;
@@ -26371,7 +26453,7 @@ index 0000000000000000000000000000000000000000..c5a23754ea129c4576daa4a963364cd4
 +                firstAck=-1;
 +                synchronized(presentedNs) {presentedAt=presentedCount=0;}
 +                inputReady=false;
-+                stopClipboard();
++                stopClipboard(true);
 +                if(activePaste!=null)daemon("Office cancel paste",activePaste::abort);
 +            }
 +            pauseWanted=value;
@@ -26730,15 +26812,16 @@ index 0000000000000000000000000000000000000000..c5a23754ea129c4576daa4a963364cd4
 +            return false;
 +        }
 +    }
-+    private void press(int token,boolean down,String json) {
++    private boolean press(int token,boolean down,String json) {
 +        synchronized(lifecycle) {
 +            if(down)confirmedPaste.cancel();
 +            int index=heldInputs.indexOf(token);
 +            // A late UI release after a state reset must not move the pointer or release another gesture.
-+            if(!down&&index<0)return;
-+            if(!enqueue(json,false,down&&index>=0?0:token,down))return;
++            if(!down&&index<0)return false;
++            if(!enqueue(json,false,down&&index>=0?0:token,down))return false;
 +            if(!down)heldInputs.remove(index);
 +            else if(index<0)heldInputs.add(token);
++            return true;
 +        }
 +    }
 +    // Caller owns lifecycle. Preserve FIFO behind the accepted downs, releasing a chord in reverse.
@@ -26895,7 +26978,7 @@ index 0000000000000000000000000000000000000000..c5a23754ea129c4576daa4a963364cd4
 +        synchronized(lifecycle) {
 +            if(value)releaseHeldInputs();
 +            suspended=value;
-+            if(value)stopClipboard();
++            if(value)stopClipboard(true);
 +            if(value && activePaste!=null)daemon("Office cancel paste",activePaste::abort);
 +        }
 +    }
@@ -27003,16 +27086,19 @@ index 0000000000000000000000000000000000000000..c5a23754ea129c4576daa4a963364cd4
 +        }
 +    }
 +    public void sendKeyboardInput(short keyMap,byte direction,byte modifiers,byte flags) {
++        offerKeyboardInput(keyMap,direction);
++    }
++    boolean offerKeyboardInput(short keyMap,byte direction) {
 +        int code=keyMap&255;
 +        if(code<1||code>254||(direction!=KeyboardPacket.KEY_DOWN&&direction!=KeyboardPacket.KEY_UP))throw new IllegalArgumentException("Invalid office key");
 +        // Physical keyboard positions have no Moonlight VK marker. Preserve
 +        // all nine bits (especially keypad Enter and the two Control keys).
 +        int raw=keyMap&65535;
 +        boolean physical=raw>0x100&&raw<0x1ff;
-+        if(RegionalKey.is(raw)&&!regionalKeys)return;
++        if(RegionalKey.is(raw)&&!regionalKeys)return false;
 +        int wire=physical?raw:macPeer?macKey(code):raw;
 +        boolean down=direction==KeyboardPacket.KEY_DOWN;
-+        press(wire,down,"{\"type\":\"key\",\"code\":"+wire+",\"down\":"+down+"}");
++        return press(wire,down,"{\"type\":\"key\",\"code\":"+wire+",\"down\":"+down+"}");
 +    }
 +    /** Mac PCKeys accepts plain VK values and PC Set 1 scan codes, without the Moonlight marker. */
 +    private static int macKey(int vk) {
@@ -27035,7 +27121,15 @@ index 0000000000000000000000000000000000000000..c5a23754ea129c4576daa4a963364cd4
 +    boolean canOutput() {return mobileEdit&&pasteSession!=null&&canUseInput()&&!closed.get();}
 +    boolean canSync() {return canOutput()&&version4&&!controllerOnly;}
 +    boolean canPasteLocal() {
-+        return pcClipboard&&clipboardDesktop!=null&&retainedPairing!=null&&retainedPairing.getAsBoolean()&&canUseInput()&&!closed.get();
++        boolean allowed=pcClipboard&&clipboardDesktop!=null&&retainedPairing!=null&&retainedPairing.getAsBoolean()&&canUseInput()&&!closed.get();
++        if(!allowed&&pcClipboard) {
++            synchronized(lifecycle) {
++                confirmedPaste.cancel();
++                confirmedDesktop=shortcutDesktop=null;
++                confirmedRevision=shortcutRevision=0;
++            }
++        }
++        return allowed;
 +    }
 +    void cancelLocalPaste() {synchronized(lifecycle){confirmedPaste.cancel();}}
 +    boolean canReadClipboard(){return canPasteLocal()&&pcReadText;}
@@ -27055,17 +27149,46 @@ index 0000000000000000000000000000000000000000..c5a23754ea129c4576daa4a963364cd4
 +    private boolean sameCopy(long revision) {
 +        return revision>0&&revision==confirmedRevision&&confirmedDesktop!=null&&confirmedDesktop.equals(clipboardDesktop);
 +    }
++    boolean needsWindowsBaseline() {
++        synchronized(lifecycle) {
++            return !macPeer&&clipboardDesktop!=null&&!clipboardDesktop.equals(shortcutDesktop)&&canPasteLocal();
++        }
++    }
++    void preferDesktop(long revision) {
++        synchronized(lifecycle) {
++            if(!canPasteLocal()||suspended||!inputReady||!isInputChannelReady())return;
++            shortcutDesktop=clipboardDesktop;
++            shortcutRevision=revision;
++        }
++    }
++    private boolean desktopCurrent(long revision) {
++        if(clipboardDesktop==null||!clipboardDesktop.equals(shortcutDesktop))return false;
++        // A temporarily unavailable counter may recover. The first reliable
++        // value is only a baseline, never proof of a new local copy.
++        if(shortcutRevision<0&&revision>=0)shortcutRevision=revision;
++        return revision<=0||revision==shortcutRevision;
++    }
++    boolean needsWindowsWrite(long revision) {
++        synchronized(lifecycle) {
++            return !macPeer&&canPasteLocal()&&shortcutDesktop!=null&&shortcutDesktop.equals(clipboardDesktop)
++                    &&revision>0&&!desktopCurrent(revision);
++        }
++    }
 +    private boolean offerPasteChord() {
 +        int mod=macPeer?91:17;
 +        return inputs.offerChord(mod,86,edge(mod,true),edge(86,true),edge(86,false),edge(mod,false));
 +    }
-+    /** A confirmed copy now refers to the target's current clipboard. Never fall
-+     * back to the old body when the editor, grant or input queue changes. */
++    /** Ordinary shortcuts select the desktop after Copy/Cut or a confirmed
++     * mobile write. An explicit local selection always goes through a write. */
 +    boolean pasteIfConfirmed(long revision,java.util.function.BooleanSupplier focused,Runnable resetEditor,
 +                             java.util.function.Consumer<String> message) {
++        return reuseDesktop(revision,focused,resetEditor,message,true);
++    }
++    private boolean reuseDesktop(long revision,java.util.function.BooleanSupplier focused,Runnable resetEditor,
++                                 java.util.function.Consumer<String> message,boolean shortcut) {
 +        boolean ready;
 +        synchronized(lifecycle) {
-+            if(!sameCopy(revision))return false;
++            if(!(shortcut?desktopCurrent(revision):sameCopy(revision)))return false;
 +            ready=pasteTarget()&&confirmedPaste.idle();
 +        }
 +        if(!focused.getAsBoolean())return true;
@@ -27073,7 +27196,7 @@ index 0000000000000000000000000000000000000000..c5a23754ea129c4576daa4a963364cd4
 +            if(resetEditor!=null)resetEditor.run();
 +            if(!focused.getAsBoolean())return true;
 +            synchronized(lifecycle) {
-+                if(!sameCopy(revision))return true;
++                if(!(shortcut?desktopCurrent(revision):sameCopy(revision)))return true;
 +                if(pasteTarget()&&confirmedPaste.idle()&&offerPasteChord())return true;
 +            }
 +        }
@@ -27087,7 +27210,12 @@ index 0000000000000000000000000000000000000000..c5a23754ea129c4576daa4a963364cd4
 +    void pasteLocal(String text,long revision,java.util.function.Consumer<Runnable> main,
 +                    java.util.function.BooleanSupplier focused,java.util.function.Consumer<String> message) {
 +        if(text==null){message.accept("请先复制可共享的文字");return;}
-+        if(revision>0&&pasteIfConfirmed(revision,focused,null,message))return;
++        if(revision>0&&reuseDesktop(revision,focused,null,message,false))return;
++        pasteSelected(text,revision,main,focused,message);
++    }
++    void pasteSelected(String text,long revision,java.util.function.Consumer<Runnable> main,
++                       java.util.function.BooleanSupplier focused,java.util.function.Consumer<String> message) {
++        if(text==null){message.accept("请先复制可共享的文字");return;}
 +        transferClipboard(text,0,revision,new ConfirmedPaste.Paste(focused,message),main,focused,
 +                (ok,note)->{if(!ok)message.accept(note);});
 +    }
@@ -27110,7 +27238,7 @@ index 0000000000000000000000000000000000000000..c5a23754ea129c4576daa4a963364cd4
 +        final boolean mac;
 +        synchronized(lifecycle) {
 +            if(!focused.getAsBoolean()||!pasteTarget()) {completion.accept(false,"请保持已授权桌面在前台，并松开按键");return;}
-+            if(paste==null&&sameCopy(revision))return; // Delayed duplicate change notification.
++            if(paste==null&&revision>0&&(sameCopy(revision)||desktopCurrent(revision)))return; // Delayed mirror.
 +            if(paste!=null&&confirmedPaste.join(revision,value,paste))return;
 +            attempt=confirmedPaste.begin();
 +            if(attempt==null) {completion.accept(false,"正在等待电脑确认，请勿重复粘贴");return;}
@@ -27141,8 +27269,8 @@ index 0000000000000000000000000000000000000000..c5a23754ea129c4576daa4a963364cd4
 +                    requested=attempt.paste;
 +                    if(requested!=null&&!requested.focused.getAsBoolean())return;
 +                    if(revision>0&&outcome==ConfirmedPaste.Result.WRITTEN&&pasteTarget()) {
-+                        confirmedDesktop=desktop;
-+                        confirmedRevision=revision;
++                        confirmedDesktop=shortcutDesktop=desktop;
++                        confirmedRevision=shortcutRevision=revision;
 +                    }
 +                    if(requested!=null) {
 +                        if(outcome==ConfirmedPaste.Result.DENIED)problem="电脑拒绝写入，请检查剪贴板权限";
@@ -27204,9 +27332,11 @@ index 0000000000000000000000000000000000000000..c5a23754ea129c4576daa4a963364cd4
 +            return link;
 +        }
 +    }
-+    void stopClipboard() {
++    void stopClipboard() {stopClipboard(false);}
++    private void stopClipboard(boolean suspend) {
 +        synchronized(lifecycle) {
 +            confirmedPaste.cancel();
++            if(!suspend){shortcutDesktop=null;shortcutRevision=0;}
 +            confirmedDesktop=null;
 +            confirmedRevision=0;
 +            MobileSyncLink link=activeSync;
@@ -31419,10 +31549,10 @@ index 0000000000000000000000000000000000000000..0f07220910d0397b196abb2af8303d37
 +}
 diff --git a/app/src/main/java/com/limelight/control/PasteShortcut.java b/app/src/main/java/com/limelight/control/PasteShortcut.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..feac107560df5ecefbc2da37e3449c38d78eafb4
+index 0000000000000000000000000000000000000000..569bc7107c0a5a844ff50456bf0ce5f259b055d4
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/PasteShortcut.java
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,116 @@
 +package com.limelight.control;
 +
 +import android.view.KeyEvent;
@@ -31451,8 +31581,21 @@ index 0000000000000000000000000000000000000000..feac107560df5ecefbc2da37e3449c38
 +        return "key".equals(step.command)&&target(mac,PanelInput.checkedKeys(step.value,mac));
 +    }
 +
-+    /** Android's system Ctrl+V and a physical Command+V mean paste from
-+     * this controller. The authenticated target chooses the outgoing key. */
++    /** Copy/Cut is observed after mapping and successful enqueue. Ordinary
++     * virtual keys carry a high bit. Raw positions retain the ninth bit. */
++    static boolean desktopCopy(boolean mac,int code,int modifiers) {
++        if(modifiers!=(mac?8:2))return false;
++        int key=code&0x1ff;
++        return key=='C'||key=='X'||key==0x12e||key==0x12d;
++    }
++    static boolean copyOrCut(KeyEvent event) {
++        int code=event.getKeyCode();
++        return (event.getAction()==KeyEvent.ACTION_DOWN||event.getAction()==KeyEvent.ACTION_UP)
++                &&(code==KeyEvent.KEYCODE_C||code==KeyEvent.KEYCODE_X)
++                &&(event.hasModifiers(KeyEvent.META_CTRL_ON)||event.hasModifiers(KeyEvent.META_META_ON));
++    }
++
++    /** The authenticated session decides whether a shortcut needs a local write. */
 +    static boolean hardware(KeyEvent event) {
 +        if(event.getAction()!=KeyEvent.ACTION_DOWN&&event.getAction()!=KeyEvent.ACTION_UP)return false;
 +        if(event.getKeyCode()==KeyEvent.KEYCODE_PASTE)return event.hasNoModifiers();
@@ -32871,10 +33014,10 @@ index 0000000000000000000000000000000000000000..28a0c8da07b7633d30d51fa0d9217e7e
 +}
 diff --git a/app/src/main/java/com/limelight/control/PhysicalKeyEditor.java b/app/src/main/java/com/limelight/control/PhysicalKeyEditor.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..a9b0f33e345daae6fe330a3d0efcd359fc381e1d
+index 0000000000000000000000000000000000000000..0170e231a46dc4b734dc2e48eef7dfd26c1c2a59
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/PhysicalKeyEditor.java
-@@ -0,0 +1,441 @@
+@@ -0,0 +1,445 @@
 +package com.limelight.control;
 +
 +import android.app.AlertDialog;
@@ -32970,11 +33113,15 @@ index 0000000000000000000000000000000000000000..a9b0f33e345daae6fe330a3d0efcd359
 +        /** A side-free Android event must not claim the Ctrl+V alias if either
 +         * Control was remapped. For a real side use only that side's binding. */
 +        int[] mappedControlPaste(boolean left,boolean right) {
-+            int v=target(0x12f),l=target(0x11d),r=target(0x19d);
++            return mappedEdit(false,0x12f,left,right);
++        }
++        int[] mappedEdit(boolean command,int letter,boolean left,boolean right) {
++            int leftKey=command?91:0x11d,rightKey=command?92:0x19d;
++            int v=target(letter),l=target(leftKey),r=target(rightKey);
 +            boolean unspecified=!left&&!right;
-+            boolean changedLeft=(left||unspecified)&&l!=0x11d;
-+            boolean changedRight=(right||unspecified)&&r!=0x19d;
-+            if(v==0x12f&&!changedLeft&&!changedRight)return null;
++            boolean changedLeft=(left||unspecified)&&l!=leftKey;
++            boolean changedRight=(right||unspecified)&&r!=rightKey;
++            if(v==letter&&!changedLeft&&!changedRight)return null;
 +            java.util.LinkedHashSet<Integer> keys=new java.util.LinkedHashSet<>();
 +            if(left||!right)keys.add(l);
 +            if(right)keys.add(r);

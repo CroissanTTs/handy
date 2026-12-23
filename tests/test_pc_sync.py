@@ -384,3 +384,61 @@ def test_negative_receipt_needs_the_announced_host_revision(failure):
     with pytest.raises(ValueError):
         p.client.receive(dict(type='sync_result', id=pending['id'], rev=uid(), result=failure))
     assert p.client.rev == p.ready['rev'] and not p.remote.writes
+
+
+@pytest.mark.parametrize('race', ['none', 'before_notice', 'inside_write', 'revoked', 'new_session'])
+def test_mobile_revision_feasibility_without_joining_the_desktop_text_stream(race):
+    """A-070 model only. No new codec, hotkeys, network or native board access."""
+    p = Pair()
+    # A normal PC subscriber would read and export the new text.
+    p.remote.copy('普通电脑同步')
+    change, = p.settle(p.host)
+    assert change['text'] == '普通电脑同步' and len(p.remote.reads) == 1
+
+    class RevisionProbe(pc_sync.Host):
+        def _read(self, number):
+            return None  # Decide before any attempt to open or classify the clipboard.
+
+    board = Memory('初始内容')
+    board.read = Mock(side_effect=AssertionError('No native read permitted'))
+    probe = RevisionProbe(board, board.check, clock=p.clock)
+    initial = probe.ready()
+    assert set(initial) == {'type', 'rev'} and not probe.poll()
+    board.copy('菜单复制')
+    notice, = p.settle(probe)
+    assert set(notice) == {'type', 'rev'} and notice['rev'] != initial['rev']
+    update = dict(type='sync_put', id=uid(), base=notice['rev'], text='手机新复制')
+    if race == 'before_notice':
+        board.copy('较新的菜单复制')
+    elif race == 'inside_write':
+        board.before_write = lambda: board.copy('较新的菜单复制')
+    elif race == 'revoked':
+        board.live = False
+        with pytest.raises(PermissionError):
+            probe.put(update)
+        with pytest.raises(PermissionError):
+            probe.poll()
+        assert not board.writes
+        board.read.assert_not_called()
+        return
+    elif race == 'new_session':
+        probe = RevisionProbe(board, board.check, clock=p.clock)
+        assert probe.ready()['rev'] != notice['rev']
+    *changes, receipt = probe.put(update)
+    assert receipt['id'] == update['id']
+    assert set(receipt) == {'type', 'id', 'rev', 'result'}
+    if race == 'none':
+        assert receipt['result'] == 'ok' and not changes
+        assert receipt['rev'] != update['base'] and board.writes == [update['text']]
+        assert not p.settle(probe)  # No same-session echo.
+        board.copy(update['text'])
+        again, = p.settle(probe)
+        assert set(again) == {'type', 'rev'} and again['rev'] != receipt['rev']
+    else:
+        assert receipt['result'] == 'conflict' and not board.writes
+        if race == 'new_session':
+            assert not changes
+        else:
+            assert changes == [dict(type='sync_change', rev=receipt['rev'])]
+            assert board.value == '较新的菜单复制'
+    board.read.assert_not_called()

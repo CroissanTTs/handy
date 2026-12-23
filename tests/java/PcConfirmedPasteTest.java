@@ -194,10 +194,77 @@ public final class PcConfirmedPasteTest implements OfficeConnection.Listener {
                 Runnable receipt=waitReceipt();
                 receipt.run();receipt.run();
             }
-            check(failures.get()==0&&error==null&&main.isEmpty());
-            System.out.println("step "+i);System.out.flush();
-            check(System.in.read()=='+');
+            step(i);
         }
+    }
+    void step(int index) throws Exception {
+        check(failures.get()==0&&error==null&&main.isEmpty());
+        System.out.println("step "+index);System.out.flush();
+        check(System.in.read()=='+');
+    }
+    void targetEdit(int key,long revision) {
+        int modifier=link.isMacPeer()?91:17;
+        byte down=com.limelight.nvstream.input.KeyboardPacket.KEY_DOWN;
+        byte up=com.limelight.nvstream.input.KeyboardPacket.KEY_UP;
+        check(link.offerKeyboardInput((short)modifier,down));
+        check(link.offerKeyboardInput((short)key,down));
+        link.preferDesktop(revision);
+        check(link.offerKeyboardInput((short)key,up));
+        check(link.offerKeyboardInput((short)modifier,up));
+    }
+    void ordered() throws Exception {
+        boolean windows=!link.isMacPeer();
+        java.util.function.Consumer<String> fail=s->failures.incrementAndGet();
+        java.util.function.BooleanSupplier active=()->focused;
+        check(link.needsWindowsBaseline()==windows);
+        if(windows) {
+            link.preferDesktop(40);
+            check(!link.needsWindowsBaseline()&&!link.needsWindowsWrite(40));
+            check(link.pasteIfConfirmed(40,active,null,fail));
+        } else check(!link.pasteIfConfirmed(40,active,null,fail));
+        step(0);
+        targetEdit('C',0);
+        for(int i=1;i<=2;i++) {
+            check(link.pasteIfConfirmed(0,active,null,fail));
+            step(i);
+        }
+        check(!link.pasteIfConfirmed(41,active,null,fail));
+        check(link.needsWindowsWrite(41)==windows);
+        link.pasteSelected("甲",41,main::add,active,fail);
+        Runnable stale=waitReceipt();
+        step(3); // Receipt queued on the UI thread, no V yet.
+        targetEdit('X',41);
+        stale.run();stale.run();
+        link.syncText("甲",41,main::add,active,fail); // Late notification of the old copy.
+        step(4);
+        for(int i=5;i<=6;i++) {
+            check(link.pasteIfConfirmed(41,active,null,fail));
+            step(i);
+        }
+        check(!link.pasteIfConfirmed(42,active,null,fail)); // Same text, new copy.
+        link.pasteLocal("甲",42,main::add,active,fail);
+        Runnable current=waitReceipt();
+        step(7);
+        current.run();current.run();
+        step(8);
+        check(!link.needsWindowsWrite(42));
+        check(link.pasteIfConfirmed(42,active,null,fail));
+        step(9);
+        link.suspendInput(true);link.suspendInput(false);
+        check(link.pasteIfConfirmed(42,active,null,fail));
+        step(10);
+        link.pasteSelected("甲",42,main::add,active,fail); // Explicit local source.
+        waitReceipt().run();
+        step(11);
+        link.preferDesktop(-1); // Missing counter, recover conservatively.
+        check(!link.needsWindowsWrite(43));
+        check(link.pasteIfConfirmed(43,active,null,fail));
+        step(12);
+        check(!link.pasteIfConfirmed(44,active,null,fail));
+        check(link.needsWindowsWrite(44)==windows);
+        PcIdentity.forget(context,entry);
+        check(!link.canPasteLocal()&&!link.needsWindowsWrite(45));
+        check(!link.pasteIfConfirmed(43,active,null,fail));
     }
     void replaced(String mode) throws Exception {
         long[] revision={68};
@@ -242,7 +309,9 @@ public final class PcConfirmedPasteTest implements OfficeConnection.Listener {
             if(link.isVersion4())check(input.await(6,TimeUnit.SECONDS));
             check(error==null&&link.isInputChannelReady());
             if(mode.equals("timing")) {timing();return;}
-            if(mode.equals("repeat-manual")||mode.equals("repeat-auto")) {
+            if(mode.equals("order")) {
+                ordered();
+            } else if(mode.equals("repeat-manual")||mode.equals("repeat-auto")) {
                 repeated(mode);
             } else if(mode.startsWith("repeat-")) {
                 replaced(mode);
@@ -297,8 +366,10 @@ public final class PcConfirmedPasteTest implements OfficeConnection.Listener {
                         check(!link.canPasteLocal()&&other.getAsBoolean());
                         break;
                 }
+                String before=note;
                 ui.run();ui.run();
-                check(failures.get()==(Arrays.asList("denied","failed","unexpected","lost","timeout","wrong","overlong","forget").contains(mode)?2:1));
+                if(mode.equals("forget"))check(before==note&&!link.canPasteLocal()); // A revoked callback is silent.
+                check(failures.get()==(Arrays.asList("denied","failed","unexpected","lost","timeout","wrong","overlong").contains(mode)?2:1));
             }
             System.out.println("finished");System.out.flush();
             check(System.in.read()=='!');

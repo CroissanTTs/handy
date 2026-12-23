@@ -13,10 +13,10 @@ PAGES = (5, 5, 8, 6, 4, 5, 5, 8, 4, 4, 5, 9, 4, 5, 5, 8, 7, 8, 9, 6, 4, 5, 4, 8,
 
 def test_each_apple_control_has_a_review_and_a_stable_address():
     audit = json.loads((ROOT / "docs/collaboration/android-v2-controls.json").read_text("utf-8"))
-    assert audit["reference"]["sha256"] == "71305c1a8c0090ede0435ae2f18c7c962198e10c54c158820ed86e1c2c2ee0e3"
-    assert audit["reference"]["build"] == 93
-    assert audit["reference"]["revision"] == "22b8815745cb32796b1aec01299364697c5924fc"
-    assert audit["reference"]["mobileSource"] == "c82805e0953eb0feb191f4d835b0a474cd260878"
+    assert audit["reference"]["sha256"] == "615f7d2c4fabbf90a8c3fd04ea40ad8c382d3677e665bd328333e2e58fb3d394"
+    assert audit["reference"]["build"] == 95
+    assert audit["reference"]["revision"] == "a86d8a77199be465af4174b3de970fe718070c09"
+    assert audit["reference"]["mobileSource"] == "26ac28c5d074f43d04d601a79bc4e1eba42df053"
     assert f'versionName "{audit["android"]}"' in PATCH
     pages = [(f"M{i:02}", count) for i, count in enumerate(PAGES, start=1)]
     assert [(p["page"], p["items"]) for p in audit["pages"]] == pages
@@ -30,9 +30,13 @@ def test_each_apple_control_has_a_review_and_a_stable_address():
     assert not audit["summary"]["pending"]
     by_id = {(row["page"], row["row"]): row for row in rows}
     assert by_id["M20", 6]["control"] == "外接键、转发中"
-    assert by_id["M22", 2]["control"] == "系统粘贴、实体 Command 加 V、Mac 的 Control 加 V"
+    assert by_id["M22", 2]["control"] == "复制、剪切、粘贴快捷键和系统粘贴"
     assert "确认后只发送目标粘贴键" in by_id["M22", 2]["evidence"]
     assert "再次复制同文" in by_id["M22", 2]["evidence"]
+    assert "刚连 Windows" in by_id["M22", 2]["evidence"]
+    assert "PasteShortcut.desktopCopy(macPeer,code,modifiers)" in PATCH
+    assert "connection.offerKeyboardInput(key,direction)" in PATCH
+    assert "localPaste.needsWindowsWrite(revision)" in PATCH
     assert "PasteShortcut.keycap(macPeer,stroke)" in PATCH
     assert "layout.mappedControlPaste(left,right)" in PATCH
     assert 'features.contains("clipboard-input-v1")' in PATCH

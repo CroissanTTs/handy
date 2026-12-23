@@ -262,6 +262,13 @@ public class AppleControlsTest {
             copy.accept("one");copy.accept("two\t  \n");
             advance(100);assertTrue(sent.isEmpty());advance(100);
             assertEquals(List.of("two\t  \n"),sent);
+            copy.accept("superseded by desktop cut");
+            sync.preferDesktop(manager.getPrimaryClipDescription().getTimestamp());
+            advance(300);
+            assertEquals(List.of("two\t  \n"),sent); // No stale mirror after the target copy.
+            copy.accept("superseded by desktop cut");advance(300);
+            assertEquals(List.of("two\t  \n","superseded by desktop cut"),sent);
+            sent.clear();
             copy.accept("superseded");
             ClipData sensitive=ClipData.newPlainText("test","private");
             android.os.PersistableBundle flags=new android.os.PersistableBundle();
@@ -274,7 +281,7 @@ public class AppleControlsTest {
             sync.refresh();copy.accept("disabled");
             HandyUi.preferences(page).edit().putBoolean("mac_clipboard_sync",false).commit();
             advance(300);
-            assertEquals(List.of("two\t  \n"),sent);
+            assertTrue(sent.isEmpty());
         } finally {sync.stop();owner.pause().stop().destroy();}
     }
     @Test public void changingOperationClosesTheVoiceDraftAndNeverStartsCapture() throws Exception {

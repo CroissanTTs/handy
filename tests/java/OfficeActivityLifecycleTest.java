@@ -69,7 +69,7 @@ public final class OfficeActivityLifecycleTest {
         sources.put("android/view/KeyEvent.java","""
             package android.view;
             public class KeyEvent {
-                public static final int ACTION_DOWN=0,ACTION_UP=1,KEYCODE_PASTE=279,KEYCODE_V=50,META_CTRL_ON=4096,META_META_ON=65536;
+                public static final int ACTION_DOWN=0,ACTION_UP=1,KEYCODE_PASTE=279,KEYCODE_V=50,KEYCODE_C=31,KEYCODE_X=52,META_CTRL_ON=4096,META_META_ON=65536;
                 public int action,repeat,mods,code=KEYCODE_V;public boolean cancelled;
                 public int getKeyCode(){return code;}public int getAction(){return action;}
                 public int getRepeatCount(){return repeat;}public boolean isCanceled(){return cancelled;}
@@ -352,7 +352,8 @@ public final class OfficeActivityLifecycleTest {
                 public void sendMouseAbsolute(int x,int y){inputs.add("absolute:"+x+","+y);}public void sendMouseMove(short x,short y){inputs.add("relative");}
                 public void sendMouseButtonDown(byte b){inputs.add("down:"+b);}public void sendMouseButtonUp(byte b){inputs.add("up:"+b);}
                 public void sendMouseScroll(byte n){}public void sendMouseHighResScroll(short n){inputs.add("scroll");}public void sendMouseHighResHScroll(short n){}
-                public void sendKeyboardInput(short k,byte d,byte m,byte f){inputs.add("key");}public boolean offerText(String value){sendUtf8Text(value);return true;}public void sendUtf8Text(String t){inputs.add("text");}
+                public void sendKeyboardInput(short k,byte d,byte m,byte f){inputs.add("key");}
+                public boolean offerKeyboardInput(short k,byte d){inputs.add("key");return true;}public boolean offerText(String value){sendUtf8Text(value);return true;}public void sendUtf8Text(String t){inputs.add("text");}
             }
             """);
         sources.put("com/limelight/control/OfficeStatus.java","package com.limelight.control;public class OfficeStatus {public String codec=\"png\",strategy=\"office\",reason=\"video_encode_failed\",displayReason=\"nearest_mode\",role=\"display\";public int rateKbps=1024,width=800,height=400,fps=1,encodeMs=2,sendMs=3,peers=2;public long mediaBytes=4096;public boolean remoteCursor=true;}");
@@ -538,7 +539,7 @@ public final class OfficeActivityLifecycleTest {
         sources.compute("com/limelight/control/SessionOverlay.java",(key,s)->s.replace("boolean fullMouse(){return true;}",
                 "Boolean fineScroll;void desktopScroll(boolean fine){fineScroll=fine;}TrackpadInput.Direct direct;boolean browse;void desktopMode(Runnable choose,boolean b,TrackpadInput.Direct d){direct=d;browse=b;}void reserveKeyboard(int bottom,int end){}boolean fullMouse(){return !browse;}"));
         sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("EditorListener l,OfficeConnection connection)","EditorListener l,OfficeConnection connection,OfficeConnection localPaste)"));
-        sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("public int textOpens;","public int textOpens,pastes;void pasteHere(){pastes++;}int[] mappedControlPaste(android.view.KeyEvent event){return null;}"));
+        sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("public int textOpens;","public int textOpens,pastes;void acceptedKey(short code,byte mods){}boolean editShortcut(android.view.KeyEvent event,boolean editor){if(PasteShortcut.firstDown(event))pastes++;return true;}"));
         sources.compute("com/limelight/control/OfficeDesktopView.java",(key,s)->s.replace("public void fitToScreen(){}",
                 "final DesktopViewport viewport=new DesktopViewport(); DesktopViewport viewport(){return viewport;}boolean canBrowse(){return true;}public void fitToScreen(){}"));
         // The real dialog is exercised by SessionChromeParityTest. Retain its

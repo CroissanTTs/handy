@@ -213,7 +213,7 @@ def test_confirmed_paste_only_on_original_authorized_desktop(service, java, plat
 @pytest.mark.parametrize('platform,inline,mode', [
     (platform, inline, mode)
     for platform in ('macos', 'windows') for inline in (False, True)
-    for mode in ('repeat-manual', 'repeat-auto', 'repeat-denied', 'repeat-stale')
+    for mode in ('repeat-manual', 'repeat-auto', 'repeat-denied', 'repeat-stale', 'order')
     if platform == 'macos' or mode != 'repeat-auto'])
 def test_mobile_reuses_only_current_confirmed_copy(service, java, platform, inline, mode, monkeypatch):
     """Android short input writes and legacy clipboard-v1 both target a memory sink."""
@@ -262,7 +262,30 @@ def test_mobile_reuses_only_current_confirmed_copy(service, java, platform, inli
                 wait_for(lambda: receiver.pc_pairs.reviews() or jvm.poll() is not None, seconds=9)
                 row, = receiver.pc_pairs.reviews()
                 assert receiver.pc_pairs.decide(row['id'], True, access=pc_pairing.Access(control=True, files=True, clipboard=True))
-                if mode in ('repeat-stale', 'repeat-denied'):
+                if mode == 'order':
+                    def edit(code):
+                        return [(mod, True), (ord(code), True), (ord(code), False), (mod, False)]
+                    expected_keys = []
+                    board[:] = ['电脑']
+                    windows = platform == 'windows'
+                    for index, count in enumerate((0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3)):
+                        if read() != f'step {index}'.encode():
+                            pytest.fail(jvm.stderr.read().decode(errors='replace')[:500])
+                        if index in (1, 4):
+                            expected_keys += edit('C' if index == 1 else 'X')
+                        if index in (1, 2, 5, 6, 8, 9, 10, 11, 12) or (windows and index == 0):
+                            expected_keys += chord
+                        wait_for(lambda: len(keys()) >= len(expected_keys))
+                        assert keys() == expected_keys
+                        assert writes == ['甲'] * count
+                        if index in (1, 4, 8):
+                            board[:] = ['电脑']  # Target changed, with no read by the controller.
+                        if index in (0, 2, 5, 6, 9, 10):
+                            assert board == ['电脑']
+                        proceed()
+                    if read() != b'finished':
+                        pytest.fail(jvm.stderr.read().decode(errors='replace')[:500])
+                elif mode in ('repeat-stale', 'repeat-denied'):
                     assert read() == b'discarded'
                     assert writes == ['甲'] and not keys()
                     proceed()
@@ -289,6 +312,6 @@ def test_mobile_reuses_only_current_confirmed_copy(service, java, platform, inli
                 if jvm.poll() is None:
                     jvm.kill()
                     jvm.wait(timeout=4)
-    assert keys() == chord * len(expected) and not reads
+    assert keys() == (expected_keys if mode == 'order' else chord * len(expected)) and not reads
     assert not [v for _, v in requests if v['type'] in ('get', 'get_text')]
     assert [v['text'] for _, v in requests if v['type'] == ('clipboard_write' if inline else 'text')] == writes

@@ -2,7 +2,7 @@
 
 完整解压 `Handy-Windows-0.15.0-rc.35.zip`，运行其中的 `Handy.exe`。若已有版本在运行，按启动提示选择接管。接管会断开旧连接。
 
-这次需要更新的是**共享桌面的 Windows 电脑**。Android 沿用 [`Handy-Android-0.15.0-rc.37.apk`](release-android-0.15.0-rc.37.md)，已配对设备、授权范围、传输协议、画质和带宽设置都保持原样。
+下方画面优化适用于**共享桌面的 Windows 电脑**。Android RC 37 仍可连接。要使用新的复制、剪切和粘贴顺序，请更新手机或平板至 [`Handy-Android-0.15.0-rc.38.apk`](release-android-0.15.0-rc.38.md)。已配对设备、授权范围、传输协议、画质和带宽设置保持原样。
 
 ## 全屏开始运动时减少等待
 

@@ -120,7 +120,7 @@ def test_live_ime_connection(tmp_path):
                 KEYCODE_ESCAPE=111,KEYCODE_DPAD_LEFT=21,KEYCODE_DPAD_RIGHT=22,KEYCODE_DPAD_UP=19,
                 KEYCODE_DPAD_DOWN=20,KEYCODE_MOVE_HOME=122,KEYCODE_MOVE_END=123,KEYCODE_PAGE_UP=92,
                 KEYCODE_PAGE_DOWN=93,KEYCODE_SPACE=62,KEYCODE_F1=131,KEYCODE_F12=142,KEYCODE_A=29,
-                KEYCODE_V=50,KEYCODE_Z=54,KEYCODE_0=7,KEYCODE_9=16,KEYCODE_PASTE=279,KEYCODE_BACK=4,
+                KEYCODE_C=31,KEYCODE_X=52,KEYCODE_V=50,KEYCODE_Z=54,KEYCODE_0=7,KEYCODE_9=16,KEYCODE_PASTE=279,KEYCODE_BACK=4,
                 META_CTRL_ON=4096,META_META_ON=65536,META_SHIFT_ON=1,META_ALT_ON=2;
             public int mods;public boolean canceled;
             int action,code,unicode,repeat;String text;static long clock;long time=++clock;
