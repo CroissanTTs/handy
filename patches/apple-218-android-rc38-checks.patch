@@ -1,0 +1,37 @@
+diff --git a/scripts/check-android-mac-lock.py b/scripts/check-android-mac-lock.py
+--- a/scripts/check-android-mac-lock.py
++++ b/scripts/check-android-mac-lock.py
+@@ -51,2 +51,3 @@
+ RC36_RC37 = (RC35_RC36[-1], ("d973ce0932cdb8285e71389cba7d80ce987bda21", "6b448947c60c6f595772202509aaff890777dac539ca0c35c1d4f1b14df62257"))
++RC37_RC38 = (RC36_RC37[-1], ("ea9f3bbaf8c92f03147323a41939384de64ab1ff", "a6ffa57e4d6eacff4e4ae33dc6a374803c5eea82e009f124c5ce289d253d1daf"))
+ REVIEWED = {
+@@ -56,3 +57,3 @@
+     30: RC29_RC30, 31: RC30_RC31,
+-    32: RC31_RC32, 33: RC32_RC33, 34: RC33_RC34, 35: RC34_RC35, 36: RC35_RC36, 37: RC36_RC37,
++    32: RC31_RC32, 33: RC32_RC33, 34: RC33_RC34, 35: RC34_RC35, 36: RC35_RC36, 37: RC36_RC37, 38: RC37_RC38,
+ }
+@@ -61,3 +62,3 @@
+                     36: {"ConfirmedPaste", "OfficeAuth", "OfficeConnection", "PcIdentity"},
+-                    37: {"ConfirmedPaste", "OfficeConnection"}}
++                    37: {"ConfirmedPaste", "OfficeConnection"}, 38: {"OfficeConnection"}}
+ PROVIDER = "986b0fb92ec10e0c66b43e036ce0077e6150cfaecd1db9fb92b56672e157afe5"
+@@ -219,4 +220,4 @@
+     args = parser.parse_args()
+-    if args.clipboard and (args.rc != 37 or args.policy != "office" or args.idle or args.covers or args.video_rows):
+-        parser.error("--clipboard needs --rc37 and the isolated office test")
++    if args.clipboard and (args.rc not in (37, 38) or args.policy != "office" or args.idle or args.covers or args.video_rows):
++        parser.error("--clipboard needs --rc37 or --rc38 and the isolated office test")
+     if args.video_rows and (args.rc < 34 or args.policy == "office" or args.idle or args.covers):
+diff --git a/scripts/check-handy-mobile-controls.py b/scripts/check-handy-mobile-controls.py
+--- a/scripts/check-handy-mobile-controls.py
++++ b/scripts/check-handy-mobile-controls.py
+@@ -186,2 +186,4 @@
+          '341d690a1b01d3b8cec408dc5ba01c09e54b019f29d9df3cd909827b9c33bb5c'),
++    38: ('ea9f3bbaf8c92f03147323a41939384de64ab1ff', 'a86d8a77199be465af4174b3de970fe718070c09', 95,
++         '83909399650a464139acc5afcfc70cf04cd940574851c719d14d964e129ebb74'),
+ }
+@@ -251,3 +253,3 @@
+           'Missing Android evidence or inconsistent totals')
+-    if 25 <= rc <= 37:
++    if 25 <= rc <= 38:
+         # RC 29 adds zoom controls. RC 30 adds the switcher, compact toolbar and session tabs.
