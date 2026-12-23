@@ -137,6 +137,8 @@ private final class Probe: ObservableObject {
     var errorStep = "setup"
     var delivered: [Double] = []
     var sequences: [UInt32] = []
+    private let checkStop = ProcessInfo.processInfo.environment["LAB_MARK_STOP"] == "1"
+    private var terminal: [UInt32] = []
     var clickSent: [Double] = []
     var arrivals: [Double] = []
     var verified: [Double] = []
@@ -222,6 +224,9 @@ private final class Probe: ObservableObject {
             if name == "link" { lastLinkImage = frame.image }
             sequences.append(frame.sequence)
             layerSamples?.note(frame)
+            if checkStop, let first = delivered.first, t-first >= 17, labStopMarker(frame.image) {
+                terminal.append(frame.sequence)
+            }
             // Retain just one decoded snapshot. Hash it after the timed playback.
             if live == nil, name == "window" || name == "weak", let first = delivered.first, t - first >= 12 {
                 live = (frame.sequence, frame.image)
@@ -411,6 +416,7 @@ private final class Probe: ObservableObject {
             payload["dictionary"] = remote.features?.dictionaryTiles == true
             payload["accepted"] = delivered
             payload["sequences"] = sequences
+            if checkStop { payload["terminal"] = terminal }
             if let layerSamples {
                 payload["layers"] = layerSamples.samples
                 payload["presentation_layers"] = layerSamples.presentation

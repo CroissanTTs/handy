@@ -64,6 +64,8 @@ private struct ClockSink {
         weak var sink: PCSession?
         var received: [Double] = []
         var sequences: [UInt32] = []
+        let checkStop = env["LAB_MARK_STOP"] == "1"
+        var terminal: [UInt32] = []
         var split = false
         var sentText = false
         var complete = false
@@ -91,14 +93,16 @@ private struct ClockSink {
                 sequences.append(frame.sequence)
                 sink?.presented(frame.sequence)
                 let elapsed = now - received[0]
+                if checkStop, elapsed >= 17, labStopMarker(frame.image) { terminal.append(frame.sequence) }
                 if !sentText, elapsed >= 0.25 {
                     sentText = true
                     sink?.input(.text("Handy 端侧合成校验"))
                 }
-                if !complete, elapsed >= 18.5, split {
+                if !complete, elapsed >= (checkStop ? 19.3 : 18.5), split {
                     do {
                         var payload: [String: Any] = ["times": received, "split": split, "sequences": sequences,
                                                       "decode": WindowSink.decoded]
+                        if checkStop { payload["terminal"] = terminal }
                         if let status = report?.labStatus { payload["host_status"] = status }
                         try output(payload, to: dir.appendingPathComponent("sink.json"))
                         complete = true

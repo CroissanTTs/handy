@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from bridge import Bridge
 from build import ROOT, check_output_dir
-from measures import pc_startup_origin, pc_video_window, prepared_source, windows_clock
+from measures import pc_motion_delivery, pc_startup_origin, pc_video_window, prepared_source, windows_clock
 
 
 class Source:
@@ -63,7 +63,7 @@ class Source:
 
 class Film:
     """The 60 Hz / 1080p texture and sprite sequence used by Pictures.smoothFilm."""
-    def __init__(self, root, *, prepared=False):
+    def __init__(self, root, *, prepared=False, stop_motion=False):
         from PIL import Image
         self.table = json.loads((root/'scene.json').read_text())['film']['full']
         w, h = self.table['w'], self.table['h']
@@ -83,6 +83,15 @@ class Film:
         self.closed = False
 
         self.prepared = tuple(self.picture(i) for i in range(16)) if prepared else ()
+        self.stop = self.resume = self.terminal = None
+        if stop_motion:
+            if not prepared:
+                raise ValueError('the stopped image requires the prepared source')
+            self.terminal = self.prepared[0].copy()
+            for i in range(5):
+                level = 255 if i % 2 == 0 else 0
+                self.terminal.paste((level,)*3, (64+32*i, 64, 96+32*i, 96))
+            self.terminal._handy_frozen = True
         self.metadata = {}
         if prepared:
             digest = hashlib.sha256()
@@ -117,13 +126,17 @@ class Film:
         now = monotonic()
         self.captures.append(now)
         tick = int((now-self.captures[0])*60)
-        image = self.prepared[self.prepared_index(tick)] if self.prepared else self.picture(tick)
+        if self.stop is not None and self.stop <= now < self.resume:
+            image = self.terminal
+        else:
+            image = self.prepared[self.prepared_index(tick)] if self.prepared else self.picture(tick)
         self.captured = monotonic()
         return image, (0, 0, False)
 
     def close(self):
         self.closed = True
         self.prepared = ()
+        self.terminal = None
 
 
 @contextmanager
@@ -317,6 +330,7 @@ class Trace:
         self.packets, self.feedback, self.config = [], [], []
         self.pending, self.peak = {}, 0
         self.first_ack = None
+        self.receipts = []
         original_read, original_write = receiver._read, receiver._write
 
         async def read(reader):
@@ -337,6 +351,8 @@ class Trace:
                     self.refresh_hints += 1
                 now = monotonic()
                 self.feedback.append([now, acknowledge(self.pending, request['sequence'], now)])
+                if film is not None and film.stop is not None:
+                    self.receipts.append((now, request['sequence']))
                 if self.first_ack is None:
                     self.first_ack = (now, request['sequence'])
             return request
@@ -371,6 +387,10 @@ class Trace:
                 self.display_statuses.append(tuple(value.get(k) for k in ('status_codec', 'reason', 'fps')))
             if media:
                 sent = monotonic()
+                if not self.packets and film is not None and film.terminal is not None:
+                    # Do not change the existing [2, 18) interval. Hold the final image
+                    # for a full weak-link RTT and more, then let the sink finish.
+                    film.stop, film.resume = sent + 18.05, sent + 19.30
                 self.packets.append([sent, len(value)+5, kind.decode('ascii')])
                 if film is not None and value[1] & 2:
                     timing = kwargs['timing']
@@ -419,7 +439,7 @@ async def match_pair(endpoint, client, nonce, proof, *, access=None):
 
 
 async def synthetic_trial(root, service, source, *, strategy=None, device=None, view=False, weak=False,
-                          phase=None, names=False):
+                          phase=None, names=False, hidden_pad=False):
     receiver, _, _, captures, _, _, work = service
     if names and (not device or phase is not None or strategy != 'auto' or receiver.host != '127.0.0.1'
                   or os.environ.get('HANDY_DEVICE_NAMES_FIXTURE') != '1'):
@@ -447,6 +467,8 @@ async def synthetic_trial(root, service, source, *, strategy=None, device=None, 
                    LAB_CLOCK_DIR=str(work), LAB_NONCE=nonce)
         if strategy:
             env['LAB_STRATEGY'] = strategy
+            if source.terminal is not None:
+                env['LAB_MARK_STOP'] = '1'
         if device:
             env['LAB_VIEW'] = '1' if view else '0'
             env['LAB_PC_NAMES'] = '1' if directory is not None else '0'
@@ -458,16 +480,24 @@ async def synthetic_trial(root, service, source, *, strategy=None, device=None, 
             if phase is not None:
                 trace.phase_result = phase_counts(trial, phase, trace.refresh_hints)
             return trace, data, link
-        client = await asyncio.create_subprocess_exec(root/'clock-sink', env=env, stderr=asyncio.subprocess.DEVNULL)
+        binary, folder, result = root/'clock-sink', work, 'sink.json'
+        if hidden_pad:
+            binary = root/'HandyLayoutCheck.app/Contents/MacOS/HandyLayoutCheck'
+            if (binary.resolve() != binary or not binary.is_file() or binary.stat().st_uid != os.getuid()
+                    or (root/'device').exists()):
+                raise ValueError('build the hidden Catalyst client in an idle lab')
+            folder, result = work/nonce, 'mobile.json'
+            env.update(LAB_CASE='pad', LAB_RUN=str(work))
+        client = await asyncio.create_subprocess_exec(binary, env=env, stderr=asyncio.subprocess.DEVNULL)
         try:
-            await match_pair(service, client, nonce, work/'proof')
+            await match_pair(service, client, nonce, folder/'proof')
             if await asyncio.wait_for(client.wait(), timeout=36) or link.failed or link.count != 3:
                 raise ValueError('Incomplete PC session')
         finally:
             if client.returncode is None:
                 client.kill()
                 await client.wait()
-    data = json.loads((work/'sink.json').read_text())
+    data = json.loads((folder/result).read_text())
     return trace, data, link
 
 
@@ -504,15 +534,19 @@ async def trial_with_screen(service, link, device, env, strategy):
             folder.rmdir()
 
 
-def measure_video(folder, strategy, revision, service, *, mobile=False, prepared=False, weak=False,
-                  require_status=False, phase=None, names=False, codec=None):
+def measure_video(folder, strategy, revision, service, *, mobile=False, prepared=False, weak=False, stop_motion=False,
+                  require_status=False, phase=None, names=False, codec=None, hidden_pad=False):
     """One requested strategy per invocation. Never start or share another simulator."""
     from run import active_peer
     root = check_output_dir(folder)
+    if hidden_pad and not (mobile and prepared and stop_motion and strategy == 'auto' and phase is None
+                           and not names):
+        raise ValueError('hidden playback requires only the prepared mobile motion trial')
     if phase is not None and (not mobile or not prepared or strategy not in ('auto', 'view')):
         raise ValueError('display phase trials need prepared automatic mobile PC video')
-    if codec is not None and (not mobile or not prepared or strategy not in ('auto', 'view')):
-        raise ValueError('source counts require prepared mobile PC video')
+    if codec is not None and not (prepared and ((mobile and strategy in ('auto', 'view'))
+                                                or (stop_motion and strategy == 'auto'))):
+        raise ValueError('source counts require prepared mobile or stop-motion PC video')
     view = mobile and strategy == 'view'
     if view:
         strategy = 'auto'
@@ -520,7 +554,9 @@ def measure_video(folder, strategy, revision, service, *, mobile=False, prepared
         raise ValueError('invalid video strategy')
     with (ROOT/'.tmp/mobile-lab.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if mobile:
+        if hidden_pad:
+            device, kind = None, 'pad'
+        elif mobile:
             device, kind = active_peer(root)
         else:
             device, kind = None, 'mac-decoder'
@@ -528,17 +564,19 @@ def measure_video(folder, strategy, revision, service, *, mobile=False, prepared
             if ((root/'device').exists() or not sink.is_file() or sink.is_symlink()
                     or sink.stat().st_uid != os.getuid()):
                 raise ValueError('build the Mac sink in an idle lab')
-        source = Film(root, prepared=prepared)
-        with tempfile.TemporaryDirectory(dir=root, prefix='pc-video-') as tmp:
+        source = Film(root, prepared=prepared, stop_motion=stop_motion)
+        with tempfile.TemporaryDirectory(dir=root, prefix='case-' if hidden_pad else 'pc-video-') as tmp:
             with (temporary_peer(Path(tmp), service) as endpoint,
                   (observe_encoder(source, codec) if codec is not None else nullcontext()) as calls):
                 trace, data, link = asyncio.run(synthetic_trial(root, endpoint, source,
                                                                 strategy=strategy, device=device, view=view,
-                                                                weak=weak, phase=phase, names=names))
+                                                                weak=weak, phase=phase, names=names,
+                                                                hidden_pad=hidden_pad))
             _, _, _, captures, inputs, _, _ = endpoint
             events = [v for target in inputs for v in target.events]
             hint = {'pad': 'ipad', 'phone': 'iphone', 'mac-decoder': 'pro'}[kind]
-            if captures != [source] or not source.closed or data.get('device', 'mac-decoder') != kind:
+            if (captures != [source] or not source.closed or data.get('device', 'mac-decoder') != kind
+                    or data.get('hidden_pad', False) is not hidden_pad):
                 raise ValueError('invalid synthetic PC device or source')
             expected_auth = ['adaptive-v4'] if view else ['adaptive-v4', 'input-v1']
             if names:
@@ -553,6 +591,8 @@ def measure_video(folder, strategy, revision, service, *, mobile=False, prepared
                 raise ValueError('unexpected first PC configuration or ALPN')
             row = pc_video_window(strategy, trace.units, source.captures, data, link.down.delivered,
                                   link.up.delivered, trace.feedback, trace.peak, fragments=trace.packets)
+            if stop_motion:
+                row['motion'] = pc_motion_delivery(trace.units, data, source.stop, source.resume, trace.receipts)
             if names:
                 row['directory'] = trace.directory
             if phase is not None:

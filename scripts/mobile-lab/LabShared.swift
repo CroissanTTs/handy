@@ -1,3 +1,4 @@
+import CoreGraphics
 import CryptoKit
 import Foundation
 #if targetEnvironment(simulator) || targetEnvironment(macCatalyst)
@@ -58,6 +59,18 @@ enum LabPaste {
 
 func labClock() -> Double {
     Double(DispatchTime.now().uptimeNanoseconds) / 1e9
+}
+
+/// Only the local PC video fixture paints these five blocks after the steady interval.
+/// Read the decoded synthetic image, never a window or a display.
+func labStopMarker(_ image: CGImage) -> Bool {
+    guard let strip = image.cropping(to: CGRect(x: 64, y: 64, width: 160, height: 32)),
+          let context = CGContext(data: nil, width: 5, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
+          let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return false }
+    context.interpolationQuality = .none
+    context.draw(strip, in: CGRect(x: 0, y: 0, width: 5, height: 1))
+    return (0..<5).allSatisfy { $0.isMultiple(of: 2) ? pixels[$0] > 210 : pixels[$0] < 45 }
 }
 
 // Only the two ephemeral processes know the random per-run nonce.

@@ -870,7 +870,7 @@ class Measurements(unittest.TestCase):
         self.assertIs(Codec._encode, original)
         self.assertEqual(calls, [(1.1, True), (1.2, False)])
 
-    def test_source_cadence_only_accepts_the_fixed_prepared_rc8_probe(self):
+    def test_source_cadence_rejects_unreviewed_probes(self):
         import subprocess
         import sys
         from pathlib import Path
@@ -995,6 +995,27 @@ class Measurements(unittest.TestCase):
         from windows_clock import Film
         self.assertEqual([Film.prepared_index(t) for t in range(32)],
                          list(range(16)) + list(range(14, 0, -1)) + [0, 1])
+
+    def test_prepared_stop_matches_pixels_and_receipts_in_both_clients(self):
+        from measures import pc_motion_delivery
+        def unit(seq, kind, start):
+            return dict(sequence=seq, kind=kind, capture=start, sent=start+.020, size=128)
+        units = [unit(1, 'V', 1), unit(2, 'H', 1.1), unit(5, 'H', 18.99), unit(6, 'H', 19.2),
+                 unit(7, 'F', 19.6), unit(8, 'H', 20.5)]
+        client = dict(sequences=[1, 2, 5, 6, 7, 8], times=[1.03, 1.15, 19.12, 19.24, 19.64, 20.54],
+                      terminal=[6, 7])
+        def run(units=units, ack=((19.68, 7),), **changes):
+            return pc_motion_delivery(units, dict(client, **changes), 19.1, 20.4, ack)
+        self.assertEqual(run(), dict(preview_video_ms=120, first_video_ms=20,
+                                     stop_capture_ms=100, stop_delivery_ms=140, stop_ack_ms=580))
+        # A mobile callback can coalesce the first video. Never assign it a timestamp by position.
+        self.assertEqual(run(accepted=client['times'], times=None), run())
+        for extra in [dict(terminal=[]), dict(terminal=[5, 6, 7]), dict(terminal=[6]),
+                      dict(terminal=[6, 7, 8]), dict(ack=[]), dict(ack=[(19.4, 5)]),
+                      dict(ack=[(19.15, 6)]), dict(ack=[(float('nan'), 7)]),
+                      dict(units=[unit(1, 'H', 1), *units[1:]])]:
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                run(**extra)
 
     def test_presentation_gaps_match_the_same_pair_on_every_clock(self):
         from measures import presentation_gaps
@@ -1134,6 +1155,15 @@ class Measurements(unittest.TestCase):
             return pc_video_window('auto', units, ts, client, lane, lane,
                                    [[t+.020, 22] for t in ts], 2)
         result = measure(app)
+        hidden = dict(app, hidden_pad=True)
+        with self.assertRaises(ValueError):
+            measure(hidden)
+        del hidden['layers']
+        transport = measure(hidden)
+        self.assertEqual(transport['measurement'], 'windows-pc-catalyst-hidden')
+        self.assertEqual(transport['capture_callback_ms'], [16, 16])
+        self.assertNotIn('layer', transport)
+        self.assertNotIn('presentation_layer', transport)
         self.assertEqual(result['accepted_s'], 10)
         self.assertEqual(result['decoded_s'], 10)
         self.assertEqual(result['received_s'], 10)

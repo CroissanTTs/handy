@@ -174,6 +174,30 @@ def pc_startup_origin(capture, first_write, sequence, first_ack):
                 ack_ms=round(1000*(stamp-capture), 2), ack_offset=acknowledged-sequence)
 
 
+def pc_motion_delivery(units, client, stop, resume, receipts):
+    """Align the visible preview and the held, marked image by sequence, not by list position."""
+    delivered = dict(zip(client['sequences'], client.get('accepted', client.get('times')), strict=True))
+    observed = [u for u in units if u['sequence'] in delivered]
+    preview = next((u for u in observed if u['kind'] == 'V'), None)
+    video = next((u for u in observed if u['kind'] == 'H'), None)
+    held = [u['sequence'] for u in observed if stop <= u['capture'] < resume]
+    if not preview or not video or not held or held != client.get('terminal'):
+        raise ValueError('missing preview, video, or held pixel marker')
+    capture = next(u['capture'] for u in observed if u['sequence'] == held[0])
+    shown = delivered[held[0]]
+    ack = next((t for t, n in receipts if n >= held[0]), None)
+    first = delivered[video['sequence']]
+    before = delivered[preview['sequence']]
+    if (ack is None or not all(map(math.isfinite, (before, first, stop, shown, ack, resume)))
+            or not 0 < before <= first < stop <= capture <= shown <= ack < resume
+            or not preview['capture'] <= video['capture'] <= video['sent'] <= first):
+        raise ValueError('invalid preview, stop, delivery or cumulative ACK order')
+    def ms(seconds):
+        return round(seconds*1000, 2)
+    return dict(preview_video_ms=ms(first-before), first_video_ms=ms(video['sent']-video['capture']),
+                stop_capture_ms=ms(capture-stop), stop_delivery_ms=ms(shown-stop), stop_ack_ms=ms(ack-stop))
+
+
 def pc_video_window(strategy, units, captures, client, down, up, feedback, peak, *, fragments=None):
     """Actual Windows PC codec on the local monotonic clock. Count complete pictures only."""
     if (strategy not in ('office', 'auto', 'video') or not units or not captures or peak < 1
@@ -274,14 +298,20 @@ def pc_video_window(strategy, units, captures, client, down, up, feedback, peak,
                     (by_id[n]['kind'] != 'F' or by_id[n]['size'] > 24)]
         arrival_edges = [lo, *(t for t, _ in complete), hi]
         picture_packets = dict(zip(seq, packets))
-        row.update(startup_pair=startup_pair(client, starts, picture_packets, lo),
-                   received_s=round(len(complete)/16, 3),
+        row.update(received_s=round(len(complete)/16, 3),
                    receive_stalls_30ms=sum(b-a > .03 for a, b in zip(arrival_edges, arrival_edges[1:])),
                    max_receive_gap_ms=round(1000*max(b-a for a, b in zip(arrival_edges, arrival_edges[1:])), 2),
                    capture_receive_ms=stats(1000*(t-starts[n]) for t, n in complete),
-                   layer=layer_window(times, ids, client['layers'], lo, hi, starts=starts),
                    coalesced=client.get('coalesced'), fallback=client.get('fallback'),
                    viewport_pt=client.get('viewport_pt'))
+        if client.get('hidden_pad') is True:
+            if client['device'] != 'pad' or 'layers' in client or 'presentation_layers' in client:
+                raise ValueError('a hidden tablet cannot report screen samples')
+            row.update(measurement='windows-pc-catalyst-hidden',
+                       capture_callback_ms=stats(1000*(t-starts[n]) for n, t in zip(ids, times) if lo <= t < hi))
+            return row
+        row.update(startup_pair=startup_pair(client, starts, picture_packets, lo),
+                   layer=layer_window(times, ids, client['layers'], lo, hi, starts=starts))
         if 'presentation_layers' in client:
             row['presentation_layer'] = presentation_window(client, lo, hi, starts=starts)
             if row['presentation_layer']['distinct_s'] is not None:

@@ -697,6 +697,27 @@ nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc
 
 比较 Mac 发送上限时，另将 `--synthetic-surface opaque` 分别改为 `--synthetic-surface opaque-900`、`--synthetic-surface opaque-720`。依次对应 1920 × 1080、1600 × 900、1280 × 720。测试保持完整合成图案和相同的运动时间线，接收端按尺寸复核输入标记。只在取得的缓冲上比较，未测系统采集缩放的时间或实际面板。记录性能核周期占比，避免把调度变化当成单纯的缩放收益。
 
+## Apple 96 与 Windows RC 34、35
+
+[实测记录与范围](../../docs/collaboration/handy-96.md)。需要本地 Git 对象含 `7553338` 和 `e7193f5`。使用合成图源与本地临时身份，桌面为 Swift 解码端，平板为不显示窗口的 Catalyst 客户端。两者均不启动模拟器。以下每行单独执行，前一项结束后再跑下一项。
+
+```sh
+py=.venv/apple/bin/python
+build=scripts/mobile-lab/build.py
+check=scripts/check-apple-windows.py
+folder="$(nice -n 19 "$py" -B "$build" new)"
+nice -n 19 "$py" -B "$build" portable "$folder"
+nice -n 19 "$py" -B "$build" sink "$folder"
+nice -n 19 "$py" -B "$build" hidden-pad "$folder"
+nice -n 19 "$py" -IB "$check" --rc15-video "$folder" auto --rc15-35 --prepared-motion
+nice -n 19 "$py" -IB "$check" --rc15-video-mobile "$folder" auto --rc15-35 --prepared-motion --hidden-pad
+nice -n 19 "$py" -IB "$check" --rc15 --rc15-35 --sessions-only swift
+```
+
+仅对两条 `--prepared-motion` 命令，依次追加 `--weak-link` 测弱网，换成 `--rc15-34` 重复常规和弱网。可另加 `--source-cadence` 记录相同图源时隙、编码与写出次数，附加观测的结果单列。要跑已部署的移动模拟器，沿用前文独占实验目录的步骤并去掉 `--hidden-pad`。
+
+稳态保持首包写出后的 [2, 18) 秒。18.05 秒换成独特的五条纹图案，保持到 19.30 秒。按序号核对解码像素、接收回调和累计确认。终图缺失、过早出现、确认顺序错误都使测试失败。未改变发送端的帧确认策略。结果中的 `motion` 以毫秒计，`stop_delivery_ms` 和 `stop_ack_ms` 从图源切换算起，包含等待下一次采集。未测实际屏幕呈现。
+
 ## Apple 94 与 Windows RC 33
 
 详见 [拥塞恢复和跨端实测](../../docs/collaboration/handy-94.md)。所有命令在仓库根目录逐条执行。采用合成画面、临时配对、内存剪贴板和本机回环。Swift 与接收端编解码均限制单工作线程。机器繁忙或发热时暂停。先确认本地 Git 对象包含 Windows `900816f` 和 Android `d973ce0`。

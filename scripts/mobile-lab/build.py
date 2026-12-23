@@ -246,7 +246,7 @@ def sink(path, *, regions=False):
 
 
 @contextmanager
-def catalyst(*, link):
+def catalyst(*, link, video=False):
     """Build an isolated UIKit harness once for the selected serial checks."""
     if Path.cwd().resolve() != ROOT:
         raise ValueError('Run the layout harness from the repository root')
@@ -264,6 +264,9 @@ def catalyst(*, link):
                     "scripts/mobile-lab/HiddenLink.swift"]
     with tempfile.TemporaryDirectory(prefix="handy-layout-") as folder:
         out = Path(folder)
+        if video:
+            compiler += ["-O", "-D", "HANDY_HIDDEN_VIDEO"]
+            core = mobile_sources(out)
         app = out / "HandyLayoutCheck.app"
         binary = app / "Contents/MacOS/HandyLayoutCheck"
         binary.parent.mkdir(parents=True)
@@ -342,6 +345,21 @@ def viewer(path):
                     '-import-objc-header', LAB/'ControllerUsage.h', source, '-o', path/'viewer'], check=True)
 
 
+def mobile_sources(path):
+    source = CORE/'PCSession.swift'
+    text = source.read_text()
+    needle = 'metrics.decodeMS = Int((now - began) * 1000)'
+    receive = 'switch try mediaStream.consume(kind, data, geometry: geometry, deferVideo: deadline > began) {'
+    if text.count(needle) != 1 or text.count(receive) != 1:
+        raise ValueError('PCSession instrumentation point changed')
+    text = text.replace(receive, 'DecodeProbe.shared.fragment(data)\n        ' + receive)
+    copy = path/source.name
+    copy.write_text(text.replace(needle, needle +
+                    '\n        DecodeProbe.shared.decoded(sequence, duration: now - began)'))
+    sources = sorted(p for p in CORE.glob('*.swift') if p != source)
+    return [*sources, copy, LAB/'DecodeProbe.swift']
+
+
 def mobile(path, core=True):
     command = compiler('iphonesimulator', 'ios16.0-simulator')
     obj = path/'OfficeDisplayCore.o'
@@ -351,20 +369,10 @@ def mobile(path, core=True):
         serial = command.copy()
         index = serial.index('-num-threads')
         del serial[index:index+2]
-        source = CORE/'PCSession.swift'
-        text = source.read_text()
-        needle = 'metrics.decodeMS = Int((now - began) * 1000)'
-        receive = 'switch try mediaStream.consume(kind, data, geometry: geometry, deferVideo: deadline > began) {'
-        if text.count(needle) != 1 or text.count(receive) != 1:
-            raise ValueError('PCSession instrumentation point changed')
-        text = text.replace(receive, 'DecodeProbe.shared.fragment(data)\n        ' + receive)
-        copy = path/source.name
-        copy.write_text(text.replace(needle, needle +
-                        '\n        DecodeProbe.shared.decoded(sequence, duration: now - began)'))
-        sources = sorted(p for p in CORE.glob('*.swift') if p != source)
+        sources = mobile_sources(path)
         subprocess.run([*serial, '-module-name', 'OfficeDisplayCore', '-emit-module',
                         '-emit-module-path', path/'OfficeDisplayCore.swiftmodule', '-emit-object',
-                        *sources, copy, LAB/'DecodeProbe.swift', '-o', obj], check=True)
+                        *sources, '-o', obj], check=True)
     app = path/(APP+'.app')
     app.mkdir(exist_ok=True)
     name = 'UISupportedInterfaceOrientations'
@@ -387,7 +395,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('part', choices=['new', 'mac', 'trial60', 'mobile', 'ui', 'assets', 'portable',
                                          'sink', 'region-host', 'region-sink', 'quality', 'surface', 'surface-rust',
-                                         'viewer', 'color'])
+                                         'viewer', 'color', 'hidden-pad'])
     parser.add_argument('path', type=Path, nargs='?')
     args = parser.parse_args()
     if args.part == 'new':
@@ -399,6 +407,9 @@ if __name__ == '__main__':
             mac(folder, trial60=args.part == 'trial60', regions=args.part == 'region-host')
         elif args.part in ('sink', 'region-sink'):
             sink(folder, regions=args.part == 'region-sink')
+        elif args.part == 'hidden-pad':
+            with catalyst(link=True, video=True) as binary:
+                shutil.copytree(binary.parents[2], folder/'HandyLayoutCheck.app')
         elif args.part == 'color':
             color(folder)
         elif args.part == 'viewer':

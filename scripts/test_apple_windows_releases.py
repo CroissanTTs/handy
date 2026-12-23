@@ -47,7 +47,8 @@ def test_reviewed_host_keeps_its_release_and_capabilities(monkeypatch, rc):
                                       (30, 'clipboard'), (30, 'motion'), (30, 'selected'),
                                       (31, 'scroll'), (31, 'repeat'), (31, 'selected'),
                                       (32, 'scroll'), (32, 'repeat'), (32, 'clipboard'), (32, 'selected'),
-                                      (31, 'onset'), (32, 'onset'), (33, 'clipboard'), (33, 'motion'), (33, 'onset')])
+                                      (31, 'onset'), (32, 'onset'), (33, 'clipboard'), (33, 'motion'), (33, 'onset'),
+                                      (35, 'motion'), (35, 'onset'), (35, 'swift')])
 def test_isolated_session_selects_correct_peer(monkeypatch, rc, mode):
     assert select(monkeypatch, ['--rc15', f'--rc15-{rc}', '--sessions-only', mode]) == runner[f'REVIEWED_015_RC{rc}']
 
@@ -57,6 +58,19 @@ def test_isolated_session_selects_correct_peer(monkeypatch, rc, mode):
 def test_isolated_paste_selects_reviewed_source(monkeypatch, rc, flags):
     args = ['--rc15-link', f'--rc15-{rc}', '--paste-only', *flags]
     assert select(monkeypatch, args) == runner[f'REVIEWED_015_RC{rc}']
+
+
+@pytest.mark.parametrize('rc', [34, 35])
+@pytest.mark.parametrize('client', ['--rc15-video', '--rc15-video-mobile'])
+@pytest.mark.parametrize('extra', [[], ['--weak-link']])
+def test_prepared_sender_uses_the_requested_windows_host(monkeypatch, rc, client, extra):
+    args = [client, 'LAB', 'auto', f'--rc15-{rc}', '--prepared-motion', *extra]
+    inherited = {'HANDY_PC_MOTION_FIXTURE': '1', 'HANDY_PC_VIDEO_CLOCK': '1', 'HANDY_SYNC_HOST': '1'}
+    assert select(monkeypatch, args, inherited=inherited) == runner[f'REVIEWED_015_RC{rc}']
+    assert not inherited.keys() & os.environ.keys()
+    assert select(monkeypatch, args + ['--source-cadence']) == runner[f'REVIEWED_015_RC{rc}']
+    if client == '--rc15-video-mobile':
+        assert select(monkeypatch, args + ['--hidden-pad']) == runner[f'REVIEWED_015_RC{rc}']
 
 
 def test_clipboard_preview_is_explicit_and_only_in_the_private_archive(monkeypatch):
@@ -93,7 +107,7 @@ def test_decoder_preload_requires_release_onset(monkeypatch):
     assert 'HANDY_PC_PRELOAD_AV' not in os.environ
 
 
-@pytest.mark.parametrize('rc', [32, 33])
+@pytest.mark.parametrize('rc', [32, 33, 35])
 def test_weak_motion_is_an_explicit_release_check(monkeypatch, rc):
     args = ['--rc15', f'--rc15-{rc}', '--sessions-only', 'motion', '--release-motion', '--weak-link']
     assert select(monkeypatch, args) == runner[f'REVIEWED_015_RC{rc}']
@@ -103,7 +117,7 @@ def test_weak_motion_is_an_explicit_release_check(monkeypatch, rc):
     assert 'HANDY_SYNC_RC33' not in os.environ
 
 
-@pytest.mark.parametrize('rc', [31, 32, 33])
+@pytest.mark.parametrize('rc', [31, 32, 33, 35])
 @pytest.mark.parametrize('source', [None, 'pool', 'opaque', 'odd-copy', 'odd-pool', 'opaque-900', 'opaque-720'])
 def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, rc, source):
     args = ['--rc15', f'--rc15-{rc}', '--sessions-only', 'video', '--release-motion', '--display-clock']
@@ -161,6 +175,18 @@ def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, rc, sour
     ['--rc15-link', '--rc15-35', '--paste-only', '--sessions-only', 'clipboard'],
     ['--rc15', '--rc15-34', '--sessions-only', 'clipboard', '--preview-clipboard-sync'],
     ['--rc15', '--rc15-35', '--low-load-interop'],
+    ['--rc15', '--rc15-35', '--sessions-only', 'both'],
+    ['--rc15-video', 'LAB', 'auto', '--rc15-34', '--prepared-motion', '--hidden-pad'],
+    ['--rc15-video-mobile', 'LAB', 'auto', '--rc15-32', '--prepared-motion', '--hidden-pad'],
+    ['--rc15-video-mobile', 'LAB', 'auto', '--rc15-35', '--prepared-motion', '--hidden-pad', '--pc-phase', 'on'],
+    ['--rc15', '--rc15-34', '--sessions-only', 'motion', '--release-motion'],
+    ['--rc15-video', 'LAB', 'auto', '--rc15-34'],
+    ['--rc15-video-mobile', 'LAB', 'auto', '--rc15-35'],
+    ['--rc15-video', 'LAB', 'office', '--rc15-34', '--prepared-motion'],
+    ['--rc15-video-mobile', 'LAB', 'video', '--rc15-35', '--prepared-motion'],
+    ['--rc15-video', 'LAB', 'auto', '--rc15-35', '--prepared-motion', '--paste-only'],
+    ['--rc15-video', 'LAB', 'auto', '--rc15-34', '--prepared-motion', '--sessions-only', 'clipboard'],
+    ['--rc15-video', 'LAB', 'auto', '--rc15-33', '--prepared-motion'],
     ['--rc15', '--rc15-34', '--rc15-35'],
     ['--rc15', '--rc15-31', '--rc15-32'],
     ['--rc15-link', '--rc15-31', '--paste-only', '--paste-input'],

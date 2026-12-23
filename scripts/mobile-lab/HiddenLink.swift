@@ -2,6 +2,7 @@
 #if targetEnvironment(macCatalyst) && HANDY_ENTRY_CHECK && HANDY_LINK_CHECK
 import UIKit
 import SwiftUI
+import Combine
 import OfficeDisplayCore
 
 private struct SyntheticDesktop: View {
@@ -204,6 +205,44 @@ final class HiddenLink {
         try await marker(button == 1 ? 0 : 1, in: root)
     }
 
+    #if HANDY_HIDDEN_VIDEO
+    // Observe the application's real publisher, including coalescing on the
+    // main actor. A hidden app has no refresh clock or presentation samples.
+    private func video(_ remote: Remote, folder: URL, leaf: String, size: CGSize) async throws {
+        var times = [Double](), ids = [UInt32](), terminal = [UInt32]()
+        var invalid = false
+        let subscription = remote.displayFrames.updates.compactMap { $0 }.sink { frame in
+            guard frame.includesPixels else { return }
+            let now = labClock()
+            if frame.image.width != 1920 || frame.image.height != 1080 { invalid = true }
+            times.append(now)
+            ids.append(frame.sequence)
+            if now - times[0] >= 17, labStopMarker(frame.image) { terminal.append(frame.sequence) }
+        }
+        defer { subscription.cancel() }
+        remote.sceneChanged(.active)
+        try await wait("video base", 12) { remote.canInput && !times.isEmpty }
+        guard MemoryStore.saved == leaf, remote.features?.macOS == false,
+              remote.features?.splitDesktop == true, remote.features?.splitInput == true,
+              remote.features?.dictionaryTiles == true else { throw LabError.invalid }
+        let root = try show(remote, size: size)
+        let start = times[0]
+        try await wait("first input") { labClock() - start >= 0.25 }
+        remote.input(.text("Handy 端侧合成校验"))
+        try await wait("playback", 22) { labClock() - start >= 19.5 }
+        guard !invalid, remote.ready, remote.canInput, remote.recovery == nil,
+              root.window === window, window?.isHidden == true, window?.isKeyWindow == false,
+              let metrics = remote.metrics, let status = metrics.hostVideo?.labStatus
+        else { throw LabError.invalid }
+        let snapshot = DecodeProbe.shared.snapshot()
+        try output(["device": "pad", "hidden_pad": true, "dictionary": true, "split": true,
+                    "accepted": times, "sequences": ids, "terminal": terminal, "decode": snapshot.decoded,
+                    "received": snapshot.received, "viewport_pt": [Int(size.width), Int(size.height)],
+                    "coalesced": metrics.presentation.coalesced, "fallback": metrics.videoFallback,
+                    "host_status": status], to: folder.appendingPathComponent("mobile.json"))
+    }
+    #endif
+
     func check() async throws {
         let env = ProcessInfo.processInfo.environment
         guard let name = env["LAB_CASE"], name == "phone" || name == "pad",
@@ -254,6 +293,12 @@ final class HiddenLink {
         try await Task.sleep(nanoseconds: 100_000_000)
         guard remote.busy, !remote.ready, remote.pending == leaf, remote.code == code,
               MemoryStore.saved == nil else { throw LabError.invalid }
+        #if HANDY_HIDDEN_VIDEO
+        guard name == "pad", env["LAB_WINDOWS"] == "1", env["LAB_MARK_STOP"] == "1" else {
+            throw LabError.invalid
+        }
+        return try await video(remote, folder: folder, leaf: leaf, size: landscape)
+        #else
         remote.sceneChanged(.active)
         if env["LAB_WINDOWS"] == "1", env["LAB_DEFAULT_SCOPE"] == "1" {
             try await wait("Windows default desktop", 20) { remote.ready && remote.frame != nil }
@@ -412,6 +457,7 @@ final class HiddenLink {
                     "platform": windows ? "windows" : "macos", "pinned": true, "resumed": true,
                     "background": true, "displayPause": pauses, "sizes": sizes, "colors": colors],
                    to: folder.appendingPathComponent("mobile.json"))
+        #endif
     }
 }
 #endif

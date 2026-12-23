@@ -1,7 +1,7 @@
-#if targetEnvironment(simulator)
+#if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && HANDY_HIDDEN_VIDEO)
 import Foundation
 
-// A test-only companion for the simulator's temporary PCSession source.
+// A test-only companion for the mobile lab's temporary PCSession source.
 // Thread-safe because the session queue and the UI are different executors.
 public final class DecodeProbe: @unchecked Sendable {
     public static let shared = DecodeProbe()
