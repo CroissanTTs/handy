@@ -2,6 +2,12 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
+## Apple 96 的性能与恢复
+
+Mac 接收端在首张画面可用时立即唤醒采样，固定工具栏内的页面变速滚动会复用逐行验证过的像素。Mac、iPhone 和 iPad 控制端减少了 H.264 解码前的内存复制。快速切换电脑时，等待新画面和输入通道恢复后再接受操作。沿用现有配对、画质与快捷键设置。
+
+移动端仍支持 iOS 和 iPadOS 15。覆盖安装时沿用原应用标识。旧标识对应的安装包也只包含标准功能。参见[性能和稳定性记录](collaboration/handy-96.md)及[真机验收步骤](apple-first-release.md#apple-96-实机检查)。
+
 ## Apple 移动 95 的复制和粘贴
 
 在已配对且允许控制和共享剪贴板的桌面，直接按原来的快捷键即可。
