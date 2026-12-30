@@ -227,6 +227,35 @@ final class PCSessionTests: XCTestCase {
         }
     }
 
+    func testDisplayAckFramingAtWrapAndRefreshBoundaries() throws {
+        for sequence: UInt32 in [0, 1, 9, 10, 65536, .max - 1, .max] {
+            for us: Int? in [.min, -1, nil, 0, 8, 16_666, 16_667, .max] {
+                let packet = try OfficeWire.displayAck(sequence, refreshUS: us)
+                var wire = Data([74, 0, 1])
+                wire.append(packet)
+                let part = wire.dropFirst(3)
+                let header = try OfficeWire.header(part.prefix(OfficeWire.headerLength))
+                let body = part.dropFirst(OfficeWire.headerLength)
+                XCTAssertEqual(header.kind, .json)
+                XCTAssertEqual(header.payloadBytes, body.count)
+                let hint = us.flatMap { (0...16_666).contains($0) ? #","refresh_us":\#($0)"# : nil } ?? ""
+                XCTAssertEqual(String(decoding: body, as: UTF8.self),
+                               #"{"type":"ack","sequence":\#(sequence)\#(hint)}"#)
+            }
+        }
+    }
+
+    func testHeartbeatRemainsIndependentOfLastFenceAndMutatingCaller() throws {
+        var packet = try OfficeWire.pong()
+        let expected = packet
+        packet[4] = 0
+        let fence = UUID().uuidString
+        let side = try OfficeWire.inputPong(Data(#"{"type":"ping","fence":"\#(fence)"}"#.utf8))
+        XCTAssertNotEqual(side, expected)
+        XCTAssertEqual(try OfficeWire.pong(), expected)
+        XCTAssertEqual(try OfficeWire.inputPong(Data(#"{"type":"ping"}"#.utf8)), expected)
+    }
+
     func testRoleGates() throws {
         for mode in PCMode.allCases {
             let data = try mode.configuration()

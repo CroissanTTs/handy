@@ -429,6 +429,139 @@ final class MacFrameWindowTests: XCTestCase {
         XCTAssertTrue(try ready([22_000, 22_000, 21_512], video: false), "A cursor can use the last 24 bytes")
     }
 
+    func testSlowFullVideoStreamWaitsForPartialCreditBeforeAReferenceCanBeLost() throws {
+        // Six consecutive 1080p packets from the RC 35 synthetic bottleneck.
+        // 9,707 bytes remain. Even a typical 12 KiB change no longer fits.
+        func pressure(ack: TimeInterval, tiles: Bool = true, animate: Bool = false) throws -> MacFrameWindow {
+            var w = MacFrameWindow(rateKbps: 4096, sequence: .max - 4,
+                                   pipelineVideo: true, pcTiles: tiles, cadence: .smooth)
+            try w.sent(start: 0, now: 0, bytes: 1024, delta: false)
+            _ = w.written(w.sequence)
+            _ = try w.acknowledge(w.sequence, at: ack)
+            if animate { _ = w.noteInput(.key(0x1cd, true), at: 0.99, animated: true) }
+            for (index, bytes) in [10696, 6292, 4395, 11868, 13441, 9137].enumerated() {
+                let start = 1 + 0.046 * Double(index)
+                try w.sent(start: start, now: start + 0.010, bytes: bytes, delta: false, video: true)
+                _ = w.written(w.sequence)
+            }
+            return w
+        }
+        var slow = try pressure(ack: 0.226)
+        XCTAssertEqual(slow.videoLimit, 9707)
+        XCTAssertFalse(slow.canSample)
+        XCTAssertNil(try slow.acknowledge(.max - 3, at: 1.246))
+        XCTAssertFalse(slow.canSample, "Duplicate ACK cannot restore headroom")
+        XCTAssertEqual(try slow.acknowledge(.max - 2, at: 1.25), 1.010)
+        XCTAssertTrue(slow.canSample)
+        XCTAssertEqual(slow.videoLimit, 20403)
+        XCTAssertEqual(slow.count, 5)
+        XCTAssertTrue(try pressure(ack: 0.011).canSample)
+        XCTAssertTrue(try pressure(ack: 0.226, tiles: false).canSample)
+        // One desktop switch starts with the prior static screen's delay.
+        // Allow its original burst, then use the first video ACK as evidence.
+        var motion = try pressure(ack: 0.226, animate: true)
+        XCTAssertTrue(motion.canSample, "Do not stall a switch on a previous still image's ACK")
+        _ = try motion.acknowledge(.max - 2, at: 1.25)
+        try motion.sent(start: 1.28, now: 1.29, bytes: 9000, delta: false, video: true)
+        XCTAssertFalse(motion.written(motion.sequence), "The video link itself is slow")
+    }
+
+    func testFastVideoRespondsToQueueGrowthWithoutThrottlingAConsistentlyLongLink() throws {
+        func congested(initial: TimeInterval = 0.016, after: TimeInterval = 0.2,
+                       rate: Int = 4096, tiles: Bool = true,
+                       cadence: MacStreamCadence = .smooth) throws -> MacFrameWindow {
+            var w = MacFrameWindow(rateKbps: rate, pipelineVideo: true, pcTiles: tiles, cadence: cadence)
+            try w.sent(start: 0, now: 0, bytes: 4000, delta: false, video: true)
+            _ = w.written(1)
+            _ = try w.acknowledge(1, at: initial)
+            // The first delayed ACK arrives during a capture. It must not
+            // retroactively close the window for the already admitted image.
+            for i in 0..<4 {
+                let t = after + 0.042 * Double(i)
+                try w.sent(start: t, now: t, bytes: 4500, delta: false, video: true)
+                XCTAssertTrue(w.written(w.sequence))
+            }
+            _ = try w.acknowledge(2, at: after + 0.17)
+            XCTAssertTrue(w.canSample)
+            try w.sent(start: after + 0.168, now: after + 0.175, bytes: 4500, delta: false, video: true)
+            _ = w.written(6)
+            return w
+        }
+        var w = try congested()
+        XCTAssertFalse(w.canSample)
+        XCTAssertEqual(w.count, 4, "Already admitted frames are not discarded")
+        _ = try w.acknowledge(3, at: 0.38)
+        XCTAssertFalse(w.canSample)
+        _ = try w.acknowledge(3, at: 0.39)
+        XCTAssertFalse(w.canSample, "A duplicate cannot free credit")
+        _ = try w.acknowledge(5, at: 0.40)
+        XCTAssertTrue(w.canSample)
+        _ = try w.acknowledge(6, at: 0.41)
+        for i in 0..<3 {
+            let t = 0.44 + 0.03 * Double(i)
+            try w.sent(start: t, now: t, bytes: 3000, delta: false, video: true)
+            _ = w.written(w.sequence)
+        }
+        XCTAssertFalse(w.canSample, "A three-tick delay alone cannot oscillate the queue")
+        _ = try w.acknowledge(w.sequence, at: 0.521)
+        for i in 0..<4 {
+            let t = 0.55 + 0.03 * Double(i)
+            try w.sent(start: t, now: t, bytes: 3000, delta: false, video: true)
+            XCTAssertTrue(w.written(w.sequence), "Fast presentation restores normal depth")
+        }
+        XCTAssertTrue(try congested(initial: 0.18).canSample)
+        XCTAssertTrue(try congested(after: 16).canSample, "Expired observations do not constrain a new route")
+        XCTAssertTrue(try congested(rate: 1024).canSample)
+        XCTAssertTrue(try congested(tiles: false).canSample)
+        XCTAssertTrue(try congested(cadence: .standard).canSample)
+    }
+
+    func testPartialAckDuringEncodingCannotInvalidateAnAdmittedFrame() throws {
+        var w = MacFrameWindow(pipelineVideo: true, pcTiles: true, cadence: .smooth)
+        try w.sent(start: 0, now: 0, bytes: 1024, delta: false)
+        _ = w.written(1)
+        _ = try w.acknowledge(1, at: 0.01)
+        for (i, size) in [1200, 14500, 13700, 13200, 13000].enumerated() {
+            let t = 1 + 0.032 * Double(i)
+            try w.sent(start: t, now: t, bytes: size, delta: false, video: true)
+            _ = w.written(w.sequence)
+        }
+        XCTAssertTrue(w.canSample)
+        let room = try XCTUnwrap(w.videoLimit)
+        XCTAssertEqual(try w.acknowledge(2, at: 1.17), 1)
+        XCTAssertGreaterThan(try XCTUnwrap(w.videoLimit), room)
+        XCTAssertTrue(w.canSample)
+        try w.sent(start: 1.165, now: 1.176, bytes: 8400, delta: false, video: true)
+        XCTAssertFalse(w.written(w.sequence), "New pressure applies to the next capture")
+    }
+
+    func testSmallScrollUpdatesUseOneMoreSlotOnlyOnSplitSmoothLongLinks() throws {
+        func trial(sizes: [Int], scroll: Bool = true, split: Bool = true,
+                   rate: Int = 4096, cadence: MacStreamCadence = .smooth,
+                   rtt: TimeInterval = 0.189) throws -> TimeInterval {
+            var w = MacFrameWindow(rateKbps: rate, pipelineVideo: split, pcTiles: split, cadence: cadence)
+            try w.sent(start: 0, now: 0, bytes: 1024, delta: false)
+            _ = w.written(1)
+            _ = try w.acknowledge(1, at: rtt)
+            if scroll { _ = w.noteInput(.scroll(120, 0), at: 1) }
+            for (i, size) in sizes.enumerated() {
+                let start = 1 + Double(i) * 0.035
+                try w.sent(start: start, now: start + 0.002, bytes: size, delta: true)
+                XCTAssertTrue(w.written(w.sequence))
+            }
+            return w.remaining(at: 1 + Double(sizes.count - 1) * 0.035)
+        }
+        let small = [1300, 1150, 1340]
+        XCTAssertEqual(try trial(sizes: small), 0.027, accuracy: 1e-6)
+        for original in [try trial(sizes: small, scroll: false), try trial(sizes: small, split: false),
+                         try trial(sizes: small, rate: 1024), try trial(sizes: [1300, 4200, 1340])] {
+            XCTAssertEqual(original, 0.0315, accuracy: 1e-6)
+        }
+        XCTAssertEqual(try trial(sizes: small, cadence: .standard, rtt: 0.24), 0.04, accuracy: 1e-6)
+        XCTAssertEqual(try trial(sizes: small, rtt: 0.42), 0.07, accuracy: 1e-6)
+        XCTAssertEqual(try trial(sizes: small, rtt: 0.01), 1.0 / 60, accuracy: 1e-6)
+    }
+
     func testSplitVideoFlightsStaySeparateFromDeltasAndRespectByteCap() throws {
         var w = MacFrameWindow(rateKbps: 1024, pipelineVideo: true)
         try w.sent(start: 0, now: 0, bytes: 1234, delta: false)
@@ -1489,6 +1622,34 @@ final class MacFrameWindowTests: XCTestCase {
         w.noteInput(.text("C"), at: 4.02)
         XCTAssertNil(w.beginEdit(at: 4.07))
         XCTAssertEqual(w.cursorDelay(at: 4.07), 0)
+    }
+
+    func testPresentedVideoDoesNotNeedFifteenExtraHeartbeatsPerSecond() throws {
+        func trace(split: Bool = true, video: Bool = true, cadence: MacStreamCadence = .smooth) throws -> [Double] {
+            var w = MacFrameWindow(rateKbps: 4096, sequence: .max - 7, pipelineVideo: split,
+                                   pcTiles: split, cadence: cadence)
+            var pings: [Double] = []
+            for i in 0..<960 {
+                let now = Double(i) / Double(cadence.rawValue)
+                try w.sent(start: now, now: now, bytes: 1024, delta: !video, video: video)
+                if w.mediaPing(at: now) { pings.append(now) }
+                _ = w.written(w.sequence)
+                _ = try w.acknowledge(w.sequence, at: now + 0.010)
+            }
+            XCTAssertFalse(w.idlePong(), "A regular media pong cannot reset the idle deadline")
+            let final = 959.0 / Double(cadence.rawValue)
+            XCTAssertFalse(w.idlePing(at: final + 2.99))
+            XCTAssertTrue(w.idlePing(at: final + 3.02))
+            XCTAssertTrue(w.idlePong())
+            return pings
+        }
+        let smooth = try trace()
+        XCTAssertEqual(smooth.count, 6)
+        XCTAssertEqual(try XCTUnwrap(smooth.first), 0.05, accuracy: 1e-6)
+        XCTAssertTrue(zip(smooth, smooth.dropFirst()).allSatisfy { (3...3.07).contains($1 - $0) })
+        XCTAssertEqual(try trace(split: false).count, 240)
+        XCTAssertEqual(try trace(video: false).count, 240)
+        XCTAssertEqual(try trace(cadence: .standard).count, 240)
     }
 
     func testIdleKeepaliveDoesNotConsumeASequenceOrMaskAStuckFrame() throws {

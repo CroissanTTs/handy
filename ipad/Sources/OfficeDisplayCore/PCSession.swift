@@ -158,16 +158,19 @@ extension OfficeWire {
     static let refreshRange = 0...16_666
 
     static func displayAck(_ sequence: UInt32, refreshUS: Int?) throws -> Data {
-        var fields: [String: Any] = ["type": "ack", "sequence": sequence]
-        if let refreshUS, refreshRange.contains(refreshUS) { fields["refresh_us"] = refreshUS }
-        return try message(fields)
+        // This hot path contains only unsigned decimal numbers. Keep text and
+        // extensible messages on the regular JSON encoders.
+        let body: String
+        if let refreshUS, refreshRange.contains(refreshUS) {
+            body = #"{"type":"ack","sequence":\#(sequence),"refresh_us":\#(refreshUS)}"#
+        } else {
+            body = #"{"type":"ack","sequence":\#(sequence)}"#
+        }
+        return try framedJSON(Data(body.utf8))
     }
 
     static func message(_ fields: [String: Any]) throws -> Data {
-        let data = try JSONSerialization.data(withJSONObject: fields)
-        guard data.count <= 32768 else { throw Failure.invalidLength }
-        var length = UInt32(data.count + 1).bigEndian
-        return withUnsafeBytes(of: &length) { Data($0) } + [Kind.json.rawValue] + data
+        try framedJSON(JSONSerialization.data(withJSONObject: fields))
     }
 }
 

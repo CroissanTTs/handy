@@ -974,6 +974,51 @@ private struct MacDeviceExchange {
     let observed: (PCDeviceKind) -> Void
 }
 
+/// ACKs normally move the timeout forward. Keep one sleeping task and recheck
+/// the latest absolute deadline when it wakes. Shorter deadlines (for example,
+/// a pending desktop handoff) must still preempt the current sleep.
+@MainActor
+final class MacPeerWatchdog {
+    private let onExpiry: () -> Void
+    private(set) var task: Task<Void, Never>?
+    private var wake: ContinuousClock.Instant?
+    private var deadline: ContinuousClock.Instant?
+
+    init(onExpiry: @escaping () -> Void) { self.onExpiry = onExpiry }
+    deinit { task?.cancel() }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+        wake = nil
+        deadline = nil
+    }
+
+    func arm(until end: ContinuousClock.Instant) {
+        deadline = end
+        if let wake, wake <= end { return }
+        task?.cancel()
+        wake = end
+        task = Task { [weak self] in
+            var next = end
+            while !Task.isCancelled {
+                do { try await Task.sleep(until: next, clock: .continuous) } catch { return }
+                // A cancelled waiter may resume after the next session was armed.
+                guard !Task.isCancelled, let self, let deadline = self.deadline else { return }
+                if deadline <= .now {
+                    self.wake = nil
+                    self.deadline = nil
+                    self.task = nil
+                    self.onExpiry()
+                    return
+                }
+                next = deadline
+                self.wake = next
+            }
+        }
+    }
+}
+
 /// Each peer owns its own transport, watchdog, rate limit and protocol state. It cannot
 /// grant permissions or route file channels. Only the primary receives a capture closure.
 @MainActor
@@ -1007,7 +1052,7 @@ private final class MacPeer {
     private var pending: (UUID, String)?
     private enum Stage { case review, config, stream, controller, closing }
     private var stage = Stage.closing
-    private var watchdog: Task<Void, Never>?
+    private lazy var watchdog = MacPeerWatchdog { [weak self] in self?.close() }
     private var work: Task<Void, Never>?
     private var idleTimer: Task<Void, Never>?
     private var pacingTimer: DispatchSourceTimer?
@@ -1307,7 +1352,7 @@ private final class MacPeer {
         pacingTimer = nil
         work?.cancel()
         work = nil
-        watchdog?.cancel()
+        watchdog.cancel()
         pauseWatch?.cancel()
         pauseWatch = nil
         displayPaused = false
@@ -1337,11 +1382,7 @@ private final class MacPeer {
     }
 
     private func timeout(_ seconds: TimeInterval) {
-        watchdog?.cancel()
-        watchdog = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
-            if !Task.isCancelled { self?.close() }
-        }
+        watchdog.arm(until: .now + .seconds(max(0, seconds)))
     }
 
     private func send(_ fields: [String: Any], final: Bool = false) {
@@ -2106,7 +2147,7 @@ private final class MacPeer {
                 if self.frames.written(number) { self.nextFrame() }
             }
         })
-        if number % 4 == 0 { send(["type": "ping"]) }
+        if frames.mediaPing(at: now) { send(["type": "ping"]) }
         if report || newPeak { event(.metrics(metrics)) }
     }
 }

@@ -25,10 +25,12 @@ public enum OfficeWire {
     /// Read exactly five bytes before allocating any payload storage. The header includes the kind.
     public static func header(_ bytes: Data) throws -> Header {
         guard bytes.count == headerLength else { throw Failure.invalidHeader }
-        let prefix = Array(bytes)
-        let length = prefix.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+        let start = bytes.startIndex
+        let high = (Int(bytes[start]) << 8) | Int(bytes[start + 1])
+        let low = (Int(bytes[start + 2]) << 8) | Int(bytes[start + 3])
+        let length = (high << 16) | low
         guard length >= 2 else { throw Failure.invalidLength }
-        guard let kind = Kind(rawValue: prefix[4]) else { throw Failure.unknownKind }
+        guard let kind = Kind(rawValue: bytes[start + 4]) else { throw Failure.unknownKind }
         let payloadBytes = length - 1
         guard payloadBytes <= (kind == .json ? jsonLimit : mediaLimit) else {
             throw Failure.invalidLength
@@ -106,9 +108,9 @@ public enum OfficeWire {
                                      device_kind: deviceKind?.rawValue))
     }
 
-    public static func pong() throws -> Data {
-        try jsonPacket(["type": "pong"])
-    }
+    private static let heartbeat = Result { try jsonPacket(["type": "pong"]) }
+
+    public static func pong() throws -> Data { try heartbeat.get() }
 
     /// Only an authenticated input-v1 stream may request the resize round trip.
     static func inputPong(_ payload: Data) throws -> Data {
@@ -122,7 +124,10 @@ public enum OfficeWire {
     }
 
     static func jsonPacket<T: Encodable>(_ value: T) throws -> Data {
-        let body = try JSONEncoder().encode(value)
+        try framedJSON(JSONEncoder().encode(value))
+    }
+
+    static func framedJSON(_ body: Data) throws -> Data {
         guard body.count <= jsonLimit else { throw Failure.invalidLength }
         let length = body.count + 1
         var packet = Data([UInt8((length >> 24) & 255), UInt8((length >> 16) & 255),

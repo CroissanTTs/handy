@@ -140,6 +140,10 @@ struct MacFrameWindow {
     private var retired: UInt32 = 0
     private var draining = false
     private var videoPending = false
+    private var awaitingMotionAck = false
+    private var reserveVideoSpace = false
+    private var lastFastVideoAck: TimeInterval?
+    private var shortenQueue = false
     private let pipelineVideo: Bool
     // A PC viewer can ACK a full H on its video surface before importing it
     // into a bitmap. Only the first pixel-bearing F needs that import.
@@ -193,6 +197,7 @@ struct MacFrameWindow {
     private var edit = EditPlan()
     private var lastEdit: TimeInterval?
     private var lastActivity: TimeInterval?
+    private var lastVideoPing: TimeInterval?
     private var waitingForIdlePong = false
 
     init(rateKbps: Int = 4096, sequence: UInt32 = 0, pipelineVideo: Bool = false,
@@ -213,6 +218,8 @@ struct MacFrameWindow {
         phase.reset()
         surfacePhase = SurfacePhase()
         videoPaidThrough = nil
+        lastFastVideoAck = nil
+        shortenQueue = false
         moving = false
         retryAnchor = nil
         lastPayload = .other
@@ -227,6 +234,12 @@ struct MacFrameWindow {
         let room = byteLimit - pendingBytes
         guard writing == nil, !draining, count < Self.maxFrames, room >= 24 else { return false }
         guard pipelineVideo, videoPending, cadence == .smooth, count >= 2 else { return true }
+        if shortenQueue && count >= 3 { return false }
+        // On a slow split stream the source advances several ticks per sample.
+        // A small P-picture at a turning point is a poor estimate for the next
+        // one. Keep a quarter of the byte window available before encoding.
+        // A partial ACK can reopen it without draining or resetting the GOP.
+        if reserveVideoSpace && room < byteLimit / 4 { return false }
         // Encoding a P picture that cannot be sent destroys its reference chain.
         // Stop before sampling when even the smaller of two recent pictures
         // would not fit. Cap the estimate at one tick so a large keyframe or
@@ -245,8 +258,18 @@ struct MacFrameWindow {
     }
 
     func remaining(at now: TimeInterval) -> TimeInterval {
-        let next = pending.isEmpty ? earliest : max(earliest, lastStart + spacing)
-        return max(0, next - now)
+        guard !pending.isEmpty else { return max(0, earliest - now) }
+        var interval = spacing
+        // Small scroll deltas take a fraction of a frame to transfer. Use the
+        // same single spare slot as video only while every outstanding packet
+        // is small. Never advance a byte deadline or the source cadence.
+        if pcTiles, cadence == .smooth, bytesPerSecond >= 4096 * 125,
+           !videoPending, !draining, (0.100...0.250).contains(lastPresentationDelay),
+           wheelBegan != nil, let lastWheel, (0..<0.5).contains(now - lastWheel),
+           pending.allSatisfy({ $0.bytes <= 2048 }) {
+            interval = lastPresentationDelay / Double(Self.maxFrames - 1)
+        }
+        return max(0, max(earliest, lastStart + interval) - now)
     }
 
     /// Only send early feedback on a fully presented canvas. Leave enough time
@@ -430,10 +453,26 @@ struct MacFrameWindow {
         } else if let deltaLimit, !delta || bytes > deltaLimit { throw MacHostIdentity.Failure.protocolError }
         waitingForMotionSurface = false
         let pipelined = video && pipelineVideo
-        let firstMotion = pipelined && videoPaidThrough == nil && responsive && expectsMotion(at: start)
+        let motionStart = pipelined && videoPaidThrough == nil && expectsMotion(at: start)
+        let firstMotion = motionStart && responsive
+        // A short desktop switch can finish within one round trip. Its
+        // previous still image says little about the size of the next P
+        // picture. Keep the normal limit until we hear about this burst.
+        if !pipelined || videoPaidThrough == nil { awaitingMotionAck = motionStart }
         draining = early != nil || retired == 0 ||
             (pipelined ? bytes > byteLimit : !delta || bytes > min(Self.maxDelta, byteLimit))
         videoPending = video
+        // Freeze the estimate on submission. A partial ACK during encoding
+        // may increase the delay estimate but must never take away credit.
+        let smoothVideo = pipelined && pcTiles && cadence == .smooth && bytesPerSecond >= 4096 * 125
+        reserveVideoSpace = smoothVideo && !awaitingMotionAck && lastPresentationDelay >= 0.100
+        // A previously quick stream can build up several stale pictures when
+        // capacity drops. Enter at four display ticks and release below two.
+        // A consistently long route needs the full pipeline. Do not carry a
+        // short delay observation beyond one ACK timeout or into a new stream.
+        if !smoothVideo { lastFastVideoAck = nil }
+        let recentlyFast = lastFastVideoAck.map { (0..<15).contains(now - $0) } ?? false
+        shortenQueue = recentlyFast && lastPresentationDelay >= (shortenQueue ? 2.0 : 4.0) / 60
         sequence &+= 1
         if pcTiles {
             if !delta { videoBase = video ? .surface : .none }
@@ -603,6 +642,8 @@ struct MacFrameWindow {
         // remaining(at:), canSample and deltaLimit still bound the next write.
         idleStart = pending.isEmpty || (cadence == .smooth && pipelineVideo) ? start : nil
         videoPaidThrough = nil
+        lastFastVideoAck = nil
+        shortenQueue = false
         phase.reset()
         surfacePhase = SurfacePhase()
         earliest = start + 0.125
@@ -611,6 +652,17 @@ struct MacFrameWindow {
         if let lastEdit, lastEdit >= start { _ = shortenIdleWait(after: lastEdit) }
         lastEdit = nil
         return idlePing(at: now)
+    }
+
+    mutating func mediaPing(at now: TimeInterval) -> Bool {
+        guard sequence.isMultiple(of: 4) else { return false }
+        // A split smooth stream already provides an ACK on presentation.
+        // Retain the first normal probe and the idle heartbeat interval.
+        // Input, pause and resize probes have their own independent fences.
+        guard pcTiles, cadence == .smooth, videoPending else { return true }
+        if let lastVideoPing, (0..<3).contains(now - lastVideoPing) { return false }
+        lastVideoPing = now
+        return true
     }
 
     mutating func idlePing(at now: TimeInterval) -> Bool {
@@ -643,6 +695,10 @@ struct MacFrameWindow {
             phase.observe(refreshUS, at: now)
         } else { phase.reset() }
         let reserve = videoPending && pipelineVideo ? 1 : 2
+        awaitingMotionAck = false
+        if videoPending && pcTiles && (0..<2.0 / 60).contains(now - sent) {
+            lastFastVideoAck = now
+        }
         retire(through: index, at: now)
         // Keep room for coalesced paints, with at least one free slot on long links.
         lastPresentationDelay = max(0, now - sent)
@@ -661,6 +717,8 @@ struct MacFrameWindow {
         phase.reset()
         surfacePhase = SurfacePhase()
         videoPaidThrough = nil
+        lastFastVideoAck = nil
+        shortenQueue = false
         moving = false
         retryAnchor = nil
         lastPayload = .other

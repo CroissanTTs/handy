@@ -7,6 +7,54 @@ import XCTest
 
 final class MacReceiverTests: XCTestCase {
     @MainActor
+    func testPeerWatchdogSharesOneWaitAcrossVideoWritesAndAcknowledgements() async throws {
+        let watchdog = MacPeerWatchdog { XCTFail("A moving deadline must not expire") }
+        defer { watchdog.cancel() }
+        let first = ContinuousClock.now + .seconds(15)
+        watchdog.arm(until: first)
+        let original = try XCTUnwrap(watchdog.task)
+        var replacements = 0
+        for frame in 0..<600 {
+            let sent = first + .microseconds(frame * 16_667)
+            for end in [sent, sent + .milliseconds(10)] {
+                watchdog.arm(until: end)
+                if watchdog.task != original { replacements += 1 }
+            }
+        }
+        XCTAssertEqual(replacements, 0)
+        XCTAssertFalse(original.isCancelled)
+        // The next outstanding frame may be due before the extended idle timeout.
+        watchdog.arm(until: first + .seconds(1))
+        XCTAssertEqual(watchdog.task, original)
+        watchdog.arm(until: first - .seconds(10))
+        XCTAssertTrue(original.isCancelled)
+        XCTAssertNotEqual(watchdog.task, original)
+    }
+
+    @MainActor
+    func testPeerWatchdogRechecksExpiryAndCannotCloseTheNextSession() async throws {
+        let expired = expectation(description: "Latest session expires once")
+        expired.assertForOverFulfill = true
+        var fires = [ContinuousClock.Instant]()
+        let watchdog = MacPeerWatchdog {
+            fires.append(.now)
+            expired.fulfill()
+        }
+        watchdog.arm(until: .now)
+        let stale = try XCTUnwrap(watchdog.task)
+        watchdog.cancel()
+        XCTAssertNil(watchdog.task)
+        watchdog.arm(until: .now)
+        let latest = ContinuousClock.now + .milliseconds(40)
+        watchdog.arm(until: latest)
+        await stale.value
+        await fulfillment(of: [expired], timeout: 2)
+        XCTAssertEqual(fires.count, 1)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(fires.first), latest)
+        XCTAssertNil(watchdog.task)
+    }
+
+    @MainActor
     func testSplitALPNRequiresAPinnedOptInAndNeverStartsAHostSession() async throws {
         let identity = try MacHostIdentity()
         let ready = expectation(description: "Local TLS listener ready")
