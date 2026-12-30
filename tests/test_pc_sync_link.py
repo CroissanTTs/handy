@@ -116,8 +116,9 @@ def test_ordinary_copy_and_paste_deliver_only_native_edges_and_sync_exactly_once
             view.clipboard_shortcut(67)
         # Physical C retains its scan code. The menu uses the virtual key.
         copy_code = 0x12e if mac else 67
-        wait_for(lambda: (copy_code, False) in keys(events))
-        assert keys(events)[-4:] == [(modifier, True), (copy_code, True), (copy_code, False), (modifier, False)]
+        # The receiver can finish C before releasing the modifier on the next event.
+        wait_for(lambda: len(keys(events)) >= 16)
+        assert keys(events)[12:] == [(modifier, True), (copy_code, True), (copy_code, False), (modifier, False)]
         remote.copy('丙')
         wait_for(lambda: local.value == '丙')
         local.copy('甲👋\n')
