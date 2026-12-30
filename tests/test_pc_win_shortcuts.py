@@ -1,7 +1,11 @@
 """Exercise only a fake HWND and a simulated shortcut callback. No hardware or UI."""
+import ctypes
+from types import SimpleNamespace
+
 import pytest
 
 from tests.test_pc_physical_keys import canvas
+from windows import pc_keymap as km
 from windows import pc_win_shortcuts as ws
 from windows.pc_controls import WindowMessages
 
@@ -46,6 +50,111 @@ def test_physical_spotlight_and_switcher_have_one_ordered_pair_each(win, key, sc
     assert not handler(key, True) and not handler(key, False)
     gate.stop()
     assert api.removed == [401]
+
+
+@pytest.mark.parametrize('win', [91, 92])
+@pytest.mark.parametrize('key,scan', [(188, 0x33), (190, 0x34), (191, 0x35), (219, 0x1a), (221, 0x1b)])
+@pytest.mark.parametrize('dispatch_down', [True, False])
+def test_delayed_window_cannot_deliver_command_up_before_punctuation(win, key, scan, dispatch_down):
+    """Simulate a quick chord with ordinary HWND messages awaiting dispatch."""
+    v, wire, gate, api = setup()
+    offer = api.filters[0]
+    ordinary = []
+    assert offer(win, True)
+    if dispatch_down:
+        gate.dispatch()
+    for vk, down in ((key, True), (key, False), (win, False)):
+        if not offer(vk, down):
+            ordinary.append((vk, down))
+    for vk, down in ordinary:
+        gate.dispatch()  # WindowMessages drains pending shortcuts before WM_KEYDOWN.
+        v.key(vk, scan << 16, down)
+    gate.dispatch()
+    assert wire == [(win, True), (0x100 | scan, True), (0x100 | scan, False), (win, False)]
+    assert not ordinary and not v.controls.keys
+
+
+@pytest.mark.parametrize('vk,code', km.OEM_VIRTUAL.items())
+def test_win_punctuation_pairs_once_even_when_win_lifts_first(vk, code):
+    v, wire, gate, api = setup()
+    offer = api.filters[0]
+    assert not offer(vk, True) and not offer(vk, False)
+    assert offer(92, True) and offer(vk, True) and offer(vk, True)
+    assert offer(92, False) and offer(vk, False)
+    assert not wire
+    gate.dispatch()
+    assert wire == [(92, True), (code, True), (92, False), (code, False)]
+    assert not offer(vk, False) and not v.controls.keys
+
+
+@pytest.mark.parametrize('cancel', [True, False])
+def test_localized_win_punctuation_uses_down_scan_for_mapping_and_release(cancel):
+    v, wire, gate, api = setup({92: 91, 0x127: 0x135})
+    offer = api.filters[0]
+    # Layout reports VK_OEM_COMMA at the usual US semicolon position.
+    assert offer(92, True) and offer(188, True, scan=0x27)
+    gate.dispatch()
+    if cancel:
+        gate.cancel()
+        assert not offer(188, False) and not offer(92, False)
+    else:
+        assert offer(188, False) and offer(92, False)
+        gate.dispatch()
+    assert wire == [(91, True), (0x135, True), (0x135, False), (91, False)]
+    assert not v.controls.keys
+
+
+def test_punctuation_stays_local_outside_win_chord_and_during_composition():
+    v, wire, gate, api = setup()
+    offer = api.filters[0]
+    gate.win_enabled = False
+    gate.alt_escape = True
+    assert not offer(91, True) and not offer(188, True)
+    gate.win_enabled = True
+    assert offer(91, True)
+    gate.allowed = lambda: False
+    assert not offer(188, True)
+    gate.cancel()
+    gate.allowed = lambda: True
+    assert not offer(188, True) and not offer(188, False)
+    assert not wire and not v.controls.keys
+
+
+def test_synthetic_native_callback_preserves_win_comma_and_ignores_other_input(monkeypatch):
+    # Run the actual message filter with an in-memory KBDLLHOOKSTRUCT prefix.
+    # Never register a hook, activate a real window or inject keystrokes.
+    monkeypatch.setattr(ws, 'w', SimpleNamespace(DWORD=ctypes.c_uint32))
+    v, wire = canvas()
+    api = ws._Windows.__new__(ws._Windows)
+    api.root, api.handles, api.module = 101, [103], None
+    api.owns_focus = lambda *_: True
+    api.prototype = lambda callback: callback
+    api.attach = lambda *_: 1
+    api.remove = lambda *_: None
+    api.next = lambda *_: 0
+    gate = ws.WinShortcuts(101, [103], v.key, api=api)
+    assert gate.start()
+
+    def send(vk, scan, down=True, flags=0):
+        data = (ctypes.c_uint32 * 3)(vk, scan, flags)
+        return api.callback(0, 0x100 if down else 0x101, ctypes.addressof(data))
+
+    assert not send(188, 0x33) and not send(188, 0x33, False)
+    assert send(91, 0x5b, flags=1)
+    assert not send(188, 0x33, flags=0x10)
+    assert not send(188, 0x33, flags=0x02)
+    assert not send(0xe5, 0x33)  # VK_PROCESSKEY belongs to the IME.
+    assert send(188, 0x33) and send(188, 0, False)
+    assert send(188, 0x27) and send(188, 0, False)
+    assert send(91, 0x5b, False, 1)
+    assert not wire
+    gate.dispatch()
+    assert wire == [(91, True), (0x133, True), (0x133, False),
+                    (0x127, True), (0x127, False), (91, False)]
+    api.owns_focus = lambda *_: False
+    assert not send(91, 0x5b) and not send(188, 0x33)
+    assert not v.controls.keys and not gate.pending
+    gate.stop()
 
 
 def test_up_in_reverse_order_and_custom_sides_use_existing_layout():

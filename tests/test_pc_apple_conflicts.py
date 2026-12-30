@@ -292,7 +292,7 @@ def test_spotlight_reaches_the_synthetic_input_sink_in_order(service, monkeypatc
             assert desk.split_input == split and desk.receiver.platform == 'macos'
             expected = []
             for win in (91, 92):
-                for vk, code in ((32, 0x139), (9, 0x10f)):
+                for vk, code in ((32, 0x139), (9, 0x10f), (188, 0x133)):
                     for key, down in ((win, True), (vk, True), (vk, False), (win, False)):
                         assert api.filters[0](key, down)
                     gate.dispatch()
@@ -339,7 +339,8 @@ def test_mac_menu_spotlight_and_spaces_over_tls(service, monkeypatch, split, tmp
             assert desk.presented(desk.frames.get(timeout=5)[0])
             assert desk.split_input == split and desk.receiver.platform == 'macos'
             expected = []
-            for label, codes in (('聚焦搜索', (91, 32)), ('左侧桌面', (17, 37)), ('右侧桌面', (17, 39))):
+            for label, codes in (('聚焦搜索', (91, 32)), ('当前应用设置', (91, 0x133)),
+                                 ('左侧桌面', (17, 37)), ('右侧桌面', (17, 39))):
                 viewer.chord(menu[label])
                 expected.extend(dict(type='key', code=code, down=down) for down in (True, False)
                                 for code in (codes if down else reversed(codes)))

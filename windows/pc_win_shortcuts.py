@@ -1,19 +1,22 @@
 """Route shell shortcuts only for the foreground remote control surface.
 
 Windows handles language switching before WM_KEYDOWN reaches the client. A
-foreground-only filter withholds the two logo keys from the shell. Space and
-Tab follow the same queue only as part of that chord. All text, IME, letters
-and other keys still go through the viewer's normal window procedure. Alt
+foreground-only filter withholds the two logo keys from the shell. Space,
+Tab and punctuation follow the same queue only as part of that chord.
+Ordinary typing, IME and letters still go through the window procedure. Alt
 also stays on that path. Only its Esc chord needs protection from task cycling.
 """
 from collections import deque
 import ctypes as c
 from ctypes import wintypes as w
 
+from windows.pc_keymap import OEM_VIRTUAL
+
 
 _WIN = (91, 92)
 _ESC = 27
-_SCAN = {91: 0x15b, 92: 0x15c, 32: 0x39, 9: 0x0f, _ESC: 0x01}
+_SCAN = {91: 0x15b, 92: 0x15c, 32: 0x39, 9: 0x0f, _ESC: 0x01,
+         **{vk: code & 0xff for vk, code in OEM_VIRTUAL.items()}}
 
 
 class WinShortcuts:
@@ -42,7 +45,8 @@ class WinShortcuts:
         try:
             if self.api is None:
                 self.api = _Windows(self.root, self.handles)
-            self._hook = self.api.install(lambda vk, down, alt=False: self._offer(epoch, vk, down, alt))
+            self._hook = self.api.install(
+                lambda vk, down, alt=False, scan=0: self._offer(epoch, vk, down, alt, scan))
         except (OSError, AttributeError):
             self._hook = None
         return self.active
@@ -62,14 +66,14 @@ class WinShortcuts:
         self._pending.clear()
         self._held.clear()
         while self._delivered:
-            vk, _ = self._delivered.popitem()
-            self.key(vk, _SCAN[vk] << 16, False)
+            vk, scan = self._delivered.popitem()
+            self.key(vk, scan << 16, False)
 
     def _focused(self):
         return (self.active and not self.failed and (self.allowed is None or self.allowed())
                 and self.api.owns_focus(self.root, self.handles))
 
-    def _offer(self, epoch, vk, down, alt):
+    def _offer(self, epoch, vk, down, alt, scan):
         if epoch is not self._epoch or vk not in _SCAN or not self._focused():
             return False
         if vk == _ESC:
@@ -88,7 +92,12 @@ class WinShortcuts:
         if len(self._pending) >= 64:
             self.failed = True  # The viewer releases any held keys in poll().
             return False
-        self._pending.append((vk, down))
+        # A queued Win-up can overtake punctuation delivered later as WM_KEYDOWN
+        # or converted to text by the local IME. Keep the entire chord in order.
+        # OEM virtual keys depend on layout. Preserve the physical down position.
+        if vk not in OEM_VIRTUAL or not 0 < scan < 0x7f:
+            scan = _SCAN[vk]
+        self._pending.append((vk, down, scan))
         if down:
             self._held.add(vk)
         else:
@@ -112,12 +121,12 @@ class WinShortcuts:
             # has reached our HWND. Keep Esc behind its real, sided modifier.
             if before_alt_down and self._pending[0][0] == _ESC:
                 return
-            vk, down = self._pending.popleft()
+            vk, down, scan = self._pending.popleft()
             if down:
-                self._delivered[vk] = True
+                self._delivered[vk] = scan
             else:
-                self._delivered.pop(vk, None)
-            self.key(vk, (_SCAN[vk] << 16) | ((1 << 29) if vk == _ESC else 0), down)
+                scan = self._delivered.pop(vk, scan)
+            self.key(vk, (scan << 16) | ((1 << 29) if vk == _ESC else 0), down)
 
 
 class _ThreadInfo(c.Structure):
@@ -166,8 +175,10 @@ class _Windows:
                     vk = w.DWORD.from_address(address).value
                     if vk in _SCAN:
                         flags = w.DWORD.from_address(address + 8).value
-                        if not flags & 0x12 and handler(vk, message in (0x100, 0x104), bool(flags & 0x20)):
-                            return 1
+                        if not flags & 0x12:
+                            scan = w.DWORD.from_address(address + 4).value if vk in OEM_VIRTUAL else 0
+                            if handler(vk, message in (0x100, 0x104), bool(flags & 0x20), scan):
+                                return 1
             except Exception:
                 pass  # A callback failure must leave the keyboard local.
             return self.next(None, code, message, address)
