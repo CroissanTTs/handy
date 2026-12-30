@@ -22,6 +22,28 @@ def video_due(n, clocked):
     return n * .225 + (n % 31) / (31 * 60) if clocked else n * .225
 
 
+def recovery_report(ready, changes):
+    """Use actual cutovers and receiver times, in seconds from the 16 s start."""
+    if (len(changes) != 2 or not 4 <= changes[0] < 5 or not 10 <= changes[1] < 11
+            or not ready or not 0 <= ready[0] <= ready[-1] < 16
+            or any(not a < b for a, b in zip(ready, ready[1:]))):
+        raise ValueError("Invalid bandwidth recovery timeline")
+    drop, restore = changes
+    bounds = (0, drop, restore, restore + 1, 16)
+    counts = [sum(a <= t < b for t in ready) for a, b in zip(bounds, bounds[1:])]
+    if not all(counts):
+        raise ValueError("No frames in a bandwidth interval")
+    # Do not count the straddling gap or declare recovery on one queued frame.
+    streak = 0
+    for i, (a, b) in enumerate(zip(ready, ready[1:])):
+        streak = streak + 1 if a >= restore and b - a <= .025 else 0
+        if streak == 10:
+            latency = (ready[i - 9] - restore) * 1000
+            return (f"video16 drop_s={drop:.4f} restore_s={restore:.4f} "
+                    f"frames={','.join(map(str, counts))} smooth_ms={latency:.2f}")
+    raise ValueError("No sustained recovery after bandwidth restoration")
+
+
 def surface_report(source, records, observed, *, weak=False):
     """Check which encoder path actually produced the frames accepted during the 16 s window."""
     # With 180 ms RTT, even eight instantaneous ACKs per round trip cannot

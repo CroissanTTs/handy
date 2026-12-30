@@ -6,6 +6,22 @@ from scripts.apple_video_trace import Receipt, feedback_rows, motion_trace, sche
 MS = 1_000_000
 
 
+def test_recovery_starts_after_restore_and_needs_ten_consecutive_intervals():
+    from scripts.apple_video_trace import recovery_report
+
+    # A burst straddling the restore and an isolated gap must not count.
+    ready = [0.2, 3.99, 4.1, 5.1, 9.9, 9.99, 10.01, 10.03, 10.05]
+    ready += [10.1 + n * 0.016 for n in range(11)] + [11.0, 15.9]
+    line = recovery_report(ready, [4.0, 10.0])
+    assert 'frames=2,4,14,2' in line
+    assert 'smooth_ms=100.00' in line
+    for broken in [ready[:-3], ready[::-1], [*ready, 16.0]]:
+        with pytest.raises(ValueError):
+            recovery_report(broken, [4.0, 10.0])
+    with pytest.raises(ValueError):
+        recovery_report(ready, [4.0])
+
+
 def test_slow_video_distinguishes_unsent_from_unobserved_before_failing_the_marker_gate():
     from scripts.apple_video_trace import video_progress
     submitted = [[m, n, 0, 0, 0, t * MS, size] for m, n, t, size in (

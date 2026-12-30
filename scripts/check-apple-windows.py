@@ -231,6 +231,8 @@ def main():
     parser.add_argument("--weak-link", action="store_true",
                         help="use 180 ms RTT and 1800 kbps downstream for PC video, RC 32/33/35 release motion "
                              "or RC 35 release video with --display-clock")
+    parser.add_argument("--bandwidth-drop", action="store_true",
+                        help="reduce RC 35 video downstream from 10 to 1.8 Mbps for seconds 4–10, RTT stays 4 ms")
     parser.add_argument("--prepared-motion", action="store_true",
                         help="use the 16-frame ping-pong source from Windows video_path_probe")
     parser.add_argument("--hidden-pad", action="store_true",
@@ -316,9 +318,13 @@ def main():
     if args.pc_phase is not None and (not args.rc15_video_mobile or not args.prepared_motion
                                       or film[1] not in ("auto", "view")):
         parser.error("--pc-phase requires --rc15-video-mobile LAB auto|view --prepared-motion")
-    weak_motion = (args.weak_link and args.rc15 and args.release_motion and (
-        (host_rc in (32, 33, 35) and args.sessions_only == "motion")
-        or (host_rc == 35 and args.sessions_only == "video" and args.display_clock)))
+    timed_video = (args.rc15 and host_rc == 35 and args.release_motion
+                   and args.sessions_only == "video" and args.display_clock)
+    if args.bandwidth_drop and (not timed_video or args.weak_link):
+        parser.error("--bandwidth-drop requires RC 35 release video with --display-clock and without --weak-link")
+    timed_gesture = (args.rc15 and args.release_motion and host_rc in (32, 33, 35)
+                     and args.sessions_only == "motion")
+    weak_motion = args.weak_link and (timed_video or timed_gesture)
     if args.weak_link and not (film or weak_motion):
         parser.error("--weak-link requires PC video, RC 32/33/35 release motion or RC 35 release video with --display-clock")
     if args.prepared_motion and not film:
@@ -357,7 +363,7 @@ def main():
                  "HANDY_PC_RC24_FIXTURE", "HANDY_PC_RC26_FIXTURE", "HANDY_PC_RC27_FIXTURE", "HANDY_PC_RC28_FIXTURE", "HANDY_PC_MOTION_FIXTURE", "HANDY_RELEASE_MOTION",
                  "HANDY_MOTION_HOST", "HANDY_MOTION_GESTURE", "HANDY_PC_VIDEO16_FIXTURE", "HANDY_PC_VIDEO_CLOCK",
                  "HANDY_PC_TIMER_ONLY", "HANDY_PC_SOURCE_AGE_MS", "HANDY_PC_SYNTHETIC_SURFACE", "HANDY_PC_ONSET",
-                 "HANDY_PC_PRELOAD_AV", "HANDY_PC_MOTION_WEAK",
+                 "HANDY_PC_PRELOAD_AV", "HANDY_PC_MOTION_WEAK", "HANDY_PC_BANDWIDTH_DROP",
                  "HANDY_TABS_HOST", "HANDY_TABS_VIEWER", "HANDY_LOCK_HOST", "HANDY_CARET_HOST", "HANDY_CARET_MODE"):
         os.environ.pop(flag, None)
     if host_selected:
@@ -467,6 +473,8 @@ def main():
                     os.environ["HANDY_RELEASE_MOTION"] = "1"
                     if weak_motion:
                         os.environ["HANDY_PC_MOTION_WEAK"] = "1"
+                    if args.bandwidth_drop:
+                        os.environ["HANDY_PC_BANDWIDTH_DROP"] = "1"
                     if args.sessions_only == "video":
                         os.environ["HANDY_PC_VIDEO16_FIXTURE"] = "1"
                         if args.display_clock:

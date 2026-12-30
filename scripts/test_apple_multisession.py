@@ -9,7 +9,8 @@ import pytest
 
 from scripts.apple_pause_trace import PauseTrace
 from scripts.apple_video_trace import (EncoderTrace, Receipt, SurfaceClock, feedback_rows, motion_trace,
-                                       scheduling_bounds, summarize, surface_report, video_due, video_progress)
+                                       recovery_report, scheduling_bounds, summarize, surface_report,
+                                       video_due, video_progress)
 from scripts.test_apple_loopback import ROOT, mac_test_command
 from tests.test_office_server import service
 from tests.test_office_session_v3 import setup
@@ -357,7 +358,7 @@ def video_link(stack, monkeypatch, port, *, weak=False):
     return link.up
 
 
-def video16_response(viewer, downlink, *, weak=False):
+def video16_response(viewer, downlink, *, weak=False, drop=False):
     """Match RC 24's 16-second moving gradient, 71 inputs, and TLS byte window.
 
     Acknowledgement follows synchronous consumption, without a GUI or display
@@ -387,6 +388,8 @@ def video16_response(viewer, downlink, *, weak=False):
     assert before <= time.clock_gettime_ns(time.CLOCK_UPTIME_RAW) <= time.perf_counter_ns()
     sends, decoded, gaps, decode_ms, receipts = [], {}, [], [], {}
     observed = []
+    timeline, changes = [], []
+    limits = [(4, 1800), (10, 10_000)] if drop else []
     clocked = os.environ.get("HANDY_PC_VIDEO_CLOCK") == "1"
     previous = None
     start = time.perf_counter()
@@ -400,13 +403,21 @@ def video16_response(viewer, downlink, *, weak=False):
         now = time.perf_counter()
         if now >= drain or (now >= end and 71 in decoded):
             break
+        if limits and now >= start + limits[0][0]:
+            # Change only future serialization. Do not flush either socket,
+            # move the propagation deadline or recreate the decoder.
+            with downlink.lock:
+                downlink.kbps = limits.pop(0)[1]
+                changes.append(time.perf_counter() - start)
+            continue
         due = start + video_due(len(sends), clocked) if len(sends) < 71 else (end if now < end else drain)
         if now >= due:
             sends.append(now)
             viewer.send(dict(type="pointer_wheel", x=400, y=400, vertical=120, horizontal=0))
             continue
         try:
-            frame = viewer.frames.get(timeout=due - now)
+            wake = min(due, start + limits[0][0]) if limits else due
+            frame = viewer.frames.get(timeout=wake - now)
         except Empty:
             continue
         ready = time.perf_counter()
@@ -431,6 +442,8 @@ def video16_response(viewer, downlink, *, weak=False):
         previous = ready
         frames += 1
         observed.append(frame[0])
+        if drop:
+            timeline.append(ready - start)
         decode_ms.append(duration * 1000)
     delays = [1000 * (seen - sends[n - 1]) for n, seen in decoded.items()]
     assert len(sends) == 71 and frames > 1 and delays and min(delays) >= 0
@@ -442,6 +455,8 @@ def video16_response(viewer, downlink, *, weak=False):
     peak, session_peak = measures.video_peaks(delivered, start, end)
     assert rate > 0 and 0 < peak <= session_peak
     link = "rtt_ms=180 cap_mbps=1.8" if weak else "rtt_ms=4 cap_mbps=10"
+    if drop:
+        link = "rtt_ms=4 cap_mbps=10/1.8/10"
     p95_feedback = p95(delays) if len(delays) == 71 else "incomplete"
     print(f"video16 {link} ack={frames} decoder_hz={frames/16:.2f} "
           f"markers={len(delays)}/71 feedback_p95_ms={p95_feedback} decode_p95_ms={p95(decode_ms)} "
@@ -450,6 +465,8 @@ def video16_response(viewer, downlink, *, weak=False):
     if weak and 71 in decoded:
         print(f"video16 final_feedback_ms={1000*(decoded[71] - sends[-1]):.2f} "
               f"beyond_window_ms={1000*max(0, decoded[71] - end):.2f}", flush=True)
+    if drop:
+        print(recovery_report(timeline, changes), flush=True)
     return receipts, observed
 
 
@@ -502,7 +519,8 @@ def test_windows_motion_mac(tmp_path, monkeypatch, gesture):
         assert viewer.presented(first[0]) and viewer.split_input and viewer.dict_tiles
         if gesture == "video16":
             import json
-            receipts, observed = video16_response(viewer, downlink, weak=weak)
+            drop = os.environ.get("HANDY_PC_BANDWIDTH_DROP") == "1"
+            receipts, observed = video16_response(viewer, downlink, weak=weak, drop=drop)
             (tmp_path / "end").touch()
             viewer.cancel()
             task.result(timeout=5)
@@ -526,10 +544,10 @@ def test_windows_motion_mac(tmp_path, monkeypatch, gesture):
                 print(f"video16 pacing={mode}", flush=True)
                 # On a slow link the process counter snapshots may refer to
                 # source ticks outside the fixed interval at the receiver.
-                print(clock.report(submitted, observed, None if weak else snapshots), flush=True)
+                print(clock.report(submitted, observed, None if weak or drop else snapshots), flush=True)
                 if source := os.environ.get("HANDY_PC_SYNTHETIC_SURFACE"):
                     paths = json.loads((tmp_path / "surfaces.json").read_text())
-                    print(surface_report(source, paths, observed, weak=weak), flush=True)
+                    print(surface_report(source, paths, observed, weak=weak or drop), flush=True)
                     encoder = EncoderTrace(json.loads((tmp_path / "encoder.json").read_text()),
                                            json.loads((tmp_path / "processed.json").read_text()))
             rows = feedback_rows(submitted, receipts, clock=clock, encoder=encoder)

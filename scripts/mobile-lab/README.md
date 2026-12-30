@@ -704,9 +704,12 @@ Mac 发端与 RC 35 收端在本机单独运行。使用 [97 的同一组标记]
 ```sh
 nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-35 --sessions-only video --release-motion --display-clock --synthetic-surface opaque
 nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-35 --sessions-only video --release-motion --display-clock --synthetic-surface opaque --weak-link
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-35 --sessions-only video --release-motion --display-clock --synthetic-surface opaque --bandwidth-drop --source-age-ms 8
 ```
 
 弱网下仍协商自动档 4096 kbps，链路为 180 ms 往返、下行 1800 kbps。只统计 16 秒内实际取帧，末次反馈允许额外等待 2 秒。先看未提交的输入画面标记 `unsent` 和已提交但未取到的标记 `unobserved`，再看相邻提交间隔至少 100 ms 的次数 `send_stalls`。缺失标记时测试失败。弱网帧数受确认窗口限制，保留完整的标记和图源检查，进程开销只在常规链路对比。
+
+`--bandwidth-drop` 单独运行，往返时间固定为 4 ms。下行从 10 Mbps 在第 4 秒降到 1.8 Mbps，第 10 秒恢复。保留已排队的数据和解码器。按实际切换时间分为降速前、限速期间、恢复后首秒、余下时间四段。`frames` 报告各段取帧数。`smooth_ms` 是恢复后第一段连续 10 个取帧间隔均不超过 25 ms 的起点距恢复时刻的时间。单张积压画面到达不算恢复。四段中有空段、未持续恢复或 71 次操作有缺失都判失败。
 
 ## Apple 96 与 Windows RC 34、35
 

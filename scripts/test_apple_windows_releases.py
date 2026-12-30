@@ -117,9 +117,14 @@ def test_weak_motion_is_an_explicit_release_check(monkeypatch, rc):
     assert 'HANDY_SYNC_RC33' not in os.environ
 
 
-def test_weak_video_requires_the_rc35_release_display_clock(monkeypatch):
-    args = ['--rc15', '--rc15-35', '--sessions-only', 'video', '--release-motion', '--display-clock', '--weak-link']
-    assert select(monkeypatch, args) == runner['REVIEWED_015_RC35']
+@pytest.mark.parametrize("link", ["--weak-link", "--bandwidth-drop"])
+def test_slow_video_requires_the_rc35_release_display_clock(monkeypatch, link):
+    args = ['--rc15', '--rc15-35', '--sessions-only', 'video', '--release-motion', '--display-clock', link]
+    flag = "HANDY_PC_BANDWIDTH_DROP"
+    assert select(monkeypatch, args, inherited={flag: '1'}) == runner['REVIEWED_015_RC35']
+    assert flag not in os.environ
+    with pytest.raises(SystemExit):
+        select(monkeypatch, [*args[:-1], '--weak-link', '--bandwidth-drop'])
     for skip in ('--release-motion', '--display-clock'):
         with pytest.raises(SystemExit):
             select(monkeypatch, [arg for arg in args if arg != skip])
