@@ -1,6 +1,20 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。97 的对照版本为 Windows 0.15 RC 35 和 Android 0.15 RC 38。按每台设备实际运行的构建号选记录页，旧版结果分别保存。见 [Apple 使用说明](apple-prototype.md#apple-97-的性能与稳定性)和[跨端进度](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。98 的对照版本为 Windows 0.15 RC 37 和 Android 0.15 RC 38。按每台设备实际运行的构建号选记录页，旧版结果分别保存。见 [Apple 使用说明](apple-prototype.md#apple-98-的内存与性能)和[跨端进度](collaboration/apple-status.json)。
+
+## Apple 98 实机检查
+
+[iPad 控制 Mac](collaboration/handy-device-check.html#apple98-pad-rc37a38) · [iPad 控制 Windows](collaboration/handy-device-check.html#apple98-padpc-rc37a38) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple98-phone-rc37a38) · [iPhone 控制 Windows](collaboration/handy-device-check.html#apple98-phonepc-rc37a38)
+
+[Windows 控制 Mac](collaboration/handy-device-check.html#apple98-pcmac-rc37a38) · [Mac 控制 Windows](collaboration/handy-device-check.html#apple98-macpc-rc37a38) · [Android 控制 Mac](collaboration/handy-device-check.html#apple98-androidmac-rc37a38) · [Android 控制 Windows 对照](collaboration/handy-device-check.html#apple98-androidpc-rc37a38)
+
+可单独验证[移动 95 控制 Mac 98](collaboration/handy-device-check.html#apple95mac98-pad-rc37a38)或[移动 98 控制 Mac 94](collaboration/handy-device-check.html#apple98mac94-pad-rc37a38)。延续下方 97 的视频、滚动、切换和粘贴检查，增加以下三项。
+
+1. 在相同分辨率和画质下分别记录受控端与控制端的内存起点、滚动和编辑时的持续值、播放视频后的峰值。停止播放后只移动光标，再局部编辑。确认画面、光标及文字正确。
+2. 静置 5 秒，切换到另一台电脑再返回，断开后再等 5 秒。连续三轮记录同一进程的物理占用，检查是否逐轮累积。移动端另测退到后台并返回，确认恢复时画面连续，首次输入只生效一次。
+3. Windows RC 37 控制 Mac 时分别从菜单和实体键盘执行当前应用设置，在测试文本中核对左右 Win 键组合、切换空间、长按与松开后的状态。检查断开重连后没有残留修饰键。
+
+详见[98 的隔离对照和测量范围](collaboration/handy-98.md)。发布前仍需同一轮实机达到每秒 60 帧、总下行低于 700 KB/s、操作到可见反馈低于 30 毫秒。只保存脱敏结果。
 
 ## Apple 97 实机检查
 

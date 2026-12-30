@@ -2,6 +2,12 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
+## Apple 98 的内存与性能
+
+98 延续标准版，保留配对、权限和画质设置。Mac 共享桌面时复用符合条件的采集帧和图块，减少滚动和编辑中的整屏复制。Mac、iPhone 和 iPad 接收画面时推迟分配备用画布，空闲、切入后台或收到内存压力通知时释放可重建的缓冲区。仍在显示的画面和下一帧需要的解码数据会保留。
+
+移动端最低支持 iOS 和 iPadOS 15。沿用原安装标识的 iPad 覆盖包与标准包功能相同。见[内存与性能对照](collaboration/handy-98.md)和[98 实机检查](apple-first-release.md#apple-98-实机检查)。独立进程的内存数字仅覆盖对应的处理环节，完整应用需在设备上另测。
+
 ## Apple 97 的性能与稳定性
 
 97 沿用标准版的配对、授权、画质和操作界面，无需重新设置。Mac 共享桌面时会根据已显示画面的确认速度调整发送节奏。带宽突然下降时减少排队，在长往返网络上为下一张压缩画面留出空间。桌面切换刚开始时仍按原节奏发送。连续视频减少额外心跳，静止时继续保活。
