@@ -192,7 +192,7 @@ final class MacDisplayFeedTests: XCTestCase {
     @available(macOS 14, *)
     @MainActor
     private func desktop(_ width: Int, height: Int = 131, change: Int? = nil,
-                         padding: UInt8 = 0, alpha: UInt8 = 255) throws -> MacDisplayRaster {
+                         padding: UInt8 = 0, alpha: UInt8 = 255, nonOpaqueAt: Int? = nil) throws -> MacDisplayRaster {
         var out: CVPixelBuffer?
         let settings = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
                         kCVPixelBufferBytesPerRowAlignmentKey: 64 as CFNumber] as CFDictionary
@@ -212,9 +212,53 @@ final class MacDisplayFeedTests: XCTestCase {
                 let p = row.assumingMemoryBound(to: UInt32.self)
                 for x in 0..<width { p[x] = UInt32(alpha) << 24 | 0x0030_2010 }
                 if change == y { p[width - 1] ^= 1 }
+                if y == height - 1, let nonOpaqueAt { p[nonOpaqueAt] &= 0xfeff_ffff }
             }
         }
         return try MacDisplayRaster(buffer: buffer, width: width, height: height)
+    }
+
+    @MainActor
+    func testReadOnlyOfficeCapturePreservesStrideAndRejectsEveryNonOpaqueEdge() async throws {
+        guard #available(macOS 14, *) else { throw XCTSkip("Requires macOS 14") }
+        for w in [1280, 1281] {
+            let h = 720
+            let encoder = MacFrameEncoder(strategy: .auto, dictionary: true, cadence: .smooth)
+            let decoder = PCDecoder(dictionary: true)
+            func page(_ y: Int?, padding: UInt8 = 7, alphaAt: Int? = nil) throws -> HostPicture {
+                try HostPicture(raster: desktop(w, height: h, change: y, padding: padding,
+                                                nonOpaqueAt: alphaAt), cursor: nil)
+            }
+            let initial = try page(nil)
+            let first = try await encoder.encode(initial, sequence: 1, at: 1)
+            _ = try decoder.decode(.visual, XCTUnwrap(first).wire.dropFirst(5))
+            let edited = try page(h - 1, padding: 99)
+            let next = try await encoder.encode(edited, sequence: 2, at: 1.02, lastInput: 1.02)
+            let frame = try XCTUnwrap(decoder.decode(.tiles, XCTUnwrap(next).wire.dropFirst(5)))
+            let original = try MacTestPicture.rgba(frame.image)
+            let native = await encoder.retainedReferenceCanvasBytes
+            let scratch = await encoder.retainedScratchBytes
+            XCTAssertEqual(native + scratch, 0)
+            let repeatPage = try page(h - 1, padding: 255)
+            let duplicate = try await encoder.encode(repeatPage, sequence: 3, at: 1.04)
+            XCTAssertNil(duplicate)
+            do {
+                _ = try await encoder.encode(initial, sequence: 3, at: 1.06, deltaLimit: 24, earlyEdit: true)
+                XCTFail("An unsent pixel must not replace the previous image")
+            } catch is MacFrameEncoder.NeedsDrain {}
+            let still = try await encoder.encode(repeatPage, sequence: 3, at: 1.07)
+            XCTAssertNil(still)
+            for (i, x) in [0, 3, 14, w - 1].enumerated() {
+                let sequence = UInt32(3 + i)
+                let changed = try page(i, alphaAt: x)
+                let time = 1.08 + Double(i) * 0.02
+                let result = try await encoder.encode(changed, sequence: sequence, at: time, lastInput: time)
+                _ = try XCTUnwrap(decoder.decode(.tiles, XCTUnwrap(result).wire.dropFirst(5)))
+                let bytes = await encoder.retainedReferenceCanvasBytes
+                XCTAssertEqual(bytes, w * h * 4)
+            }
+            XCTAssertEqual(try MacTestPicture.rgba(frame.image), original)
+        }
     }
 
     @MainActor

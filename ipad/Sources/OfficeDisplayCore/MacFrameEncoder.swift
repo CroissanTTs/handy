@@ -170,25 +170,32 @@ actor MacFrameEncoder {
         try writeNative(raster, into: context, comparing: nil) != nil
     }
 
-    static func writeNative(_ raster: MacDisplayRaster, into context: CGContext,
-                            comparing reference: CGContext?) throws -> NativeWrite? {
+    private static func nativeBytes(_ raster: MacDisplayRaster) -> CFData? {
         let image = raster.image
         let w = image.width, h = image.height, pitch = image.bytesPerRow
         let order = CGBitmapInfo.byteOrder32Little.rawValue
         guard (1...4096).contains(w), (1...4096).contains(h),
-              w == context.width, h == context.height,
               image.bitsPerComponent == 8, image.bitsPerPixel == 32,
               pitch == w * 4 || (pitch == raster.surfaceRowBytes && pitch > w * 4 &&
                   pitch <= 4096 * 4 && pitch.isMultiple(of: 4)),
               image.alphaInfo == .noneSkipFirst || image.alphaInfo == .premultipliedFirst,
               image.bitmapInfo.rawValue == order | image.alphaInfo.rawValue,
               image.colorSpace?.name == CGColorSpace.sRGB, image.decode == nil, image.utType == nil,
+              let data = image.dataProvider?.data, CFDataGetLength(data) == pitch * h else { return nil }
+        return data
+    }
+
+    static func writeNative(_ raster: MacDisplayRaster, into context: CGContext,
+                            comparing reference: CGContext?) throws -> NativeWrite? {
+        let image = raster.image
+        let w = image.width, h = image.height, pitch = image.bytesPerRow
+        let order = CGBitmapInfo.byteOrder32Little.rawValue
+        guard w == context.width, h == context.height,
               context.bitsPerPixel == 32, (w * 4...4096 * 4).contains(context.bytesPerRow),
               context.bytesPerRow.isMultiple(of: 4),
               context.bitmapInfo.rawValue == order | CGImageAlphaInfo.noneSkipFirst.rawValue,
               context.colorSpace?.name == CGColorSpace.sRGB,
-              let data = image.dataProvider?.data, CFDataGetLength(data) == pitch * h,
-              let bytes = CFDataGetBytePtr(data) else { return nil }
+              let data = nativeBytes(raster), let bytes = CFDataGetBytePtr(data) else { return nil }
         // Full equality against an opaque reference also proves the alpha
         // byte. Differences (including skip bytes) still go through normal
         // channel conversion. Padding never belongs to the visible rectangle.
@@ -261,6 +268,7 @@ actor MacFrameEncoder {
         private enum Storage {
             case canvas(CGContext)
             case surface(SurfaceMapping)
+            case readOnly(CFData)
         }
 
         private let storage: Storage
@@ -288,7 +296,48 @@ actor MacFrameEncoder {
             switch storage {
             case .canvas(let context): return UnsafeRawPointer(context.data!)
             case .surface(let mapping): return UnsafeRawPointer(mapping.base)
+            case .readOnly(let bytes): return UnsafeRawPointer(CFDataGetBytePtr(bytes)!)
             }
+        }
+
+        // A full immutable capture can supply comparison and tile pixels.
+        // An unchanged region already has the reference's canonical high
+        // bytes. For small edits, check opacity only in the damaged tiles.
+        init?(reading raster: MacDisplayRaster, comparing reference: Bitmap, changes: inout [Region]?) {
+            let image = raster.image
+            guard reference.mapping == nil, reference.width == image.width, reference.height == image.height,
+                  raster.surfaceRowBytes == image.bytesPerRow,
+                  let bytes = MacFrameEncoder.nativeBytes(raster),
+                  CFDataGetBytePtr(bytes) != nil else { return nil }
+            width = image.width
+            height = image.height
+            rowBytes = image.bytesPerRow
+            storage = .readOnly(bytes)
+            let damage = self.changes(from: reference, skipping: 0)
+            if let damage {
+                guard damage.allSatisfy(isOpaque) else { return nil }
+            } else {
+                guard isOpaque(Region(x: 0, y: 0, width: width, height: height)) else { return nil }
+            }
+            changes = damage
+        }
+
+        private func isOpaque(_ area: Region) -> Bool {
+            let rows = lines
+            var high = SIMD16<UInt32>(repeating: .max)
+            for y in area.y..<(area.y + area.height) {
+                let row = rows[y] + area.x * 4
+                var x = 0
+                while x + 16 <= area.width {
+                    high &= row.loadUnaligned(fromByteOffset: x * 4, as: SIMD16<UInt32>.self)
+                    x += 16
+                }
+                while x < area.width {
+                    guard row.load(fromByteOffset: x * 4 + 3, as: UInt8.self) == 255 else { return false }
+                    x += 1
+                }
+            }
+            return high.indices.allSatisfy { high[$0] >> 24 == 255 }
         }
 
         private static func canvas(_ width: Int, _ height: Int, data: UnsafeMutableRawPointer? = nil,
@@ -360,7 +409,15 @@ actor MacFrameEncoder {
 
         /// Submitted buffers may remain owned by the compressor. They must
         /// never become mutable scratch, including after drops or duplicates.
-        var reusable: Self? { mapping == nil ? self : nil }
+        var reusable: Self? {
+            if case .canvas = storage { return self }
+            return nil
+        }
+
+        var readOnly: Bool {
+            if case .readOnly = storage { return true }
+            return false
+        }
 
         mutating func compress(_ encoder: MacVideoEncoder, area: PCRegion?, reused: Bool) throws -> MacVideoEncoder.Picture {
             guard !reused, area == nil, let mapping, mapping.usage != .reference else {
@@ -400,6 +457,7 @@ actor MacFrameEncoder {
             let context: CGContext
             switch storage {
             case .canvas(let owned): context = owned
+            case .readOnly: throw PCDecoder.Failure.image
             case .surface(let mapping):
                 guard mapping.usage == .drawing else { throw PCDecoder.Failure.image }
                 context = try Self.canvas(width, height, data: mapping.base, pitch: rowBytes)
@@ -990,6 +1048,7 @@ actor MacFrameEncoder {
     private var scratch: Bitmap?
     private var lastRasterChange: TimeInterval?
     var retainedScratchBytes: Int { scratch.map { $0.rowBytes * $0.height } ?? 0 }
+    var retainedReferenceCanvasBytes: Int { previous?.reusable.map { $0.rowBytes * $0.height } ?? 0 }
     private var cursor: Cursor?
     private var cache = Cache()
     var retainedTileBytes: Int { cache.slots.reduce(0) { $0 + $1.data.count } }
@@ -1429,6 +1488,7 @@ actor MacFrameEncoder {
         // when the sampler supplies that very same surface for pointer or repair work.
         var reused = canReusePixels(of: picture)
         var verifiedRows = 0
+        var nativeChanges: [Region]?
         var bitmap: Bitmap
         // Only an established, full-screen hardware session can borrow its
         // pool. Never stage a region or a size outside the negotiated frame.
@@ -1450,7 +1510,11 @@ actor MacFrameEncoder {
             #else
             let fullVideo = eligible
             #endif
-            if fullVideo, acceptsCapturedVideo, videoEncoder?.hardware == true,
+            if let previous, videoEncoder == nil, strategy != .video, regionBasis == nil,
+               w * h >= 1280 * 720,
+               let reference = Bitmap(reading: picture.raster, comparing: previous, changes: &nativeChanges) {
+                bitmap = reference
+            } else if fullVideo, acceptsCapturedVideo, videoEncoder?.hardware == true,
                let capture = Bitmap(borrowing: picture.raster) {
                 bitmap = capture
             } else if fullVideo,
@@ -1475,7 +1539,7 @@ actor MacFrameEncoder {
         }
         let captureInput = bitmap.mapping?.usage == .capture
         // Pointer comparisons borrow the mapped storage until this sample is complete.
-        defer { withExtendedLifetime(bitmap.mapping) {} }
+        defer { withExtendedLifetime(bitmap) {} }
         // A newer capture can contain exactly the committed pixels. After a
         // full comparison the feed may keep returning that immutable image.
         // Keep the committed bitmap and predictor. Only the weak image
@@ -1561,7 +1625,7 @@ actor MacFrameEncoder {
             motionWindow = kind != .tiles && (previous != nil || costlyStart || kind == .h264)
                 ? now...(now + charge + 0.5) : nil
             if !reused {
-                scratch = previous?.reusable
+                scratch = bitmap.readOnly ? nil : previous?.reusable
                 previous = bitmap
                 previousImage = picture.image
             }
@@ -1675,7 +1739,11 @@ actor MacFrameEncoder {
             }
             return nil
         }
-        if let previous, let regions = reused ? [] : bitmap.changes(from: previous, skipping: verifiedRows) {
+        func damage(from previous: Bitmap) -> [Region]? {
+            if reused { return [] }
+            return bitmap.readOnly ? nativeChanges : bitmap.changes(from: previous, skipping: verifiedRows)
+        }
+        if let previous, let regions = damage(from: previous) {
             // A cursor on an unchanged page is not desktop motion. At 60 Hz share
             // only the remainder of this tick with the pending lossless scan.
             let pointerRepair = cadence.permitsPointerRepair(rateKbps: rateKbps)

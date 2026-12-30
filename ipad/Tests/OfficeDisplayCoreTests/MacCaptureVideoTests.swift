@@ -206,9 +206,7 @@ final class MacCaptureVideoTests: XCTestCase {
         }
     }
 
-    @MainActor
-    func testCaptureReferenceDoesNotStarveAFourSurfaceQueue() async throws {
-        guard #available(macOS 14, *) else { throw XCTSkip("Requires the streaming capture API") }
+    private func checkoutFromFourSurfaces() throws -> () throws -> CVPixelBuffer {
         let settings: [CFString: Any] = [
             kCVPixelBufferWidthKey: Self.w, kCVPixelBufferHeightKey: Self.h,
             kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
@@ -227,6 +225,53 @@ final class MacCaptureVideoTests: XCTestCase {
             }
             return try XCTUnwrap(source)
         }
+        return checkout
+    }
+
+    @MainActor
+    func testOfficeEditsAndDuplicatesDoNotStarveAFourSurfaceQueue() async throws {
+        guard #available(macOS 14, *) else { throw XCTSkip("Requires the streaming capture API") }
+        let checkout = try checkoutFromFourSurfaces()
+        let encoder = MacFrameEncoder(strategy: .office, dictionary: true, cadence: .smooth)
+        let color = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        var pending = try checkout()
+        var sequence: UInt32 = 1
+        for step in 0..<24 {
+            let current = pending
+            pending = try checkout()
+            let incoming = try checkout()
+            let frame = try autoreleasepool {
+                CVBufferSetAttachment(current, kCVImageBufferCGColorSpaceKey, color, .shouldPropagate)
+                guard CVPixelBufferLockBaseAddress(current, []) == kCVReturnSuccess else { throw PCDecoder.Failure.image }
+                do {
+                    defer { CVPixelBufferUnlockBaseAddress(current, []) }
+                    let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(current))
+                    memset(base, 255, CVPixelBufferGetBytesPerRow(current) * Self.h)
+                    base.storeBytes(of: UInt8(step / 2), as: UInt8.self)
+                }
+                return try HostPicture(raster: MacDisplayRaster(buffer: current, width: Self.w, height: Self.h),
+                                       cursor: nil)
+            }
+            let time = Double(step) / 60
+            let packet = try await encoder.encode(frame, sequence: sequence, at: time, lastInput: time)
+            if step % 2 == 0 {
+                XCTAssertNotNil(packet)
+                sequence += 1
+            } else { XCTAssertNil(packet) }
+            if step >= 2 {
+                let ref = await encoder.retainedReferenceCanvasBytes
+                let spare = await encoder.retainedScratchBytes
+                XCTAssertEqual(ref + spare, 0)
+            }
+            withExtendedLifetime(pending) {}
+            pending = incoming
+        }
+    }
+
+    @MainActor
+    func testCaptureReferenceDoesNotStarveAFourSurfaceQueue() async throws {
+        guard #available(macOS 14, *) else { throw XCTSkip("Requires the streaming capture API") }
+        let checkout = try checkoutFromFourSurfaces()
         let calls = Submissions()
         let encoder = MacFrameEncoder(strategy: .video, dictionary: true, cadence: .smooth, submitVideo: calls.submit)
         var pending = try checkout()
