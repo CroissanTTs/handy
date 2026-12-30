@@ -45,6 +45,7 @@ enum LabVideo {
 
     @TaskLocal static var baseline: Comparison?
     @TaskLocal static var forceWrite = false
+    @TaskLocal static var compareCanvasWrites = false
     static var requirePool: Bool { baseline == .direct }
     static var forceCopy: Bool { baseline == .pool }
     static var ordinaryTiles: Bool { baseline == .scroll }
@@ -370,10 +371,13 @@ private enum SurfaceStudy {
             for updated in [reverse, !reverse, !reverse, reverse] {
                 // Keep both sides of the earlier identity-only study on the same write policy.
                 let copy = comparison == .identical || (comparison?.checksWrites == true && !updated)
-                let result = try await LabVideo.$forceWrite.withValue(copy) {
-                    try await LabVideo.$baseline.withValue(updated ? nil : comparison) {
-                        try await trial(frames, useStride: comparison != nil || updated, scene: args[2],
-                                        comparison: comparison)
+                let canvas = comparison == .identical || comparison?.checksWrites == true
+                let result = try await LabVideo.$compareCanvasWrites.withValue(canvas) {
+                    try await LabVideo.$forceWrite.withValue(copy) {
+                        try await LabVideo.$baseline.withValue(updated ? nil : comparison) {
+                            try await trial(frames, useStride: comparison != nil || updated, scene: args[2],
+                                            comparison: comparison)
+                        }
                     }
                 }
                 if let comparison, comparison != .scroll, let reference, reference != result {

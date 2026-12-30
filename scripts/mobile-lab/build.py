@@ -7,6 +7,7 @@ import platform
 import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
 
 LAB = Path(__file__).resolve().parent
@@ -30,6 +31,29 @@ def compiler(sdk, target):
     base = subprocess.check_output(['xcrun', '--sdk', sdk, '--show-sdk-path'], text=True).strip()
     return ['xcrun', '--sdk', sdk, 'swiftc', '-sdk', base, '-target', platform.machine()+'-apple-'+target,
             '-j', '1', '-num-threads', '1', '-O', '-whole-module-optimization', '-parse-as-library']
+
+
+def memory(folder):
+    # Link the same Release module and synthetic video generator as the TLS
+    # timing fixture. No app, capture grants or local signing identity needed.
+    subprocess.run(['xcrun', 'swift', 'build', '--package-path', ROOT/'ipad', '-c', 'release',
+                    '-j', '1', '-Xswiftc', '-j1', '-Xswiftc', '-enable-testing',
+                    '-Xswiftc', '-num-threads', '-Xswiftc', '1', '-Xswiftc', '-DHANDY_VIDEO_TIMING',
+                    '--target', 'OfficeDisplayCore'], check=True)
+    products = ROOT/'ipad/.build/release'
+    objects = subprocess.check_output([sys.executable, '-IB', LAB.parent/'apple_build_objects.py', products],
+                                      text=True).splitlines()
+    platform_root = subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-platform-path'],
+                                            text=True).strip()
+    developer = Path(platform_root)/'Developer'
+    libraries = developer/'usr/lib'
+    frameworks = developer/'Library/Frameworks'
+    flags = ['-I', products/'Modules', '-I', libraries, '-L', libraries, '-F', frameworks]
+    for directory in (libraries, frameworks, developer/'Library/PrivateFrameworks'):
+        flags.extend(['-Xlinker', '-rpath', '-Xlinker', directory])
+    subprocess.run([*compiler('macosx', 'macos14.0'), '-DHANDY_VIDEO_TIMING', *flags, *objects,
+                    ROOT/'ipad/Tests/OfficeDisplayCoreTests/MacTestPicture.swift', LAB/'MemoryStudy.swift',
+                    '-o', folder/'memory'], check=True)
 
 
 def with_tile_switch(body):
@@ -95,7 +119,7 @@ def with_scan_switch(body):
     # Build the old scan alongside the new one. Reading a task-local switch
     # for every row distorts the cost of the old path in particular.
     start = '        func residuals(from base: Bitmap, after scroll: Scroll) -> [Region]? {'
-    end = '        func tile(_ p: Region)'
+    end = '        func tile(_ p: Region, dictionary: Bool) throws -> Tile {'
     rows = 'let rows = scroll.exposedRows ?? (0..<height)'
     patch = 'let source = inside && moved.contains(y) ? y + scroll.offset : y'
     if 'fullHeightResiduals' in body or any(body.count(t) != 1 for t in [start, end, rows, patch]):
@@ -129,14 +153,16 @@ def with_capture_switch(body):
 
 
 def with_write_switch(body):
-    # Never bypass a pixel check. The control only prevents the first
-    # verified duplicate from arming the two-capture probe.
+    # The two historic arms compare canvas writes. Neither can measure
+    # those writes if the new read-only capture has already handled a frame.
     marker = 'private(set) var nativeProbeBudget = 0'
+    native = 'let reference = Bitmap(reading: picture.raster, comparing: previous, changes: &nativeChanges)'
     arm = 'if videoEncoder == nil, picture.raster.surfaceRowBytes != nil { nativeProbeBudget = 2 }'
     hit = 'case .unchanged:\n                    guard let probe else { throw PCDecoder.Failure.image }'
-    if 'skippedWrites' in body or any(body.count(token) != 1 for token in (marker, arm, hit)):
+    if 'skippedWrites' in body or any(body.count(token) != 1 for token in (marker, arm, hit, native)):
         raise ValueError('MacFrameEncoder capture comparison changed')
     return (body.replace(marker, marker + '\n    private(set) var skippedWrites = 0')
+            .replace(native, '!LabVideo.compareCanvasWrites, ' + native)
             .replace(arm, 'if !LabVideo.forceWrite, ' + arm[3:])
             .replace(hit, hit + '\n                    skippedWrites += 1'))
 
@@ -395,7 +421,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('part', choices=['new', 'mac', 'trial60', 'mobile', 'ui', 'assets', 'portable',
                                          'sink', 'region-host', 'region-sink', 'quality', 'surface', 'surface-rust',
-                                         'viewer', 'color', 'hidden-pad'])
+                                         'viewer', 'color', 'hidden-pad', 'memory'])
     parser.add_argument('path', type=Path, nargs='?')
     args = parser.parse_args()
     if args.part == 'new':
@@ -403,7 +429,9 @@ if __name__ == '__main__':
         print(Path(tempfile.mkdtemp(prefix='mobile-lab-', dir=ROOT/'.tmp')).relative_to(ROOT))
     else:
         folder = check_output_dir(args.path)
-        if args.part in ('mac', 'trial60', 'region-host'):
+        if args.part == 'memory':
+            memory(folder)
+        elif args.part in ('mac', 'trial60', 'region-host'):
             mac(folder, trial60=args.part == 'trial60', regions=args.part == 'region-host')
         elif args.part in ('sink', 'region-sink'):
             sink(folder, regions=args.part == 'region-sink')

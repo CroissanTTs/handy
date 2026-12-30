@@ -697,6 +697,25 @@ nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc
 
 比较 Mac 发送上限时，另将 `--synthetic-surface opaque` 分别改为 `--synthetic-surface opaque-900`、`--synthetic-surface opaque-720`。依次对应 1920 × 1080、1600 × 900、1280 × 720。测试保持完整合成图案和相同的运动时间线，接收端按尺寸复核输入标记。只在取得的缓冲上比较，未测系统采集缩放的时间或实际面板。记录性能核周期占比，避免把调度变化当成单纯的缩放收益。
 
+## Apple 98 独立内存测试
+
+使用 macOS 14 或更新版本和 Xcode。每次新建私有测试目录。下列命令逐条运行，等待上一条结束。只用本地合成图，不启动 Handy，不连接设备，不读取屏幕和剪贴板。测试程序独立链接 Release 核心与 XCTest 画面生成器，不随 App 分发。
+
+```sh
+folder="$(python3 -B scripts/mobile-lab/build.py new)"
+nice -n 19 python3 -B scripts/mobile-lab/build.py memory "$folder"
+nice -n 19 "$folder/memory" send scroll
+nice -n 19 "$folder/memory" receive scroll
+nice -n 19 "$folder/memory" send video
+nice -n 19 "$folder/memory" receive video
+nice -n 19 "$folder/memory" cycles video
+nice -n 19 "$folder/memory" trim video
+```
+
+- `scroll`、`odd` 和 `edit` 各生成 120 张画面，分别对应 1080p 滚动、1661 像素宽滚动和 1080p 编辑。发送端与接收端为不同进程。同一目录每个场景只生成一次，跨版本可逐个比较 `packets-场景` 里的完整消息。重复生成请另建目录。
+- `video` 生成 48 张连续视频和一次光标更新。记录硬件状态。常规回放读一次，`cycles` 和 `trim` 各回放 120 轮，后者在每轮第 40 张后直接调用回收函数。两者都在最终释放 5 秒后复查。生成与回放没有模拟显示时钟或网络延迟。
+- 计时跳过前 6 张，不含生成、文件读写和末尾的纯光标。静置用合成采样时间。所有内存数字均为 MiB，`footprint` 是进程物理占用，`peak` 是截至当前的历史物理峰值，`rss` 是驻留集。保留编译版本和负载条件，交替前后顺序比较。详情见[实测记录](../../docs/collaboration/handy-98.md)。
+
 ## Apple 97 弱网视频
 
 Mac 发端与 RC 35 收端在本机单独运行。使用 [97 的同一组标记](../../docs/collaboration/handy-97.md)。每次只运行下面一行。常规链路保留 96 的检查，弱网只用于对照拥塞和恢复。

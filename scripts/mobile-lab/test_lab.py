@@ -372,10 +372,12 @@ class Measurements(unittest.TestCase):
         altered = with_write_switch(source)
         self.assertNotIn("LabVideo", source)
         self.assertEqual(altered.count("LabVideo.forceWrite"), 1)
+        self.assertEqual(altered.count("!LabVideo.compareCanvasWrites, let reference = Bitmap(reading:"), 1)
         self.assertIn("LabVideo.forceWrite", altered.split("func rememberIdenticalSurface()", 1)[1])
         self.assertEqual(altered.count("skippedWrites += 1"), 1)
         self.assertIn("skippedWrites += 1", altered.split("case .unchanged:", 1)[1].split("case .copied", 1)[0])
-        for invalid in ["", altered, source + source, source.replace("case .unchanged:", "")]:
+        for invalid in ["", altered, source + source, source.replace("case .unchanged:", ""),
+                        source.replace("changes: &nativeChanges", "")]:
             with self.assertRaises(ValueError):
                 with_write_switch(invalid)
 
