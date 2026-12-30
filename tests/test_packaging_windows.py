@@ -193,6 +193,7 @@ def test_reviewed_source_list_matches_product_inputs():
             'docs/release-0.15.0-rc.34.md', 'docs/collaboration/windows-apple-rc34.md',
             'docs/release-0.15.0-rc.35.md', 'docs/collaboration/windows-apple-rc35.md',
             'docs/release-0.15.0-rc.36.md',
+            'docs/release-0.15.0-rc.37.md',
             'tests/pc_sender_window.py', 'tests/test_pc_sender_cost.py', 'tests/test_pc_sender_window.py',
             'tests/pc_receiver_compare.py', 'tests/pc_receiver_fixture.py',
             'tests/pc_receiver_replay.py', 'tests/test_pc_receiver_replay.py',
@@ -319,10 +320,10 @@ def test_names_and_transport_compatibility():
     assert release.EXECUTABLE in intro
     assert release.product_name(release.BUILD, True)+'.zip' in intro
     assert release.android_filename(release.BUILD) in intro
-    assert release.BUILD == '0.15.0-rc.36'
+    assert release.BUILD == '0.15.0-rc.37'
     assert release.ANDROID_BUILD == '0.15.0-rc.38'
-    assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.36'
-    assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.36'
+    assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.37'
+    assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.37'
     with pytest.raises(TypeError):
         release.package(pc=True)
     for path in ('windows/start.cmd', 'windows/rtsp-10s-baseline.cmd', 'windows/rtsp-60s-test.cmd',

@@ -53,9 +53,10 @@ def test_physical_spotlight_and_switcher_have_one_ordered_pair_each(win, key, sc
 
 
 @pytest.mark.parametrize('win', [91, 92])
-@pytest.mark.parametrize('key,scan', [(188, 0x33), (190, 0x34), (191, 0x35), (219, 0x1a), (221, 0x1b)])
+@pytest.mark.parametrize('key,scan', [(188, 0x33), (190, 0x34), (191, 0x35), (219, 0x1a), (221, 0x1b),
+                                      (65, 0x1e), (86, 0x2f), (48, 0x0b), (49, 0x02), (97, 0x4f)])
 @pytest.mark.parametrize('dispatch_down', [True, False])
-def test_delayed_window_cannot_deliver_command_up_before_punctuation(win, key, scan, dispatch_down):
+def test_delayed_window_cannot_deliver_command_up_before_shortcut_key(win, key, scan, dispatch_down):
     """Simulate a quick chord with ordinary HWND messages awaiting dispatch."""
     v, wire, gate, api = setup()
     offer = api.filters[0]
@@ -120,6 +121,26 @@ def test_punctuation_stays_local_outside_win_chord_and_during_composition():
     assert not wire and not v.controls.keys
 
 
+@pytest.mark.parametrize('key', [65, 86, 48, 57, 96, 105, 188])
+def test_new_chords_respect_local_toggle_ime_and_canvas_focus(key):
+    v, wire, gate, api = setup()
+    offer = api.filters[0]
+    gate.win_enabled = False
+    gate.alt_escape = True
+    assert not offer(91, True) and not offer(key, True)
+    gate.win_enabled = True
+    assert offer(91, True)
+    gate.allowed = lambda: False
+    assert not offer(key, True)
+    gate.cancel()
+    gate.allowed = lambda: True
+    assert offer(92, True)
+    api.focus = 104
+    assert not offer(key, True)
+    gate.cancel()
+    assert not wire and not gate.pending and not v.controls.keys
+
+
 def test_synthetic_native_callback_preserves_win_comma_and_ignores_other_input(monkeypatch):
     # Run the actual message filter with an in-memory KBDLLHOOKSTRUCT prefix.
     # Never register a hook, activate a real window or inject keystrokes.
@@ -133,6 +154,7 @@ def test_synthetic_native_callback_preserves_win_comma_and_ignores_other_input(m
     api.remove = lambda *_: None
     api.next = lambda *_: 0
     gate = ws.WinShortcuts(101, [103], v.key, api=api)
+    api.win_chord = gate.win_chord
     assert gate.start()
 
     def send(vk, scan, down=True, flags=0):
@@ -140,21 +162,82 @@ def test_synthetic_native_callback_preserves_win_comma_and_ignores_other_input(m
         return api.callback(0, 0x100 if down else 0x101, ctypes.addressof(data))
 
     assert not send(188, 0x33) and not send(188, 0x33, False)
+    assert not send(65, 0x1e) and not send(49, 0x02)
     assert send(91, 0x5b, flags=1)
     assert not send(188, 0x33, flags=0x10)
     assert not send(188, 0x33, flags=0x02)
     assert not send(0xe5, 0x33)  # VK_PROCESSKEY belongs to the IME.
     assert send(188, 0x33) and send(188, 0, False)
     assert send(188, 0x27) and send(188, 0, False)
+    assert send(65, 0x10) and send(65, 0, False)
+    assert send(49, 0x02) and send(49, 0, False)
+    assert send(97, 0x4f) and send(97, 0x4f, False)
     assert send(91, 0x5b, False, 1)
+    # A held keypad 7 can become Home on key-up if Num Lock changes.
+    # Neither a dedicated Home release nor unrelated input belongs to us.
+    assert send(92, 0x5c, flags=1) and send(103, 0x47)
+    assert send(92, 0x5c, False, 1)
+    assert not send(36, 0x47, False, 1)
+    assert send(36, 0x47, False)
+    assert not send(103, 0x47) and not send(103, 0x47, False)
     assert not wire
     gate.dispatch()
     assert wire == [(91, True), (0x133, True), (0x133, False),
-                    (0x127, True), (0x127, False), (91, False)]
+                    (0x127, True), (0x127, False), (0x110, True), (0x110, False),
+                    (0x102, True), (0x102, False), (0x14f, True), (0x14f, False), (91, False),
+                    (92, True), (0x147, True), (92, False), (0x147, False)]
     api.owns_focus = lambda *_: False
     assert not send(91, 0x5b) and not send(188, 0x33)
     assert not v.controls.keys and not gate.pending
     gate.stop()
+
+
+@pytest.mark.parametrize('vk', [*range(65, 91), *range(48, 58), *range(96, 106)])
+def test_win_alphanumeric_shortcuts_keep_physical_positions_and_ignore_repeat(vk):
+    v, wire, gate, api = setup()
+    offer = api.filters[0]
+    assert not offer(vk, True) and not offer(vk, False)
+    code = km.canonical(vk)
+    for win in (91, 92):
+        assert offer(win, True) and offer(vk, True) and offer(vk, True)
+        assert offer(win, False) and offer(vk, False)
+        assert not wire
+        gate.dispatch()
+        assert wire == [(win, True), (code, True), (win, False), (code, False)]
+        assert not v.controls.keys
+        wire.clear()
+
+
+def test_letters_follow_the_scan_on_other_layouts_and_cancel_without_stale_ups():
+    v, wire, gate, api = setup({0x110: 0x11e})
+    offer = api.filters[0]
+    # A at the physical US Q key, with a custom Q -> A mapping.
+    assert offer(91, True) and offer(65, True, scan=0x10)
+    gate.dispatch()
+    gate.cancel()
+    assert not offer(65, False) and not offer(91, False)
+    assert wire == [(91, True), (0x11e, True), (0x11e, False), (91, False)]
+    wire.clear()
+    assert offer(92, True) and offer(65, True, scan=0x10)
+    api.focus = 104
+    gate.dispatch()
+    assert not wire and not v.controls.keys and gate.failed
+
+
+@pytest.mark.parametrize('modifier,code', [(160, 0x12a), (161, 0x136), (162, 0x11d),
+                                          (163, 0x19d), (164, 0x138), (165, 0x1b8)])
+def test_win_then_modifier_then_letter_cannot_overtake_modifier(modifier, code):
+    v, wire, gate, api = setup()
+    offer = api.filters[0]
+    assert not offer(modifier, True) and not offer(modifier, False)
+    for vk in (91, modifier, 80):
+        assert offer(vk, True)
+    for vk in (80, modifier, 91):
+        assert offer(vk, False)
+    gate.dispatch()
+    assert wire == [(91, True), (code, True), (0x119, True),
+                    (0x119, False), (code, False), (91, False)]
+    assert not v.controls.keys
 
 
 def test_up_in_reverse_order_and_custom_sides_use_existing_layout():
@@ -174,12 +257,13 @@ def test_other_keys_stay_in_normal_window_procedure_and_win_can_modify_them():
             assert not handler(vk, True) and not handler(vk, False)
     assert handler(91, True)
     gate.dispatch()
-    assert not handler(65, True) and not handler(65, False)
-    v.key(65, 0x1e0000, True)
-    v.key(65, 0x1e0000, False)
+    # Function keys still use the ordinary HWND path with the Win key held.
+    assert not handler(112, True) and not handler(112, False)
+    v.key(112, 0x3b0000, True)
+    v.key(112, 0x3b0000, False)
     assert handler(91, False)
     gate.dispatch()
-    assert wire == [(91, True), (0x11e, True), (0x11e, False), (91, False)]
+    assert wire == [(91, True), (0x13b, True), (0x13b, False), (91, False)]
 
 
 @pytest.mark.parametrize('field,other', [('foreground', 501), ('focus', 104), ('focus', None), ('busy', True)])

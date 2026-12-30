@@ -263,24 +263,27 @@ def test_handoff_waits_for_actual_release_and_revalidates_the_pair(service, monk
         assert not receiver.pc_pairs.reviews()
 
 
-def advertise_mac(host, monkeypatch):
+def advertise_mac(host, monkeypatch, *, extended=False):
     send = host._write
 
     async def mac_ready(writer, lock, kind, value, *args, **kwargs):
         if kind == b'J' and value.get('type') == 'ready':
             value = dict(value, platform='macos')
+            if extended:
+                value['capabilities'] = [*value['capabilities'], 'keyboard-104-v1']
         return await send(writer, lock, kind, value, *args, **kwargs)
 
     monkeypatch.setattr(host, '_write', mac_ready)
 
 
 @pytest.mark.parametrize('split', [False, True])
-def test_spotlight_reaches_the_synthetic_input_sink_in_order(service, monkeypatch, split):
+@pytest.mark.parametrize('extended', [False, True])
+def test_spotlight_reaches_the_synthetic_input_sink_in_order(service, monkeypatch, split, extended):
     """Exercise the focused viewer, both TLS layouts and a synthetic receiver."""
     from tests.test_pc_win_shortcuts import setup
     host, _, _, _, inputs, *_ = service
     setup_display(host)
-    advertise_mac(host, monkeypatch)
+    advertise_mac(host, monkeypatch, extended=extended)
     desk = Desktop(approved(service), ack_on_paint=True, split=split)
     view, _, gate, api = setup()
     view.desktop = desk
@@ -290,9 +293,13 @@ def test_spotlight_reaches_the_synthetic_input_sink_in_order(service, monkeypatc
         try:
             assert desk.presented(desk.frames.get(timeout=5)[0])
             assert desk.split_input == split and desk.receiver.platform == 'macos'
+            assert desk.receiver.supports('keyboard-104-v1') == extended
+            # Older receivers deliberately use top-row 1 for a modified keypad 1.
+            keypad_one = 0x14f if extended else 0x102
             expected = []
             for win in (91, 92):
-                for vk, code in ((32, 0x139), (9, 0x10f), (188, 0x133)):
+                for vk, code in ((32, 0x139), (9, 0x10f), (188, 0x133),
+                                 (65, 0x11e), (67, 0x12e), (49, 0x102), (97, keypad_one)):
                     for key, down in ((win, True), (vk, True), (vk, False), (win, False)):
                         assert api.filters[0](key, down)
                     gate.dispatch()

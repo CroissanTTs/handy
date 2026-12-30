@@ -148,7 +148,7 @@ def test_mac_menu_respects_toggle_and_never_turns_control_c_into_command(tmp_pat
 
 
 @pytest.mark.parametrize('split,inline', [(False, False), (True, False), (True, True)])
-@pytest.mark.parametrize('entry', ['physical', 'menu', 'remapped_ctrl'])
+@pytest.mark.parametrize('entry', ['physical', 'menu', 'remapped_ctrl', 'queued_win'])
 def test_windows_copy_to_macos_pastes_once_after_ack(service, monkeypatch, tmp_path, split, inline, entry):
     host, _, _, _, inputs, *_ = service
     setup_display(host)
@@ -205,6 +205,19 @@ def test_windows_copy_to_macos_pastes_once_after_ack(service, monkeypatch, tmp_p
             assert view.native.enabled and not calls
             if entry == 'physical':
                 command(view, 86)
+            elif entry == 'queued_win':
+                from tests.test_pc_win_shortcuts import FakeApi
+                from windows.pc_win_shortcuts import WinShortcuts
+                api = FakeApi()
+                gate = WinShortcuts(101, [103], view.key, api=api)
+                assert gate.start()
+                offer = api.filters[0]
+                assert offer(91, True) and offer(86, True) and offer(86, True)
+                assert offer(86, False) and offer(91, False)
+                assert not calls  # The callback can never access the clipboard.
+                gate.dispatch()
+                gate.stop()
+                view.poll()
             elif entry == 'menu':
                 view.mac_shortcut((91, 86))
             else:

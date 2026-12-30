@@ -1,22 +1,29 @@
 """Route shell shortcuts only for the foreground remote control surface.
 
 Windows handles language switching before WM_KEYDOWN reaches the client. A
-foreground-only filter withholds the two logo keys from the shell. Space,
-Tab and punctuation follow the same queue only as part of that chord.
-Ordinary typing, IME and letters still go through the window procedure. Alt
-also stays on that path. Only its Esc chord needs protection from task cycling.
+foreground-only filter withholds the two logo keys from the shell. Only
+while a forwarded Win is held do its shortcut partners take the same queue.
+Ordinary typing and IME still go through the window procedure. Alt+Esc has
+separate protection from local task cycling.
 """
 from collections import deque
 import ctypes as c
 from ctypes import wintypes as w
 
-from windows.pc_keymap import OEM_VIRTUAL
+from windows.pc_keymap import OEM_VIRTUAL, canonical
 
 
 _WIN = (91, 92)
 _ESC = 27
-_SCAN = {91: 0x15b, 92: 0x15c, 32: 0x39, 9: 0x0f, _ESC: 0x01,
-         **{vk: code & 0xff for vk, code in OEM_VIRTUAL.items()}}
+_LAYOUT = frozenset((*OEM_VIRTUAL, *range(48, 58), *range(65, 91)))
+# Numpad digits and sided modifiers use explicit VKs. Only include a modifier
+# pressed after Win, so e.g. Win+Shift+P cannot arrive as Win+P then Shift.
+_PARTNERS = _LAYOUT.union(range(96, 106), range(160, 166), (9, 32))
+_SCAN = {91: 0x15b, 92: 0x15c, _ESC: 0x01,
+         **{vk: canonical(vk) & 0xff for vk in _PARTNERS}}
+# Num Lock (or Shift) can change a held keypad digit to a navigation VK.
+# Insert, End, Down, Page Down, Left, Clear, Right, Home, Up, Page Up.
+_PAD_RELEASE = dict(zip((45, 35, 40, 34, 37, 12, 39, 36, 38, 33), range(96, 106)))
 
 
 class WinShortcuts:
@@ -44,7 +51,7 @@ class WinShortcuts:
         epoch = self._epoch = object()
         try:
             if self.api is None:
-                self.api = _Windows(self.root, self.handles)
+                self.api = _Windows(self.root, self.handles, self.win_chord)
             self._hook = self.api.install(
                 lambda vk, down, alt=False, scan=0: self._offer(epoch, vk, down, alt, scan))
         except (OSError, AttributeError):
@@ -73,8 +80,16 @@ class WinShortcuts:
         return (self.active and not self.failed and (self.allowed is None or self.allowed())
                 and self.api.owns_focus(self.root, self.handles))
 
+    def win_chord(self, vk):
+        # A partner released after Win still owns its matching key-up.
+        return self.win_enabled and (vk in self._held or not self._held.isdisjoint(_WIN))
+
     def _offer(self, epoch, vk, down, alt, scan):
-        if epoch is not self._epoch or vk not in _SCAN or not self._focused():
+        if epoch is not self._epoch or vk not in _SCAN:
+            return False
+        if vk in _PARTNERS and not self.win_chord(vk):
+            return False
+        if not self._focused():
             return False
         if vk == _ESC:
             # Preserve the matching up even if Alt was released first.
@@ -85,17 +100,15 @@ class WinShortcuts:
         if down:
             if vk in self._held:
                 return True  # A held Space must not keep toggling Spotlight.
-            if vk != _ESC and vk not in _WIN and self._held.isdisjoint(_WIN):
-                return False
         elif vk not in self._held:
             return False
         if len(self._pending) >= 64:
             self.failed = True  # The viewer releases any held keys in poll().
             return False
-        # A queued Win-up can overtake punctuation delivered later as WM_KEYDOWN
+        # A queued Win-up can overtake a partner delivered later as WM_KEYDOWN
         # or converted to text by the local IME. Keep the entire chord in order.
-        # OEM virtual keys depend on layout. Preserve the physical down position.
-        if vk not in OEM_VIRTUAL or not 0 < scan < 0x7f:
+        # A virtual key can move on localized layouts. Preserve its down position.
+        if vk not in _LAYOUT or not 0 < scan < 0x7f:
             scan = _SCAN[vk]
         self._pending.append((vk, down, scan))
         if down:
@@ -137,8 +150,9 @@ class _ThreadInfo(c.Structure):
 
 class _Windows:
     """No Tk, locks, disk, socket writes or input injection in this callback."""
-    def __init__(self, root, handles):
+    def __init__(self, root, handles, win_chord):
         self.root, self.handles = root, handles
+        self.win_chord = win_chord
         user = c.WinDLL('user32', use_last_error=True)
         module = c.WinDLL('kernel32').GetModuleHandleW
         module.argtypes, module.restype = [w.LPCWSTR], w.HMODULE
@@ -173,11 +187,18 @@ class _Windows:
                     # KBDLLHOOKSTRUCT starts with three DWORDs. Ignore injected
                     # events and never translate or retain characters.
                     vk = w.DWORD.from_address(address).value
-                    if vk in _SCAN:
+                    # Reject ordinary input before looking up any physical scan.
+                    down = message in (0x100, 0x104)
+                    if not down and vk in _PAD_RELEASE:
+                        pad = _PAD_RELEASE[vk]
+                        if (self.win_chord(pad) and not w.DWORD.from_address(address + 8).value & 1
+                                and w.DWORD.from_address(address + 4).value == _SCAN[pad]):
+                            vk = pad
+                    if vk in _SCAN and (vk not in _PARTNERS or self.win_chord(vk)):
                         flags = w.DWORD.from_address(address + 8).value
                         if not flags & 0x12:
-                            scan = w.DWORD.from_address(address + 4).value if vk in OEM_VIRTUAL else 0
-                            if handler(vk, message in (0x100, 0x104), bool(flags & 0x20), scan):
+                            scan = w.DWORD.from_address(address + 4).value if vk in _LAYOUT else 0
+                            if handler(vk, down, bool(flags & 0x20), scan):
                                 return 1
             except Exception:
                 pass  # A callback failure must leave the keyboard local.

@@ -191,6 +191,7 @@ docs/release-0.15.0-rc.33.md
 docs/release-0.15.0-rc.34.md
 docs/release-0.15.0-rc.35.md
 docs/release-0.15.0-rc.36.md
+docs/release-0.15.0-rc.37.md
 docs/release-android-0.15.0-rc.11.md
 docs/release-android-0.15.0-rc.22.md
 docs/release-android-0.15.0-rc.23.md
