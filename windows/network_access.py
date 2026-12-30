@@ -80,9 +80,14 @@ def verified_helper(folder, expected):
 
 def elevate(exe, action):
     """Use runas for the fixed signed-off operation, never elevate ourselves."""
-    from ctypes import wintypes as wt
     if action not in ('--apply', '--remove'):
         raise ValueError('invalid network action')
+    return _run_helper(exe, action, visible=False)
+
+
+def _run_helper(exe, action, *, visible):
+    """Common runas plumbing. Callers validate the exact arguments and lock their pinned exe."""
+    from ctypes import wintypes as wt
 
     class Info(ctypes.Structure):
         _fields_ = [('cbSize', wt.DWORD), ('fMask', wt.ULONG), ('hwnd', wt.HWND),
@@ -101,7 +106,7 @@ def elevate(exe, action):
     kernel.GetExitCodeProcess.argtypes = [wt.HANDLE, ctypes.POINTER(wt.DWORD)]
     kernel.CloseHandle.argtypes = [wt.HANDLE]
     info = Info(cbSize=ctypes.sizeof(Info), fMask=0x140, lpVerb='runas', lpFile=str(exe),
-                lpParameters=action, lpDirectory=str(exe.parent), nShow=0)
+                lpParameters=action, lpDirectory=str(exe.parent), nShow=int(visible))
     if ole.CoInitializeEx(None, 2) < 0:
         raise NetworkError(12)
     try:
@@ -110,7 +115,7 @@ def elevate(exe, action):
         if not info.hProcess:
             return 12
         code = wt.DWORD()
-        if (kernel.WaitForSingleObject(info.hProcess, 45000) != 0 or
+        if (kernel.WaitForSingleObject(info.hProcess, 0xffffffff if visible else 45000) != 0 or
                 not kernel.GetExitCodeProcess(info.hProcess, ctypes.byref(code))):
             return 15
         return code.value

@@ -20,8 +20,8 @@ if __name__ == '__main__':
 from windows import EXECUTABLE, PRODUCT_NAME, voice_engine
 from windows.host_core import safe_extract, verify_digest
 
-BUILD = '0.15.0-rc.37'
-ANDROID_BUILD = '0.15.0-rc.38'
+BUILD = '0.15.0-rc.38'
+ANDROID_BUILD = '0.15.0-rc.39'
 MODELS = ('base-encoder.int8.onnx', 'base-decoder.int8.onnx', 'base-tokens.txt')
 LIBRARIES = ('onnxruntime.dll', 'sherpa-onnx-c-api.dll')
 NOTICES = ('sherpa-onnx-LICENSE.txt', 'Whisper-LICENSE.txt',
@@ -33,7 +33,7 @@ PRIVATE = {
     '.cache', '.git', '.gradle', '.pytest_cache', '__pycache__', 'config', 'voice',
     'credentials', 'display-leases', 'state.json', 'handy-actions.json', 'handy-keymap.json', 'connection.json',
     'paired-state.json', 'pc-authorized.json', 'pc-peers.json', 'mobile-clipboard.json', 'file-access.json',
-    'network-manual', 'receiver-manual', 'pc-picture.json',
+    'network-manual', 'receiver-manual', 'pc-picture.json', 'unattended.enabled', 'local-provider.dat',
     'targets.json', 'stream-policy.json', 'credentials.json', 'local.properties',
     'handy-ui.json', 'device-hints.json', 'device-names.sqlite3',
     'device-names.sqlite3-journal', 'device-names.sqlite3-wal', 'device-names.sqlite3-shm',
@@ -198,9 +198,15 @@ def copy_licenses(stage):
     packages = ['pillow', 'PyInstaller', 'cryptography', 'cffi', 'pycparser',
                 'typing-extensions', 'av', 'packaging', 'setuptools',
                 'pyinstaller-hooks-contrib', 'altgraph', 'pywin32-ctypes', 'pefile']
-    packages += ['qrcode', 'colorama', 'pystray', 'six']
+    packages += ['qrcode', 'colorama', 'pystray', 'six', 'pywin32', 'pycryptodome']
     for package in packages:
         dist = metadata.distribution(package)
+        if package == 'pywin32':
+            # Its wheel metadata can list the source path com/License.txt
+            # while the installed distribution uses win32com/License.txt.
+            for folder in ('win32', 'win32com'):
+                license_path = Path(dist.locate_file(folder+'/license.txt'))
+                copy(regular(license_path), stage/'third_party'/'python'/package/folder/'license.txt')
         for file in dist.files or ():
             if '.dist-info/' in file.as_posix() and any(
                     term in file.name.upper() for term in ('LICENSE', 'COPYING', 'NOTICE')):
@@ -254,6 +260,9 @@ def self_checks(executable, scratch, voice):
         raise RuntimeError('Invalid synthetic codec receipt')
     if voice:
         subprocess.run([executable, '--synthetic-voice-check'], **opts)
+    sign_in = executable.parent/'_internal/SignIn'
+    for path in (sign_in/'HandySession.exe', sign_in/'HandySignIn/HandySignIn.exe'):
+        subprocess.run([regular(path), '--synthetic-check'], **opts)
 
 
 def network_compiler():
@@ -263,6 +272,54 @@ def network_compiler():
     if not 0 < ctypes.windll.kernel32.GetSystemWindowsDirectoryW(folder, len(folder)) < len(folder):
         raise OSError('Windows system directory unavailable')
     return regular(Path(folder.value)/'Microsoft.NET/Framework64/v4.0.30319/csc.exe')
+
+
+def sign_in_manifest(folder):
+    files = []
+    for path in sorted(folder.rglob('*')):
+        rel = path.relative_to(folder)
+        directory = path.is_dir()
+        regular(path, directory)
+        if (rel.parts[0] != '_internal' and rel.as_posix() != 'HandySignIn.exe'
+                or any(omitted(part) for part in rel.parts)
+                or any(c in rel.as_posix() for c in ':\n\r')):
+            raise ValueError('Unexpected sign-in payload')
+        if not directory:
+            files.append(f'{digest(path)}  {rel.as_posix()}\n')
+    regular(folder/'HandySignIn.exe')
+    return ''.join(files)
+
+
+def session_helper(root, scratch, folder):
+    compiler = network_compiler()
+    manifest = scratch/'signin.txt'
+    output = scratch/'HandySession.exe'
+    if manifest.exists() or output.exists():
+        raise FileExistsError('Use a new sign-in build directory')
+    manifest.write_text(sign_in_manifest(folder), encoding='utf8', newline='\n')
+    libraries = ['/reference:' + str(compiler.parent/name) for name in
+                 ('System.dll','System.Core.dll','System.ServiceProcess.dll','System.Security.dll',
+                  'System.Windows.Forms.dll','System.Drawing.dll')]
+    subprocess.run([compiler,'/nologo','/noconfig','/codepage:65001','/optimize+','/target:winexe',
+                    '/platform:x64','/out:'+str(output),'/resource:'+str(manifest)+',Payload',*libraries,
+                    checked_file(root,'windows/HandySession.cs')], check=True, cwd=scratch, creationflags=NO_WINDOW)
+    return regular(output)
+
+
+def sign_in_helper(root, scratch):
+    folder = scratch/'HandySignIn'
+    extra = [arg for name in (*EXCLUDE,'tkinter','av','pystray') for arg in ('--exclude-module',name)]
+    subprocess.run([sys.executable,'-m','PyInstaller','--onedir','--windowed','--name','HandySignIn',
+                    '--paths',str(root),'--log-level','WARN','--distpath',str(scratch),
+                    '--specpath',str(scratch),'--workpath',str(scratch/'broker-work'),
+                    '--hidden-import','win32timezone',*extra,'windows/login_service.py'],
+                   cwd=root, check=True, creationflags=NO_WINDOW)
+    setup = session_helper(root, scratch, folder)
+    for path in (folder/'HandySignIn.exe', setup):
+        subprocess.run([path,'--synthetic-check'], check=True, cwd=scratch, timeout=50, creationflags=NO_WINDOW)
+    (scratch/'handy_signin_stamp.py').write_text('SHA256 = '+repr(digest(setup))+'\n',encoding='ascii')
+    return ['--hidden-import','handy_signin_stamp',
+            '--add-data',str(setup)+';SignIn','--add-data',str(folder)+';SignIn/HandySignIn']
 
 
 def network_helper(root, scratch):
@@ -315,7 +372,7 @@ def freeze(root, scratch, destination):
     if (destination/PRODUCT_NAME).exists():
         raise FileExistsError('Use an empty Windows build path or explicitly reuse it with -SkipBuildWindows.')
     exclude = [arg for name in EXCLUDE for arg in ('--exclude-module', name)]
-    extra = [*network_helper(root, scratch), '--hidden-import', 'pystray._win32',
+    extra = [*network_helper(root, scratch), *sign_in_helper(root, scratch), '--hidden-import', 'pystray._win32',
              '--add-data', str(root/'scripts/handy-share-temporary.ps1') + ';.']
     interface = scratch/'interface'
     interface.mkdir(parents=True)

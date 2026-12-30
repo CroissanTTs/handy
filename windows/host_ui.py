@@ -22,7 +22,7 @@ from windows.visuals import (
     symbol as glyph,
 )
 
-BUILD = '0.15.0-rc.37'
+BUILD = '0.15.0-rc.38'
 VERSION = BUILD.replace('-rc.', ' RC ')
 FONT = 'Microsoft YaHei UI'
 
@@ -826,6 +826,7 @@ class Home(ReceiverWindow):
         self.regular_tab.pack(side='left')
         self.temporary_tab = t.button(tabs, '临时共享', lambda: self.switch_sharing(True), 'Ghost.TButton')
         self.temporary_tab.pack(side='left', padx=u(8))
+        self.signin_button = t.button(tabs, '无人值守', lambda: app.manage_unattended(), 'Quiet.TButton')
         self.publisher = bonjour.BonjourPublisher()
         self.discovery_lease = None
         self.discover_button = t.button(tabs, 'Apple 发现', self.toggle_discovery, 'Quiet.TButton')
@@ -1143,7 +1144,11 @@ class Home(ReceiverWindow):
         self.discover_button.state(['!disabled' if eligible or shown else 'disabled'])
         if self.temporary_selected:
             self.discover_button.pack_forget()
+            if hasattr(self, 'signin_button'):
+                self.signin_button.pack_forget()
         else:
+            if getattr(app, 'unattended', None) is not None:
+                self.signin_button.pack(side='right')
             self.discover_button.pack(side='right')
 
     def switch_sharing(self, temporary):

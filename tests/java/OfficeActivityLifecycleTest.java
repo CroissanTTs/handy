@@ -85,6 +85,23 @@ public final class OfficeActivityLifecycleTest {
                 public int visibility;public Object layout;public View parent;public boolean enabled=true;public OnClickListener click;
                 public View(android.content.Context c){}
                 public boolean onCheckIsTextEditor(){return false;}
+                public boolean focused=true;
+                public boolean isShown(){return visibility==VISIBLE;}
+                public boolean hasWindowFocus(){return focused;}
+                public void setFilterTouchesWhenObscured(boolean value){}
+                public void setFocusableInTouchMode(boolean value){}
+                public boolean requestFocus(){return true;}
+                public void setTextColor(int value){}
+                public void setContentDescription(String value){}
+                public void setSaveFromParentEnabled(boolean value){}
+                public void setClickable(boolean value){}
+                public void setGravity(int gravity){}
+                public int getPaddingTop(){return 0;}
+                public void setClipToPadding(boolean value){}
+                public void removeView(View child){child.parent=null;}
+                public interface OnLayoutChangeListener {void onLayoutChange(View view,int l,int t,int r,int b,int pl,int pt,int pr,int pb);}
+                public void addOnLayoutChangeListener(OnLayoutChangeListener listener){}
+                public void removeOnLayoutChangeListener(OnLayoutChangeListener listener){}
                 public float requestedHz;
                 public void setRequestedFrameRate(float value){
                     if(android.os.Build.VERSION.SDK_INT<35)throw new AssertionError("old Android frame-rate API");
@@ -104,7 +121,7 @@ public final class OfficeActivityLifecycleTest {
             }
             """);
         sources.put("android/view/ViewGroup.java","package android.view;public class ViewGroup extends View {public ViewGroup(android.content.Context c){super(c);}public void addView(View v){v.parent=this;}public void addView(View v,Object p){v.parent=this;v.layout=p;}public void removeAllViews(){}public static class LayoutParams {public int width,height;public LayoutParams(int w,int h){width=w;height=h;}}}");
-        sources.put("android/view/Gravity.java","package android.view;public class Gravity {public static final int TOP=1,START=2;}");
+        sources.put("android/view/Gravity.java","package android.view;public class Gravity {public static final int TOP=1,START=2,BOTTOM=4,CENTER_VERTICAL=8;}");
         sources.put("android/view/WindowManager.java","package android.view;public class WindowManager {public Display getDefaultDisplay(){return new Display();}public static class Display{public float getRefreshRate(){return 59.94f;}public int getRotation(){return 0;}}public static class LayoutParams {public static final int FLAG_KEEP_SCREEN_ON=1;}}");
         sources.put("android/view/Window.java","package android.view;public class Window {public void addFlags(int f){}public void clearFlags(int f){}}");
         sources.put("android/widget/FrameLayout.java","package android.widget;public class FrameLayout extends android.view.ViewGroup {public FrameLayout(android.content.Context c){super(c);}public static class LayoutParams extends android.view.ViewGroup.LayoutParams {public int topMargin,bottomMargin,end;public int getMarginEnd(){return end;}public void setMarginEnd(int margin){end=margin;}public LayoutParams(int w,int h){super(w,h);}public LayoutParams(int w,int h,int g){super(w,h);}}}");
@@ -144,14 +161,18 @@ public final class OfficeActivityLifecycleTest {
                     if(match<0)throw new AssertionError("Missing choice "+prefix);
                     choose(match);
                 }
-                public static final int BUTTON_NEUTRAL=-3;
+                public static final int BUTTON_POSITIVE=-1,BUTTON_NEGATIVE=-2,BUTTON_NEUTRAL=-3;
                 public String message="";
+                private boolean showing;
+                public boolean isShowing(){return showing;}
                 private android.content.DialogInterface.OnDismissListener dismiss;
                 private final android.widget.Button detail=new android.widget.Button(null);
+                private final android.widget.Button confirm=new android.widget.Button(null);
+                private final android.widget.Button cancel=new android.widget.Button(null);
                 public void setOnDismissListener(android.content.DialogInterface.OnDismissListener d){dismiss=d;}
                 public void setMessage(String v){message=v;}
-                public android.widget.Button getButton(int which){return detail;}
-                public void show(){}public void dismiss(){if(dismiss!=null)dismiss.onDismiss(this);}
+                public android.widget.Button getButton(int which){return which==BUTTON_POSITIVE?confirm:which==BUTTON_NEGATIVE?cancel:detail;}
+                public void show(){showing=true;}public void dismiss(){showing=false;if(dismiss!=null)dismiss.onDismiss(this);}
                 public static class Builder {
                     public Builder(Activity a){}public Builder setTitle(String t){return this;}public Builder setMessage(String t){return this;}
                     public Builder setPositiveButton(String t,android.content.DialogInterface.OnClickListener l){positive=l;return this;}
@@ -296,6 +317,12 @@ public final class OfficeActivityLifecycleTest {
                     void onError(String s,int c,String m);void onClosed();default void onStatus(OfficeStatus s){}
                 }
                 public boolean version2=true,closed,controllerOnly,displayOnly;public String strategy;public int rateKbps;public int videoErrors;
+                boolean login,restart;
+                int restartRequests;
+                void setSavedMobilePeer(){}
+                boolean isWindowsLogin(){return login;}
+                boolean canRestartWindows(){return restart;}
+                boolean requestRestart(){restartRequests++;return true;}
                 public void setDisplayOnly(boolean value){displayOnly=value;}
                 public boolean split=true,inputBound=true;
                 public boolean isVersion4(){return split&&!controllerOnly;}
@@ -471,6 +498,41 @@ public final class OfficeActivityLifecycleTest {
         Path scratch=Files.createTempDirectory("office-activity-jvm-");
         Path classes=Files.createDirectory(scratch.resolve("classes"));
         Map<String,String> sources=baseSources();
+        sources.put("android/widget/TextView.java","package android.widget; public class TextView extends android.view.View {public TextView(android.content.Context c){super(c);}}");
+        sources.put("android/widget/Toast.java","""
+            package android.widget;
+            public class Toast {
+                public static final int LENGTH_LONG=1;
+                public static Toast makeText(android.content.Context c,String text,int length){return new Toast();}
+                public void show(){}
+            }
+            """);
+        sources.put("com/limelight/control/MobileIcons.java","package com.limelight.control;class MobileIcons {static void icon(android.view.View v,String icon,String title,int size){}}");
+        sources.put("com/limelight/control/DesktopKeyboard.java","""
+            package com.limelight.control;
+            final class DesktopKeyboard extends android.view.View {
+                final java.util.function.Consumer<int[]> send;
+                boolean open;
+                DesktopKeyboard(android.app.Activity a,java.util.function.Consumer<int[]> listener){super(a);send=listener;}
+                void openForLogin(){open=true;}
+                void onLayoutChanged(Runnable listener){}
+                int heightIn(int available){return available/2;}
+                void cancel(){}
+                void close(){open=false;}
+            }
+            """);
+        sources.put("com/limelight/control/ExternalKeys.java","""
+            package com.limelight.control;
+            final class ExternalKeys {
+                interface Target {boolean acceptsExternal();void external(int code,boolean down);void cancel();}
+                private final android.widget.TextView key=new android.widget.TextView(null);
+                ExternalKeys(android.app.Activity a,android.widget.FrameLayout root,Target panel,Runnable release){}
+                android.widget.TextView button(){return key;}
+                void render(boolean show){}
+                void cancel(){}
+                void close(){}
+            }
+            """);
         sources.put("com/limelight/control/OfficeSessionMenu.java","""
             package com.limelight.control;
             import android.app.Activity;
@@ -510,6 +572,20 @@ public final class OfficeActivityLifecycleTest {
         sources.put("com/limelight/ui/HandyUi.java","""
             package com.limelight.ui;
             public class HandyUi {
+                public static final int QUIET=0;
+                public int red,ink,base;
+                private android.app.Activity activity;
+                public static HandyUi of(android.app.Activity activity){HandyUi ui=new HandyUi();ui.activity=activity;return ui;}
+                public android.app.AlertDialog.Builder dialog(){return new android.app.AlertDialog.Builder(activity);}
+                public void styleDialog(android.app.AlertDialog dialog){}
+                public android.widget.LinearLayout row(){return new android.widget.LinearLayout(activity);}
+                public android.widget.TextView single(String s,int size,int color,boolean bold){return new android.widget.TextView(activity);}
+                public android.widget.Button button(String label,int kind,Runnable click){
+                    android.widget.Button button=new android.widget.Button(activity);
+                    button.setText(label);button.setOnClickListener(v->click.run());return button;
+                }
+                public Object box(int width,int height){return null;}
+                public Object weight(float weight,int height){return null;}
                 public static android.content.SharedPreferences preferences(android.content.Context c) {
                     return c.getSharedPreferences("handy_appearance_v2",0);
                 }
@@ -617,9 +693,9 @@ public final class OfficeActivityLifecycleTest {
                     Object active=ctor.newInstance(app,"fixture.invalid",null);set(app,"session",active);build.invoke(app,active);
                     OfficeConnection connection=(OfficeConnection)get(active,"connection");
                     OfficeConnection.Listener events=(OfficeConnection.Listener)active;
+                    events.onCapabilities(true);events.onReady(800,400);events.onState(800,400,true,false,"disabled");Handler.drain();
                     Button mode=(Button)get(app,"modeButton");
                     ControlPanel panel=(ControlPanel)get(app,"panel");
-                    events.onCapabilities(true);events.onReady(800,400);events.onState(800,400,true,false,"disabled");Handler.drain();
                     purpose(app,"MOUSE");
                     check(!mode.enabled&&connection.configs.size()==1,"Initial state alone cannot enable mode changes");
                     reader(()->events.onFrame(new OfficeFrame(1,true,true)));Handler.drain();((OfficeDesktopView)get(app,"desktop")).paint();
@@ -671,6 +747,7 @@ public final class OfficeActivityLifecycleTest {
                     events=(OfficeConnection.Listener)session;connection=(OfficeConnection)get(session,"connection");
                     video=(OfficeVideoSurface)get(activity,"video");desktop=(OfficeDesktopView)get(activity,"desktop");
                     slots=(Semaphore)get(session,"slots");
+                    events.onCapabilities(true);
                     events.onReady(800,400);events.onState(800,400,true,false,"disabled");Handler.drain();
                     reader(()->events.onVideo(new OfficeVideoFrame(1)));Handler.drain();
                     check(slots.availablePermits()==0&&connection.acks.isEmpty(),"Reset needs both slots until the first latch");
@@ -1056,7 +1133,7 @@ public final class OfficeActivityLifecycleTest {
                     check(png.getParent()==viewport && ((View)get(a,"cursor")).getParent()==viewport &&
                             ((View)get(a,"videoLayer")).getParent()==viewport && viewport.getParent()==get(a,"root"),
                             "the transformed video must stay inside the same unscaled viewport as PNG and cursor");
-                    SessionOverlay overlay=(SessionOverlay)get(a,"overlay");ControlPanel panel=(ControlPanel)get(a,"panel");
+                    SessionOverlay overlay=(SessionOverlay)get(a,"overlay");
                     ConnectionScreen loading=(ConnectionScreen)get(a,"connectionScreen");
                     View chrome=(View)get(a,"chrome");
                     check(loading.getVisibility()==View.VISIBLE&&chrome.getVisibility()!=View.VISIBLE,"connection page is the only active screen at startup");
@@ -1069,6 +1146,7 @@ public final class OfficeActivityLifecycleTest {
                     android.net.ConnectivityManager.instance=null;
                     int beforeNames=DeviceNames.started;
                     events.onCapabilities(true);android.os.SystemClock.now=1010;events.onReady(800,400);Handler.drain();
+                    ControlPanel panel=(ControlPanel)get(a,"panel");
                     check(overlay.info.contains("准备")&&!overlay.info.contains("接收"),"ready must say the host is preparing display mode before state");
                     android.os.SystemClock.now=1030;events.onState(800,400,true,false,"disabled");Handler.drain();
                     check(overlay.info.contains("保持电脑当前分辨率"),"default stream must explain unchanged desktop");
@@ -1237,7 +1315,7 @@ public final class OfficeActivityLifecycleTest {
                     android.app.AlertDialog.selection=null;
                     call(settings,"showResolution");
                     check(android.app.AlertDialog.selection==null,"no remote display changes before a fresh authorized picture");
-                    configEvents.onReady(800,400);configEvents.onState(800,400,true,false,"disabled");Handler.drain();
+                    configEvents.onCapabilities(true);configEvents.onReady(800,400);configEvents.onState(800,400,true,false,"disabled");Handler.drain();
                     reader(()->configEvents.onFrame(new OfficeFrame(1,true,true)));Handler.drain();
                     ((OfficeDesktopView)get(settings,"desktop")).paint();
                     call(settings,"showResolution");
@@ -1342,8 +1420,9 @@ public final class OfficeActivityLifecycleTest {
                     Object pending=ctor.newInstance(waiting,"fake",null);set(waiting,"session",pending);build.invoke(waiting,pending);
                     OfficeConnection delayed=(OfficeConnection)get(pending,"connection");delayed.inputBound=false;
                     OfficeConnection.Listener delayedEvents=(OfficeConnection.Listener)pending;
-                    ControlPanel delayedPanel=(ControlPanel)get(waiting,"panel");
+                    delayedEvents.onCapabilities(true);
                     delayedEvents.onReady(800,400);delayedEvents.onState(800,400,true,false,"disabled");Handler.drain();
+                    ControlPanel delayedPanel=(ControlPanel)get(waiting,"panel");
                     reader(()->delayedEvents.onFrame(new OfficeFrame(1,true,true)));Handler.drain();((OfficeDesktopView)get(waiting,"desktop")).paint();
                     check(delayed.acks.equals(java.util.List.of(1L))&&!delayedPanel.ready,"painting and ACK continue without allowing early input");
                     View pendingToolbar=(View)get(waiting,"chrome"),pendingPage=(View)get(waiting,"connectionScreen");
@@ -1406,6 +1485,7 @@ public final class OfficeActivityLifecycleTest {
                         Object active=ctor.newInstance(tablet,"pc.invalid",pin);set(tablet,"session",active);build.invoke(tablet,active);
                         OfficeConnection link=(OfficeConnection)get(active,"connection");link.pcWindows=true;
                         OfficeConnection.Listener target=(OfficeConnection.Listener)active;
+                        target.onCapabilities(true);
                         target.onReady(800,400);target.onState(800,400,true,false,"disabled");Handler.drain();
                         ControlPanel local=(ControlPanel)get(tablet,"panel");
                         android.view.KeyEvent paste=new android.view.KeyEvent();
@@ -1627,9 +1707,9 @@ public final class OfficeActivityLifecycleTest {
                         check(macEvents.canDecodePcVideo()&&peer.configs.get(0).endsWith(",false,true"),
                                 "Capable PC display must start at original size with video available");
                         peer.pcInput=inputAllowed;peer.split=inputAllowed;peer.inputBound=false;
-                        ControlPanel controls=(ControlPanel)get(mac,"panel");OfficeDesktopView screen=(OfficeDesktopView)get(mac,"desktop");
                         int records=ClientDiagnostics.records.size();
                         macEvents.onCapabilities(true);macEvents.onReady(800,400);macEvents.onState(800,400,true,false,"disabled");Handler.drain();
+                        ControlPanel controls=(ControlPanel)get(mac,"panel");OfficeDesktopView screen=(OfficeDesktopView)get(mac,"desktop");
                         OfficeDesktopView.Decoder macDecoder=(OfficeDesktopView.Decoder)get(attached,"decoder");
                         check(macDecoder.mixed&&macDecoder.macVideo==peer.pcVideoNegotiated(),"Mac canvas selected after ready");
                         reader(()->macEvents.onFrame(new OfficeFrame(1,true,true)));Handler.drain();screen.paint();
@@ -1748,8 +1828,9 @@ public final class OfficeActivityLifecycleTest {
                         set(app,"host","unrelated");app.intent.putExtra("ServerCert",new byte[]{9,9,9});
                         Object owned=ctor.newInstance(app,"active.invalid",pin);set(app,"session",owned);build.invoke(app,owned);
                         OfficeConnection peer=(OfficeConnection)get(owned,"connection");OfficeConnection.Listener remoteEvents=(OfficeConnection.Listener)owned;
-                        ControlPanel controls=(ControlPanel)get(app,"panel");OfficeDesktopView screen=(OfficeDesktopView)get(app,"desktop");
+                        remoteEvents.onCapabilities(true);
                         remoteEvents.onReady(800,400);remoteEvents.onState(800,400,true,false,"disabled");Handler.drain();
+                        ControlPanel controls=(ControlPanel)get(app,"panel");OfficeDesktopView screen=(OfficeDesktopView)get(app,"desktop");
                         reader(()->remoteEvents.onFrame(new OfficeFrame(1,true,true)));Handler.drain();screen.paint();
                         LocalPointer pointer=(LocalPointer)get(app,"pointer");pointer.button(1,true);check(pointer.isHeld(),"fixture needs a drag");
                         check(java.util.Arrays.stream(OfficeActivity.class.getDeclaredMethods()).anyMatch(m->m.getName().equals("openFiles")),"desktop needs a file-browser entry");
@@ -1837,7 +1918,7 @@ public final class OfficeActivityLifecycleTest {
                     OfficeConnection cc=(OfficeConnection)get(cs,"connection");SessionOverlay co=(SessionOverlay)get(controller,"overlay");
                     check(cc.controllerOnly&&cc.configs.get(0).contains("false,false"),"controller config must disable display and adaptation before auth");
                     check(co.controlOnly&&((LocalPointer)get(controller,"pointer")).isHover(),"controller defaults to mouse and physical hover");
-                    OfficeConnection.Listener ce=(OfficeConnection.Listener)cs;ce.onReady(800,400);ce.onState(800,400,false,false,"disabled");Handler.drain();
+                    OfficeConnection.Listener ce=(OfficeConnection.Listener)cs;ce.onCapabilities(true);ce.onReady(800,400);ce.onState(800,400,false,false,"disabled");Handler.drain();
                     purpose(controller,"DISPLAY");check(co.controlOnly,"controller cannot upgrade to display");
                     android.hardware.SensorManager sm=android.hardware.SensorManager.instance;
                     set(controller,"resumed",true);controller.onWindowFocusChanged(true);
@@ -1888,8 +1969,10 @@ public final class OfficeActivityLifecycleTest {
             arguments.add(source.resolve(name).toString());
         arguments.add(source.resolve("DesktopReleaseDialog.java").toString());
         arguments.add(source.resolve("DesktopNotice.java").toString());
+        arguments.add(source.resolve("WindowsLoginControls.java").toString());
         arguments.add("tests/java/OfficeReleaseUiTest.java");
         arguments.add("tests/java/OfficeRecoveryUiTest.java");
+        arguments.add("tests/java/OfficeUnattendedUiTest.java");
         for(Map.Entry<String,String> entry:sources.entrySet()) {
             Path file=scratch.resolve(entry.getKey());Files.createDirectories(file.getParent());Files.writeString(file,entry.getValue());arguments.add(file.toString());
         }
@@ -1902,6 +1985,7 @@ public final class OfficeActivityLifecycleTest {
                     loader.loadClass("com.limelight.control.OfficeVoiceTest").getMethod("run").invoke(null);
                     loader.loadClass("com.limelight.control.OfficeReleaseUiTest").getMethod("run",java.security.cert.X509Certificate.class).invoke(null,OfficePacketReaderTest.fixtureCertificate());
                     loader.loadClass("com.limelight.control.OfficeRecoveryUiTest").getMethod("run",java.security.cert.X509Certificate.class).invoke(null,OfficePacketReaderTest.fixtureCertificate());
+                    loader.loadClass("com.limelight.control.OfficeUnattendedUiTest").getMethod("run",java.security.cert.X509Certificate.class).invoke(null,OfficePacketReaderTest.fixtureCertificate());
                 }
                 catch(java.lang.reflect.InvocationTargetException e){if(e.getCause() instanceof Error)throw (Error)e.getCause();throw new RuntimeException(e.getCause());}
             }

@@ -1,0 +1,1161 @@
+diff --git a/AppleApp/Handy/HandyApp.swift b/AppleApp/Handy/HandyApp.swift
+index d591219701621f699d4c1a8132569ef4af987dae..1dd1c04c75e3ccfd982950ef9cbf63890caab71d 100644
+--- a/AppleApp/Handy/HandyApp.swift
++++ b/AppleApp/Handy/HandyApp.swift
+@@ -770,6 +770,7 @@ private struct ControllerMenu: View {
+             Button("并排显示已连接的窗口") {
+                 tileHelp = !RemoteWindowLink.tile(from: remote)
+             }
++            WindowsRestartButton(remote: remote, generation: remote.inputGeneration)
+         } label: {
+             Label("电脑", systemImage: "rectangle.on.rectangle")
+         }
+@@ -1752,6 +1753,59 @@ struct PausedDesktop: View {
+     }
+ }
+ 
++/// The menu captures the original input generation, including while AppKit
++/// tracks a menu and the desktop underneath it changes.
++struct WindowsRestartButton: View {
++    @ObservedObject var remote: Remote
++    let generation: UUID
++
++    var body: some View {
++        if remote.canRestartWindows {
++            Button(role: .destructive) {
++                remote.beginActions(at: .restart, generation: generation)
++            } label: {
++                Label("重启 Windows", systemImage: "arrow.clockwise")
++                    .frame(minHeight: 44)
++            }
++            .accessibilityIdentifier("desktop.restartWindows")
++        }
++    }
++}
++
++/// Use the existing in-window action overlay. A sheet would resign the Mac
++/// window and invalidate the very input grant we need to recheck.
++private struct WindowsRestartConfirmation: View {
++    @ObservedObject var remote: Remote
++    let token: UUID
++
++    var body: some View {
++        VStack(alignment: .leading, spacing: 12) {
++            Label("重启 Windows？", systemImage: "exclamationmark.triangle").font(.headline)
++            Text(verbatim: remote.deviceLabel()).font(.body.bold()).privacySensitive()
++            Text(verbatim: remote.address).font(.caption).foregroundStyle(.secondary).privacySensitive()
++            Text("未保存的内容可能丢失。Windows 接受请求后会显示 30 秒倒计时，可在被控电脑上取消。")
++            Text("重启会断开连接。电脑上线后，请从原设备入口重新连接，在 Windows 登录画面自行输入。")
++            HStack(spacing: 16) {
++                Button("取消", role: .cancel) { remote.endActions(token: token) }
++                    .keyboardShortcut(.cancelAction)
++                    .frame(minHeight: 44)
++                Spacer()
++                Button("确认重启", role: .destructive) { remote.confirmWindowsRestart(token: token) }
++                    .frame(minHeight: 44)
++                    .accessibilityIdentifier("desktop.confirmRestart")
++            }
++            .buttonStyle(.bordered)
++        }
++        .accessibilityElement(children: .contain)
++        .accessibilityAddTraits(.isModal)
++        .accessibilityAction(.escape) { remote.endActions(token: token) }
++        .task(id: token) {
++            do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { return }
++            remote.endActions(token: token)
++        }
++    }
++}
++
+ struct Desktop: View {
+     @Environment(\.handySessions) private var workspace
+     #if os(iOS)
+@@ -1787,7 +1841,9 @@ struct Desktop: View {
+     @State private var editingLayout: PhysicalKeyEditor.Destination?
+     @State private var keyboardRequest: UInt = 0
+     private var macTarget: Bool { remote.features?.macOS == true }
+-    private var physicalKeys: Bool { physicalOverride ?? (!macTarget || !keyboardLayout.changed.isEmpty) }
++    private var physicalKeys: Bool {
++        remote.isWindowsLogin || (physicalOverride ?? (!macTarget || !keyboardLayout.changed.isEmpty))
++    }
+     private var keyboardLayout: PCKeyLayout { keyPreferences[macTarget ? .mac : .windows] }
+     @State private var quickRight = false
+     @State private var oneKeyRequest: UInt = 0
+@@ -1830,7 +1886,7 @@ struct Desktop: View {
+         guard interactive || (floating && remote.mode.displays) else { return nil }
+         return PCMobileStage(size: size, width: image.width, height: image.height,
+                              expanded: floating ? floatingExpanded : expanded,
+-                             allowPortrait: !stretch && remote.mobilePointing == .mouse,
++                             allowPortrait: !remote.isWindowsLogin && !stretch && remote.mobilePointing == .mouse,
+                              floating: floating, interactive: interactive,
+                              placement: floatingPlacement, physical: physicalVisible)
+     }
+@@ -1877,9 +1933,22 @@ struct Desktop: View {
+                         }
+                     }
+                 if dock.showsComputer {
+-                    DesktopKeyboardBar(remote: remote, generation: generation)
+-                        .id(generation)
+-                        .measuredForLayoutCheck("restingBar")
++                    if remote.isWindowsLogin {
++                        HStack {
++                            Text("Windows 登录 · 仅转发按键").font(.callout)
++                            Spacer()
++                            Button("收起键盘") {
++                                guard generation == remote.inputGeneration else { return }
++                                remote.releaseInputs()
++                            }
++                            .frame(minHeight: 44)
++                        }
++                        .padding(.horizontal, 12).frame(height: DirectTypingPanel.height)
++                    } else {
++                        DesktopKeyboardBar(remote: remote, generation: generation)
++                            .id(generation)
++                            .measuredForLayoutCheck("restingBar")
++                    }
+                     DesktopComputerKeyboard(remote: remote, generation: generation)
+                         .frame(height: computerHeight).id(generation)
+                 }
+@@ -2074,7 +2143,7 @@ struct Desktop: View {
+                             .help("剪贴板 · 选择发送、粘贴或取回文字")
+                             .measuredForLayoutCheck("session.clipboard")
+                         }
+-                        if remote.canInput && !remote.isTemporary {
++                        if remote.canInput && !remote.isTemporary && !remote.isWindowsLogin {
+                             MacAction(title: toolLabels.wide ? "组合与语音" : "操作", symbol: "waveform",
+                                       id: "desktop.actions") {
+                                 remote.beginActions(generation: generation)
+@@ -2177,7 +2246,7 @@ struct Desktop: View {
+         .coordinateSpace(name: "desktopTools")
+         .onPreferenceChange(CompatibilityPanelBounds.self) { compatibilityBounds = $0 }
+         .background {
+-            if remote.mode == .desktop, remote.canInput, !remote.isTemporary, !showDraft,
++            if remote.mode == .desktop, remote.canInput, !remote.isTemporary, !remote.isWindowsLogin, !showDraft,
+                !draftFocused, !remote.keyboardDock.localEditor, remote.fileTarget == nil, remote.actionToken == nil {
+                 let mac = remote.features?.macOS == true
+                 let keys = keyPreferences[mac ? .mac : .windows].controlEditingKeys(mac: mac)
+@@ -2211,6 +2280,23 @@ struct Desktop: View {
+             }
+         }
+         #endif
++        .overlay(alignment: .top) {
++            if remote.isWindowsLogin || remote.restartNotice != nil {
++                Label(remote.isWindowsLogin ? "Windows 登录 · 仅键鼠" : (remote.restartNotice ?? ""),
++                      systemImage: remote.isWindowsLogin ? "lock" : "info.circle")
++                    .font(.callout.weight(.medium)).multilineTextAlignment(.center)
++                    .foregroundStyle(.white).padding(.horizontal, 12).padding(.vertical, 6)
++                    .background(.black.opacity(0.84), in: RoundedRectangle(cornerRadius: 10))
++                    .padding(.horizontal, 8).padding(.top, 60)
++                    .allowsHitTesting(false)
++                    .accessibilityIdentifier("desktop.windowsStatus")
++                    .task(id: remote.restartNotice) {
++                        guard remote.restartNotice != nil else { return }
++                        do { try await Task.sleep(nanoseconds: 6_000_000_000) } catch { return }
++                        remote.dismissRestartNotice()
++                    }
++            }
++        }
+         .overlay(alignment: .bottom) {
+             if let notice = remote.hostInputNotice {
+                 Button { showInputHelp = true } label: {
+@@ -2236,12 +2322,16 @@ struct Desktop: View {
+                     Color.black.opacity(0.42).ignoresSafeArea()
+                         .onTapGesture { remote.endActions(token: token) }
+                     ScrollView {
+-                        RemoteActions(remote: remote, token: token, onClose: { remote.endActions(token: token) },
+-                                      page: remote.actionPage)
+-                            .id(token)
+-                            .padding(16)
++                        if remote.actionPage == .restart {
++                            WindowsRestartConfirmation(remote: remote, token: token).padding(16)
++                        } else {
++                            RemoteActions(remote: remote, token: token, onClose: { remote.endActions(token: token) },
++                                          page: remote.actionPage)
++                                .id(token)
++                                .padding(16)
++                        }
+                     }
+-                    .frame(maxWidth: 530, maxHeight: 570)
++                    .frame(maxWidth: 530, maxHeight: remote.actionPage == .restart ? 300 : 570)
+                     .handyPanel(18)
+                     .padding(12)
+                 }
+@@ -2292,7 +2382,7 @@ struct Desktop: View {
+     }
+ 
+     private var showsKeyboardMenu: Bool {
+-        remote.canInput && !remote.isTemporary && remote.mode != .text &&
++        remote.canInput && !remote.isTemporary && !remote.isWindowsLogin && remote.mode != .text &&
+             remote.actionToken == nil && remote.fileTarget == nil
+     }
+ 
+diff --git a/AppleApp/Handy/MobileControls.swift b/AppleApp/Handy/MobileControls.swift
+index c5f1b5d704e2d2370d806c9c66efff130f6d18fe..9d4f7e9686a040c6721841c1d917724e2b117d93 100644
+--- a/AppleApp/Handy/MobileControls.swift
++++ b/AppleApp/Handy/MobileControls.swift
+@@ -271,7 +271,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
+     private func toolbar(width: CGFloat, hasPad: Bool, singleRow: Bool, status: PCMobileLayout.Status) -> some View {
+         // Keep every action 44 pt, including at the split-view breakpoint.
+         // Count the actual buttons, never reserve space for unavailable actions.
+-        let tools = 3 + (canSend && !remote.isTemporary ? 1 : 0)
++        let tools = 3 + (canSend && !remote.isTemporary && !remote.isWindowsLogin ? 1 : 0)
+             + (permitsFloatingPad && canSend && remote.mode == .desktop ? 1 : 0) + (hasCursorMenu || remote.canOpenFiles ? 1 : 0)
+         let spare = width - 44 * CGFloat(tools - 1) - status.rawValue - (singleRow ? 252 : 0)
+         // On narrow phones the pad already has an entry under More. Keep
+@@ -300,7 +300,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
+                 }
+                 #endif
+                 if singleRow { secondaryTools(singleRow: true) }
+-                if canSend && !remote.isTemporary {
++                if canSend && !remote.isTemporary && !remote.isWindowsLogin {
+                     tool(remote.canExchangeClipboard ? "组合、语音与剪贴板" : "组合与语音", icon: "waveform") { _ = remote.beginActions() }
+                         .accessibilityIdentifier("desktop.actions")
+                         .measuredForLayoutCheck("actions")
+@@ -435,15 +435,16 @@ struct MobileControls<Stats: View, Sender: View>: View {
+                 }
+                 let generation = remote.inputGeneration
+                 Button {
+-                    remote.beginShortcuts(generation: generation)
++                    if remote.isWindowsLogin { remote.beginDirectTyping(generation: generation) }
++                    else { remote.beginShortcuts(generation: generation) }
+                 } label: {
+-                    Text("快捷键").font(.callout.weight(.medium))
++                    Text(remote.isWindowsLogin ? "键盘" : "快捷键").font(.callout.weight(.medium))
+                         .lineLimit(1).minimumScaleFactor(0.75)
+                         .frame(width: singleRow ? 64 : 52, height: 44)
+                         .contentShape(Rectangle())
+                 }
+                 .buttonStyle(.plain)
+-                .accessibilityHint("常用操作、按键与组合")
++                .accessibilityHint(remote.isWindowsLogin ? "打开电脑键盘" : "常用操作、按键与组合")
+                 .measuredForLayoutCheck("shortcuts")
+                 #else
+                 Menu("快捷键") { RemoteShortcutItems(remote: remote) }.fixedSize()
+@@ -466,7 +467,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
+             if remote.mode.displays || (canSend && remote.mode == .control) {
+                 secondaryTools(singleRow: false)
+             }
+-            if canSend && !foldDraft {
++            if canSend && !foldDraft && !remote.isWindowsLogin {
+                 if remote.isTemporary {
+                     HStack {
+                         Button("测试按键") { remote.chord([65]) }
+@@ -873,10 +874,12 @@ struct MobileControls<Stats: View, Sender: View>: View {
+             }
+             .accessibilityIdentifier("desktop.picture").measuredForLayoutCheck("picture")
+             mouseSwitch(width: narrow ? 80 : 94, icon: true, generation: generation)
+-            Button { remote.beginShortcuts(generation: generation) } label: {
+-                TabletSessionLabel(title: "快捷键", symbol: "command", width: width + 14)
++            if !remote.isWindowsLogin {
++                Button { remote.beginShortcuts(generation: generation) } label: {
++                    TabletSessionLabel(title: "快捷键", symbol: "command", width: width + 14)
++                }
++                .measuredForLayoutCheck("shortcuts")
+             }
+-            .measuredForLayoutCheck("shortcuts")
+             if portrait == nil {
+                 inputMenu(size: CGSize(width: width, height: 44), generation: generation)
+                     .measuredForLayoutCheck("quickInput")
+@@ -940,7 +943,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
+                     if layout.hasPicture { pictureMenu(layout, generation: generation) }
+                     moreMenu(generation: generation, bar: layout)
+                         .measuredForLayoutCheck("more")
+-                    if layout.hasShortcuts {
++                    if layout.hasShortcuts && !remote.isWindowsLogin {
+                         Button { remote.beginShortcuts(generation: generation) } label: {
+                             barLabel("快捷键", "command", layout, width: layout.shortcutWidth)
+                         }
+@@ -1252,7 +1255,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
+                 Menu("画面") { pictureItems(generation) }.accessibilityIdentifier("desktop.picture")
+             }
+             if let bar {
+-                if !bar.hasShortcuts {
++                if !bar.hasShortcuts && !remote.isWindowsLogin {
+                     Button("快捷键") { remote.beginShortcuts(generation: generation) }
+                 }
+                 if !bar.hasClipboard && remote.canExchangeClipboard {
+@@ -1270,7 +1273,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
+                 }
+                 .accessibilityIdentifier("desktop.rotate")
+             }
+-            if canSend && !quickKeyboard {
++            if canSend && !quickKeyboard && !remote.isWindowsLogin {
+                 Button("组合与语音") { remote.beginActions(at: .recipes, generation: generation) }
+                     .accessibilityIdentifier("desktop.actions")
+             }
+@@ -1280,6 +1283,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
+                     showStatistics.toggle()
+                 }
+             }
++            WindowsRestartButton(remote: remote, generation: generation)
+         } label: {
+             if floating { railLabel("更多", "ellipsis") }
+             else if tablet { Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle()) }
+@@ -1292,7 +1296,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
+ 
+     private func inputMenu(size: CGSize, generation: UUID) -> some View {
+         Group {
+-            if quickKeyboard {
++            if remote.isWindowsLogin || quickKeyboard {
+                 Button { remote.beginDirectTyping(generation: generation) } label: { inputLabel(size) }
+             } else if #available(iOS 16, macCatalyst 16, *), !HandyLayout.exerciseIOS15 {
+                 Menu {
+@@ -1316,7 +1320,8 @@ struct MobileControls<Stats: View, Sender: View>: View {
+             }
+         }
+         .accessibilityLabel("输入")
+-        .accessibilityHint(quickKeyboard ? "打开虚拟键盘和功能栏" : "虚拟键盘、快捷键、文字和语音输入或实体键位")
++        .accessibilityHint(remote.isWindowsLogin ? "打开电脑键盘" :
++                           (quickKeyboard ? "打开虚拟键盘和功能栏" : "虚拟键盘、快捷键、文字和语音输入或实体键位"))
+         .accessibilityIdentifier("desktop.quickInput")
+         .buttonStyle(.plain)
+         .onChange(of: generation) { _ in legacyInput = nil }
+diff --git a/AppleApp/Handy/Remote.swift b/AppleApp/Handy/Remote.swift
+index 82940af4e9d28ea15e1476e9183e6b30fcdbd6da..463bbca06303058357247c585180dbf1e9620239 100644
+--- a/AppleApp/Handy/Remote.swift
++++ b/AppleApp/Handy/Remote.swift
+@@ -32,6 +32,7 @@ protocol DesktopInputLink: AnyObject {
+     func requestDisplayRate(_ value: PCDisplayRate) -> Bool
+     func requestDisplayStrategy(_ value: PCStrategy) -> Bool
+     func requestDisplayResolution(_ value: PCDisplayResolution) -> Bool
++    func requestWindowsRestart() -> Bool
+     func releaseInputs()
+     func resumeInput()
+     func enterBackground()
+@@ -41,7 +42,12 @@ protocol DesktopInputLink: AnyObject {
+ 
+ extension PCConnection: DesktopInputLink {}
+ 
+-enum RemoteActionPage { case recipes, voice, clipboard }
++extension DesktopInputLink {
++    // Other input sinks (including the local touch recorder) cannot restart.
++    func requestWindowsRestart() -> Bool { false }
++}
++
++enum RemoteActionPage { case recipes, voice, clipboard, restart }
+ 
+ #if os(iOS)
+ /// The system IME owns a direct input interval. This is the local desktop
+@@ -74,6 +80,7 @@ struct RemoteInputContext {
+     private(set) var generation = UUID()
+     private(set) var actionToken: UUID?
+     private(set) var actionPage = RemoteActionPage.recipes
++    private(set) var restartExpiry: TimeInterval?
+     private(set) var directMode: PCMode?
+     private(set) var shortcutMode: PCMode?
+     private(set) var fullPad = false
+@@ -92,6 +99,7 @@ struct RemoteInputContext {
+         generation = UUID()
+         actionToken = nil
+         actionPage = .recipes
++        restartExpiry = nil
+         self.directMode = directMode
+         shortcutMode = nil
+         fullPad = false
+@@ -101,6 +109,7 @@ struct RemoteInputContext {
+         let token = UUID()
+         reset()
+         actionPage = page
++        if page == .restart { restartExpiry = ProcessInfo.processInfo.systemUptime + 60 }
+         actionToken = token
+         return token
+     }
+@@ -111,7 +120,7 @@ struct RemoteInputContext {
+     }
+ 
+     func permits(_ events: [PCInput], token: UUID, textOnly: Bool) -> Bool {
+-        guard token == actionToken, (1...32).contains(events.count) else { return false }
++        guard actionPage != .restart, token == actionToken, (1...32).contains(events.count) else { return false }
+         var held: [Int] = []
+         for event in events {
+             switch event {
+@@ -369,6 +378,32 @@ final class Remote: ObservableObject {
+     @Published var autoReconnect = true
+     @Published var recovery: PCRecoveryReport?
+     @Published var features: PCFeatures?
++    var isWindowsLogin: Bool { features?.windowsLogin == true }
++    @Published private(set) var restartSubmitted = false
++    @Published private(set) var restartNotice: String?
++    func dismissRestartNotice() { restartNotice = nil }
++    private var restartContext: Bool {
++        acceptsInput && busy && savesBinding && activePin != nil && mode == .desktop &&
++            !fileIntent && frame != nil && certificateChange == nil && !restartSubmitted &&
++            features?.canRestartWindows == true
++    }
++    var canRestartWindows: Bool { actionToken == nil && restartContext }
++
++    /// A menu or a confirmation can outlive its input grant. Neither the
++    /// action nor its target is stored in the saved device or reconnect plan.
++    @discardableResult
++    func confirmWindowsRestart(token: UUID) -> Bool {
++        guard token == actionToken, actionPage == .restart else { return false }
++        defer { endActions(token: token) }
++        guard let expiry = routing.restartExpiry, ProcessInfo.processInfo.systemUptime < expiry,
++              restartContext, session?.requestWindowsRestart() == true else {
++            restartNotice = "未发送重启请求，请核对配对和控制权限"
++            return false
++        }
++        restartSubmitted = true
++        restartNotice = "已提交重启请求，请查看 Windows 上的倒计时"
++        return true
++    }
+     @Published private(set) var sessionDevice: SessionDevice?
+     @Published private var recentIllustrations: [String: PCDeviceLook] = [:]
+     #if os(iOS)
+@@ -476,7 +511,7 @@ final class Remote: ObservableObject {
+     func updateDesktopClipboard() {
+         #if !HANDY_ENTRY_CHECK
+         guard let connection = session as? PCConnection else { return }
+-        guard savesBinding, !fileIntent, mode == .desktop, activePin != nil, desktopTextEnabled else {
++        guard !isWindowsLogin, savesBinding, !fileIntent, mode == .desktop, activePin != nil, desktopTextEnabled else {
+             connection.clipboardSource = nil
+             return
+         }
+@@ -492,7 +527,7 @@ final class Remote: ObservableObject {
+     }
+ 
+     func prepareDesktopPaste(generation: UUID, completion: @escaping (Bool) -> Void) -> Bool {
+-        guard canFocusDesktop(generation: generation), let link = session as? PCConnection else {
++        guard !isWindowsLogin, canFocusDesktop(generation: generation), let link = session as? PCConnection else {
+             completion(false)
+             return true
+         }
+@@ -515,7 +550,7 @@ final class Remote: ObservableObject {
+     @Published private(set) var pausedPicture: PausedPicture?
+ 
+     private func retainPicture() {
+-        guard pausedPicture == nil, let frame, ready, busy,
++        guard !isWindowsLogin, pausedPicture == nil, let frame, ready, busy,
+               savesBinding, activePin != nil, mode.displays, target == address,
+               fileTarget == nil, certificateChange == nil else { return }
+         pausedPicture = PausedPicture(image: frame.image, zoom: desktopZoom)
+@@ -538,7 +573,7 @@ final class Remote: ObservableObject {
+     private var pendingDock: KeyboardDock?
+ 
+     private func rememberDock() {
+-        guard foreground, selectedPage, savesBinding, mode == .desktop, ready else { return }
++        guard !isWindowsLogin, foreground, selectedPage, savesBinding, mode == .desktop, ready else { return }
+         switch keyboardDock {
+         case .computer, .bar, .collapsed: pendingDock = keyboardDock
+         case .editing: pendingDock = .bar
+@@ -1565,6 +1600,7 @@ final class Remote: ObservableObject {
+         case .controlsReady: becameReady()
+         case .waitingForInput(let waiting):
+             waitingForInput = waiting
++            if waiting, actionPage == .restart { releaseInputs() }
+             if !waiting {
+                 applySavedResolution()
+                 #if os(iOS)
+@@ -1572,6 +1608,17 @@ final class Remote: ObservableObject {
+                 #endif
+             }
+         case .features(let value):
++            if value.windowsLogin {
++                guard savesBinding, activePin != nil, mode == .desktop, value.input, !fileIntent else {
++                    return disconnect("Windows 登录需要已配对的显示与控制会话")
++                }
++                retirePresentation()
++                releaseInputs()
++                pendingResolution = nil
++                restartNotice = nil
++            } else if actionPage == .restart && !value.canRestartWindows {
++                releaseInputs()
++            }
+             #if os(iOS)
+             if features?.clipboard != value.clipboard || features?.macOS != value.macOS ||
+                 features?.input != value.input {
+@@ -1596,6 +1643,9 @@ final class Remote: ObservableObject {
+                 #endif
+             }
+             features = value
++            #if os(macOS)
++            updateDesktopClipboard()
++            #endif
+             if value.macOS { pendingResolution = nil }
+             applySavedResolution()
+             #if os(iOS)
+@@ -1633,6 +1683,7 @@ final class Remote: ObservableObject {
+             if first && retryNumber == nil { restorePresentation() }
+             #endif
+         case .reconnecting(let attempt, let limit, let reason):
++            restartNotice = nil
+             #if os(iOS)
+             rememberDock()
+             #endif
+@@ -1800,6 +1851,8 @@ final class Remote: ObservableObject {
+         check = nil
+         connectionID = UUID()
+         invitation = nil
++        restartSubmitted = false
++        restartNotice = nil
+         certificateChange = nil
+         routing.reset()
+         session?.stop()
+@@ -1999,7 +2052,9 @@ final class Remote: ObservableObject {
+     }
+ 
+     func clipboard(token: UUID) throws -> PCClipboard {
+-        guard acceptsInput, canExchangeClipboard, actionToken == token else { throw PCClipboardError.denied }
++        guard acceptsInput, canExchangeClipboard, actionPage != .restart, actionToken == token else {
++            throw PCClipboardError.denied
++        }
+         guard let (pin, identity) = try validatedCredentials() else { throw PCClipboardError.identity }
+         let sessionID = connectionID
+         let readable = canReadClipboardText
+@@ -2130,7 +2185,7 @@ final class Remote: ObservableObject {
+     }
+ 
+     private func pasteAllowed(_ token: UUID) -> Bool {
+-        inputGeneration == token && currentTarget && interactive && mode == .desktop &&
++        !isWindowsLogin && inputGeneration == token && currentTarget && interactive && mode == .desktop &&
+             actionToken == nil && (normalControls || typingDirectly || showingShortcuts)
+     }
+ 
+@@ -2320,7 +2375,7 @@ final class Remote: ObservableObject {
+     }
+ 
+     private func playShortcut(_ button: SavedShortcut, generation: UUID, keycap: Bool = false) -> Bool {
+-        guard generation == inputGeneration, interactive, currentTarget, !isTemporary,
++        guard !isWindowsLogin || keycap, generation == inputGeneration, interactive, currentTarget, !isTemporary,
+               actionToken == nil, mode == .desktop || mode == .control,
+               let session, let features, button.available(legacyMac: features.legacyMacKeyboard),
+               let events = button.events(mac: features.macOS) else { return false }
+@@ -2373,7 +2428,7 @@ final class Remote: ObservableObject {
+     /// and folding it invalidate the canvas and keyboard callbacks behind it.
+     @discardableResult
+     func beginShortcuts(generation: UUID) -> Bool {
+-        guard generation == inputGeneration, acceptsInput, !isTemporary, actionToken == nil,
++        guard !isWindowsLogin, generation == inputGeneration, acceptsInput, !isTemporary, actionToken == nil,
+               mode == .desktop || mode == .control else { return false }
+         releaseHeldInputs()
+         routing.beginShortcuts(mode: mode)
+@@ -2429,7 +2484,7 @@ final class Remote: ObservableObject {
+     /// Invalidate touches from behind the compact menu before focusing the draft.
+     /// Opening this editor never sends its contents.
+     func prepareBatch(generation: UUID) -> UUID? {
+-        guard generation == inputGeneration, acceptsInput, !isTemporary, actionToken == nil else { return nil }
++        guard !isWindowsLogin, generation == inputGeneration, acceptsInput, !isTemporary, actionToken == nil else { return nil }
+         releaseInputs()
+         return inputGeneration
+     }
+@@ -2455,7 +2510,8 @@ final class Remote: ObservableObject {
+     /// Reject late hide callbacks, including ones delivered after switching PCs.
+     @discardableResult
+     func setKeyboardDock(_ dock: KeyboardDock, generation: UUID) -> Bool {
+-        guard inputGeneration == generation, mode == .desktop || mode == .control, interactive, currentTarget,
++        guard !isWindowsLogin || dock == .computer || dock == .appearance,
++              inputGeneration == generation, mode == .desktop || mode == .control, interactive, currentTarget,
+               !isTemporary, actionToken == nil, !showingShortcuts, !usingFullPad,
+               dock != .hidden, dock != keyboardDock,
+               dock != .appearance || keyboardDock == .computer else { return false }
+@@ -2500,6 +2556,12 @@ final class Remote: ObservableObject {
+     @discardableResult
+     func beginDirectTyping(generation: UUID) -> Bool {
+         guard generation == inputGeneration, acceptsInput, !isTemporary, actionToken == nil else { return false }
++        if isWindowsLogin {
++            // Use real key positions, never a local text field, IME or draft.
++            releaseInputs()
++            keyboardDock = .computer
++            return true
++        }
+         releaseHeldInputs()
+         if mode == .desktop {
+             zoomBeforeTyping = desktopZoom
+@@ -2515,7 +2577,7 @@ final class Remote: ObservableObject {
+     }
+ 
+     func sendDirect(_ edit: DirectEdit, generation: UUID) throws -> Bool {
+-        guard routing.directMode == mode, generation == inputGeneration, interactive, currentTarget,
++        guard !isWindowsLogin, routing.directMode == mode, generation == inputGeneration, interactive, currentTarget,
+               !isTemporary, actionToken == nil, let session else { return false }
+         switch edit {
+         case let .commit(text):
+@@ -2536,7 +2598,7 @@ final class Remote: ObservableObject {
+ 
+     /// Keep the draft in its owning window until this session can accept the encoded event.
+     func sendDraft(_ text: String, generation: UUID) throws -> Bool {
+-        guard acceptsInput, !isTemporary, let session,
++        guard !isWindowsLogin, acceptsInput, !isTemporary, let session,
+               let event = try routing.draftInput(text, generation: generation, textOnly: mode == .text)
+         else { return false }
+         session.input(event)
+@@ -2549,8 +2611,9 @@ final class Remote: ObservableObject {
+     }
+ 
+     private func forwardInput(_ event: PCInput, to link: any DesktopInputLink) {
++        if isWindowsLogin, case .text = event { return }
+         #if os(iOS)
+-        if case let .key(code, down) = event { observeDesktopKey(code, down: down) }
++        if !isWindowsLogin, case let .key(code, down) = event { observeDesktopKey(code, down: down) }
+         #endif
+         link.input(event)
+     }
+@@ -2606,11 +2669,13 @@ final class Remote: ObservableObject {
+     @discardableResult
+     func beginActions(at page: RemoteActionPage = .recipes, generation: UUID? = nil) -> UUID? {
+         let expected = generation ?? inputGeneration
+-        guard expected == inputGeneration, acceptsInput, actionToken == nil, !isTemporary,
++        guard !isWindowsLogin, expected == inputGeneration, acceptsInput, actionToken == nil, !isTemporary,
++              page != .restart || canRestartWindows,
+               page != .clipboard || canExchangeClipboard else { return nil }
+         #if os(macOS)
+         guard controllerWindow?.makeFirstResponder(nil) == true, acceptsInput,
+               expected == inputGeneration, actionToken == nil,
++              page != .restart || canRestartWindows,
+               page != .clipboard || canExchangeClipboard else { return nil }
+         #else
+         let fromKeyboard = keyboardDock == .bar || keyboardDock == .computer
+@@ -2623,7 +2688,7 @@ final class Remote: ObservableObject {
+     }
+ 
+     func sendActions(_ events: [PCInput], token: UUID) -> Bool {
+-        guard acceptsInput, !isTemporary, let session,
++        guard !isWindowsLogin, acceptsInput, !isTemporary, let session,
+               routing.permits(events, token: token, textOnly: mode == .text) else { return false }
+         if features?.legacyMacKeyboard == true {
+             for case let .key(code, _) in events where !PCKeys.legacyMacSupports(code) { return false }
+diff --git a/AppleApp/Handy/TabletSession.swift b/AppleApp/Handy/TabletSession.swift
+index 8345ce9f5e606430b8a6f4f53cb93c7c70a78288..f84676d86a5f59a0eadc068f2eb1c0801cfb7069 100644
+--- a/AppleApp/Handy/TabletSession.swift
++++ b/AppleApp/Handy/TabletSession.swift
+@@ -413,6 +413,8 @@ struct TabletSignalDetails<Diagnostics: View>: View {
+                     metric("TCP 往返", rtt, icon: "arrow.left.arrow.right")
+                     metric("下载", remote.activeRateLabels?.download ?? "—", icon: "arrow.down")
+                     metric("接收帧率", remote.activeRateLabels?.pictureRate ?? "—", icon: "rectangle.stack")
++                    WindowsRestartButton(remote: remote, generation: remote.inputGeneration)
++                        .foregroundStyle(palette.warning)
+                     if revealing {
+                         Divider().padding(.vertical, 8)
+                         diagnostics().frame(maxWidth: .infinity, alignment: .leading)
+diff --git a/ipad/Sources/OfficeDisplayCore/PCConnection.swift b/ipad/Sources/OfficeDisplayCore/PCConnection.swift
+index 7e930b552e8e74ea7d0da522441bf1daaa64473f..850ab9b4fbde73ae3d2b274a6acb705a3667ac02 100644
+--- a/ipad/Sources/OfficeDisplayCore/PCConnection.swift
++++ b/ipad/Sources/OfficeDisplayCore/PCConnection.swift
+@@ -29,6 +29,9 @@ public final class PCConnection {
+     private var rate: PCDisplayRate
+     private var supportsRateChanges = false
+     private var inputClipboard = false
++    private var restartGranted = false
++    private var restartRequested = false
++    private var waitingForInput = false
+     #if os(macOS)
+     public var clipboardSource: MacClipboardSource? {
+         didSet {
+@@ -44,7 +47,6 @@ public final class PCConnection {
+     private var legacyWrite: Task<Void, Never>?
+     private var clipboardParent: String?
+     private var clipboardNegotiated = false
+-    private var waitingForInput = false
+     private var clipboardChannel: MacClipboardChannel?
+     private var clipboardWorker: Task<Void, Never>?
+     public var synchronizingClipboard: Bool { clipboardChannel?.ready == true }
+@@ -278,6 +280,19 @@ public final class PCConnection {
+         session?.input(input)
+     }
+ 
++    /// Called only after a foreground confirmation. True means submitted
++    /// to this attempt, never acknowledgment from Windows.
++    public func requestWindowsRestart() -> Bool {
++        let token = generation
++        guard restartGranted, !restartRequested, !pair, mode == .desktop, visit == .regular,
++              pin != nil, let session, validateBinding?() == true,
++              generation == token, self.session === session, !stopped, backgroundSince == nil,
++              ready, !inputPaused, !waitingForInput, !restartRequested else { return false }
++        restartRequested = true
++        session.requestWindowsRestart()
++        return true
++    }
++
+     /// The owner must discard stale input handlers before resuming after .restored.
+     public func resumeInput() {
+         guard backgroundSince == nil, ready else { return }
+@@ -403,13 +418,15 @@ public final class PCConnection {
+     }
+ 
+     private func clearAttempt() {
++        restartGranted = false
++        inputClipboard = false
++        waitingForInput = false
+         #if os(macOS)
+         revisionBeforePause = nil
+         legacyRevision = nil
+         clipboardGranted = false
+         clipboardNegotiated = false
+         clipboardParent = nil
+-        waitingForInput = false
+         closeClipboard()
+         #endif
+         cancelPicture()
+@@ -433,7 +450,8 @@ public final class PCConnection {
+         let buffer = PCDisplayBuffer()
+         display = buffer
+         let link = PCSession(identity: identity, mode: mode, pair: pair, visit: visit, strategy: strategy, rate: rate,
+-                             split: split, deviceKind: deviceKind, limits: limits, progress: { [weak self] step in
++                             split: split, savedBinding: validateBinding != nil,
++                             deviceKind: deviceKind, limits: limits, progress: { [weak self] step in
+             DispatchQueue.main.async { [weak self] in
+                 guard let self, self.generation == token else { return }
+                 self.progress(step)
+@@ -510,6 +528,11 @@ public final class PCConnection {
+         guard generation == token else { return }
+         switch value {
+         case .features(let features):
++            if features.windowsLogin {
++                guard backgroundSince == nil, validateBinding?() == true else { return invalidBinding() }
++                guard generation == token, !stopped else { return }
++            }
++            restartGranted = features.canRestartWindows
+             inputClipboard = features.inputClipboard
+             #if os(macOS)
+             clipboardGranted = features.clipboard
+@@ -531,13 +554,13 @@ public final class PCConnection {
+             closeClipboard()
+             #endif
+             event(value)
+-        #if os(macOS)
+         case .waitingForInput(let waiting):
+             waitingForInput = waiting
++            #if os(macOS)
+             if waiting { closeClipboard() }
+             else { startClipboardIfReady() }
++            #endif
+             event(value)
+-        #endif
+         case .frame, .controlsReady:
+             if backgroundSince != nil { pendingControls = true; return }
+             interruptedOpening = false
+diff --git a/ipad/Sources/OfficeDisplayCore/PCSession.swift b/ipad/Sources/OfficeDisplayCore/PCSession.swift
+index 9e7a175070481f503d33295a8e3cdabb41236f7b..912965b840a1b33a7c3e31496108653d7e1ebcaa 100644
+--- a/ipad/Sources/OfficeDisplayCore/PCSession.swift
++++ b/ipad/Sources/OfficeDisplayCore/PCSession.swift
+@@ -52,6 +52,9 @@ public struct PCDisplayResult: Equatable, Sendable {
+ /// Optional PC ready hints. The host still checks the signed identity on every channel.
+ public struct PCFeatures {
+     public let macOS, input, files: Bool
++    let windows: PCWindowsSession
++    public var windowsLogin: Bool { windows == .login }
++    public var canRestartWindows: Bool { windows == .restart }
+     public let legacyMacKeyboard: Bool
+     public let regionalMacKeyboard: Bool
+     /// A v4 display may be view-only and therefore have no input TLS stream.
+@@ -77,7 +80,7 @@ public struct PCFeatures {
+ 
+     init(platform: String?, capabilities: [String]?, splitMode: PCMode? = nil,
+          dictionary: Bool = false, deviceKind: PCDeviceKind? = nil, hints: Bool = false,
+-         selectedMode: PCMode? = nil) throws {
++         selectedMode: PCMode? = nil, boundDesktop: Bool = false) throws {
+         if let selectedMode {
+             guard platform == "windows", selectedMode.displays, splitMode == nil || splitMode == selectedMode
+             else { throw OfficeWire.Failure.invalidConfiguration }
+@@ -101,10 +104,13 @@ public struct PCFeatures {
+             splitInput = false
+             input = selectedMode != .view && (capabilities?.contains("input") ?? (selectedMode == nil))
+         }
++        windows = try PCWindowsSession(platform: platform, capabilities: capabilities,
++                                       boundDesktop: boundDesktop && selectedMode == nil, input: input)
++        let login = windows == .login
+         legacyMacKeyboard = input && macOS && capabilities?.contains(PCKeys.fullCapability) != true
+         regionalMacKeyboard = input && macOS && !legacyMacKeyboard &&
+             capabilities?.contains(PCKeys.regionalCapability) == true
+-        clipboard = selectedMode == nil && input && capabilities?.contains("clipboard-v1") == true
++        clipboard = !login && selectedMode == nil && input && capabilities?.contains("clipboard-v1") == true
+         // Both desktop hosts can offer short writes. Clipboard reads remain separately negotiated.
+         inputClipboard = clipboard && splitInput && capabilities?.contains(PCInputClipboard.capability) == true
+         styledClipboard = clipboard && capabilities?.contains("clipboard-runs-v1") == true
+@@ -117,9 +123,9 @@ public struct PCFeatures {
+         }
+         clipboardSync = splitInput && clipboard && clipboardRead != nil &&
+             capabilities?.contains(PCChannel.clipboardSync.rawValue) == true
+-        fileBrowser = selectedMode != .view && capabilities?.contains("files-v2") == true
+-        files = fileBrowser || (selectedMode == nil && (capabilities?.contains("files-v1") ?? !splitDesktop))
+-        canReconfigure = capabilities?.contains("reconfigure")
++        fileBrowser = !login && selectedMode != .view && capabilities?.contains("files-v2") == true
++        files = !login && (fileBrowser || (selectedMode == nil && (capabilities?.contains("files-v1") ?? !splitDesktop)))
++        canReconfigure = login ? false : capabilities?.contains("reconfigure")
+         canChangeStrategy = canReconfigure == true && capabilities?.contains("h264") == true
+         canChangeResolution = selectedMode == nil && input && platform == "windows" && canReconfigure == true &&
+             capabilities?.contains("display-mode") == true && capabilities?.contains("viewport") == true
+@@ -292,6 +298,8 @@ public final class PCSession {
+     private let mode: PCMode
+     private let pair: Bool
+     private let visit: PCVisit
++    private let boundDesktop: Bool
++    private var windows = PCWindowsSession.ordinary
+     private let offerSplit: Bool
+     private let deviceKind: PCDeviceKind?
+     private var hints = false
+@@ -357,7 +365,7 @@ public final class PCSession {
+     }
+ 
+     init(identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool, visit: PCVisit = .regular, strategy: PCStrategy,
+-         rate: PCDisplayRate = .kbps4096, split: Bool = true,
++         rate: PCDisplayRate = .kbps4096, split: Bool = true, savedBinding: Bool = false,
+          deviceKind: PCDeviceKind? = nil, limits: PCStartLimits = PCStartLimits(), progress: @escaping (PCStep) -> Void = { _ in },
+          certificateChanged: @escaping (PCFingerprintChange) -> Void = { _ in },
+          onEnd: @escaping (String, PCEndCause) -> Void, event: @escaping (PCEvent) -> Void) {
+@@ -366,6 +374,7 @@ public final class PCSession {
+         self.pair = pair
+         // Keep the signed guest label on the desktop and its auxiliary lane too.
+         self.visit = visit
++        self.boundDesktop = PCWindowsSession.eligible(mode: mode, visit: visit, pair: pair, saved: savedBinding)
+         self.offerSplit = mode.offersSplit(enabled: split, pair: pair)
+         self.deviceKind = pair || visit != .regular ? nil : deviceKind
+         self.strategy = strategy
+@@ -506,11 +515,25 @@ public final class PCSession {
+         pending.receipt.resume(with: result.mapError { $0 as Error })
+     }
+ 
++    private var inputActive: Bool {
++        stage == .streaming && interactive && inputAvailable && mode != .view && !inBackground &&
++            !displayPause.blocksMedia && !inputResume.waiting
++    }
++
++    func requestWindowsRestart() {
++        let expires = DispatchTime.now() + .seconds(2)
++        queue.async {
++            let active = DispatchTime.now() < expires && self.inputActive && self.boundDesktop && self.firstAckSent &&
++                self.connection != nil && (!self.split || (self.inputVerified && self.inputConnection != nil))
++            guard let packet = self.windows.takeRestart(active: active) else { return }
++            self.write(packet, lane: self.inputLane)
++        }
++    }
++
+     public func input(_ value: PCInput) {
+         let submitted = ProcessInfo.processInfo.systemUptime
+         queue.async {
+-            guard !self.inBackground, !self.displayPause.blocksMedia, !self.inputResume.waiting,
+-                  self.interactive, self.inputAvailable, self.mode != .view, self.stage == .streaming else { return }
++            guard self.inputActive, self.windows.permits(value) else { return }
+             do {
+                 let data: Data
+                 if self.legacyMacKeyboard, case .key = value {
+@@ -527,7 +550,7 @@ public final class PCSession {
+                     data = try value.packet(self.mode)
+                     guard self.held.record(value) else { return }
+                 }
+-                if self.mode.displays { self.metrics.feedback.note(value, at: submitted) }
++                if self.mode.displays && self.windows != .login { self.metrics.feedback.note(value, at: submitted) }
+                 self.write(data, lane: self.inputLane)
+             }
+             catch { self.finish("输入格式或长度无效") }
+@@ -765,7 +788,7 @@ public final class PCSession {
+             else {
+                 self.startSampling()
+                 self.metrics.sent += data.count
+-                if firstAck, self.stage == .streaming { self.names?.ready() }
++                if firstAck, self.stage == .streaming, self.windows != .login { self.names?.ready() }
+                 if firstAck || clipboardFence, self.stage == .streaming, !self.clipboardNeedsFence {
+                     if let parent = self.desktopNonce { self.clipboardDidBind?(parent) }
+                 }
+@@ -908,6 +931,7 @@ public final class PCSession {
+     }
+ 
+     private func accept(_ features: PCFeatures) {
++        windows = features.windows
+         if !features.clipboardSync || mode != .desktop || visit != .regular || pair { clipboardDidBind = nil }
+         macClipboard = features.macOS && clipboardDidBind != nil
+         inputAvailable = features.input
+@@ -1097,7 +1121,7 @@ public final class PCSession {
+             let features = try PCFeatures(platform: value.platform, capabilities: value.capabilities,
+                                           splitMode: split ? mode : nil, dictionary: mediaStream.dictionary,
+                                           deviceKind: hints ? value.device_kind?.kind : nil, hints: hints,
+-                                          selectedMode: visit == .selected ? mode : nil)
++                                          selectedMode: visit == .selected ? mode : nil, boundDesktop: boundDesktop)
+             guard mode.displays || features.input else { return finish("对方只允许查看，请选择显示模式") }
+             // Only this transition consumes a first authenticated ready. No
+             // reply or round trip is required before binding the input lane.
+diff --git a/ipad/Sources/OfficeDisplayCore/PCWindowsSession.swift b/ipad/Sources/OfficeDisplayCore/PCWindowsSession.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..82e44dcb7c2c95395fbaf5deeff2a2924fc64218
+--- /dev/null
++++ b/ipad/Sources/OfficeDisplayCore/PCWindowsSession.swift
+@@ -0,0 +1,36 @@
++import Foundation
++
++/// Negotiated once per authenticated desktop. A login capability always
++/// narrows access, including when a peer also advertises older file features.
++enum PCWindowsSession {
++    case ordinary, restart, login
++
++    static func eligible(mode: PCMode, visit: PCVisit, pair: Bool, saved: Bool) -> Bool {
++        mode == .desktop && visit == .regular && !pair && saved
++    }
++
++    init(platform: String?, capabilities: [String]?, boundDesktop: Bool, input: Bool) throws {
++        let control = boundDesktop && platform == "windows" && input && capabilities?.contains("input") == true
++        let offered = capabilities?.contains("restart-v1") == true
++        if capabilities?.contains("login-v1") == true {
++            guard control, !offered else { throw OfficeWire.Failure.invalidConfiguration }
++            self = .login
++        } else {
++            self = control && offered ? .restart : .ordinary
++        }
++    }
++
++    func permits(_ input: PCInput) -> Bool {
++        if self == .login, case .text = input { return false }
++        return true
++    }
++
++    /// Never part of PCInput, a recipe, a reconnect plan or a retry queue.
++    /// Consume before the TLS write, including when its outcome is unknown.
++    mutating func takeRestart(active: Bool) -> Data? {
++        guard self == .restart, active else { return nil }
++        self = .ordinary
++        let body = Data(#"{"type":"restart","action":"request"}"#.utf8)
++        return Data([0, 0, 0, UInt8(body.count + 1), OfficeWire.Kind.json.rawValue]) + body
++    }
++}
+diff --git a/ipad/Tests/OfficeDisplayCoreTests/PCWindowsSessionTests.swift b/ipad/Tests/OfficeDisplayCoreTests/PCWindowsSessionTests.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..3e3ad3d0856a4af5ec5daa08290b1a03da2cb4d1
+--- /dev/null
++++ b/ipad/Tests/OfficeDisplayCoreTests/PCWindowsSessionTests.swift
+@@ -0,0 +1,85 @@
++import Foundation
++import XCTest
++@testable import OfficeDisplayCore
++
++/// Synthetic ready messages and local framing only. No socket, identity or reboot.
++final class PCWindowsSessionTests: XCTestCase {
++    private func features(_ capabilities: [String]?, platform: String? = "windows",
++                          mode: PCMode = .desktop, split: Bool = true, visit: PCVisit = .regular,
++                          saved: Bool = true, pair: Bool = false) throws -> PCFeatures {
++        let eligible = PCWindowsSession.eligible(mode: mode, visit: visit, pair: pair, saved: saved)
++        return try PCFeatures(platform: platform, capabilities: capabilities,
++                              splitMode: split ? mode : nil, boundDesktop: eligible)
++    }
++
++    func testOnlyExplicitWindowsControlMayRestart() throws {
++        let caps = ["input", "input-v1", "restart-v1"]
++        XCTAssertTrue(try features(caps).canRestartWindows)
++        XCTAssertTrue(try features(["input", "restart-v1"], split: false).canRestartWindows)
++        for missing in caps {
++            XCTAssertFalse(try features(caps.filter { $0 != missing }).canRestartWindows)
++        }
++        XCTAssertFalse(try features(nil, split: false).canRestartWindows)
++        XCTAssertFalse(try features(["input", "restart-v10"], split: false).canRestartWindows)
++        XCTAssertFalse(try features(caps, platform: nil, split: false).canRestartWindows)
++        XCTAssertFalse(try features(caps, platform: "macos").canRestartWindows)
++        XCTAssertFalse(try features(caps, saved: false).canRestartWindows)
++        XCTAssertFalse(try features(caps, pair: true).canRestartWindows)
++        for mode in [PCMode.view, .text, .control] {
++            XCTAssertFalse(try features(caps, mode: mode, split: false).canRestartWindows)
++        }
++        for visit in [PCVisit.guest, .selected] {
++            XCTAssertFalse(try features(caps, visit: visit).canRestartWindows)
++        }
++    }
++
++    func testOneRequestOnlyOnAnActiveInputStream() throws {
++        var access = try features(["input", "input-v1", "restart-v1"]).windows
++        XCTAssertNil(access.takeRestart(active: false))
++        let packet = try XCTUnwrap(access.takeRestart(active: true))
++        let header = try OfficeWire.header(packet.prefix(OfficeWire.headerLength))
++        XCTAssertEqual(header.kind, .json)
++        XCTAssertEqual(header.payloadBytes, packet.count - OfficeWire.headerLength)
++        XCTAssertEqual(Data(packet.dropFirst(OfficeWire.headerLength)),
++                       Data(#"{"type":"restart","action":"request"}"#.utf8))
++        XCTAssertNil(access.takeRestart(active: true))
++        var legacy = try features(["input"], split: false).windows
++        XCTAssertNil(legacy.takeRestart(active: true))
++    }
++
++    func testLoginRequiresAnUnambiguousSavedDesktop() throws {
++        let caps = ["input", "input-v1", "login-v1"]
++        XCTAssertThrowsError(try features(caps + ["restart-v1"]))
++        XCTAssertThrowsError(try features(["input", "login-v1"]))
++        XCTAssertThrowsError(try features(["input-v1", "login-v1"]))
++        XCTAssertThrowsError(try features(caps, platform: "macos"))
++        XCTAssertThrowsError(try features(caps, platform: nil, split: false))
++        XCTAssertThrowsError(try features(caps, saved: false))
++        XCTAssertThrowsError(try features(caps, pair: true))
++        for mode in [PCMode.view, .text, .control] {
++            XCTAssertThrowsError(try features(caps, mode: mode, split: false))
++        }
++        for visit in [PCVisit.guest, .selected] {
++            XCTAssertThrowsError(try features(caps, visit: visit))
++        }
++        XCTAssertTrue(try features(["input", "login-v1"], split: false).windowsLogin)
++    }
++
++    func testLoginSuppressesAuxiliaryGrantsAndText() throws {
++        let caps = ["input", "input-v1", "login-v1", "files-v1", "files-v2",
++                    "clipboard-v1", "clipboard-runs-v1", "clipboard-text-read-v1",
++                    "clipboard-input-v1", "clipboard-sync-v1", "display-mode", "viewport", "reconfigure"]
++        let value = try features(caps)
++        XCTAssertTrue(value.windowsLogin && value.input && value.splitInput)
++        XCTAssertFalse(value.clipboard || value.styledClipboard || value.canReadClipboardText)
++        XCTAssertFalse(value.clipboardSync || value.inputClipboard || value.fileBrowser || value.files)
++        XCTAssertFalse(value.canChangeResolution || value.canRestartWindows)
++        var access = value.windows
++        XCTAssertNil(access.takeRestart(active: true))
++        XCTAssertFalse(access.permits(.text("fixture")))
++        XCTAssertTrue(access.permits(.key(9, true)))
++        XCTAssertTrue(access.permits(.key(9, false)))
++        XCTAssertTrue(access.permits(.move(10, 20)))
++        XCTAssertTrue(try features(nil, split: false).windows.permits(.text("fixture")))
++    }
++}
+diff --git a/scripts/MacEntryCheck.swift b/scripts/MacEntryCheck.swift
+index b7e67ca4e181142cba0c7d99ceeeef5c2afac955..d8510cf9e5eb7f46b0c2c66e1f79a3dd0309aa3a 100644
+--- a/scripts/MacEntryCheck.swift
++++ b/scripts/MacEntryCheck.swift
+@@ -188,6 +188,7 @@ struct MacEntryCheck {
+             return
+         }
+         try checkLoginItem()
++        try checkWindowsSession()
+         try checkPausedDesktop()
+         try checkMobileControls()
+         try checkClipboardItem()
+@@ -2515,6 +2516,8 @@ struct MacEntryCheck {
+ 
+     @MainActor
+     private final class WorkspaceLink: DesktopInputLink {
++        var restarts = 0
++        func requestWindowsRestart() -> Bool { restarts += 1; return true }
+         var changes: [Bool] = []
+         var inputs: [PCInput]?
+         var releases = 0
+@@ -2537,6 +2540,58 @@ struct MacEntryCheck {
+         }
+     }
+ 
++    private static func checkWindowsSession() throws {
++        let suite = "HandyMacWindowsSession." + UUID().uuidString
++        guard let prefs = UserDefaults(suiteName: suite),
++              let image = CGContext(data: nil, width: 80, height: 60, bitsPerComponent: 8, bytesPerRow: 320,
++                                    space: CGColorSpaceCreateDeviceRGB(),
++                                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage()
++        else { throw Failure("Mac Windows fixture") }
++        defer { prefs.removePersistentDomain(forName: suite) }
++        let window = TestWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
++        let remote = Remote(preferences: prefs), link = WorkspaceLink()
++        remote.controllerWindow = window
++        remote.attachPairedFixture(link, host: "192.0.2.51", pin: String(repeating: "a", count: 64))
++        defer { remote.disconnect() }
++        let frame = PCFrame(sequence: 1, image: image, x: 1, y: 2, visible: true)
++        let ready = try PCFeatures(platform: "windows", capabilities: ["input", "input-v1", "restart-v1"],
++                                   splitMode: .desktop, boundDesktop: true)
++        remote.fixtureEvent(.features(ready))
++        guard !remote.canRestartWindows else { throw Failure("Restart before first frame") }
++        remote.fixtureEvent(.frame(frame))
++        guard let stale = remote.beginActions(at: .restart),
++              !remote.sendActions([.text("fixture")], token: stale) else { throw Failure("Unexpected restart route") }
++        window.focused = false
++        guard !remote.confirmWindowsRestart(token: stale), link.restarts == 0 else {
++            throw Failure("Restart without key window")
++        }
++        window.focused = true
++        guard let lost = remote.beginActions(at: .restart) else { throw Failure("Restart not offered") }
++        remote.fixtureEvent(.displayPending)
++        remote.fixtureEvent(.frame(frame))
++        guard !remote.confirmWindowsRestart(token: lost), link.restarts == 0,
++              let current = remote.beginActions(at: .restart), remote.confirmWindowsRestart(token: current),
++              !remote.confirmWindowsRestart(token: current), !remote.canRestartWindows, link.restarts == 1 else {
++            throw Failure("Stale or repeated restart")
++        }
++        remote.fixtureEvent(.reconnecting(attempt: 1, limit: 3, reason: "fixture"))
++        remote.fixtureEvent(.features(try PCFeatures(platform: "windows", capabilities: ["input", "login-v1"],
++                                                     boundDesktop: true)))
++        remote.fixtureEvent(.frame(frame))
++        link.inputs = []
++        remote.input(.text("fixture"))
++        remote.input(.key(9, true))
++        remote.input(.key(9, false))
++        guard remote.isWindowsLogin, remote.beginActions(at: .voice) == nil,
++              !remote.canExchangeClipboard, !remote.canOpenFiles, !remote.canRestartWindows,
++              link.inputs == [.key(9, true), .key(9, false)], link.restarts == 1 else {
++            throw Failure("Mac login input isolation")
++        }
++        remote.windowActivity(false)
++        remote.fixtureEvent(.displayPending)
++        guard remote.pausedPicture == nil else { throw Failure("Login picture retained") }
++    }
++
+     private static func checkPausedDesktop() throws {
+         let suite = "HandyMacRecovery." + UUID().uuidString
+         guard let defaults = UserDefaults(suiteName: suite),
+diff --git a/scripts/UIKitLayoutCheck.swift b/scripts/UIKitLayoutCheck.swift
+index 7ce19727a8cf2054d7005c0481dd8b1adf88df4f..6e2e1dd548b9cb862cb149947ec4de91e8bd7e8a 100644
+--- a/scripts/UIKitLayoutCheck.swift
++++ b/scripts/UIKitLayoutCheck.swift
+@@ -35,6 +35,8 @@ private enum PictureStore: ClientDeviceStore {
+ 
+ @MainActor
+ private final class LayoutInput: DesktopInputLink {
++    var restarts = 0
++    func requestWindowsRestart() -> Bool { restarts += 1; return true }
+     var edits: [PCInput]?
+     func input(_ value: PCInput) {
+         guard edits != nil else { return assertionFailure("No input expected in a layout test") }
+@@ -328,6 +330,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
+             try checkKeyboardTouchPreference()
+             try checkDesktopPaste()
+             try checkWindowsResolution()
++            try checkWindowsSession()
+             try checkPictureRecovery()
+             try checkTabletSessionModes()
+         }
+@@ -1507,6 +1510,60 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
+         print("Explicit local paste, concurrent sync, confirmation, keyboard pointer, revocation and delayed replies passed")
+     }
+ 
++    private static func checkWindowsSession() throws {
++        let suite = "HandyMobileWindowsSession." + UUID().uuidString
++        let image = UIGraphicsImageRenderer(size: CGSize(width: 144, height: 108)).image { _ in }
++        guard let defaults = UserDefaults(suiteName: suite), let cg = image.cgImage else {
++            throw Failure(detail: "Mobile Windows fixture")
++        }
++        defer { defaults.removePersistentDomain(forName: suite) }
++        let remote = Remote(store: PictureStore.self, preferences: defaults), sink = LayoutInput()
++        remote.attachPairedFixture(sink, host: "192.0.2.52", pin: String(repeating: "b", count: 64))
++        defer { remote.disconnect() }
++        let frame = PCFrame(sequence: 1, image: cg, x: 1, y: 2, visible: true)
++        let ready = try PCFeatures(platform: "windows", capabilities: ["input", "input-v1", "restart-v1"],
++                                   splitMode: .desktop, boundDesktop: true)
++        remote.fixtureEvent(.features(ready))
++        remote.fixtureEvent(.waitingForInput(true))
++        remote.fixtureEvent(.frame(frame))
++        guard remote.beginActions(at: .restart) == nil else { throw Failure(detail: "Restart before input fence") }
++        remote.fixtureEvent(.waitingForInput(false))
++        guard let cancel = remote.beginActions(at: .restart) else { throw Failure(detail: "Missing restart") }
++        remote.endActions(token: cancel)
++        guard !remote.confirmWindowsRestart(token: cancel), let old = remote.beginActions(at: .restart) else {
++            throw Failure(detail: "Cancelled restart still valid")
++        }
++        remote.sceneActivity(false)
++        remote.sceneActivity(true)
++        guard !remote.confirmWindowsRestart(token: old), sink.restarts == 0,
++              let token = remote.beginActions(at: .restart), remote.confirmWindowsRestart(token: token),
++              !remote.confirmWindowsRestart(token: token), sink.restarts == 1 else {
++            throw Failure(detail: "Stale or repeated mobile restart")
++        }
++        let stale = remote.routedInput
++        remote.fixtureEvent(.reconnecting(attempt: 1, limit: 3, reason: "fixture"))
++        remote.testClipboardRead = { fatalError("Read mobile clipboard on login") }
++        remote.testClipboardRevision = { fatalError("Read clipboard revision on login") }
++        let caps = ["input", "input-v1", "login-v1", "clipboard-v1", "files-v2"]
++        remote.fixtureEvent(.features(try PCFeatures(platform: "windows", capabilities: caps,
++                                                     splitMode: .desktop, boundDesktop: true)))
++        remote.fixtureEvent(.frame(frame))
++        let generation = remote.inputGeneration
++        stale(.key(9, true))
++        guard remote.isWindowsLogin, !remote.canExchangeClipboard, !remote.canOpenFiles, !remote.canRestartWindows,
++              remote.beginActions(at: .voice) == nil, remote.beginActions(at: .clipboard) == nil,
++              remote.beginActions() == nil, remote.prepareBatch(generation: generation) == nil,
++              !remote.pasteLocal(generation: generation), try !remote.sendDraft("fixture", generation: generation),
++              remote.beginDirectTyping(generation: generation), !remote.typingDirectly, remote.keyboardDock == .computer
++        else { throw Failure(detail: "Login enabled a local editor") }
++        sink.edits = []
++        let tab = SavedShortcut(target: .windows, keys: [48])
++        guard remote.sendKeyboardKey(tab, generation: remote.inputGeneration, keycap: true),
++              sink.edits == tab.events(mac: false), sink.restarts == 1 else {
++            throw Failure(detail: "Login keyboard did not send a key press and release")
++        }
++    }
++
+     private static func checkWindowsResolution() throws {
+         let suite = "HandyWindowsSize." + UUID().uuidString
+         guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No resize domain") }

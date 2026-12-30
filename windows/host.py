@@ -51,7 +51,7 @@ def local_addresses():
 
 
 class Companion:
-    temporary = None
+    temporary = unattended = None
     auto_timer = request_timer = file_timer = None
     READY_HINT = '接收已就绪。关闭主窗口后，Handy 会在系统托盘继续运行。'
 
@@ -86,8 +86,13 @@ class Companion:
         self.selection = tk.StringVar(root, '等待设备发起连接')
         self.desktop_mode = tk.BooleanVar(root, runtime.stream_mode == 'desktop')
         self.saved_stream_mode = runtime.stream_mode
+        if self.login_item:
+            from windows.unattended_ui import Controller
+            self.unattended = Controller(self)
         self.home = Home(self, addresses)
         self.temporary = self.home.temporary
+        if self.unattended:
+            self.unattended.poll()
         self.file_timer = root.after(1000, self.update_files)
         self.update_qr()
         self.tray = TrayIcon(self.tray_actions.put)
@@ -218,12 +223,20 @@ class Companion:
         else:
             self.status.set('地址已复制，可在另一台设备上粘贴')
 
+    def manage_unattended(self):
+        if self.unattended:
+            self.unattended.open()
+        else:
+            self.status.set('请使用本地磁盘上的 Windows 完整版，并保留默认数据目录。')
+
     def edit_login_item(self, previous, enable):
         item = self.login_item
         if previous[0] == item.OTHER_BUILD:
             if not messagebox.askyesno('切换启动版本', '已登记另一位置的 Handy。改为登录后打开当前版本？',
                                        parent=self.root, default='no'):
                 return
+        if not enable and self.unattended and not self.unattended.pause():
+            return
         if not item.update(previous, enable):
             self.status.set('未能更新启动项。请重新查看登记状态或检查系统设置。')
         else:
@@ -237,6 +250,8 @@ class Companion:
             self.status.set('请在 Windows 设置的应用中查看启动项。')
 
     def edit_auto_receive(self, enabled):
+        if not enabled and self.unattended and not self.unattended.pause():
+            return
         try:
             self.network.set_auto_receive(enabled)
         except (OSError, network_access.NetworkError):
@@ -322,6 +337,8 @@ class Companion:
             return
         if self.runtime.process is not None and self.runtime.process.poll() is None:
             self.status.set('请先停止接收，再撤销本目录的网络授权')
+            return
+        if self.unattended and not self.unattended.pause():
             return
         self.status.set('正在撤销本目录的网络授权 · 不更改其他程序')
         def complete(_):
@@ -443,7 +460,7 @@ class Companion:
             self.temporary.stop()
             return
         self.runtime.request_stop()
-        pause_failed = False
+        pause_failed = bool(self.unattended and not self.unattended.pause())
         network = getattr(self, 'network', None)
         if network:
             try:
@@ -460,7 +477,7 @@ class Companion:
             self.home.sync()
         def complete(_):
             self.transition = ''
-            self.status.set('接收已停止，但未能保存暂停状态。下次打开前请检查自动接收。'
+            self.status.set('已停止当前接收，暂停操作未完全生效。请核对无人值守和自动接收。'
                             if pause_failed else '已停止接收，现有控制连接已断开。')
         self.background(self.runtime.stop, complete, force=True)
 
@@ -702,6 +719,8 @@ class Companion:
         self.status.set('正在关闭并停止本机接收端…')
         def complete(_):
             self.closed = True
+            if self.unattended:
+                self.unattended.close()
             # A pending Tcl timer can run later in the same event dispatch,
             # even after destroy() removes the Python callback.
             artwork = getattr(getattr(self, 'home', None), 'art_timers', ())
@@ -740,6 +759,10 @@ def main():
             # not launch the helper, request elevation or access policy here.
             from handy_network_stamp import SHA256
             with network_access.verified_helper(product_root(), SHA256):
+                pass
+            from handy_signin_stamp import SHA256 as sign_in_pin
+            from windows.login_setup import verified_setup
+            with verified_setup(product_root(), sign_in_pin):
                 pass
         synthetic_check(args.synthetic_codec_check)
         return

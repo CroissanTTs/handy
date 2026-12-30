@@ -34,6 +34,7 @@ class HostRuntime:
         self.diagnostics = None
         self.diagnostics_error = ''
         self.office = None
+        self.restart = None
         self.temporary = None
         self.office_error = ''
         # Keep revocation and its retry state available even while stopped.
@@ -247,6 +248,7 @@ class HostRuntime:
         try:
             from windows.office_server import OfficeReceiver
             receiver = OfficeReceiver(self.data)
+            receiver.restart = getattr(self, 'restart', None)
             receiver.clipboard_grants = self.clipboard_grants
             receiver.file_grants = self.file_grants
             receiver.start()

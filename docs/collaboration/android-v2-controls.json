@@ -8,7 +8,7 @@
     "path": "docs/collaboration/handy-design-v2-controls.md",
     "sha256": "615f7d2c4fabbf90a8c3fd04ea40ad8c382d3677e665bd328333e2e58fb3d394"
   },
-  "android": "0.15.0-rc.38",
+  "android": "0.15.0-rc.39",
   "scope": "移动控制端，手机与平板横竖屏。逐项比对设计、源码和所覆盖的自动化场景。没有将模拟截图视作实机验证。",
   "states": {
     "aligned": "控件和交互对齐",

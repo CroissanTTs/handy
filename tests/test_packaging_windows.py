@@ -71,9 +71,12 @@ def test_only_hidden_synthetic_checks(tmp_path, monkeypatch, with_voice):
     name = 'Handy.exe'
     stage = tmp_path/'stage'
     exe = put(stage/name, b'fake')
+    sign_in = stage/'_internal/SignIn'
+    helpers = [put(sign_in/'HandySession.exe', b'fake'), put(sign_in/'HandySignIn/HandySignIn.exe', b'fake')]
     calls = []
     def invoke(args, **options):
-        assert Path(args[0]) == exe and options['cwd'] == stage
+        assert Path(args[0]) == (helpers.pop(0) if args[1] == '--synthetic-check' else exe)
+        assert options['cwd'] == stage
         assert options['creationflags'] & 0x08000000 and options['check']
         assert 0 < options['timeout'] <= 120
         calls.append(args[1])
@@ -84,7 +87,9 @@ def test_only_hidden_synthetic_checks(tmp_path, monkeypatch, with_voice):
                                           'mobile_refresh_frames': 49, 'temporary_share': release.BUILD}))
     monkeypatch.setattr(subprocess, 'run', invoke)
     release.self_checks(exe, tmp_path, with_voice)
-    assert calls == ['--synthetic-codec-check'] + (['--synthetic-voice-check'] if with_voice else [])
+    assert not helpers
+    assert calls == (['--synthetic-codec-check'] + (['--synthetic-voice-check'] if with_voice else [])
+                     + ['--synthetic-check'] * 2)
 
 
 def test_legacy_command_produces_only_full_windows(monkeypatch):
@@ -244,7 +249,14 @@ def test_reviewed_source_list_matches_product_inputs():
             'tests/android/tablet/DesktopKeyboardTest.java',
             'tests/android/tablet/DesktopPresenceUiTest.java', 'tests/android/tablet/SavedPollTest.java',
             'docs/handy-design/assets/brand/android/res/mipmap-anydpi-v21/ic_handy.xml'} <= wanted
-    for setting in ('receiver-manual', 'network-manual', 'pc-picture.json'):
+    assert {'windows/unattended_ui.py', 'windows/login_system.py', 'windows/login_service.py',
+            'windows/login_setup.py', 'windows/login_receiver.py', 'windows/login_console.py',
+            'windows/unattended.py', 'windows/HandySession.cs', 'windows/pc_login_view.py',
+            'docs/release-0.15.0-rc.38.md', 'docs/release-android-0.15.0-rc.39.md',
+            'docs/protocol/unattended-v1.md', 'docs/collaboration/apple-unattended-98.patch',
+            'tests/test_login_setup.py', 'tests/test_login_receiver.py', 'tests/test_pc_login_view.py',
+            'tests/java/OfficeUnattendedTest.java', 'tests/test_android_unattended.py'} <= wanted
+    for setting in ('receiver-manual', 'network-manual', 'pc-picture.json', 'unattended.enabled', 'local-provider.dat'):
         assert release.omitted(setting)
     assert {'scripts/package-handy-pc.py', 'scripts/package_windows.py', 'scripts/package.ps1',
             'scripts/prepare-voice.py', 'scripts/voice.lock.json', 'scripts/handy-share-temporary.ps1',
@@ -320,10 +332,10 @@ def test_names_and_transport_compatibility():
     assert release.EXECUTABLE in intro
     assert release.product_name(release.BUILD, True)+'.zip' in intro
     assert release.android_filename(release.BUILD) in intro
-    assert release.BUILD == '0.15.0-rc.37'
-    assert release.ANDROID_BUILD == '0.15.0-rc.38'
-    assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.37'
-    assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.37'
+    assert release.BUILD == '0.15.0-rc.38'
+    assert release.ANDROID_BUILD == '0.15.0-rc.39'
+    assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.38'
+    assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.38'
     with pytest.raises(TypeError):
         release.package(pc=True)
     for path in ('windows/start.cmd', 'windows/rtsp-10s-baseline.cmd', 'windows/rtsp-60s-test.cmd',
@@ -351,8 +363,11 @@ def test_hidden_freeze_has_correct_entrypoint_and_helper(tmp_path, monkeypatch):
     def helper(root, scratch):
         return ['--add-data', str(scratch/'HandyNetwork.exe')+';HandyNetwork']
     monkeypatch.setattr(release, 'network_helper', helper)
+    monkeypatch.setattr(release, 'sign_in_helper',lambda root,scratch: [
+        '--hidden-import','handy_signin_stamp','--add-data',str(scratch/'HandySession.exe')+';SignIn'])
     release.freeze(release.ROOT, tmp_path/'scratch', tmp_path/'bin')
     command, = commands
+    assert 'handy_signin_stamp' in command and any(arg.endswith('HandySession.exe;SignIn') for arg in command)
     assert '--windowed' in command and '--onedir' in command and 'av' in command
     assert command[command.index('--name') + 1] == 'Handy'
     resource = Path(command[command.index('--version-file') + 1]).read_text('utf8')

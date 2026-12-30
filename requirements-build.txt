@@ -7,6 +7,9 @@ packaging==26.4
 pefile==2024.8.26
 pyinstaller-hooks-contrib==2026.11
 pywin32-ctypes==0.2.3
+# Conda build 305.1 is based on pywin32 305. Also support the corresponding PyPI wheel.
+pywin32>=305,<306
+pycryptodome==3.23.0
 setuptools==84.2.1
 colorama==0.4.6
 cryptography==46.0.3

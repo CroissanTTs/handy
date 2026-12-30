@@ -82,7 +82,7 @@ class Still:
     @classmethod
     def remember(cls, viewer):
         image = viewer._last_presented
-        if not isinstance(image, Image.Image) or viewer.temporary or under_pressure():
+        if not isinstance(image, Image.Image) or viewer.temporary or getattr(viewer, 'login', False) or under_pressure():
             return None
         binding = viewer._binding
         if (binding is None or binding.address != viewer.address
@@ -99,7 +99,7 @@ class Still:
         return cls(binding, image)
 
     def matches(self, peer, receiver):
-        return self.binding.matches(peer, receiver)
+        return not getattr(receiver, 'login', False) and self.binding.matches(peer, receiver)
 
 
 def opening_text(hub, job):

@@ -12,6 +12,7 @@ from PIL import Image
 
 from windows import device_profiles, pc_keymap, pc_pairing, pc_picture
 from windows.office_adaptive import VIDEO_HEADER
+from windows.office_collaboration import validate_collaboration_input
 from windows.office_delta import HEADER, COPY, PATCH, TILE, MAX_FRAME
 from windows.office_input import validate_input
 from windows.office_input_queue import LatestInputQueue
@@ -28,6 +29,9 @@ END_GRACE = .20
 MEDIA_COMMANDS = frozenset(('ack', 'pong', 'video_error', 'stop', 'config', 'display_pause'))
 RETIRE_DECODER = object()
 _DEFERRED_PASTE = object()
+_DEFERRED_RESTART = object()
+LOGIN_FEATURES = frozenset(('login-v1', 'input', 'input-v1', 'display-pause-v1'))
+LOGIN_INPUTS = frozenset(('key', 'button', 'move', 'move_abs', 'wheel', 'pointer_button', 'pointer_wheel'))
 CONTROL_FEATURES = frozenset(('input', 'input-v1', 'display-mode', 'viewport', 'clipboard-v1', 'ime-caret-v1',
                               'clipboard-text-read-v1', 'clipboard-runs-v1', 'clipboard-input-v1',
                               pc_pairing.CLIPBOARD_SYNC,
@@ -129,12 +133,19 @@ class ReceiverFeatures:
             self.features = frozenset(features)
         else:
             self.features = None
-        if ready.get('codec') == 'adaptive-v4':
+        self.split = ready.get('codec') == 'adaptive-v4'
+        if self.split:
             if self.platform not in ('windows', 'macos'):
                 raise PeerError('双通道桌面接收端不兼容')
             self.features = self.features or frozenset()
             if not {'input', 'input-v1'} <= self.features:
                 self.features = self.features.difference(CONTROL_FEATURES)
+        self.login = self.platform == 'windows' and 'login-v1' in (self.features or ())
+        if self.login:
+            # A contradictory ready must never enable restart or a side channel at sign-in.
+            self.features = self.features.intersection(LOGIN_FEATURES)
+        elif self.features and self.platform != 'windows':
+            self.features = self.features.difference(('login-v1', 'restart-v1'))
         if self.features and pc_pairing.CLIPBOARD_SYNC in self.features:
             if ready.get('codec') != 'adaptive-v4' or not {'input', 'input-v1', 'clipboard-v1'} <= self.features:
                 self.features = self.features.difference((pc_pairing.CLIPBOARD_SYNC,))
@@ -142,6 +153,9 @@ class ReceiverFeatures:
         self.fps_limit = limit if type(limit) is int and 0 < limit <= 240 else None
 
     def supports(self, name):
+        if name == 'restart-v1':
+            return (self.platform == 'windows' and not self.login and self.features is not None
+                    and name in self.features and self.supports('input'))
         # A legacy v3 endpoint can omit the platform. Its pause and input
         # ordering is unknown even if a capability string is present.
         if name in ('display-pause-v1', 'desktop-end-v1') and self.platform not in ('windows', 'macos'):
@@ -511,6 +525,7 @@ class Desktop:
         self.split_input = False
         self._sync_parent = self._painted_generation = None
         self._paste_epoch = self._paste_queued = 0
+        self._restart_queued = False
         self._media_commands = None
         self._input_error = None
         self._input_deadline = 0
@@ -577,8 +592,8 @@ class Desktop:
 
     def send(self, event):
         action = event.get('type')
-        if action in ('display_pause', 'display_paused'):
-            return  # Only a negotiated foreground transition may request this.
+        if not isinstance(action, str) or action in ('display_pause', 'display_paused', 'restart'):
+            return  # Session transitions have dedicated, guarded entry points.
         if action == 'config':
             if not self.receiver.supports('reconfigure'):
                 return
@@ -592,6 +607,13 @@ class Desktop:
             if action not in MEDIA_COMMANDS:
                 if self._opening or self._input_error or self.waiting_for_frame or not self.receiver.supports('input'):
                     return
+                if self.receiver.login:
+                    if action not in LOGIN_INPUTS or self._painted_generation != self._generation:
+                        return
+                    try:
+                        event = validate_collaboration_input(event)
+                    except ValueError:
+                        return
                 if (action == 'key' and event.get('code') in pc_keymap.REGIONAL_POSITIONS
                         and not self.receiver.supports(pc_keymap.REGIONAL_MAC)):
                     return
@@ -724,9 +746,31 @@ class Desktop:
         with self._lock:
             self._paste_epoch += 1
 
+    def can_restart(self, generation):
+        """Only a confirmed, visible frame on this regular Windows input stream qualifies."""
+        with self._lock:
+            return (self.receiver.supports('restart-v1') and self.ack_on_paint and self._display_stage
+                    and generation == self._generation == self._painted_generation
+                    and not self._opening and not self._suspended() and not self._local_stop.is_set()
+                    and not self.waiting_for_frame and not self.waiting_for_fence
+                    and self.receiver.split == self.split_input == (self._media_commands is not None)
+                    and not self.peer.cancelled.is_set() and not self.peer.temporary and not self.peer.visit
+                    and bool(self.peer.fingerprint and self.peer.public_id))
+
+    def request_restart(self, generation, guard):
+        """Queue only a one-shot intent. The input TLS owner constructs the fixed command."""
+        with self._lock:
+            if (not callable(guard) or self._restart_queued or not self.can_restart(generation)
+                    or self.commands.qsize() >= self.commands.maxsize):
+                return False
+            self._restart_queued = True
+            self._enqueue(dict(type=_DEFERRED_RESTART, generation=generation,
+                               expires=time.monotonic() + 2, guard=guard))
+            return True
+
     def send_actions(self, events, *, generation=None, paste_guard=None):
         """Accept a complete short key/text step or enqueue none of it."""
-        if not isinstance(events, (list, tuple)) or not 1 <= len(events) <= 32:
+        if self.receiver.login or not isinstance(events, (list, tuple)) or not 1 <= len(events) <= 32:
             return False
         try:
             batch = [validate_input(event) for event in events]
@@ -880,6 +924,13 @@ class Desktop:
                     break
                 event = commands.get(block=False)
                 kind = event['type']
+                if kind is _DEFERRED_RESTART:
+                    self._restart_queued = False
+                    if (commands is self.commands and time.monotonic() < event['expires']
+                            and event['guard']() and self.can_restart(event['generation'])
+                            and time.monotonic() < event['expires']):
+                        batch.append({'type': 'restart', 'action': 'request'})
+                    continue
                 if kind is _DEFERRED_PASTE:
                     self._paste_queued -= 1
                     if event['epoch'] == self._paste_epoch and event['guard']():
@@ -933,6 +984,7 @@ class Desktop:
         self._discard_pictures_locked()
         queued = [self.commands.get(block=False) for _ in range(self.commands.qsize())]
         self._paste_queued = 0
+        self._restart_queued = False
         if self._media_commands is not None:
             # Only the side socket writes pongs to this queue. A superseding
             # state may invalidate the fence, but never change its destination.
@@ -1210,12 +1262,20 @@ class Desktop:
                     return reason
         return media
 
+    def _discard_login_input(self):
+        if self.receiver.login:
+            with self._lock:
+                self._held.clear()
+                while self.commands.qsize():
+                    self.commands.get(block=False)
+
     def cancel(self):
         # Detach both TCP streams now. A full decode queue can leave the TLS
         # owner waiting on its local signal rather than on the display socket.
         self._local_stop.set()
         signals = self.wake, self.input_wake
         self.peer.cancel()
+        self._discard_login_input()
         for signal in signals:
             if signal is not None:
                 signal.notify()
@@ -1294,6 +1354,12 @@ class Desktop:
                 if ready.get('codec') != channel.codec or ready.get('tile') != 64:
                     raise PeerError('接收端没有启用兼容的桌面协议')
                 self.receiver = ReceiverFeatures(ready, request_control=control)
+                if self.receiver.login:
+                    if (config.get('role') != 'display' or config.get('display') is not True
+                            or not self.receiver.supports('input') or self.peer.temporary or self.peer.visit
+                            or not self.peer.fingerprint or not self.peer.public_id):
+                        raise PeerError('Windows 登录需要已配对的设备和桌面控制权限')
+                    self.waiting_for_frame = True
                 if (config.get('role') == 'display' and config.get('display') is True
                         and self.receiver.supports('desktop-end-v1')):
                     channel.send({'type': 'desktop_end_support'})
@@ -1350,6 +1416,7 @@ class Desktop:
                 raise
         finally:
             self.peer.cancel()
+            self._discard_login_input()
             if self.input_wake is not None:
                 self.input_wake.notify()
             if input_worker is not None and input_worker.is_alive():

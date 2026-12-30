@@ -23,6 +23,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from windows import (desktop_release, device_names, device_profiles, diagnostics, file_grants, file_transfer, mobile_clipboard,
                      mobile_paste, mobile_sync, pc_pairing)
+from windows import unattended
 from windows.office_delta import HEADER as TILE_HEADER, TileEncoder
 from windows.office_adaptive import AdaptiveEncoder, AdaptivePolicy
 from windows.office_collaboration import SharedInputArbiter, validate_collaboration_input
@@ -566,6 +567,8 @@ class _ViewSession:
         self.capture = None
         self.version3 = 'role' in config
         self.pc_ready = {}
+        self.restart_request = None
+        self.restart_on_ack = None
         self.desktop_end_confirmed = None  # False once offered on the primary ready.
         self.pause = None
         self.split_control = self.split = self.round_trip = None
@@ -1130,6 +1133,8 @@ async def _wait_claim_release(released):
 class OfficeReceiver:
     pc_split = True
     allow_input_clipboard = True
+    restart = None
+    login_only = False
     display_release_timeout = .4
 
     remember_device_hints = True
@@ -2004,6 +2009,8 @@ class OfficeReceiver:
                 raise _SessionError(-2, 'Invalid device name protocol')
             mobile_pause = alpn in _MOBILE_PAUSE_PROTOCOLS
             hints = alpn in _HINT_PROTOCOLS
+            if self.login_only:
+                self.check_login_route(auth, pc, mobile_pause)
             if hints:
                 # Only the primary display/controller proof can select an extension.
                 alpn = _HINT_PROTOCOLS[alpn]
@@ -2249,6 +2256,8 @@ class OfficeReceiver:
                         raise ProtocolError('Unknown split tile codec')
                     request, split_control = _split_config(request)
                 configuration = _view_config(request, version3, spatial=spatial)
+                if self.login_only:
+                    self.login_config(configuration, split_control)
             owner = None
             if (self.display_release_timeout and version3 and configuration['role'] == 'display'
                     and configuration['display'] and (not pc or access.view)):
@@ -2323,13 +2332,18 @@ class OfficeReceiver:
             stage = 'capture'
             controller = version3 and configuration['role'] == 'controller'
             if version2:
-                view = _ViewSession(configuration, None if controller else self.display_factory(self.data))
+                if self.login_only:
+                    display = self.login_surface(cert, lease)
+                else:
+                    display = None if controller else self.display_factory(self.data)
+                view = _ViewSession(configuration, display)
+                view.split_control = split_control
                 if pc:
                     # UI hints apply only to PC clients. Each sensitive operation
                     # still runs its own authorization and revocation checks.
                     view.pc_lease = lease
                     view.selected_visit_name = selected_visit_name
-                    if not controller and self.pc_input_totals is None:
+                    if not controller and self.pc_input_totals is None and not self.login_only:
                         view.pc_input_status = self.pc_input_status = DesktopInputStatus(access.control, split_control)
                     features = []
                     if access.control and split_control is not False:
@@ -2358,10 +2372,14 @@ class OfficeReceiver:
                                     if self._sync_board is not None and version4:
                                         features.append(pc_pairing.CLIPBOARD_SYNC)
                     view.pc_ready = dict(platform='windows', capabilities=features)
+                if self.login_only:
+                    view.pc_ready['capabilities'] = self.login_features(view.pc_ready.get('capabilities', ()))
                 if (pc or mobile_pause) and version3 and not controller and configuration['display']:
                     view.pc_ready.setdefault('capabilities', []).append(DISPLAY_PAUSE)
                     view.pause = _DisplayPause(partial(lease.check, refresh=True) if pc
                                                else partial(self._authorize, cert))
+                    if not visit and not self.login_only:
+                        self._offer_restart(view, cert, closing, claim)
                 if hints:
                     view.pc_ready['device_kind'] = device_profiles.local_kind()
                     if self.remember_device_hints and not visit and isinstance(client_kind, str):
@@ -2369,7 +2387,6 @@ class OfficeReceiver:
                         device_profiles.remember(self.data, identity, client_kind, background=True)
                 view.spatial = spatial
                 view.mobile_60 = mobile_60
-                view.split_control = split_control
                 if timing:
                     view.round_trip = _RoundTrip(tls_elapsed, proof_elapsed)
                 view.claim = claim
@@ -2381,7 +2398,9 @@ class OfficeReceiver:
                 capture = self.capture_factory()
             if (not pc or access.control) and split_control is not False:
                 factory = self.input_factory
-                if version3:
+                if self.login_only:
+                    factory = partial(view.display.owner, claim)
+                elif version3:
                     factory = partial(self._input_owner, claim, smooth=controller, pc=pc,
                                       status=view.pc_input_status)
                 if (pc or version4) and version3 and not controller:
@@ -2527,6 +2546,55 @@ class OfficeReceiver:
                 if claimed:
                     self._log('session_closed')
 
+    def _offer_restart(self, view, cert, closing, owner):
+        """Only a normal, authorized display can request the local countdown."""
+        restart = self.restart
+        if restart is None or self.pc_pairs.temporary_guest or not restart.available():
+            return
+        lease = view.pc_lease
+        if (view.split_control is False or view.selected_visit_name or
+                (lease and not (lease.access.view and lease.access.control))):
+            return
+
+        def current():
+            worker = view.worker
+            if (self.restart is not restart or closing.is_set() or self._stopping or
+                    self._viewer is not owner or self.pc_pairs.has_visit() or self.reviewing_files()
+                    or self._release_transfers or not view.config['display'] or not view.first_ack
+                    or not worker or worker.failed.is_set() or worker.closed.is_set() or worker.retired.is_set()
+                    or (view.pause and view.pause.blocked)
+                    or (view.split and (not view.split.bound.is_set() or view.split.finished.is_set()
+                                         or view.split.blocked))):
+                return False
+            if lease:
+                lease.check(refresh=True)
+            else:
+                self._authorize(cert)
+            return not closing.is_set() and self._viewer is owner
+
+        issued = False
+
+        def request_once():
+            nonlocal issued
+            if issued:
+                return False
+            issued = True
+            if view.split is not None and view.first_packet and not view.first_ack:
+                # Two TLS streams can deliver a button tap before its display ACK.
+                # Don't block the input reader or start the timer without that ACK.
+                generation, expires = view.generation, time.monotonic() + 1
+
+                def after_ack():
+                    if generation == view.generation and time.monotonic() <= expires:
+                        restart.request(current)
+
+                view.restart_on_ack = after_ack
+                return False
+            return restart.request(current)
+
+        view.pc_ready.setdefault('capabilities', []).append(unattended.RESTART)
+        view.restart_request = request_once
+
     async def _inputs(self, reader, worker, ready, last_seen, encoder=None, view=None, *, side=False):
         from windows.office_input import validate_input
         times = deque()
@@ -2557,7 +2625,12 @@ class OfficeReceiver:
             display_pause = view.pause if view is not None else None
             if side and (config or ack or video_error):
                 raise ProtocolError('Unexpected media event on input channel')
-            if paste:
+            restart = value.get('type') == 'restart'
+            if restart:
+                if (not unattended.restart_message(value) or view is None or not view.restart_request
+                        or self.login_only or side != (view.split is not None)):
+                    raise ProtocolError('Unavailable desktop action')
+            elif paste:
                 if not side or view is None or view.split is None or view.split.input_clipboard is None:
                     raise ProtocolError('Clipboard write requires a paired input channel')
             elif pause:
@@ -2587,6 +2660,8 @@ class OfficeReceiver:
                 if view.split_control is not None:
                     value, _ = _split_config(value, view.split_control)
                 value = _view_config(value,view.version3,view.config.get('role'),view.spatial)
+                if self.login_only:
+                    self.login_config(value, view.split_control)
                 if (worker is None or isinstance(view.pc_lease, pc_pairing.TemporaryDesktop)
                         or (view.pc_lease is not None and not self.allow_remote_resize)):
                     value['adapt'] = False
@@ -2609,6 +2684,8 @@ class OfficeReceiver:
                 last_seen[0] = now
                 continue
             if pause:
+                if value['paused']:
+                    view.restart_on_ack = None
                 display_pause.request(view, value['paused'])
                 last_seen[0] = now
                 continue
@@ -2658,6 +2735,9 @@ class OfficeReceiver:
                     self.pc_input_totals.acknowledged(value['sequence'])
                 if view is not None and view.first_packet and not view.first_ack:
                     view.first_ack=True
+                    if view.restart_on_ack:
+                        once, view.restart_on_ack = view.restart_on_ack, None
+                        once()
                     self._log('startup_first_render first_render_ack_ms='+str(max(0,int((now-view.started)*1000))))
                 last_seen[0] = now
                 continue
@@ -2673,10 +2753,17 @@ class OfficeReceiver:
             if display_pause is not None and display_pause.blocked:
                 continue
             last_seen[0] = now
+            if restart:
+                # A rejected request is never replayed after a reconnect or pause.
+                if not self.reviewing_files() and not (side and view.split.blocked):
+                    view.restart_request()
+                continue
             if view is not None and view.pc_input_status is not None:
                 view.pc_input_status.received(value['type'])
             if self.reviewing_files() or (side and view.split.blocked):
                 continue
+            if self.login_only:
+                self.login_input(value)
             worker.apply(value)
             if self.pc_input_totals is not None and view is not None and view.pc_lease is not None:
                 self.pc_input_totals.queued(value['type'])
@@ -2963,7 +3050,7 @@ class OfficeReceiver:
                     pass  # Recheck the feedback timeout even without an ACK.
                 continue
             if view.capture is None:
-                view.capture = self.capture_factory()
+                view.capture = view.display.capture() if self.login_only else self.capture_factory()
             capture_started=time.monotonic()
             capture_clock=time.perf_counter()
             image, cursor = await _at('capture', _timed(view.capture.read(), IO_TIMEOUT))

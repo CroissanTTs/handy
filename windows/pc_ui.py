@@ -1566,6 +1566,9 @@ class Hub:
     def files(self, address, listing=None, paths=None, *, expected_pin=None, expected_public_id=None, visit=None):
         if self.closed:
             return
+        if getattr(self.viewers.get(address), 'login', False) is True:
+            self.note.set('Windows 登录期间无法传输文件')
+            return
         visit = Hub.file_visit(self, address, visit)
         dialog = self.transfers.get(address)
         if dialog is None:

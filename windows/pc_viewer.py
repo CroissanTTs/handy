@@ -15,7 +15,7 @@ from windows.pc_ime import CaretAnchor
 from windows.host_ui import FONT, LINE, SOFT, TINT
 from windows.pc_ui import BG, CARD, MINT, TEXT, Job, Reconnect, _theme
 from windows import visuals as v
-from windows import pc_notice_ui as notices, pc_recovery, window_caption
+from windows import pc_login_view, pc_notice_ui as notices, pc_recovery, window_caption
 
 EXIT_IMMERSIVE = object()
 
@@ -203,6 +203,12 @@ class Viewer:
     _preview_revision = None
     _windowed = ''
     _maximized = False
+    _restart_prompt = _restart_pending = None
+
+    @property
+    def login(self):
+        receiver = getattr(getattr(self, 'desktop', None), 'receiver', None)
+        return getattr(receiver, 'login', False) is True
 
     @property
     def pause_supported(self):
@@ -215,6 +221,8 @@ class Viewer:
 
     def refresh_title(self):
         platform = {'macos': 'Mac', 'windows': 'Windows'}.get(self.desktop.receiver.platform, '远程桌面')
+        if self.login:
+            platform = 'Windows 登录'
         prefix = '临时访问  ·  ' if self.temporary else ''
         self.window.title(f'{prefix}{self.display_name}  ·  {platform}  ·  Handy')
         panel = getattr(self, 'actions_panel', None)
@@ -252,10 +260,10 @@ class Viewer:
         self.keyboard = tk.BooleanVar(self.window, self.interactive and (not resume or resume.keyboard))
         self.layouts = pc_keymap.Layouts(hub.data)
         target = 'macos' if features.platform == 'macos' else 'windows'
-        self.controls = Controls(desktop.send, platform=target, mapping=self.layouts.read(target))
+        self.controls = Controls(desktop.send, platform=target, mapping={} if self.login else self.layouts.read(target))
         self.legacy_mac_keys = pc_keymap.legacy_mac(features)
         self.key_editor = None
-        if resume and self.interactive and resume.mac_keys != self.controls.mac_shortcuts:
+        if resume and not self.login and self.interactive and resume.mac_keys != self.controls.mac_shortcuts:
             self.controls.set_mac_shortcuts(resume.mac_keys)
         self.mac_keys = tk.BooleanVar(self.window, self.controls.mac_shortcuts)
         if target == 'macos' and self.interactive:
@@ -329,55 +337,16 @@ class Viewer:
             picture.add_checkbutton(label='短暂断线时自动重连（最多 3 次）', variable=self.reconnect_option)
         keys = header.menu('键盘')
         keys.add_checkbutton(label='将按键发送到远端', variable=self.keyboard, command=self.route)
-        if self.win_option is not None:
-            keys.add_checkbutton(label='将 Win 组合键发送到 Mac', variable=self.win_option,
-                                 command=self.change_win_shortcuts)
-        keys.add_command(label='自定义物理键位（左 / 右）…', command=self.edit_keys)
-        if target == 'macos':
-            keys.add_checkbutton(label='本次将左 Ctrl 映射为 ⌘', variable=self.mac_keys,
-                                 command=self.change_keys)
-        keys.add_command(label='下一组按键附加 Win / ⌘', command=self.arm_win)
-        keys.add_separator()
-        for platform, shortcuts in (('Windows 快捷键', SHORTCUTS), ('Mac 快捷键', MAC_SHORTCUTS)):
-            group = tk.Menu(keys, tearoff=False, font=('Segoe UI', 10))
-            keys.add_cascade(label=platform, menu=group)
-            send = self.mac_shortcut if shortcuts is MAC_SHORTCUTS else self.chord
-            for title, codes in shortcuts:
-                group.add_command(label=title, command=lambda seq=codes, action=send: action(seq))
-        clip = header.menu('剪贴板')
-        self.clip_keys = '⌘C / ⌘V' if target == 'macos' else 'Ctrl+C / Ctrl+V'
-        if target == 'macos' and not features.supports('clipboard-copy-v1'):
-            self.clip_keys = '⌘V'
-        label = ('自动双向同步纯文字（本次桌面）' if features.supports(pc_pairing.CLIPBOARD_SYNC) and not self.temporary
-                 else '跨机文字 ' + self.clip_keys)
-        clip.add_checkbutton(label=label, variable=self.clip_option, command=self.toggle_clipboard)
-        clip.add_separator()
-        if target != 'macos' or features.supports('clipboard-copy-v1'):
-            clip.add_command(label='复制远端选中内容到本机', command=lambda: self.exchange(False, copy=True))
-        if features.features is not None and features.supports('clipboard-v1') and not self.temporary:
-            clip.add_command(label='粘贴本机文字', command=self.paste_local_text)
-        clip.add_command(label='远端粘贴', command=lambda: self.chord((self.controls.shortcut_modifier, 86)))
-        clip.add_command(label='发送并粘贴到远端（含文件）', command=lambda: self.exchange(True, True))
-        clip.add_command(label='本机复制内容 → 远端剪贴板', command=lambda: self.exchange(True))
-        clip.add_command(label='远端复制内容 → 本机剪贴板', command=lambda: self.exchange(False))
-        clip.add_separator()
-        clip.add_command(label='取消传输', command=self.cancel_clip)
-        if self.interactive:
-            header.button('快捷操作', self.open_actions, short='操作')
-        file_button = header.button('文件传输', self.open_files, short='文件')
+        if self.login:
+            keys.add_command(label='Windows 登录期间仅支持键盘和鼠标', state='disabled')
+            self.note.set('Windows 登录  ·  点击画面后使用实体键盘')
+            if not self.interactive:
+                keys.master.configure(state='disabled')
+                self.note.set(self.view_only_note())
+        else:
+            self.desktop_tools(header, keys, target, features)
         self.computers = header.menu('电脑')
         self.computers.configure(postcommand=self.computer_menu)
-        if not self.interactive:
-            keys.master.configure(state='disabled')
-            self.note.set(self.view_only_note())
-            clip.master.configure(state='disabled')
-        elif not features.supports('clipboard-v1'):
-            clip.delete(0, 'end')
-            clip.add_command(label='远端粘贴', command=lambda: self.chord((self.controls.shortcut_modifier, 86)))
-            clip.add_command(label='对端未开放剪贴板', state='disabled')
-            clip.add_command(label='请在被控端允许后重新连接', state='disabled')
-        if not (features.supports('files-v1') or features.supports('files-v2')):
-            file_button.configure(state='disabled')
         self.footer = footer = tk.Frame(self.window, bg=CARD, padx=10, pady=5)
         footer.pack(side='bottom', fill='x')
         summary = tk.Checkbutton(footer, textvariable=self.info, variable=self.diagnostics, indicatoron=False,
@@ -419,12 +388,14 @@ class Viewer:
             # The first idle flush maps the HWND. Cover its canvas before that
             # flush, even when restoring a full-screen or maximized layout.
             self.frame_wait = True
-            self._still = getattr(job, 'recovery_picture', None)
+            self._still = None if self.login else getattr(job, 'recovery_picture', None)
             self.note.set('正在更新画面，显示新画面后恢复控制' if self.interactive else '正在更新画面')
             self._show_recovery()
         self.window.update_idletasks()
         self.install_native()
         self.window.bind('<Escape>', self.escape_immersive, add='+')
+        if features.supports('restart-v1'):
+            self.window.bind('<FocusOut>', self.restart_focus_out, add='+')
         if self.tab_bar is not None or self.pause_supported:
             self.window.bind('<Unmap>', self.unmapped, add='+')
             self.window.bind('<Map>', self.mapped, add='+')
@@ -447,6 +418,56 @@ class Viewer:
             self.focused()
         self.timer = self.window.after(1, self.poll)
 
+    def desktop_tools(self, header, keys, target, features):
+        """Create shortcuts, text, voice, clipboard and file tools only on regular desktops."""
+        if self.win_option is not None:
+            keys.add_checkbutton(label='将 Win 组合键发送到 Mac', variable=self.win_option,
+                                 command=self.change_win_shortcuts)
+        keys.add_command(label='自定义物理键位（左 / 右）…', command=self.edit_keys)
+        if target == 'macos':
+            keys.add_checkbutton(label='本次将左 Ctrl 映射为 ⌘', variable=self.mac_keys,
+                                 command=self.change_keys)
+        keys.add_command(label='下一组按键附加 Win / ⌘', command=self.arm_win)
+        keys.add_separator()
+        for platform, shortcuts in (('Windows 快捷键', SHORTCUTS), ('Mac 快捷键', MAC_SHORTCUTS)):
+            group = tk.Menu(keys, tearoff=False, font=('Segoe UI', 10))
+            keys.add_cascade(label=platform, menu=group)
+            send = self.mac_shortcut if shortcuts is MAC_SHORTCUTS else self.chord
+            for title, codes in shortcuts:
+                group.add_command(label=title, command=lambda seq=codes, action=send: action(seq))
+        clip = header.menu('剪贴板')
+        self.clip_keys = '⌘C / ⌘V' if target == 'macos' else 'Ctrl+C / Ctrl+V'
+        if target == 'macos' and not features.supports('clipboard-copy-v1'):
+            self.clip_keys = '⌘V'
+        label = ('自动双向同步纯文字（本次桌面）' if features.supports(pc_pairing.CLIPBOARD_SYNC) and not self.temporary
+                 else '跨机文字 ' + self.clip_keys)
+        clip.add_checkbutton(label=label, variable=self.clip_option, command=self.toggle_clipboard)
+        clip.add_separator()
+        if target != 'macos' or features.supports('clipboard-copy-v1'):
+            clip.add_command(label='复制远端选中内容到本机', command=lambda: self.exchange(False, copy=True))
+        if features.features is not None and features.supports('clipboard-v1') and not self.temporary:
+            clip.add_command(label='粘贴本机文字', command=self.paste_local_text)
+        clip.add_command(label='远端粘贴', command=lambda: self.chord((self.controls.shortcut_modifier, 86)))
+        clip.add_command(label='发送并粘贴到远端（含文件）', command=lambda: self.exchange(True, True))
+        clip.add_command(label='本机复制内容 → 远端剪贴板', command=lambda: self.exchange(True))
+        clip.add_command(label='远端复制内容 → 本机剪贴板', command=lambda: self.exchange(False))
+        clip.add_separator()
+        clip.add_command(label='取消传输', command=self.cancel_clip)
+        if self.interactive:
+            header.button('快捷操作', self.open_actions, short='操作')
+        file_button = header.button('文件传输', self.open_files, short='文件')
+        if not self.interactive:
+            keys.master.configure(state='disabled')
+            self.note.set(self.view_only_note())
+            clip.master.configure(state='disabled')
+        elif not features.supports('clipboard-v1'):
+            clip.delete(0, 'end')
+            clip.add_command(label='远端粘贴', command=lambda: self.chord((self.controls.shortcut_modifier, 86)))
+            clip.add_command(label='对端未开放剪贴板', state='disabled')
+            clip.add_command(label='请在被控端允许后重新连接', state='disabled')
+        if not (features.supports('files-v1') or features.supports('files-v2')):
+            file_button.configure(state='disabled')
+
     def install_native(self):
         # A queued callback from a withdrawn HWND must stay invalid even if
         # the same viewer is already back and accepting new input.
@@ -458,8 +479,11 @@ class Viewer:
                     return callback(*args)
             return dispatch
 
-        self.native = WindowMessages(self.window, current(self.events.put), self.canvas,
-                                     current(self.key), current(self.commit))
+        drop = (lambda _: None) if self.login else current(self.events.put)
+        self.native = WindowMessages(self.window, drop, self.canvas, current(self.key),
+                                     None if self.login else current(self.commit))
+        if self.login:
+            pc_login_view.restrict_native(self.native)
         self.native.release_keys = current(self.release)
         self.native.alt_escape = self.interactive
         if self.win_option is not None:
@@ -502,7 +526,7 @@ class Viewer:
 
     def clear_recovery(self):
         """Called only after an actual frame was painted and accepted by this desktop."""
-        if self.frame and getattr(self, 'job', None) is not None and not self.temporary:
+        if self.frame and getattr(self, 'job', None) is not None and not self.temporary and not self.login:
             if self._binding is None:
                 self._binding = pc_recovery.Binding.current(self.job.peer, self.desktop.receiver)
             if self._binding is not None:
@@ -643,6 +667,11 @@ class Viewer:
             menu.add_command(label=viewer.display_name + ('  ·  当前' if here else ''),
                              command=lambda v=viewer: self.hub.switch(v),
                              state='disabled' if here else 'normal')
+        pc_login_view.add_restart(self, menu)
+
+    def restart_focus_out(self, event):
+        if event.widget is self.window:
+            self._restart_pending = None
 
     def current(self):
         return (not self.closed and not self.hub.closed and self.hub.viewers.get(self.address) is self
@@ -656,7 +685,7 @@ class Viewer:
                            expected_public_id=self.job.peer.public_id)
 
     def open_actions(self):
-        if not self.foreground or not self.current() or not self.interactive or self.desktop.waiting_for_frame:
+        if self.login or not self.foreground or not self.current() or not self.interactive or self.desktop.waiting_for_frame:
             return
         from windows.pc_actions import open_actions
         self.hub.release_others()
@@ -664,7 +693,7 @@ class Viewer:
 
     def action_ready(self, dialog):
         """Only the focused local tool of this exact live window may submit."""
-        if (not self.foreground or not self.current() or not self.interactive or self.engaged or self.native.enabled
+        if (self.login or not self.foreground or not self.current() or not self.interactive or self.engaged or self.native.enabled
                 or self.resume_wait or not self.keyboard.get() or self.clip_job is not None
                 or not self.frame or self.desktop.waiting_for_frame or self.frame_wait
                 or getattr(dialog, 'master', None) is not self.window):
@@ -932,6 +961,11 @@ class Viewer:
                                and self.window.focus_get() == self.canvas and self.clip_job is None)
         if self.native.enabled:
             self.position_ime()
+        if self.login:
+            self.note.set('Windows 登录  ·  仅发送按键和鼠标  ·  Ctrl + Alt + Home 释放键盘' if self.native.enabled
+                          else 'Windows 登录  ·  点击画面后使用实体键盘' if self.keyboard.get()
+                          else 'Windows 登录  ·  键盘留在本机')
+            return
         if self.win_next or self.clip_job:
             return
         mode = '已启用自定义键位' if self.controls.mapping else '控制中'
@@ -979,6 +1013,8 @@ class Viewer:
         self.focused()
 
     def canvas_focus_out(self):
+        if self._restart_prompt is not None:
+            return  # Already disarmed before handing focus to the confirmation dialog.
         # WM_KILLFOCUS may already have disabled the native filter. Remember only
         # the previously armed canvas when another application takes focus.
         restore = (self.engaged and self.foreground and self.cross_keys and self.keyboard.get()
@@ -1006,6 +1042,9 @@ class Viewer:
             self.poll_sync()
 
     def lost_focus(self, *, keep_canvas=False):
+        self._restart_pending = None
+        if self._restart_prompt is not None:
+            self._restart_prompt.cancel()
         self.stop_sync()
         self._return_generation = None
         if not keep_canvas:
@@ -1014,10 +1053,11 @@ class Viewer:
         if self.clip_job:
             self.cancel_clip()
         elif self.foreground and not self.closed and not keep_canvas and self.interactive and not self.desktop.legacy_wait:
-            self.note.set('点击画面继续控制')
+            self.note.set('Windows 登录  ·  点击画面继续控制' if self.login else '点击画面继续控制')
 
     def arm_win(self):
-        if not self.foreground or not self.current() or not self.interactive or self.resume_wait or self.desktop.waiting_for_frame:
+        if (self.login or not self.foreground or not self.current() or not self.interactive
+                or self.resume_wait or self.desktop.waiting_for_frame):
             return
         self.hub.release_others(self)
         self.keyboard.set(True)
@@ -1028,7 +1068,8 @@ class Viewer:
         self.note.set('下一组按键将附加远端 Win / ⌘')
 
     def edit_keys(self):
-        if not self.foreground or not self.current() or not self.interactive or self.resume_wait or self.desktop.waiting_for_frame:
+        if (self.login or not self.foreground or not self.current() or not self.interactive
+                or self.resume_wait or self.desktop.waiting_for_frame):
             return
         if self.clip_job:
             self.note.set('请在剪贴板传输结束后切换键位')
@@ -1045,7 +1086,7 @@ class Viewer:
         target = self.controls.platform
         layout = self.layouts.save(target, edits)
         for viewer in tuple(self.hub.viewers.values()):
-            if (viewer.closed or viewer.controls.platform != target or not viewer.interactive):
+            if viewer.closed or viewer.controls.platform != target or not viewer.interactive or viewer.login:
                 continue
             viewer.release()
             viewer.controls.set_mapping(layout)
@@ -1158,6 +1199,10 @@ class Viewer:
                 self.note.set('输入目标已变化或忙，未粘贴')
 
     def toggle_clipboard(self):
+        if self.login:
+            self.cross_keys = False
+            self.clip_option.set(False)
+            return
         self.cross_keys = self.clip_option.get()
         if not self.cross_keys:
             self.stop_sync()
@@ -1190,7 +1235,10 @@ class Viewer:
             self.release()
             self.events.put(None)
             return
-        action = self.controls.clipboard_action(vk, params) if self.cross_keys and down and not self.win_next else None
+        if down and self.login and pc_login_view.paste_shortcut(self.controls, vk, params):
+            return
+        action = (self.controls.clipboard_action(vk, params)
+                  if self.cross_keys and down and not self.win_next and not self.login else None)
         if down and action != 86 and pc_keymap.canonical(self.controls.wire_code(vk, params)) not in pc_keymap.MODIFIERS:
             self.cancel_pending_paste()
         if action is not None:
@@ -1269,7 +1317,7 @@ class Viewer:
         self.exchange(action == 86, paste=action == 86, copy=action == 67, text_sequence=revision)
 
     def chord(self, codes):
-        if (not self.foreground or not self.current() or not self.interactive or self.clip_job
+        if (self.login or not self.foreground or not self.current() or not self.interactive or self.clip_job
                 or self.resume_wait or self.desktop.waiting_for_frame):
             return
         self.cancel_pending_paste()
@@ -1281,7 +1329,7 @@ class Viewer:
     def commit(self, event):
         # A Windows IME callback can re-enter the window procedure. Recheck
         # session boundaries without making nested calls into Tk.
-        if (not self.foreground or self.closed or not self.engaged or not self.interactive or not self.native.enabled
+        if (self.login or not self.foreground or self.closed or not self.engaged or not self.interactive or not self.native.enabled
                 or not self.frame or self.resume_wait or self.desktop.waiting_for_frame
                 or self.clip_job is not None):
             return
@@ -1367,7 +1415,7 @@ class Viewer:
             self.desktop.send(dict(type='move_abs', x=x, y=y))
 
     def position_ime(self):
-        if (not self.foreground or not self.interactive or not self.engaged or not self.native.enabled
+        if (self.login or not self.foreground or not self.interactive or not self.engaged or not self.native.enabled
                 or not self.frame or self.resume_wait or self.clip_job or self.desktop.waiting_for_frame):
             return
         _, image, (x, y, visible) = self.frame
@@ -1404,7 +1452,7 @@ class Viewer:
                     self.focused()
             # FocusIn can arrive after both edges. Record the intended position
             # now, but only update the OS caret once the canvas actually owns input.
-            if (number == 1 and self.engaged and self.keyboard.get()
+            if (number == 1 and self.engaged and self.keyboard.get() and not self.login
                     and (down or number in self.controls.buttons)):
                 self.ime_anchor = CaretAnchor(point, self.frame[1].size, sequence=self.frame[0],
                                               previous_hint=self.desktop.ime_hint)
@@ -1645,6 +1693,9 @@ class Viewer:
         if self.closed:
             return
         self.closed = True
+        self._restart_pending = None
+        if self._restart_prompt is not None:
+            self._restart_prompt.cancel()
         self.stop_sync()
         self.hide_focus_tip()
         self.window.after_cancel(self.timer)
