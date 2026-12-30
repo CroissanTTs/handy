@@ -1,4 +1,4 @@
-"""Pinned RC 19 controllers. Only isolated test peers and in-memory event sinks."""
+"""Reviewed RC 19+ controllers. Only isolated test peers and in-memory event sinks."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import json
@@ -30,6 +30,30 @@ def positions():
 def chord(*codes):
     return [dict(type="key", code=code, down=down) for down in (True, False)
             for code in (codes if down else reversed(codes))]
+
+
+def send_rc37_shortcuts(controls, menu):
+    from tests.test_pc_win_shortcuts import FakeApi
+    from windows.pc_win_shortcuts import WinShortcuts
+
+    controls.set_mac_shortcuts(False)
+    controls.chord(*next(keys for name, keys in menu if name.startswith("当前应用设置")))
+    api = FakeApi()
+    gate = WinShortcuts(101, [103], controls.key, api=api)
+    assert gate.start()
+    try:
+        handler, = api.filters
+        for win, key in ((91, 188), (92, 65), (91, 49)):
+            # Deliver a complete physical chord before the next UI tick.
+            # Holding either key must not duplicate the remote shortcut.
+            for vk in (win, win, key, key):
+                assert handler(vk, True)
+            assert handler(key, False) and handler(win, False)
+            assert gate.pending and not controls.keys
+            gate.dispatch()
+            assert not gate.failed and not gate.pending and not controls.keys
+    finally:
+        gate.stop()
 
 
 @pytest.mark.parametrize("split", (False, True), ids=["single", "split"])
@@ -108,6 +132,8 @@ def test_windows_keys_to_apple(tmp_path, monkeypatch, split):
         controls.set_mac_shortcuts(True)
         physical_space(162, 39, 0x14d)
         physical_space(163, 37, 0x14b)
+        if os.environ.get("HANDY_PC_RC37_KEYS") == "1":
+            send_rc37_shortcuts(controls, MAC_SHORTCUTS)
         expect("done")
         assert not desk._held and not controls.keys and not controls.buttons and not worker.done()
         desk.cancel()

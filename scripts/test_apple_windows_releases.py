@@ -49,9 +49,11 @@ def test_reviewed_host_keeps_its_release_and_capabilities(monkeypatch, rc):
                                       (32, 'scroll'), (32, 'repeat'), (32, 'clipboard'), (32, 'selected'),
                                       (31, 'onset'), (32, 'onset'), (33, 'clipboard'), (33, 'motion'), (33, 'onset'),
                                       (35, 'motion'), (35, 'onset'), (35, 'swift'),
-                                      (37, 'motion'), (37, 'onset'), (37, 'swift')])
+                                      (37, 'motion'), (37, 'onset'), (37, 'swift'), (37, 'keys')])
 def test_isolated_session_selects_correct_peer(monkeypatch, rc, mode):
-    assert select(monkeypatch, ['--rc15', f'--rc15-{rc}', '--sessions-only', mode]) == runner[f'REVIEWED_015_RC{rc}']
+    args = ['--rc15', f'--rc15-{rc}', '--sessions-only', mode]
+    assert select(monkeypatch, args, inherited={'HANDY_PC_RC37_KEYS': '1'}) == runner[f'REVIEWED_015_RC{rc}']
+    assert (os.environ.get('HANDY_PC_RC37_KEYS') == '1') == (mode == 'keys')
 
 
 @pytest.mark.parametrize('rc', [32, 33, 34, 35, 37])
@@ -231,6 +233,9 @@ def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, rc, sour
     ['--rc15', '--rc15-34', '--sessions-only', 'clipboard', '--preview-clipboard-sync'],
     ['--rc15', '--rc15-35', '--low-load-interop'],
     ['--rc15', '--rc15-35', '--sessions-only', 'both'],
+    ['--rc15', '--rc15-32', '--sessions-only', 'keys'],
+    ['--rc15', '--rc15-35', '--sessions-only', 'keys'],
+    ['--rc15-link', '--rc15-37', '--sessions-only', 'keys'],
     ['--rc15-video', 'LAB', 'auto', '--rc15-34', '--prepared-motion', '--hidden-pad'],
     ['--rc15-video-mobile', 'LAB', 'auto', '--rc15-32', '--prepared-motion', '--hidden-pad'],
     ['--rc15-video-mobile', 'LAB', 'auto', '--rc15-35', '--prepared-motion', '--hidden-pad', '--pc-phase', 'on'],

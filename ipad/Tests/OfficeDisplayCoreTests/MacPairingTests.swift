@@ -2019,8 +2019,13 @@ final class MacPairingTests: XCTestCase {
             }
             if (index + 1) % 8 == 0 { try mark("keys-\(index + 1)") }
         }
-        let shortcuts = [[17, 37], [17, 39], [0x11d, 0x1cb], [0x19d, 0x1cd],
+        var shortcuts = [[17, 37], [17, 39], [0x11d, 0x1cb], [0x19d, 0x1cd],
                          [0x11d, 0x1cb], [91, 0x1cd], [0x19d, 0x1cb]].flatMap(PCKeys.chord)
+        let rc37 = env["HANDY_PC_RC37_KEYS"] == "1"
+        if rc37 {
+            // Menu Command-comma, then physical Win+comma, right Win+A, left Win+1.
+            shortcuts += [[91, 0x133], [91, 0x133], [92, 0x11e], [91, 0x102]].flatMap(PCKeys.chord)
+        }
         let tail: [PCInput] = [.click(37, 12, 3, true), .click(37, 12, 3, false)]
             + PCKeys.chord([0x102, 0x14f, 0x19d, 0x14e]) + shortcuts
         try await host.waitUntil { host.incoming.count >= positions.count * 2 + tail.count }
@@ -2038,9 +2043,13 @@ final class MacPairingTests: XCTestCase {
             }
         }
         // The sixth chord deliberately maps the left Control to Command.
-        XCTAssertEqual(keys, [59, 123, 123, 59, 59, 124, 124, 59,
-                              59, 123, 123, 59, 62, 124, 124, 62,
-                              59, 123, 123, 59, 55, 124, 124, 55, 62, 123, 123, 62])
+        var expected: [UInt16] = [59, 123, 123, 59, 59, 124, 124, 59,
+                                  59, 123, 123, 59, 62, 124, 124, 62,
+                                  59, 123, 123, 59, 55, 124, 124, 55, 62, 123, 123, 62]
+        if rc37 {
+            expected += [55, 43, 43, 55, 55, 43, 43, 55, 54, 0, 0, 54, 55, 18, 18, 55]
+        }
+        XCTAssertEqual(keys, expected)
         try mark("done")
         try await host.waitUntil { host.unlinked == 2 }
         XCTAssertEqual(host.reviews, 1)

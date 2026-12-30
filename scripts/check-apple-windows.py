@@ -219,8 +219,8 @@ def main():
                                help=f"check Windows 0.15 RC {number} {description}")
     candidate.add_argument("--pc-phase", choices=("off", "on"),
                            help="W-031, fixed experimental peer and prepared mobile video only")
-    parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "caret", "handoff", "presence", "clipboard", "selected", "motion", "onset", "video", "scroll", "repeat", "both"), const="both",
-                        help="test isolated TLS desktops with RC 12 or RC 14–32, RC 33–35/37 clipboard, RC 33/35/37 motion, or reviewed scroll and capture fixtures")
+    parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "caret", "handoff", "presence", "clipboard", "selected", "motion", "onset", "video", "scroll", "repeat", "keys", "both"), const="both",
+                        help="test isolated TLS desktops with RC 12 or RC 14–32, RC 33–35/37 clipboard, RC 33/35/37 motion, RC 37 keys, or reviewed scroll and capture fixtures")
     parser.add_argument("--display-clock", action="store_true",
                         help="publish synthetic video surfaces at 60 Hz independently of desktop sampling")
     parser.add_argument("--source-age-ms", type=int, choices=(3, 8, 13),
@@ -276,7 +276,10 @@ def main():
         parser.error("--trial-rolling-refresh needs RC 35 prepared automatic video and a local sink")
     viewer = host_rc in (33, 35, 37) and args.rc15 and args.sessions_only in ("motion", "onset", "video")
     switch_tabs = host_rc in (35, 37) and args.rc15 and args.sessions_only == "swift"
-    if host_rc >= 33 and not (mobile_paste or (args.rc15 and product_clipboard) or viewer or prepared_sender or switch_tabs):
+    shortcut_keys = args.sessions_only == "keys"
+    if shortcut_keys and not (host_rc == 37 and args.rc15):
+        parser.error("--sessions-only keys requires --rc15 --rc15-37")
+    if host_rc >= 33 and not (mobile_paste or (args.rc15 and product_clipboard) or viewer or prepared_sender or switch_tabs or shortcut_keys):
         parser.error(f"--rc15-{host_rc} requires a reviewed desktop session, --rc15-link --paste-only "
                      "or RC 34/35/37 prepared automatic video")
     if args.preview_clipboard_sync and not (args.rc15 and host_rc == 32 and args.sessions_only == "clipboard"):
@@ -379,13 +382,15 @@ def main():
                  "HANDY_NAMES_ROLE", "HANDY_NAMES_HOST_DIR", "HANDY_DEVICE_NAMES_FIXTURE",
                  "HANDY_GUEST_FIXTURE", "HANDY_GUEST_ROLE", "HANDY_PC_RC9_FIXTURE", "HANDY_PC_RC12_FIXTURE",
                  "HANDY_PC_RC14_FIXTURE", "HANDY_PC_RC16_FIXTURE", "HANDY_PC_CARET_FIXTURE",
-                 "HANDY_PC_RC19_FIXTURE", "HANDY_PC_RC20_FIXTURE", "HANDY_PC_RC22_FIXTURE",
+                 "HANDY_PC_RC19_FIXTURE", "HANDY_PC_RC20_FIXTURE", "HANDY_PC_RC22_FIXTURE", "HANDY_PC_RC37_KEYS",
                  "HANDY_PC_RC24_FIXTURE", "HANDY_PC_RC26_FIXTURE", "HANDY_PC_RC27_FIXTURE", "HANDY_PC_RC28_FIXTURE", "HANDY_PC_MOTION_FIXTURE", "HANDY_RELEASE_MOTION",
                  "HANDY_MOTION_HOST", "HANDY_MOTION_GESTURE", "HANDY_PC_VIDEO16_FIXTURE", "HANDY_PC_VIDEO_CLOCK",
                  "HANDY_PC_TIMER_ONLY", "HANDY_PC_SOURCE_AGE_MS", "HANDY_PC_SYNTHETIC_SURFACE", "HANDY_PC_ONSET",
                  "HANDY_PC_PRELOAD_AV", "HANDY_PC_MOTION_WEAK", "HANDY_PC_BANDWIDTH_DROP",
                  "HANDY_TABS_HOST", "HANDY_TABS_VIEWER", "HANDY_LOCK_HOST", "HANDY_CARET_HOST", "HANDY_CARET_MODE"):
         os.environ.pop(flag, None)
+    if shortcut_keys:
+        os.environ["HANDY_PC_RC37_KEYS"] = "1"
     if host_selected:
         os.environ["HANDY_PC_RC28_FIXTURE"] = "1"
     if host_rc >= 27:
@@ -478,7 +483,7 @@ def main():
                 if not entry.isfile() or not (entry.name.endswith(".py") or entry.name in design):
                     raise ValueError("Unexpected receiver archive entry")
                 archive.extract(entry, peer, filter="data")
-        if prepared_sender or switch_tabs or (mobile_paste and host_rc in REVIEWED_HOSTS) or (
+        if prepared_sender or switch_tabs or shortcut_keys or (mobile_paste and host_rc in REVIEWED_HOSTS) or (
                 host_rc == 32 and args.sessions_only in ("swift", "windows", "lock")):
             limit_interop_codecs(peer, reviewed)
             if args.trial_rolling_refresh:
@@ -689,6 +694,8 @@ def main():
             elif args.sessions_only == "motion":
                 sessions = ["scripts/test_apple_multisession.py::test_windows_motion_mac",
                             "scripts/test_apple_loopback.py::test_mac_scroll_replay"]
+            elif shortcut_keys:
+                sessions = ["scripts/test_apple_keyboard.py"]
             elif args.sessions_only in ("swift", "windows"):
                 sessions += ["-k", f"test_{args.sessions_only}_switches"]
             elif args.sessions_only == "lock":
