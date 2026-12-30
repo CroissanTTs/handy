@@ -248,7 +248,7 @@ final class PCRegionTests: XCTestCase {
         let pixels = try MacTestPicture.rgba(mixed.image)
         XCTAssertNotEqual(pixels, try MacTestPicture.rgba(original.image))
         // A legacy pause must retain both the current pixels and dictionary.
-        stream.discardScrollCanvas()
+        stream.releaseUnusedSurfaces()
         XCTAssertEqual(stream.retainedScrollBytes, 0)
         guard case .frame(let moved) = try stream.consume(.tiles, copy(3, up), geometry: geometry),
               case .frame = try stream.consume(.tiles, tiles(4, [4], cached: true), geometry: geometry)

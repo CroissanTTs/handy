@@ -324,6 +324,7 @@ public final class PCSession {
     private let inputWrites = DispatchGroup()
     private var fingerprint: String?
     private var deadline: DispatchSourceTimer?
+    private var memoryPressure: DispatchSourceMemoryPressure?
     private var geometry: (Int, Int)?
     private var interactive = false
     private var inputAvailable = false
@@ -652,7 +653,7 @@ public final class PCSession {
                                              at: ProcessInfo.processInfo.systemUptime) {
                 self.metrics.rates = rates
                 if rates.isIdle {
-                    self.mediaStream.discardScrollCanvas()
+                    self.mediaStream.releaseUnusedSurfaces()
                     self.primaryTiming.discard()
                     self.inputTiming.discard()
                     self.metrics.transport.idle()
@@ -715,6 +716,7 @@ public final class PCSession {
 
     deinit {
         names?.close()
+        memoryPressure?.cancel()
         connection?.cancel()
         inputConnection?.cancel()
         deadline?.cancel()
@@ -728,6 +730,10 @@ public final class PCSession {
         stage = .ended
         completeClipboard()
         cancelVideoDelivery()
+        memoryPressure?.cancel()
+        memoryPressure = nil
+        mediaStream.discardDisplay()
+        partialMedia = Data()
         deadline?.cancel()
         inputDeadline?.cancel()
         inputConnection?.cancel()
@@ -809,7 +815,7 @@ public final class PCSession {
         queue.async { [weak self] in
             guard let self, self.inBackground != value else { return }
             self.inBackground = value
-            if value { self.mediaStream.discardScrollCanvas() }
+            if value { self.mediaStream.releaseUnusedSurfaces() }
             else { buffer?.suspend(false) }
             do { try self.updateDisplayPause() }
             catch { return self.finish("无法切换画面状态") }
@@ -856,7 +862,7 @@ public final class PCSession {
         guard stage != .ended, stage != .closing, stage != .binding else { return }
         if inBackground && !supportsDisplayPause && stage == .streaming && mode.displays {
             // A legacy peer may finish a partial packet after setBackground.
-            mediaStream.discardScrollCanvas()
+            mediaStream.releaseUnusedSurfaces()
             parkedRead = true
             deadline?.schedule(deadline: .distantFuture)
             return
@@ -1125,6 +1131,12 @@ public final class PCSession {
                 report()
             }
             stage = .streaming
+            if mode.displays, memoryPressure == nil {
+                let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: queue)
+                source.setEventHandler { [weak self] in self?.mediaStream.releaseUnusedSurfaces() }
+                memoryPressure = source
+                source.activate()
+            }
             try updateDisplayPause()
             startSampling()
             if !mode.displays {

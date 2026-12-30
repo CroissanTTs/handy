@@ -1094,6 +1094,11 @@ actor MacFrameEncoder {
     private let submitVideo: MacVideoEncoder.Submit
     private let cadence: MacStreamCadence
 
+    func releaseUnusedSurfaces() {
+        scratch = nil
+        standby = nil
+    }
+
     static func strategy(_ requested: PCStrategy, rateKbps: Int) -> PCStrategy {
         rateKbps >= 1024 ? requested : .office
     }

@@ -164,6 +164,10 @@ final class PCVideoRasters {
         self.height = height
     }
 
+    // A snapshot in the UI can still own a buffer after the next frame.
+    // Core Video returns only surfaces which have no remaining clients.
+    func releaseUnused() { CVPixelBufferPoolFlush(pool, .excessBuffers) }
+
     func image(_ write: (UnsafeMutableRawPointer, Int) throws -> Void) rethrows -> CGImage? {
         var buffer: CVPixelBuffer?
         guard CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nil, pool, limits, &buffer) == kCVReturnSuccess,
@@ -200,6 +204,8 @@ final class PCVideoDecoder {
     private let sps, pps: Data
     private(set) var hardware: Bool?
     private var conversion = vImage_YpCbCrToARGB()
+
+    func releaseUnusedSurfaces() { rasters?.releaseUnused() }
 
     init(unit: AVCAccessUnit, width: Int, height: Int) throws {
         let invalid = PCDecoder.Failure.video

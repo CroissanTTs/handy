@@ -1056,6 +1056,7 @@ private final class MacPeer {
     private var work: Task<Void, Never>?
     private var idleTimer: Task<Void, Never>?
     private var pacingTimer: DispatchSourceTimer?
+    private var memoryPressure: DispatchSourceMemoryPressure?
     private var frames = MacFrameWindow()
     private var encoder = MacFrameEncoder()
     private var strategy = PCStrategy.office
@@ -1350,6 +1351,8 @@ private final class MacPeer {
         idleTimer = nil
         pacingTimer?.cancel()
         pacingTimer = nil
+        memoryPressure?.cancel()
+        memoryPressure = nil
         work?.cancel()
         work = nil
         watchdog.cancel()
@@ -1527,6 +1530,13 @@ private final class MacPeer {
             frames = MacFrameWindow(rateKbps: rateKbps, pipelineVideo: split.enabled,
                                     pcTiles: dictionary && !regions, cadence: cadence)
             stage = .stream
+            let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+            pressure.setEventHandler { [weak self] in
+                guard let encoder = self?.encoder else { return }
+                Task { await encoder.releaseUnusedSurfaces() }
+            }
+            memoryPressure = pressure
+            pressure.activate()
             timeout(15)
             event(.sharing)
             nextFrame()

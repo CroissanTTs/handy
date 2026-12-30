@@ -80,12 +80,14 @@ final class PCVideoTests: XCTestCase {
             held.append(try XCTUnwrap(frame.cropping(to: CGRect(x: 0, y: 0, width: 321, height: 181))))
         }
         XCTAssertGreaterThanOrEqual(held.count, 2)
+        pool.releaseUnused()
         for (i, image) in held.enumerated() {
             let pixels = try rgb(image)
             XCTAssertEqual(Array(pixels.prefix(3)), [127, 0, UInt8(i + 1)])
             XCTAssertEqual(Array(pixels.suffix(4).prefix(3)), [127, 180, UInt8(i + 1)])
         }
         held.removeAll()
+        pool.releaseUnused()
         XCTAssertNotNil(render(42))
     }
 
@@ -100,6 +102,7 @@ final class PCVideoTests: XCTestCase {
             let frame = try XCTUnwrap(decoder.decode(.h264, Data(bytes.dropFirst(5))))
             if i < 2 { reference.append(try rgb(frame.image)) }
             retained.append(frame.image)
+            decoder.releaseUnusedSurfaces()
         }
         for (i, image) in retained.enumerated() {
             XCTAssertTrue(try rgb(image) == reference[i % 2], "A retained video buffer was overwritten")
@@ -122,6 +125,8 @@ final class PCVideoTests: XCTestCase {
         weak var session: PCVideoDecoder?
         session = decoder.video
         XCTAssertNotNil(session)
+        decoder.releaseUnusedSurfaces()
+        XCTAssertTrue(decoder.video === session)
         let predicted = try decode(1, sequence: 2)
         _ = try decode(2, sequence: 3)
         let restart = try decode(0, sequence: 4)
@@ -515,6 +520,8 @@ final class PCVideoTests: XCTestCase {
         _ = try media.consume(.h264, payloads[3], geometry: size)
         guard case .deferred(5) = try media.consume(.h264, payloads[4], geometry: size, deferVideo: true)
         else { return XCTFail("No deferred video") }
+        media.releaseUnusedSurfaces()
+        XCTAssertTrue(media.hasDeferredVideo)
         var cursor = Data(payloads[4].prefix(15))
         cursor[5] = 6
         cursor += Data(repeating: 0, count: 4)

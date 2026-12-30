@@ -49,7 +49,14 @@ public final class PCDecoder {
     var retainedCanvasBytes: Int { canvas.map { $0.bytesPerRow * $0.height } ?? 0 }
     private var scrollCanvas: CGContext?
     var retainedScrollBytes: Int { scrollCanvas.map { $0.bytesPerRow * $0.height } ?? 0 }
-    func discardScrollCanvas() { scrollCanvas = nil }
+    private func discardScrollCanvas() { scrollCanvas = nil }
+
+    // Never flush the pool on the per-frame reset path. Only the spare COPY
+    // canvas and unused display buffers can be rebuilt without a new IDR.
+    func releaseUnusedSurfaces() {
+        discardScrollCanvas()
+        video?.releaseUnusedSurfaces()
+    }
     private var snapshot: CGImage?
     private(set) var video: PCVideoDecoder?
     public var hardwareVideo: Bool? { video?.hardware }
