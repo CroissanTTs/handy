@@ -182,13 +182,91 @@ enum MemoryStudy {
         report("closed")
     }
 
+    // 256 distinct slots. Build the three wire bodies once, excluding
+    // compression and the refresh of the original dictionary from timing.
+    private enum Tiles: String, CaseIterable {
+        case independent, references, relative
+
+        func packet() throws -> Data {
+            var body = Data([1, self == .independent ? 3 : 2, 0, 0, 0, 0])
+            func put(_ value: Int) {
+                body.append(UInt8(value >> 8))
+                body.append(UInt8(value & 255))
+            }
+            for value in [1024, 1024, 0, 0] { put(value) }
+            body.append(0)
+            put(0)
+            put(256)
+            for index in 0..<256 {
+                let slot = index + 1
+                let source: Int, payload: Data
+                switch self {
+                case .independent:
+                    source = PCTileCodec.independent
+                    payload = try PCTileCodec.pack(Data(repeating: UInt8(index), count: 64 * 64 * 3), basis: nil)
+                case .references:
+                    source = 0
+                    payload = Data()
+                case .relative:
+                    let basis = Data(repeating: UInt8(index), count: 64 * 64 * 3)
+                    var edited = basis
+                    edited[1] &+= 1
+                    source = slot
+                    payload = try PCTileCodec.pack(edited, basis: basis)
+                }
+                for value in [index % 16 * 64, index / 16 * 64, 64, 64, source, slot, 0, payload.count] {
+                    put(value)
+                }
+                body.append(payload)
+            }
+            return body
+        }
+    }
+
+    private static func measureTiles() throws {
+        let decoder = PCDecoder(dictionary: true)
+        let base = try Tiles.independent.packet()
+        var sequence: UInt32 = 0
+        func decode(_ body: Data) throws -> UInt64 {
+            var packet = body
+            sequence += 1
+            withUnsafeBytes(of: sequence.bigEndian) { packet.replaceSubrange(2..<6, with: $0) }
+            let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+            let frame = try decoder.decode(.tiles, packet)
+            let elapsed = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start
+            guard let frame, frame.sequence == sequence, frame.image.width == 1024, frame.image.height == 1024,
+                  frame.includesPixels else { throw PCDecoder.Failure.tile }
+            return elapsed
+        }
+        for mode in Tiles.allCases {
+            let packet = try mode.packet()
+            _ = try decode(base)
+            var samples = [UInt64]()
+            for i in 0..<42 {
+                try autoreleasepool {
+                    if mode == .relative { _ = try decode(base) }
+                    let elapsed = try decode(packet)
+                    if i >= 6 { samples.append(elapsed) }
+                }
+            }
+            report(mode.rawValue)
+            durations(samples)
+        }
+    }
+
     @MainActor static func main() async throws {
         let args = CommandLine.arguments
+        guard let root = Bundle.main.executableURL?.deletingLastPathComponent().resolvingSymlinksInPath(),
+              root.lastPathComponent.hasPrefix("mobile-lab-") else { throw PCDecoder.Failure.header }
+        if args.count == 2 && args[1] == "tiles" {
+            report("start")
+            try measureTiles()
+            report("released")
+            return
+        }
         guard args.count == 3, let scene = Scene(rawValue: args[2]),
               ["send", "receive", "cycles", "trim"].contains(args[1]),
-              args[1] == "send" || args[1] == "receive" || scene == .video,
-              let root = Bundle.main.executableURL?.deletingLastPathComponent().resolvingSymlinksInPath(),
-              root.lastPathComponent.hasPrefix("mobile-lab-") else { throw PCDecoder.Failure.header }
+              args[1] == "send" || args[1] == "receive" || scene == .video else { throw PCDecoder.Failure.header }
         let folder = root.appendingPathComponent("packets-\(scene.rawValue)", isDirectory: true)
         report("start")
         if args[1] == "send" {

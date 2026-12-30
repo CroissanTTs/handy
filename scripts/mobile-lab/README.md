@@ -710,10 +710,12 @@ nice -n 19 "$folder/memory" send video
 nice -n 19 "$folder/memory" receive video
 nice -n 19 "$folder/memory" cycles video
 nice -n 19 "$folder/memory" trim video
+nice -n 19 "$folder/memory" tiles
 ```
 
 - `scroll`、`odd` 和 `edit` 各生成 120 张画面，分别对应 1080p 滚动、1661 像素宽滚动和 1080p 编辑。发送端与接收端为不同进程。同一目录每个场景只生成一次，跨版本可逐个比较 `packets-场景` 里的完整消息。重复生成请另建目录。
 - `video` 生成 48 张连续视频和一次光标更新。记录硬件状态。常规回放读一次，`cycles` 和 `trim` 各回放 120 轮，后者在每轮第 40 张后直接调用回收函数。两者都在最终释放 5 秒后复查。生成与回放没有模拟显示时钟或网络延迟。
+- `tiles` 无需素材文件。1024 × 1024 全画面由 256 个 64 × 64 图块组成。依次测独立压缩、已有槽位引用和相对字典更新，每类预热 6 帧、计时 36 帧。相对更新每帧开始前还原原字典，压缩准备和还原不计入解码耗时。
 - 计时跳过前 6 张，不含生成、文件读写和末尾的纯光标。静置用合成采样时间。所有内存数字均为 MiB，`footprint` 是进程物理占用，`peak` 是截至当前的历史物理峰值，`rss` 是驻留集。保留编译版本和负载条件，交替前后顺序比较。详情见[实测记录](../../docs/collaboration/handy-98.md)。
 
 ## Apple 97 弱网视频
