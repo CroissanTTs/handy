@@ -162,6 +162,11 @@ def test_one_explicit_confirmation_uses_only_this_desktops_input_owner(view, spl
     assert pc_viewer.notices.Notice.call_count == 1
     assert desk._take_commands() == [REQUEST]
     assert not desk._take_commands()
+    # A freshly opened menu on the same desktop must not offer a second
+    # request, even after the first command left the local queue.
+    assert ENTRY not in menu(view)
+    assert not desk.request_restart(desk.input_generation, lambda: True)
+    assert not desk._take_commands()
     if split:
         assert not desk._take_media()
     assert all(not v.desktop._take_commands() for v in view.hub.viewers.values())
@@ -232,6 +237,24 @@ def test_deferred_restart_is_retired_before_tls_drain(view, monkeypatch, change)
         pc_recovery.paired.return_value = False
     else:
         monkeypatch.setattr(pc_desktop, 'time', SimpleNamespace(monotonic=lambda: float('inf')))
+    assert not desk._take_commands()
+
+
+def test_unsent_restart_can_be_reconfirmed_but_a_submitted_one_cannot(view):
+    paint(view)
+    desk = view.desktop
+    generation = desk.input_generation
+    assert desk.request_restart(generation, lambda: False)
+    assert not desk.can_restart(generation)
+    assert ENTRY not in menu(view)
+    assert not desk._take_commands()
+    assert desk.can_restart(generation)
+    assert desk.request_restart(generation, lambda: True)
+    assert desk._take_commands() == [REQUEST]
+    desk._generation += 1
+    paint(view)
+    assert not desk.can_restart(desk.input_generation)
+    assert not desk.request_restart(desk.input_generation, lambda: True)
     assert not desk._take_commands()
 
 

@@ -526,6 +526,7 @@ class Desktop:
         self._sync_parent = self._painted_generation = None
         self._paste_epoch = self._paste_queued = 0
         self._restart_queued = False
+        self._restart_submitted = False
         self._media_commands = None
         self._input_error = None
         self._input_deadline = 0
@@ -749,7 +750,8 @@ class Desktop:
     def can_restart(self, generation):
         """Only a confirmed, visible frame on this regular Windows input stream qualifies."""
         with self._lock:
-            return (self.receiver.supports('restart-v1') and self.ack_on_paint and self._display_stage
+            return (not self._restart_queued and not self._restart_submitted
+                    and self.receiver.supports('restart-v1') and self.ack_on_paint and self._display_stage
                     and generation == self._generation == self._painted_generation
                     and not self._opening and not self._suspended() and not self._local_stop.is_set()
                     and not self.waiting_for_frame and not self.waiting_for_fence
@@ -929,6 +931,9 @@ class Desktop:
                     if (commands is self.commands and time.monotonic() < event['expires']
                             and event['guard']() and self.can_restart(event['generation'])
                             and time.monotonic() < event['expires']):
+                        # Once handed to TLS the outcome is unknown. A local
+                        # pause, repair or second menu must never resubmit it.
+                        self._restart_submitted = True
                         batch.append({'type': 'restart', 'action': 'request'})
                     continue
                 if kind is _DEFERRED_PASTE:

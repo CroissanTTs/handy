@@ -119,6 +119,7 @@ def test_remote_restart_belongs_to_current_authorized_tls_session(service, split
             wait_for(lambda: desk.can_restart(desk.input_generation))
             assert desk.request_restart(desk.input_generation, lambda: True)
             wait_for(lambda: c.pending)
+            assert not desk.request_restart(desk.input_generation, lambda: True)
             assert c.tick() == 30
             assert all(e['type'] != 'restart' for sink in inputs for e in sink.events)
             if kind == 'cancel':

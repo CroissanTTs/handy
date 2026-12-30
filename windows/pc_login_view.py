@@ -96,7 +96,7 @@ class _Restart:
         view.lost_focus()
         target = notices.target_label(view.address, view.display_name)
         detail = (f'{target}（{view.address}）上未保存的内容可能丢失。\n\n'
-                  '远端会显示 30 秒倒计时，可在画面中点击「取消」。'
+                  '远端会显示 30 秒倒计时，可点击「取消重启」。取消后如需再试，请先重新连接。'
                   '重启会断开连接。电脑上线后，请重新连接 Handy，在 Windows 登录界面自行登录。')
         self.dialog = dialog = notices.Notice(view.window, view.toolbar.theme, '重启远端 Windows？',
                                               detail, self.cancel, '确认重启', self.confirm)
