@@ -52,6 +52,7 @@ REVIEWED_015_RC32 = "902266685c4d2f60a4e44bcf4ec3dc3dcb72a10b"
 REVIEWED_015_RC33 = "900816fdde0c12744f075f17589cda57f5fb0265"
 REVIEWED_015_RC34 = "755333819fa8755ede3f0ba1e78c05866cf631b5"
 REVIEWED_015_RC35 = "e7193f5177af67b210ca00050ad8438272b1f190"
+REVIEWED_015_RC37 = "25462bc78f71d5b7926fbdcc079a0fbdde70a277"
 REVIEWED_MENU_FIX = "71364838631e0af13cfa1a422ba46152e693df16"
 # Only explicitly reviewed pins can be selected, even if new RCs appear remotely.
 REVIEWED_HOSTS = {
@@ -71,6 +72,7 @@ REVIEWED_HOSTS = {
     33: (REVIEWED_015_RC33, "desktop clipboard v1, mobile paste, motion, onset or video"),
     34: (REVIEWED_015_RC34, "desktop clipboard recovery, mobile paste, prepared video"),
     35: (REVIEWED_015_RC35, "clipboard, Swift tab switching, motion and prepared video"),
+    37: (REVIEWED_015_RC37, "Mac shortcuts, clipboard, Swift tab switching, motion and prepared video"),
 }
 REVIEWED_015_DISPLAY_PHASE = "cfbee367b9953d2fc1c2904776246363d657d993"
 ROOT = Path(__file__).resolve().parents[1]
@@ -112,7 +114,7 @@ def mobile_peer(folder):
 def limit_interop_codecs(peer, reviewed):
     """Only the reviewed private functional fixture can use the one-worker codecs."""
     if reviewed != REVIEWED_MENU_FIX and not any(reviewed == sha for sha, _ in REVIEWED_HOSTS.values()):
-        raise ValueError("A single codec worker requires a reviewed RC 20–35 fixture")
+        raise ValueError("A single codec worker requires a reviewed RC 20–35 or 37 fixture")
     for filename, old, new, expected in (
         ("office_video.py", "self.workers = 4 if width * height >= 1280 * 720 and (os.cpu_count() or 1) >= 8 else 2",
          "self.workers = 1", 1),
@@ -218,13 +220,13 @@ def main():
     candidate.add_argument("--pc-phase", choices=("off", "on"),
                            help="W-031, fixed experimental peer and prepared mobile video only")
     parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "caret", "handoff", "presence", "clipboard", "selected", "motion", "onset", "video", "scroll", "repeat", "both"), const="both",
-                        help="test isolated TLS desktops with RC 12 or RC 14–32, RC 33–35 clipboard, RC 33/35 motion, or reviewed scroll and capture fixtures")
+                        help="test isolated TLS desktops with RC 12 or RC 14–32, RC 33–35/37 clipboard, RC 33/35/37 motion, or reviewed scroll and capture fixtures")
     parser.add_argument("--display-clock", action="store_true",
                         help="publish synthetic video surfaces at 60 Hz independently of desktop sampling")
     parser.add_argument("--source-age-ms", type=int, choices=(3, 8, 13),
                         help="shift the artificial display once during warm-up for matched phase comparisons")
     parser.add_argument("--synthetic-surface", choices=("pool", "opaque", "odd-copy", "odd-pool", "opaque-900", "opaque-720"),
-                        help="compare 1080p, 900p, 720p or padded 1661 pixel inputs against Windows RC 31–33 or 35")
+                        help="compare 1080p, 900p, 720p or padded 1661 pixel inputs against Windows RC 31–33, 35 or 37")
     parser.add_argument("--timer-only", action="store_true",
                         help="keep the synthetic 60 Hz offers but disable source phase tracking in the fixture")
     parser.add_argument("--release-motion", action="store_true",
@@ -232,56 +234,56 @@ def main():
     parser.add_argument("--low-load-interop", action="store_true",
                         help="extend RC 20–32 desktop or Catalyst checks with one video worker in the disposable copy")
     parser.add_argument("--paste-only", action="store_true",
-                        help="exercise native and mobile Paste against the in-memory 0.15 RC 19–35 receiver")
+                        help="exercise native and mobile Paste against the in-memory 0.15 RC 19–35/37 receiver")
     parser.add_argument("--paste-input", action="store_true",
-                        help="require one legacy and two short writes on the RC 32–35 synthetic paste endpoint")
+                        help="require one legacy and two short writes on the RC 32–35/37 synthetic paste endpoint")
     parser.add_argument("--input-only", action="store_true",
                         help="check paired desktop pointer, shortcuts and input recovery only (with --rc15)")
     parser.add_argument("--source-cadence", action="store_true",
-                        help="count repeated source frames and H.264 submissions in prepared RC 8 or 34/35 trials")
+                        help="count repeated source frames and H.264 submissions in prepared RC 8 or 34/35/37 trials")
     parser.add_argument("--pc-names", action="store_true",
                         help="verify one post-ACK name exchange with an approved mobile PC video session")
     parser.add_argument("--weak-link", action="store_true",
-                        help="use 180 ms RTT and 1800 kbps downstream for PC video, RC 32/33/35 release motion "
-                             "or RC 35 release video with --display-clock")
+                        help="use 180 ms RTT and 1800 kbps downstream for PC video, RC 32/33/35/37 release motion "
+                             "or RC 35/37 release video with --display-clock")
     parser.add_argument("--bandwidth-drop", action="store_true",
-                        help="reduce RC 35 video downstream from 10 to 1.8 Mbps for seconds 4–10, RTT stays 4 ms")
+                        help="reduce RC 35/37 video downstream from 10 to 1.8 Mbps for seconds 4–10, RTT stays 4 ms")
     parser.add_argument("--prepared-motion", action="store_true",
                         help="use the 16-frame ping-pong source from Windows video_path_probe")
     parser.add_argument("--trial-rolling-refresh", action="store_true",
                         help="compare RC 35 strip refresh on the Mac sink or hidden tablet, test copy only")
     parser.add_argument("--hidden-pad", action="store_true",
-                        help="measure prepared RC 34/35 video callbacks in the hidden Catalyst tablet client")
+                        help="measure prepared RC 34/35/37 video callbacks in the hidden Catalyst tablet client")
     parser.add_argument("--preview-clipboard-sync", action="store_true",
                         help="use only the reviewed RC 32 private copy with the proposed A-067 text extension")
     parser.add_argument("--clipboard-menu-fix", action="store_true",
-                        help="test legacy paste with the post-RC 32 fix or RC 33–35 without independent sync")
+                        help="test legacy paste with the post-RC 32 fix or RC 33–35/37 without independent sync")
     parser.add_argument("--preload-decoder", action="store_true",
                         help="measure a single PyAV import during the release onset idle interval")
     args = parser.parse_args()
     host_rc = args.host_rc or 0
-    product_clipboard = host_rc in (33, 34, 35) and args.sessions_only == "clipboard"
+    product_clipboard = host_rc in (33, 34, 35, 37) and args.sessions_only == "clipboard"
     mobile_paste = args.rc15_link and args.paste_only and not args.sessions_only
     film = args.rc15_video or args.rc15_video_mobile
     # Prepared video exercises the Windows sender. The motion sessions below
-    # test the opposite direction, where RC 34 and 35 have the same viewer.
-    prepared_sender = (host_rc in (34, 35) and film and film[1] == "auto" and args.prepared_motion
+    # test the opposite direction, where the reviewed versions share the video path.
+    prepared_sender = (host_rc in (34, 35, 37) and film and film[1] == "auto" and args.prepared_motion
                        and not args.sessions_only and not args.pc_names and args.pc_phase is None)
     if args.hidden_pad and not (prepared_sender and args.rc15_video_mobile):
-        parser.error("--hidden-pad requires RC 34/35 --rc15-video-mobile LAB auto --prepared-motion")
+        parser.error("--hidden-pad requires RC 34/35/37 --rc15-video-mobile LAB auto --prepared-motion")
     if args.trial_rolling_refresh and not (prepared_sender and host_rc == 35
                                            and (args.rc15_video or args.hidden_pad)):
         parser.error("--trial-rolling-refresh needs RC 35 prepared automatic video and a local sink")
-    viewer = host_rc in (33, 35) and args.rc15 and args.sessions_only in ("motion", "onset", "video")
-    switch_tabs = host_rc == 35 and args.rc15 and args.sessions_only == "swift"
+    viewer = host_rc in (33, 35, 37) and args.rc15 and args.sessions_only in ("motion", "onset", "video")
+    switch_tabs = host_rc in (35, 37) and args.rc15 and args.sessions_only == "swift"
     if host_rc >= 33 and not (mobile_paste or (args.rc15 and product_clipboard) or viewer or prepared_sender or switch_tabs):
         parser.error(f"--rc15-{host_rc} requires a reviewed desktop session, --rc15-link --paste-only "
-                     "or RC 34/35 prepared automatic video")
+                     "or RC 34/35/37 prepared automatic video")
     if args.preview_clipboard_sync and not (args.rc15 and host_rc == 32 and args.sessions_only == "clipboard"):
         parser.error("--preview-clipboard-sync requires --rc15 --rc15-32 --sessions-only clipboard")
-    if args.clipboard_menu_fix and not (args.rc15 and host_rc in (32, 33, 34, 35) and args.sessions_only == "clipboard"
+    if args.clipboard_menu_fix and not (args.rc15 and host_rc in (32, 33, 34, 35, 37) and args.sessions_only == "clipboard"
                                         and not args.preview_clipboard_sync):
-        parser.error("--clipboard-menu-fix requires --rc15 with --rc15-32 through --rc15-35 "
+        parser.error("--clipboard-menu-fix requires --rc15 with --rc15-32 through --rc15-35 or --rc15-37 "
                      "and --sessions-only clipboard without the preview")
     host_selected = host_rc >= 28
     native_end = host_rc >= 24
@@ -295,8 +297,8 @@ def main():
     pause_peer = args.rc15_12 or args.rc15_14 or args.rc15_15 or args.rc15_16 or caret_peer
     if args.sessions_only and (not args.rc15 or not pause_peer or args.input_only):
         parser.error("--sessions-only requires --rc15 and a reviewed desktop version without --input-only")
-    if args.synthetic_surface and (not args.display_clock or host_rc not in (31, 32, 33, 35)):
-        parser.error("--synthetic-surface requires --display-clock and --rc15-31 through --rc15-33 or --rc15-35")
+    if args.synthetic_surface and (not args.display_clock or host_rc not in (31, 32, 33, 35, 37)):
+        parser.error("--synthetic-surface requires --display-clock and --rc15-31 through --rc15-33, --rc15-35 or --rc15-37")
     if args.source_age_ms is not None and not args.display_clock:
         parser.error("--source-age-ms requires --display-clock")
     if args.timer_only and not args.display_clock:
@@ -305,8 +307,8 @@ def main():
         parser.error("--display-clock requires --sessions-only video")
     if args.release_motion and args.sessions_only not in ("motion", "onset", "video"):
         parser.error("--release-motion requires --sessions-only motion, onset or video")
-    if args.sessions_only == "onset" and host_rc not in (31, 32, 33, 35):
-        parser.error("--sessions-only onset requires --rc15 with --rc15-31 through --rc15-33 or --rc15-35")
+    if args.sessions_only == "onset" and host_rc not in (31, 32, 33, 35, 37):
+        parser.error("--sessions-only onset requires --rc15 with --rc15-31 through --rc15-33, --rc15-35 or --rc15-37")
     if args.preload_decoder and not (args.release_motion and args.sessions_only == "onset"):
         parser.error("--preload-decoder requires --sessions-only onset --release-motion")
     if args.sessions_only == "repeat" and host_rc not in (30, 31, 32):
@@ -314,13 +316,13 @@ def main():
     if args.sessions_only == "scroll" and host_rc < 29:
         parser.error("--sessions-only scroll requires --rc15 with --rc15-29 through --rc15-32")
     if args.sessions_only == "video" and not (args.release_motion and native_end):
-        parser.error("--sessions-only video requires --rc15 --release-motion and --rc15-24 through --rc15-33 or --rc15-35")
+        parser.error("--sessions-only video requires --rc15 --release-motion and --rc15-24 through --rc15-33, --rc15-35 or --rc15-37")
     if args.sessions_only == "motion" and host_rc < 23:
-        parser.error("--sessions-only motion requires --rc15 and --rc15-23 through --rc15-33 or --rc15-35")
+        parser.error("--sessions-only motion requires --rc15 and --rc15-23 through --rc15-33, --rc15-35 or --rc15-37")
     if args.sessions_only == "selected" and host_rc < 27:
         parser.error("--sessions-only selected requires --rc15 and --rc15-27 through --rc15-32")
     if args.sessions_only == "clipboard" and host_rc < 25:
-        parser.error("--sessions-only clipboard requires --rc15 and --rc15-25 through --rc15-35")
+        parser.error("--sessions-only clipboard requires --rc15 and --rc15-25 through --rc15-35 or --rc15-37")
     if args.sessions_only == "presence" and not handoff_peer:
         parser.error("--sessions-only presence requires --rc15 and --rc15-20 through --rc15-32")
     if args.sessions_only == "handoff" and not handoff_peer:
@@ -328,23 +330,23 @@ def main():
     if args.sessions_only == "caret" and not caret_peer:
         parser.error("--sessions-only caret requires --rc15 and --rc15-17 through --rc15-32")
     if args.paste_only and not (args.rc15_link and full_keys):
-        parser.error("--paste-only requires --rc15-link and --rc15-19 through --rc15-35")
-    if args.paste_input and not (mobile_paste and host_rc in (32, 33, 34, 35)):
-        parser.error("--paste-input requires --rc15-link --paste-only and RC 32 through RC 35")
+        parser.error("--paste-only requires --rc15-link and --rc15-19 through --rc15-35 or --rc15-37")
+    if args.paste_input and not (mobile_paste and host_rc in (32, 33, 34, 35, 37)):
+        parser.error("--paste-input requires --rc15-link --paste-only and RC 32 through RC 35 or RC 37")
     if args.input_only and not args.rc15:
         parser.error("--input-only requires --rc15")
     if args.pc_phase is not None and (not args.rc15_video_mobile or not args.prepared_motion
                                       or film[1] not in ("auto", "view")):
         parser.error("--pc-phase requires --rc15-video-mobile LAB auto|view --prepared-motion")
-    timed_video = (args.rc15 and host_rc == 35 and args.release_motion
+    timed_video = (args.rc15 and host_rc in (35, 37) and args.release_motion
                    and args.sessions_only == "video" and args.display_clock)
     if args.bandwidth_drop and (not timed_video or args.weak_link):
-        parser.error("--bandwidth-drop requires RC 35 release video with --display-clock and without --weak-link")
-    timed_gesture = (args.rc15 and args.release_motion and host_rc in (32, 33, 35)
+        parser.error("--bandwidth-drop requires RC 35/37 release video with --display-clock and without --weak-link")
+    timed_gesture = (args.rc15 and args.release_motion and host_rc in (32, 33, 35, 37)
                      and args.sessions_only == "motion")
     weak_motion = args.weak_link and (timed_video or timed_gesture)
     if args.weak_link and not (film or weak_motion):
-        parser.error("--weak-link requires PC video, RC 32/33/35 release motion or RC 35 release video with --display-clock")
+        parser.error("--weak-link requires PC video, RC 32/33/35/37 release motion or RC 35/37 release video with --display-clock")
     if args.prepared_motion and not film:
         parser.error("--prepared-motion is only available for the 0.15 PC video probe")
     if film and film[1] not in ("office", "auto", "video") and not (args.rc15_video_mobile and film[1] == "view"):
@@ -363,7 +365,7 @@ def main():
     rc8_cadence = (args.rc15_8 and args.rc15_video_mobile and args.prepared_motion
                    and film[1] in ("auto", "view"))
     if args.source_cadence and not (rc8_cadence or prepared_sender):
-        parser.error("--source-cadence requires prepared RC 8 mobile auto|view or RC 34/35 auto video")
+        parser.error("--source-cadence requires prepared RC 8 mobile auto|view or RC 34/35/37 auto video")
     telemetry = args.rc15_5 or names
     if (args.pc_cadence or args.pc_preview or args.rc15_2 or args.rc15_3 or args.rc15_4 or telemetry) and not rc15:
         parser.error("PC candidates require a 0.15 check")

@@ -48,19 +48,20 @@ def test_reviewed_host_keeps_its_release_and_capabilities(monkeypatch, rc):
                                       (31, 'scroll'), (31, 'repeat'), (31, 'selected'),
                                       (32, 'scroll'), (32, 'repeat'), (32, 'clipboard'), (32, 'selected'),
                                       (31, 'onset'), (32, 'onset'), (33, 'clipboard'), (33, 'motion'), (33, 'onset'),
-                                      (35, 'motion'), (35, 'onset'), (35, 'swift')])
+                                      (35, 'motion'), (35, 'onset'), (35, 'swift'),
+                                      (37, 'motion'), (37, 'onset'), (37, 'swift')])
 def test_isolated_session_selects_correct_peer(monkeypatch, rc, mode):
     assert select(monkeypatch, ['--rc15', f'--rc15-{rc}', '--sessions-only', mode]) == runner[f'REVIEWED_015_RC{rc}']
 
 
-@pytest.mark.parametrize('rc', [32, 33, 34, 35])
+@pytest.mark.parametrize('rc', [32, 33, 34, 35, 37])
 @pytest.mark.parametrize('flags', [[], ['--paste-input']])
 def test_isolated_paste_selects_reviewed_source(monkeypatch, rc, flags):
     args = ['--rc15-link', f'--rc15-{rc}', '--paste-only', *flags]
     assert select(monkeypatch, args) == runner[f'REVIEWED_015_RC{rc}']
 
 
-@pytest.mark.parametrize('rc', [34, 35])
+@pytest.mark.parametrize('rc', [34, 35, 37])
 @pytest.mark.parametrize('client', ['--rc15-video', '--rc15-video-mobile'])
 @pytest.mark.parametrize('extra', [[], ['--weak-link']])
 def test_prepared_sender_uses_the_requested_windows_host(monkeypatch, rc, client, extra):
@@ -83,7 +84,8 @@ def test_rolling_refresh_is_opt_in_and_only_for_prepared_rc35_peers(monkeypatch,
         args.append('--hidden-pad')
     for extra in ([], ['--weak-link'], ['--source-cadence']):
         assert select(monkeypatch, args + extra) == runner['REVIEWED_015_RC35']
-    for change in (['--rc15-34' if a == '--rc15-35' else a for a in args],
+    for change in (['--rc15-37' if a == '--rc15-35' else a for a in args],
+                   ['--rc15-34' if a == '--rc15-35' else a for a in args],
                    [a for a in args if a != '--prepared-motion'],
                    ['--rc15', '--rc15-35', '--sessions-only', 'swift', '--trial-rolling-refresh']):
         with pytest.raises(SystemExit):
@@ -125,7 +127,7 @@ def test_menu_copy_uses_the_unmodified_post_rc32_shortcut_implementation(monkeyp
     assert 'HANDY_TEST_MENU_PASTE' not in os.environ
 
 
-@pytest.mark.parametrize('rc', [33, 34, 35])
+@pytest.mark.parametrize('rc', [33, 34, 35, 37])
 def test_sync_and_menu_use_the_same_unmodified_source(monkeypatch, rc):
     args = ['--rc15', f'--rc15-{rc}', '--sessions-only', 'clipboard']
     for extra in ([], ['--clipboard-menu-fix']):
@@ -143,7 +145,7 @@ def test_decoder_preload_requires_release_onset(monkeypatch):
     assert 'HANDY_PC_PRELOAD_AV' not in os.environ
 
 
-@pytest.mark.parametrize('rc', [32, 33, 35])
+@pytest.mark.parametrize('rc', [32, 33, 35, 37])
 def test_weak_motion_is_an_explicit_release_check(monkeypatch, rc):
     args = ['--rc15', f'--rc15-{rc}', '--sessions-only', 'motion', '--release-motion', '--weak-link']
     assert select(monkeypatch, args) == runner[f'REVIEWED_015_RC{rc}']
@@ -154,10 +156,11 @@ def test_weak_motion_is_an_explicit_release_check(monkeypatch, rc):
 
 
 @pytest.mark.parametrize("link", ["--weak-link", "--bandwidth-drop"])
-def test_slow_video_requires_the_rc35_release_display_clock(monkeypatch, link):
-    args = ['--rc15', '--rc15-35', '--sessions-only', 'video', '--release-motion', '--display-clock', link]
+@pytest.mark.parametrize("rc", [35, 37])
+def test_slow_video_requires_the_reviewed_release_display_clock(monkeypatch, link, rc):
+    args = ['--rc15', f'--rc15-{rc}', '--sessions-only', 'video', '--release-motion', '--display-clock', link]
     flag = "HANDY_PC_BANDWIDTH_DROP"
-    assert select(monkeypatch, args, inherited={flag: '1'}) == runner['REVIEWED_015_RC35']
+    assert select(monkeypatch, args, inherited={flag: '1'}) == runner[f'REVIEWED_015_RC{rc}']
     assert flag not in os.environ
     with pytest.raises(SystemExit):
         select(monkeypatch, [*args[:-1], '--weak-link', '--bandwidth-drop'])
@@ -169,7 +172,7 @@ def test_slow_video_requires_the_rc35_release_display_clock(monkeypatch, link):
             select(monkeypatch, [args[0], unsupported, *args[2:]])
 
 
-@pytest.mark.parametrize('rc', [31, 32, 33, 35])
+@pytest.mark.parametrize('rc', [31, 32, 33, 35, 37])
 @pytest.mark.parametrize('source', [None, 'pool', 'opaque', 'odd-copy', 'odd-pool', 'opaque-900', 'opaque-720'])
 def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, rc, source):
     args = ['--rc15', f'--rc15-{rc}', '--sessions-only', 'video', '--release-motion', '--display-clock']
@@ -240,6 +243,9 @@ def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, rc, sour
     ['--rc15-video', 'LAB', 'auto', '--rc15-34', '--prepared-motion', '--sessions-only', 'clipboard'],
     ['--rc15-video', 'LAB', 'auto', '--rc15-33', '--prepared-motion'],
     ['--rc15', '--rc15-34', '--rc15-35'],
+    ['--rc15', '--rc15-35', '--rc15-37'],
+    ['--rc15', '--rc15-36', '--sessions-only', 'swift'],
+    ['--rc15', '--rc15-37', '--low-load-interop'],
     ['--rc15', '--rc15-31', '--rc15-32'],
     ['--rc15-link', '--rc15-31', '--paste-only', '--paste-input'],
     ['--rc15-link', '--rc15-32', '--paste-input'],
