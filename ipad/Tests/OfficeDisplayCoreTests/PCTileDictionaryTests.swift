@@ -20,12 +20,52 @@ final class PCTileDictionaryTests: XCTestCase {
     }
 
     private func colors(_ image: CGImage) throws -> Data {
-        let context = try XCTUnwrap(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
+        let w = image.width, h = image.height
+        let context = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
-        context.draw(image, in: CGRect(x: 0, y: 0, width: 2, height: 2))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         let bytes = try XCTUnwrap(context.data?.assumingMemoryBound(to: UInt8.self))
-        return Data((0..<16).filter { $0 % 4 != 3 }.map { bytes[$0] })
+        return Data((0..<(w * h * 4)).filter { $0 % 4 != 3 }.map { bytes[$0] })
     }
+
+    #if os(macOS)
+    func testRGBTilesKeepOddEdgesOrderAndEarlierSnapshots() throws {
+        let decoder = PCDecoder(dictionary: true)
+        typealias Patch = (Int, Int, Int, Int, Int, Data?)
+        func draw(_ seq: Int, _ patches: [Patch]) throws -> CGImage {
+            var body = Data([1, seq == 1 ? 3 : 2])
+            func put(_ v: Int) { body.append(UInt8(v >> 8)); body.append(UInt8(v & 255)) }
+            for v in [0, seq, 5, 3, 0, 0] { put(v) }
+            body.append(0)
+            put(0)
+            put(patches.count)
+            for (x, y, w, h, id, pixels) in patches {
+                let z = try pixels.map { try PCTileCodec.pack($0, basis: nil) } ?? Data()
+                for v in [x, y, w, h, z.isEmpty ? 0 : 257, id, 0, z.count] { put(v) }
+                body.append(z)
+            }
+            let frame = try decoder.decode(.tiles, body)
+            return try XCTUnwrap(frame).image
+        }
+        let page = Data(0..<45)
+        let first = try draw(1, [(0, 0, 5, 3, 1, page)])
+        XCTAssertEqual(first.colorSpace?.name, CGColorSpace.sRGB)
+        let column = Data(107..<116), row = Data(153..<168)
+        let second = try draw(2, [(4, 0, 1, 3, 2, column), (0, 2, 5, 1, 3, row)])
+        var edited = page
+        edited[12..<15] = column[0..<3]
+        edited[27..<30] = column[3..<6]
+        edited[30..<45] = row
+        decoder.releaseUnusedSurfaces()
+        let third = try draw(3, [(0, 0, 5, 3, 1, nil), (0, 0, 1, 3, 2, nil)])
+        var reused = page
+        for i in 0..<3 { reused[(i * 15)..<(i * 15 + 3)] = column[(i * 3)..<(i * 3 + 3)] }
+        XCTAssertEqual(try colors(first), page)
+        XCTAssertEqual(try colors(second), edited)
+        XCTAssertEqual(try colors(third), reused)
+        XCTAssertThrowsError(try draw(4, [(0, 0, 3, 1, 2, nil)]))
+    }
+    #endif
 
     func testExistingPCCodecIsOptInAndRequiredOnlyInFirstConfig() throws {
         for mode: PCMode in [.desktop, .view] {
@@ -55,6 +95,23 @@ final class PCTileDictionaryTests: XCTestCase {
         XCTAssertEqual(try colors(reused.image), expected)
         XCTAssertEqual(try colors(result.image), rgb)
         XCTAssertThrowsError(try decoder.decode(.tiles, frame(4, reset: true, source: 1, data: relative)))
+    }
+
+    func testPNGOverwritingPackedRGBIsVisibleAndCannotSupplyAZlibBasis() throws {
+        let png = try XCTUnwrap(Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNgNy4AIgYIBQARAgKp3Bcq/gAAAABJRU5ErkJggg=="))
+        let decoder = PCDecoder(dictionary: true)
+        let first = try XCTUnwrap(decoder.decode(.tiles, frame(1, reset: true, data: compressed)))
+        var mixed = frame(2, source: 0, data: png)
+        mixed[18] = 3
+        mixed.append(frame(2, slot: 2, data: compressed).dropFirst(19))
+        mixed.append(frame(2, source: 0, data: Data()).dropFirst(19))
+        let next = try XCTUnwrap(decoder.decode(.tiles, mixed))
+        let reused = try XCTUnwrap(decoder.decode(.tiles, frame(3, source: 0, slot: 2, data: Data())))
+        XCTAssertEqual(try colors(first.image), rgb)
+        XCTAssertEqual(try colors(next.image), Data(Array(repeating: [7, 51, 112] as [UInt8], count: 4).joined()))
+        XCTAssertEqual(try colors(reused.image), rgb)
+        XCTAssertThrowsError(try decoder.decode(.tiles, frame(4, source: 1, data: relative)))
     }
 
     func testVideoFailureKeepsNegotiationButRequiresAFreshDictionary() throws {

@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -60,12 +61,15 @@ public final class PCDecoder {
     private var snapshot: CGImage?
     private(set) var video: PCVideoDecoder?
     public var hardwareVideo: Bool? { video?.hardware }
-    private var cache = [Int: CGImage]()
-    // Only negotiated packed RGB can supply a dictionary, never PNG or decoded video.
+    private enum Tile {
+        case png(CGImage)
+        // Keep a single representation for both drawing and zlib dictionaries.
+        case rgb(width: Int, height: Int, bytes: Data)
+    }
+    private var cache = [Int: Tile]()
     private let dictionary: Bool
     private var regionBasis: PCRegionBasis?
     private var regionalVideo = false
-    private var bases = [Int: Data]()
     private var pending: UInt32?
     private var last: UInt32?
     private var changed = false
@@ -114,9 +118,13 @@ public final class PCDecoder {
         return try video.decode(unit, width: width, height: height)
     }
 
-    private static func makeCanvas(width: Int, height: Int) -> CGContext? {
+    private func makeCanvas(width: Int, height: Int) -> CGContext? {
+        // Dictionary patches carry top-down sRGB. The destination must use
+        // the same primaries and transfer curve for direct channel expansion.
+        guard let space = dictionary ? CGColorSpace(name: CGColorSpace.sRGB) : CGColorSpaceCreateDeviceRGB()
+        else { return nil }
         let surface = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                bytesPerRow: width * 4, space: space,
                                 bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
         surface?.setBlendMode(.copy)
         surface?.interpolationQuality = .none
@@ -131,7 +139,7 @@ public final class PCDecoder {
         let width = source.width, height = source.height, pitch = source.bytesPerRow
         guard rows > height / 2, sy != dy, width * height <= 1920 * 1080,
               pitch == width * 4, source.bitsPerPixel == 32, let src = source.data,
-              let target = scrollCanvas ?? Self.makeCanvas(width: width, height: height),
+              let target = scrollCanvas ?? makeCanvas(width: width, height: height),
               target !== source, target.width == width, target.height == height,
               target.bytesPerRow == pitch, target.bitsPerPixel == 32 else { return nil }
         // An older CGImage may still be on screen. Trigger Quartz copy-on-write
@@ -181,21 +189,29 @@ public final class PCDecoder {
         }
     }
 
-    private func compressed(_ body: inout Body, size: Int, source: Int,
-                            id: Int, width: Int, height: Int) throws -> CGImage {
+    private func compressed(_ body: inout Body, size: Int, source: Int, width: Int, height: Int) throws -> Tile {
         guard dictionary, (1...PCTileCodec.independent).contains(source) else { throw Failure.tile }
-        let basis = bases[source]
-        guard source == PCTileCodec.independent || basis != nil else { throw Failure.tile }
+        let basis: Data?
+        if source == PCTileCodec.independent { basis = nil }
+        else if case .rgb(_, _, let bytes) = cache[source] { basis = bytes }
+        else { throw Failure.tile }
         let rgb = try PCTileCodec.unpack(body.take(size), size: width * height * 3, basis: basis)
-        guard let provider = CGDataProvider(data: rgb as CFData),
-              let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 24,
-                                  bytesPerRow: width * 3, space: space,
-                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
-                                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
-        else { throw Failure.image }
-        bases[id] = rgb
-        return image
+        return .rgb(width: width, height: height, bytes: rgb)
+    }
+
+    private func drawRGB(_ rgb: Data, on canvas: CGContext, x: Int, y: Int,
+                         width: Int, height: Int) throws {
+        guard let base = canvas.data, rgb.count == width * height * 3 else { throw Failure.image }
+        let pitch = canvas.bytesPerRow
+        var output = vImage_Buffer(data: base + y * pitch + x * 4, height: vImagePixelCount(height),
+                                   width: vImagePixelCount(width), rowBytes: pitch)
+        try rgb.withUnsafeBytes { bytes in
+            var input = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: bytes.baseAddress),
+                                      height: output.height, width: output.width, rowBytes: width * 3)
+            guard vImageConvert_RGB888toRGBA8888(&input, nil, 255, &output, false,
+                                                  vImage_Flags(kvImageDoNotTile)) == kvImageNoError
+            else { throw Failure.image }
+        }
     }
 
     public func decode(_ kind: OfficeWire.Kind, _ payload: Data) throws -> PCFrame? {
@@ -284,8 +300,7 @@ public final class PCDecoder {
             if !reuse { regionBasis?.reset(width: width, height: height) }
             if reuse && (snapshot?.width != width || snapshot?.height != height) { throw Failure.header }
             cache.removeAll(keepingCapacity: true)
-            bases.removeAll(keepingCapacity: true)
-            canvas = Self.makeCanvas(width: width, height: height)
+            canvas = makeCanvas(width: width, height: height)
             if reuse, let snapshot {
                 canvas?.draw(snapshot, in: CGRect(x: 0, y: 0, width: width, height: height))
             }
@@ -323,6 +338,7 @@ public final class PCDecoder {
             } else if pending == nil {
                 discardScrollCanvas()
             }
+            var detached = false
             for _ in 0..<patches {
                 let px = try body.number(), py = try body.number()
                 let w = try body.number(), h = try body.number()
@@ -330,13 +346,23 @@ public final class PCDecoder {
                 let target = try destination(px, py, w, h)
                 guard (1...256).contains(id), max(w, h) <= 64, size <= 65536 else { throw Failure.tile }
                 if source > 0 {
-                    cache[id] = try compressed(&body, size: size, source: source, id: id, width: w, height: h)
+                    cache[id] = try compressed(&body, size: size, source: source, width: w, height: h)
                 } else if size > 0 {
-                    cache[id] = try body.image(.png, length: size, width: w, height: h)
-                    bases[id] = nil
+                    cache[id] = .png(try body.image(.png, length: size, width: w, height: h))
                 }
-                guard let tile = cache[id], tile.width == w, tile.height == h else { throw Failure.tile }
-                canvas.draw(tile, in: target)
+                switch cache[id] {
+                case .png(let image) where image.width == w && image.height == h:
+                    canvas.draw(image, in: target)
+                case .rgb(let tw, let th, let bytes) where tw == w && th == h:
+                    if !detached {
+                        // Detach the published snapshot before accessing raw
+                        // bytes. This corner is covered by the current patch.
+                        canvas.clear(CGRect(x: px, y: height - py - 1, width: 1, height: 1))
+                        detached = true
+                    }
+                    try drawRGB(bytes, on: canvas, x: px, y: py, width: w, height: h)
+                default: throw Failure.tile
+                }
                 regionBasis?.repaired(x: px, y: py, width: w, height: h)
             }
             guard body.bytes.isEmpty else { throw Failure.tile }
@@ -365,7 +391,6 @@ public final class PCDecoder {
         regionBasis?.reset(width: image.width, height: image.height)
         last = sequence
         cache.removeAll(keepingCapacity: true)
-        bases.removeAll(keepingCapacity: true)
         canvas = nil
         snapshot = image
         changed = false
@@ -383,7 +408,6 @@ public final class PCDecoder {
         regionBasis?.damaged(area)
         regionalVideo = video != nil
         cache.removeAll(keepingCapacity: true)
-        bases.removeAll(keepingCapacity: true)
         last = sequence
         snapshot = image
         changed = false
