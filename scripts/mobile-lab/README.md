@@ -697,6 +697,17 @@ nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc
 
 比较 Mac 发送上限时，另将 `--synthetic-surface opaque` 分别改为 `--synthetic-surface opaque-900`、`--synthetic-surface opaque-720`。依次对应 1920 × 1080、1600 × 900、1280 × 720。测试保持完整合成图案和相同的运动时间线，接收端按尺寸复核输入标记。只在取得的缓冲上比较，未测系统采集缩放的时间或实际面板。记录性能核周期占比，避免把调度变化当成单纯的缩放收益。
 
+## Apple 97 弱网视频
+
+Mac 发端与 RC 35 收端在本机单独运行。使用 [97 的同一组标记](../../docs/collaboration/handy-97.md)。每次只运行下面一行。常规链路保留 96 的检查，弱网只用于对照拥塞和恢复。
+
+```sh
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-35 --sessions-only video --release-motion --display-clock --synthetic-surface opaque
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-35 --sessions-only video --release-motion --display-clock --synthetic-surface opaque --weak-link
+```
+
+弱网下仍协商自动档 4096 kbps，链路为 180 ms 往返、下行 1800 kbps。只统计 16 秒内实际取帧，末次反馈允许额外等待 2 秒。先看未提交的输入画面标记 `unsent` 和已提交但未取到的标记 `unobserved`，再看相邻提交间隔至少 100 ms 的次数 `send_stalls`。缺失标记时测试失败。弱网帧数受确认窗口限制，保留完整的标记和图源检查，进程开销只在常规链路对比。
+
 ## Apple 96 与 Windows RC 34、35
 
 [实测记录与范围](../../docs/collaboration/handy-96.md)。需要本地 Git 对象含 `7553338` 和 `e7193f5`。使用合成图源与本地临时身份，桌面为 Swift 解码端，平板为不显示窗口的 Catalyst 客户端。两者均不启动模拟器。以下每行单独执行，前一项结束后再跑下一项。

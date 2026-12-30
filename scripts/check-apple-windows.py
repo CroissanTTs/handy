@@ -229,7 +229,8 @@ def main():
     parser.add_argument("--pc-names", action="store_true",
                         help="verify one post-ACK name exchange with an approved mobile PC video session")
     parser.add_argument("--weak-link", action="store_true",
-                        help="use 180 ms RTT and 1800 kbps downstream for PC video or RC 32/33/35 release motion")
+                        help="use 180 ms RTT and 1800 kbps downstream for PC video, RC 32/33/35 release motion "
+                             "or RC 35 release video with --display-clock")
     parser.add_argument("--prepared-motion", action="store_true",
                         help="use the 16-frame ping-pong source from Windows video_path_probe")
     parser.add_argument("--hidden-pad", action="store_true",
@@ -315,10 +316,11 @@ def main():
     if args.pc_phase is not None and (not args.rc15_video_mobile or not args.prepared_motion
                                       or film[1] not in ("auto", "view")):
         parser.error("--pc-phase requires --rc15-video-mobile LAB auto|view --prepared-motion")
-    weak_motion = (args.weak_link and args.rc15 and host_rc in (32, 33, 35) and args.sessions_only == "motion"
-                   and args.release_motion)
+    weak_motion = (args.weak_link and args.rc15 and args.release_motion and (
+        (host_rc in (32, 33, 35) and args.sessions_only == "motion")
+        or (host_rc == 35 and args.sessions_only == "video" and args.display_clock)))
     if args.weak_link and not (film or weak_motion):
-        parser.error("--weak-link requires PC video or RC 32/33/35 --rc15 --sessions-only motion --release-motion")
+        parser.error("--weak-link requires PC video, RC 32/33/35 release motion or RC 35 release video with --display-clock")
     if args.prepared_motion and not film:
         parser.error("--prepared-motion is only available for the 0.15 PC video probe")
     if film and film[1] not in ("office", "auto", "video") and not (args.rc15_video_mobile and film[1] == "view"):

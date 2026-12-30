@@ -9,7 +9,7 @@ import pytest
 
 from scripts.apple_pause_trace import PauseTrace
 from scripts.apple_video_trace import (EncoderTrace, Receipt, SurfaceClock, feedback_rows, motion_trace,
-                                       scheduling_bounds, summarize, surface_report, video_due)
+                                       scheduling_bounds, summarize, surface_report, video_due, video_progress)
 from scripts.test_apple_loopback import ROOT, mac_test_command
 from tests.test_office_server import service
 from tests.test_office_session_v3 import setup
@@ -357,7 +357,7 @@ def video_link(stack, monkeypatch, port, *, weak=False):
     return link.up
 
 
-def video16_response(viewer, downlink):
+def video16_response(viewer, downlink, *, weak=False):
     """Match RC 24's 16-second moving gradient, 71 inputs, and TLS byte window.
 
     Acknowledgement follows synchronous consumption, without a GUI or display
@@ -391,12 +391,16 @@ def video16_response(viewer, downlink):
     previous = None
     start = time.perf_counter()
     end = start + 16
+    # The 71st input is only about 240 ms from the boundary. Under a
+    # 180 ms RTT, wait separately for its visual response. Never include
+    # that drain in the 16 s throughput or delivered frame counts.
+    drain = end + (2 if weak else 0)
     frames = 0
     while True:
         now = time.perf_counter()
-        if now >= end:
+        if now >= drain or (now >= end and 71 in decoded):
             break
-        due = start + video_due(len(sends), clocked) if len(sends) < 71 else end
+        due = start + video_due(len(sends), clocked) if len(sends) < 71 else (end if now < end else drain)
         if now >= due:
             sends.append(now)
             viewer.send(dict(type="pointer_wheel", x=400, y=400, vertical=120, horizontal=0))
@@ -413,13 +417,15 @@ def video16_response(viewer, downlink):
             stages = (sample.decode_ns, sample.rgb_ns) if sample is not None else None
         value = marker(frame[1])
         assert viewer.presented(frame[0])
-        if ready >= end:
+        if ready >= drain:
             break
         assert 0 <= value <= len(sends)
         if value and value not in decoded:
             decoded[value] = ready
             receipts[value] = Receipt(frame[0], round(sends[value - 1] * 1e9), round(arrived * 1e9),
                                       round(ready * 1e9), round(duration * 1e9), stages)
+        if ready >= end:
+            continue
         if previous is not None:
             gaps.append(1000 * (ready - previous))
         previous = ready
@@ -435,12 +441,15 @@ def video16_response(viewer, downlink):
     rate = downlink.kb_per_second(start, end)
     peak, session_peak = measures.video_peaks(delivered, start, end)
     assert rate > 0 and 0 < peak <= session_peak
-    print(f"video16 rtt_ms=4 cap_mbps=10 ack={frames} decoder_hz={frames/16:.2f} "
-          f"markers={len(delays)}/71 feedback_p95_ms={p95(delays)} decode_p95_ms={p95(decode_ms)} "
+    link = "rtt_ms=180 cap_mbps=1.8" if weak else "rtt_ms=4 cap_mbps=10"
+    p95_feedback = p95(delays) if len(delays) == 71 else "incomplete"
+    print(f"video16 {link} ack={frames} decoder_hz={frames/16:.2f} "
+          f"markers={len(delays)}/71 feedback_p95_ms={p95_feedback} decode_p95_ms={p95(decode_ms)} "
           f"gap_p95_ms={p95(gaps)} gap_max_ms={max(gaps):.2f} tls_down_kBps={rate} "
           f"tls_peak_kBps={peak:.3f} tls_session_peak_kBps={session_peak:.3f}", flush=True)
-    # A missing input marker is a failure, never silently censor slow input.
-    assert len(delays) == 71
+    if weak and 71 in decoded:
+        print(f"video16 final_feedback_ms={1000*(decoded[71] - sends[-1]):.2f} "
+              f"beyond_window_ms={1000*max(0, decoded[71] - end):.2f}", flush=True)
     return receipts, observed
 
 
@@ -493,13 +502,17 @@ def test_windows_motion_mac(tmp_path, monkeypatch, gesture):
         assert viewer.presented(first[0]) and viewer.split_input and viewer.dict_tiles
         if gesture == "video16":
             import json
-            receipts, observed = video16_response(viewer, downlink)
+            receipts, observed = video16_response(viewer, downlink, weak=weak)
             (tmp_path / "end").touch()
             viewer.cancel()
             task.result(timeout=5)
             path = tmp_path / "submitted.json"
             wait("source timings", path.is_file)
             submitted = json.loads(path.read_text())
+            # Print the host side as well on failure. Do not silently censor
+            # a slow input or pass partial data to the per-stage statistics.
+            print(video_progress(submitted, observed, receipts), flush=True)
+            assert set(receipts) == set(range(1, 72))
             clock = None
             encoder = None
             if os.environ.get("HANDY_PC_VIDEO_CLOCK") == "1":
@@ -511,10 +524,12 @@ def test_windows_motion_mac(tmp_path, monkeypatch, gesture):
                     initial = clock.warmup(submitted, anchor)
                     print(f"video16 target_ms={target} warm_age_ms={initial:.2f}", flush=True)
                 print(f"video16 pacing={mode}", flush=True)
-                print(clock.report(submitted, observed, snapshots), flush=True)
+                # On a slow link the process counter snapshots may refer to
+                # source ticks outside the fixed interval at the receiver.
+                print(clock.report(submitted, observed, None if weak else snapshots), flush=True)
                 if source := os.environ.get("HANDY_PC_SYNTHETIC_SURFACE"):
                     paths = json.loads((tmp_path / "surfaces.json").read_text())
-                    print(surface_report(source, paths, observed), flush=True)
+                    print(surface_report(source, paths, observed, weak=weak), flush=True)
                     encoder = EncoderTrace(json.loads((tmp_path / "encoder.json").read_text()),
                                            json.loads((tmp_path / "processed.json").read_text()))
             rows = feedback_rows(submitted, receipts, clock=clock, encoder=encoder)

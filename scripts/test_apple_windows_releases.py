@@ -117,6 +117,17 @@ def test_weak_motion_is_an_explicit_release_check(monkeypatch, rc):
     assert 'HANDY_SYNC_RC33' not in os.environ
 
 
+def test_weak_video_requires_the_rc35_release_display_clock(monkeypatch):
+    args = ['--rc15', '--rc15-35', '--sessions-only', 'video', '--release-motion', '--display-clock', '--weak-link']
+    assert select(monkeypatch, args) == runner['REVIEWED_015_RC35']
+    for skip in ('--release-motion', '--display-clock'):
+        with pytest.raises(SystemExit):
+            select(monkeypatch, [arg for arg in args if arg != skip])
+    for unsupported in ('--rc15-32', '--rc15-33'):
+        with pytest.raises(SystemExit):
+            select(monkeypatch, [args[0], unsupported, *args[2:]])
+
+
 @pytest.mark.parametrize('rc', [31, 32, 33, 35])
 @pytest.mark.parametrize('source', [None, 'pool', 'opaque', 'odd-copy', 'odd-pool', 'opaque-900', 'opaque-720'])
 def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, rc, source):

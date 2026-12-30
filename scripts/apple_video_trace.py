@@ -22,9 +22,12 @@ def video_due(n, clocked):
     return n * .225 + (n % 31) / (31 * 60) if clocked else n * .225
 
 
-def surface_report(source, records, observed):
+def surface_report(source, records, observed, *, weak=False):
     """Check which encoder path actually produced the frames accepted during the 16 s window."""
-    if source not in ("pool", "opaque", "opaque-900", "opaque-720", "odd-pool", "odd-copy") or len(observed) < 800:
+    # With 180 ms RTT, even eight instantaneous ACKs per round trip cannot
+    # deliver 800 frames in 16 s. The caller still checks all 71 markers.
+    if (source not in ("pool", "opaque", "opaque-900", "opaque-720", "odd-pool", "odd-copy")
+            or len(observed) < (71 if weak else 800)):
         raise ValueError("Invalid synthetic surface comparison")
     by_sequence = {}
     for row in records:
@@ -159,6 +162,20 @@ class EncoderTrace:
         return dict(prepare=(begin - drawn) / MS, vt=(callback - begin) / MS,
                     drain=(drained - callback) / MS, pack=(submitted - drained) / MS,
                     processed=(processed - submitted) / MS)
+
+
+def video_progress(submitted, observed, receipts, count=71):
+    """Attribute missing visual markers before the strict timing check.
+
+    Count submission gaps between the first and last retrieved sequences.
+    Include intervening host submissions even when the viewer coalesced them.
+    """
+    expected = set(range(1, count + 1))
+    sent = {item[0] for item in submitted}
+    times = [item[5] for item in submitted if observed[0] <= item[1] <= observed[-1]]
+    gaps = [(b - a) / MS for a, b in zip(times, times[1:])]
+    return (f"video16 unsent={len(expected - sent)} unobserved={len((expected & sent) - receipts.keys())} "
+            f"send_stalls={sum(gap >= 100 for gap in gaps)} send_gap_max_ms={max(gaps, default=0):.2f}")
 
 
 def feedback_rows(submitted, receipts, count=71, *, clock=None, encoder=None):

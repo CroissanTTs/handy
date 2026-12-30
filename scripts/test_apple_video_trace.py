@@ -6,6 +6,34 @@ from scripts.apple_video_trace import Receipt, feedback_rows, motion_trace, sche
 MS = 1_000_000
 
 
+def test_slow_video_distinguishes_unsent_from_unobserved_before_failing_the_marker_gate():
+    from scripts.apple_video_trace import video_progress
+    submitted = [[m, n, 0, 0, 0, t * MS, size] for m, n, t, size in (
+        (0, 1, 1, 60000), (1, 2, 22, 7000), (2, 3, 50, 8000),
+        (4, 4, 265, 16000), (5, 5, 294, 10000), (6, 6, 440, 7500))]
+    # Warmup and drain are out of the throughput window. The last reply
+    # arrived after it, so the input still counts as observed.
+    receipts = {1: viewer(), 4: viewer(), 5: viewer(), 6: viewer()}
+    report = video_progress(submitted, [2, 4, 5], receipts, count=6)
+    assert "unsent=1" in report and "unobserved=1" in report
+    assert "send_stalls=1" in report and "send_gap_max_ms=215.00" in report
+    with pytest.raises(ValueError, match="Missing input marker"):
+        feedback_rows(submitted, receipts, count=6)
+
+
+def test_slow_link_surface_accounting_never_counts_late_frames_or_hides_fallback():
+    from scripts.apple_video_trace import surface_report
+    measured = list(range(1, 401))
+    sources = [[n, 2] for n in range(1, 425)]
+    assert "direct_ack=400" in surface_report("opaque", sources, measured, weak=True)
+    with pytest.raises(ValueError):
+        surface_report("opaque", sources, measured)
+    with pytest.raises(ValueError):
+        surface_report("opaque", sources, [], weak=True)
+    with pytest.raises(ValueError):
+        surface_report("opaque", [[n, 1] for n in measured], measured, weak=True)
+
+
 @pytest.mark.parametrize("source, value", [("pool", 1), ("opaque", 2), ("opaque-900", 2), ("opaque-720", 2)])
 def test_source_counts_join_accepted_frames_only(source, value):
     from scripts.apple_video_trace import surface_report
