@@ -67,6 +67,30 @@ final class PCTileDictionaryTests: XCTestCase {
     }
     #endif
 
+    func testSlicedTilePacketHonorsEveryFieldBoundaryAndSequenceWrap() throws {
+        let packet = frame(UInt32.max, reset: true, slot: 256, data: compressed)
+        let decoder = PCDecoder(dictionary: true)
+        let padded = Data(repeating: 0xff, count: 7) + packet + Data(repeating: 0, count: 5)
+        let body = padded.dropFirst(7).dropLast(5)
+        XCTAssertEqual(body.startIndex, 7)
+        for end in body.indices {
+            let partial = body[..<end]
+            XCTAssertThrowsError(try PCDecoder(dictionary: true).decode(.tiles, partial)) { error in
+                guard case PCDecoder.Failure.truncated = error else {
+                    return XCTFail("Expected truncation at offset \(end - body.startIndex), got \(error)")
+                }
+            }
+        }
+        let first = try XCTUnwrap(decoder.decode(.tiles, body))
+        XCTAssertEqual(first.sequence, .max)
+        XCTAssertEqual(try colors(first.image), rgb)
+        let reuse = frame(0, source: 0, slot: 256, data: Data())
+        let second = try XCTUnwrap(decoder.decode(.tiles, reuse))
+        XCTAssertEqual(second.sequence, 0)
+        XCTAssertEqual(try colors(second.image), rgb)
+        XCTAssertThrowsError(try PCDecoder(dictionary: true).decode(.tiles, padded.dropFirst(7)))
+    }
+
     func testExistingPCCodecIsOptInAndRequiredOnlyInFirstConfig() throws {
         for mode: PCMode in [.desktop, .view] {
             let config = try mode.configuration(.auto, split: true, dictionary: true)

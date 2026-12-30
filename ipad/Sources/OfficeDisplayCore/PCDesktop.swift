@@ -15,16 +15,34 @@ public struct PCFrame {
 }
 
 private struct Body {
-    var bytes: Data
+    private let packet: Data
+    private var position: Data.Index
+
+    init(bytes: Data) {
+        packet = bytes
+        // Framing can pass a slice with a nonzero startIndex.
+        position = bytes.startIndex
+    }
+
+    var remaining: Int { packet.endIndex - position }
+    var bytes: Data { packet[position...] }
 
     mutating func take(_ count: Int) throws -> Data {
-        guard count <= bytes.count else { throw PCDecoder.Failure.truncated }
-        defer { bytes.removeFirst(count) }
-        return bytes.prefix(count)
+        guard count <= remaining else { throw PCDecoder.Failure.truncated }
+        let start = position
+        position += count
+        return packet[start..<position]
     }
 
     mutating func number(_ count: Int = 2) throws -> Int {
-        try take(count).reduce(0) { ($0 << 8) | Int($1) }
+        // Each tile has seven small big-endian fields. Only slice actual
+        // binary payloads, never the individual coordinates and lengths.
+        guard count <= remaining else { throw PCDecoder.Failure.truncated }
+        let end = position + count
+        var value = 0
+        for index in position..<end { value = (value << 8) | Int(packet[index]) }
+        position = end
+        return value
     }
 
     mutating func image(_ format: UTType, length: Int, width: Int, height: Int) throws -> CGImage {
@@ -248,7 +266,7 @@ public final class PCDecoder {
         if reset || kind != .tiles { discardScrollCanvas() }
         if kind == .h264 {
             let length = try body.number(4)
-            guard complete, length == body.bytes.count else { throw Failure.truncated }
+            guard complete, length == body.remaining else { throw Failure.truncated }
             let unit = try AVCAccessUnit(body.bytes)
             // A newer full picture makes the previous surface unnecessary. Reset,
             // regional and restart paths still validate and convert immediately.
@@ -273,7 +291,7 @@ public final class PCDecoder {
         regionalVideo = false
         if let area {
             let size = try body.number(4)
-            guard body.bytes.count == size else { throw Failure.truncated }
+            guard body.remaining == size else { throw Failure.truncated }
             let patch = try body.image(.jpeg, length: size, width: area.width, height: area.height)
             return try apply(patch, to: area, sequence: sequence, x: x, y: y, visible: visible == 1)
         }
@@ -281,12 +299,12 @@ public final class PCDecoder {
             // ImageIO has already decoded the entire preview. As for a full
             // video image, import it only if a later tile needs to write.
             let size = try body.number(4)
-            guard complete, body.bytes.count == size else { throw Failure.truncated }
+            guard complete, body.remaining == size else { throw Failure.truncated }
             let image = try body.image(.jpeg, length: size, width: width, height: height)
             return replaceImage(image, sequence: sequence, x: x, y: y, visible: visible == 1, isVideo: false)
         }
         if kind == .tiles, canvas == nil, !reset, complete, pending == nil,
-           body.bytes.count == 4, body.bytes.allSatisfy({ $0 == 0 }),
+           body.remaining == 4, body.bytes.allSatisfy({ $0 == 0 }),
            let snapshot, snapshot.width == width, snapshot.height == height {
             // A complete F packet with zero copies and zero patches updates
             // only the pointer. Do not import a second full-size bitmap.
@@ -309,7 +327,7 @@ public final class PCDecoder {
         guard var canvas, canvas.width == width, canvas.height == height else { throw Failure.header }
         if kind == .visual {
             let size = try body.number(4)
-            guard complete, body.bytes.count == size else { throw Failure.truncated }
+            guard complete, body.remaining == size else { throw Failure.truncated }
             let jpeg = try body.image(.jpeg, length: size, width: width, height: height)
             canvas.draw(jpeg, in: CGRect(x: 0, y: 0, width: width, height: height))
         } else {
@@ -365,7 +383,7 @@ public final class PCDecoder {
                 }
                 regionBasis?.repaired(x: px, y: py, width: w, height: h)
             }
-            guard body.bytes.isEmpty else { throw Failure.tile }
+            guard body.remaining == 0 else { throw Failure.tile }
             changed = changed || copies > 0 || patches > 0
             if !complete {
                 pending = sequence
