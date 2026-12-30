@@ -1,5 +1,6 @@
 """One monotonic clock, half-open windows, decimal kB. Exclude lab messages."""
 import math
+import re
 
 
 # SHA-256 of the concatenated, top-down RGB rows of frames 0...15 from
@@ -198,6 +199,57 @@ def pc_motion_delivery(units, client, stop, resume, receipts):
                 stop_capture_ms=ms(capture-stop), stop_delivery_ms=ms(shown-stop), stop_ack_ms=ms(ack-stop))
 
 
+_IDR_SLICE = re.compile(rb'\x00\x00\x01[\x05\x25\x45\x65]')
+
+
+def synthetic_idr(packet):
+    """Classify only complete, locally generated H1–H4 access units."""
+    if not packet or packet[0] not in range(1, 5):
+        raise ValueError('unknown synthetic AVC format')
+    offset = 19 + (packet[0] - 1) * 4
+    if (len(packet) <= offset or int.from_bytes(packet[offset-4:offset], 'big') != len(packet) - offset
+            or not packet[1] & 2):
+        raise ValueError('incomplete synthetic AVC sample')
+    # An Annex B start code can contain a leading zero. Mask nal_ref_idc
+    # when matching IDR slices (type 5). A wire reset is not required.
+    return _IDR_SLICE.search(packet, offset) is not None
+
+
+def video_gap_pairs(stable, by_id, received=None):
+    """Compare identical pairs, never unrelated maxima or partial window edges.
+
+    A write timestamp is the sender's completed write, not an arrival time.
+    Only the mobile fixture records final-fragment receipt separately.
+    """
+    slow = same_send = same_receive = slow_idr = 0
+    longest = None
+    longest_gap = 0
+    for (prev, start, _), (seq, end, work) in zip(stable, stable[1:]):
+        gap = (end - start) * 1000
+        if gap <= 30:
+            continue
+        slow += 1
+        slow_idr += bool(by_id[seq].get('idr'))
+        send = (by_id[seq]['sent'] - by_id[prev]['sent']) * 1000
+        if received is not None:
+            receive = (received[seq] - received[prev]) * 1000
+            same_receive += receive > 30
+        if send > 30:
+            same_send += 1
+        elif gap > longest_gap:
+            longest_gap = gap
+            longest = dict(send_ms=round(send, 2), complete_ms=round(gap, 2),
+                           work_ms=round(work, 2), bytes=by_id[seq]['size'])
+            if received is not None:
+                longest['receive_ms'] = round(receive, 2)
+    result = dict(over_30ms=slow, also_sent_over_30ms=same_send, idr_over_30ms=slow_idr,
+                  idr=sum(bool(by_id[n].get('idr')) for n, _, _ in stable),
+                  longest_after_regular_send=longest)
+    if received is not None:
+        result['also_received_over_30ms'] = same_receive
+    return result
+
+
 def pc_video_window(strategy, units, captures, client, down, up, feedback, peak, *, fragments=None):
     """Actual Windows PC codec on the local monotonic clock. Count complete pictures only."""
     if (strategy not in ('office', 'auto', 'video') or not units or not captures or peak < 1
@@ -294,6 +346,7 @@ def pc_video_window(strategy, units, captures, client, down, up, feedback, peak,
                 or any(a[0] > b[0] for a, b in zip(rx, rx[1:]))
                 or any(n not in received or received[n] > t for n, t, _ in decoded)):
             raise ValueError('incomplete PC receive timestamps')
+        row['gap_pairs'] = video_gap_pairs(stable, by_id, received)
         complete = [(t, n) for t, n in rx if lo <= t < hi and
                     (by_id[n]['kind'] != 'F' or by_id[n]['size'] > 24)]
         arrival_edges = [lo, *(t for t, _ in complete), hi]
@@ -331,6 +384,7 @@ def pc_video_window(strategy, units, captures, client, down, up, feedback, peak,
                 row['presentation_gaps'] = None
         row['transition'] = startup_transition(client, picture_packets, base, lo)
     else:
+        row['gap_pairs'] = video_gap_pairs(stable, by_id)
         row.pop('accepted_s')
     return row
 

@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from bridge import Bridge
 from build import ROOT, check_output_dir
-from measures import pc_motion_delivery, pc_startup_origin, pc_video_window, prepared_source, windows_clock
+from measures import pc_motion_delivery, pc_startup_origin, pc_video_window, prepared_source, synthetic_idr, windows_clock
 
 
 class Source:
@@ -397,6 +397,7 @@ class Trace:
                     self.units.append(dict(sequence=seq, capture=film.captures[-1], captured=film.captured,
                                            attempt=self.attempt, sent=sent, size=self.fragment_bytes,
                                            kind=kind.decode('ascii'), version=value[0],
+                                           idr=kind == b'H' and synthetic_idr(value),
                                            budget_ms=timing['budget_wait']*1000,
                                            drain_ms=timing['drain']*1000))
                     self.attempt, self.fragment_bytes = None, 0
@@ -535,7 +536,7 @@ async def trial_with_screen(service, link, device, env, strategy):
 
 
 def measure_video(folder, strategy, revision, service, *, mobile=False, prepared=False, weak=False, stop_motion=False,
-                  require_status=False, phase=None, names=False, codec=None, hidden_pad=False):
+                  require_status=False, phase=None, names=False, codec=None, hidden_pad=False, rolling_trial=False):
     """One requested strategy per invocation. Never start or share another simulator."""
     from run import active_peer
     root = check_output_dir(folder)
@@ -612,7 +613,9 @@ def measure_video(folder, strategy, revision, service, *, mobile=False, prepared
                        **(source.metadata or {'source': 'handy-full60-v1'}),
                        input=not view, auth=trace.auth, video_enabled=trace.video_flags[0][0],
                        tile_codec=trace.config[0][3], device_kind=hint)
-        target = root/'windows-video.jsonl'
+        if rolling_trial:
+            row['trial'] = 'rolling-refresh'
+        target = root/('windows-video-rolling.jsonl' if rolling_trial else 'windows-video.jsonl')
         if target.is_symlink():
             raise ValueError('unexpected summary link')
         line = json.dumps(row)

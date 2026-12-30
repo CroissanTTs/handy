@@ -73,6 +73,42 @@ def test_prepared_sender_uses_the_requested_windows_host(monkeypatch, rc, client
         assert select(monkeypatch, args + ['--hidden-pad']) == runner[f'REVIEWED_015_RC{rc}']
 
 
+@pytest.mark.parametrize('mobile', [False, True])
+def test_rolling_refresh_is_opt_in_and_only_for_prepared_rc35_peers(monkeypatch, mobile):
+    flags = ['--rc15-video-mobile'] if mobile else ['--rc15-video']
+    args = flags + ['LAB', 'auto', '--rc15-35', '--prepared-motion', '--trial-rolling-refresh']
+    if mobile:
+        with pytest.raises(SystemExit):
+            select(monkeypatch, args)
+        args.append('--hidden-pad')
+    for extra in ([], ['--weak-link'], ['--source-cadence']):
+        assert select(monkeypatch, args + extra) == runner['REVIEWED_015_RC35']
+    for change in (['--rc15-34' if a == '--rc15-35' else a for a in args],
+                   [a for a in args if a != '--prepared-motion'],
+                   ['--rc15', '--rc15-35', '--sessions-only', 'swift', '--trial-rolling-refresh']):
+        with pytest.raises(SystemExit):
+            select(monkeypatch, change)
+
+
+def test_rolling_refresh_overrides_only_one_encoder_argument_in_the_private_copy(tmp_path):
+    trial = runner['trial_rolling_refresh']
+    archive = tmp_path / 'windows'
+    archive.mkdir()
+    source = archive / 'office_adaptive.py'
+    body = "encoder = H264Encoder(size, rolling_refresh=self.mobile_tiles)\n"
+    source.write_text(body)
+    with pytest.raises(ValueError):
+        trial(tmp_path, runner['REVIEWED_015_RC34'])
+    assert source.read_text() == body
+    trial(tmp_path, runner['REVIEWED_015_RC35'])
+    assert source.read_text() == body.replace('self.mobile_tiles', 'True')
+    for unexpected in [body + body, 'different call']:
+        source.write_text(unexpected)
+        with pytest.raises(ValueError):
+            trial(tmp_path, runner['REVIEWED_015_RC35'])
+        assert source.read_text() == unexpected
+
+
 def test_clipboard_preview_is_explicit_and_only_in_the_private_archive(monkeypatch):
     args = ['--rc15', '--rc15-32', '--sessions-only', 'clipboard']
     for flags in [[], ['--preview-clipboard-sync']]:

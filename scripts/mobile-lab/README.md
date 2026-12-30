@@ -711,6 +711,14 @@ nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc
 
 `--bandwidth-drop` 单独运行，往返时间固定为 4 ms。下行从 10 Mbps 在第 4 秒降到 1.8 Mbps，第 10 秒恢复。保留已排队的数据和解码器。按实际切换时间分为降速前、限速期间、恢复后首秒、余下时间四段。`frames` 报告各段取帧数。`smooth_ms` 是恢复后第一段连续 10 个取帧间隔均不超过 25 ms 的起点距恢复时刻的时间。单张积压画面到达不算恢复。四段中有空段、未持续恢复或 71 次操作有缺失都判失败。
 
+### Windows RC 35 发送间隔
+
+先按下节生成 `portable`、`sink` 和 `hidden-pad`，分别运行桌面与隐藏平板的 `--rc15-35 --prepared-motion`。加 `--source-cadence` 对照采集次数、同一时隙重复采集、漏采时隙、相同图像及实际编码写出。常规与 `--weak-link` 分开记录。
+
+`gap_pairs` 只比较窗口内相邻解码完成的两张画面。超过 30 ms 的间隔按同一对序号分别对照发送写完、移动端收到末片的间隔。这里排除了窗口两端的残缺间隔。统计 AVC 独立刷新帧 `idr` 使用实际切片类型，协议的重置位另有含义。`longest_after_regular_send` 记录发送间隔不超过 30 ms 时最长的接收端停顿，以及后帧的字节数和处理耗时。传输、排队和本机调度都可能改变到达节奏。
+
+仅对上述 RC 35 本地测试可另加 `--trial-rolling-refresh`，在临时副本中将编码器的 `rolling_refresh` 参数设为真。使用同一接收端、协商方式、码率上限和测试图源。常规结果写入 `windows-video.jsonl`，试验结果带 `trial` 标记并单独写入 `windows-video-rolling.jsonl`。该试验不进入应用。参见 [97 的发送端对照](../../docs/collaboration/handy-97.md#rc-35-发送到-apple)。
+
 ## Apple 96 与 Windows RC 34、35
 
 [实测记录与范围](../../docs/collaboration/handy-96.md)。需要本地 Git 对象含 `7553338` 和 `e7193f5`。使用合成图源与本地临时身份，桌面为 Swift 解码端，平板为不显示窗口的 Catalyst 客户端。两者均不启动模拟器。以下每行单独执行，前一项结束后再跑下一项。

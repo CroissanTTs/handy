@@ -5,6 +5,40 @@ from measures import LinkClock, percentile, report, validate, packet_window, liv
 
 
 class Measurements(unittest.TestCase):
+    def test_synthetic_periodic_idr_is_independent_of_wire_reset_and_header_bytes(self):
+        from measures import synthetic_idr
+        # A reset starts a new canvas. Later IDRs may reuse that same canvas.
+        for version, offset in enumerate((19, 23, 27, 31), start=1):
+            for start in (b'\0\0\1', b'\0\0\0\1'):
+                samples = start + b'\x67sps' + start + b'\x68pps' + start
+                for reset in (0, 1):
+                    for header in (0x65, 0x45, 0x41):
+                        body = samples + bytes([header]) + b'picture'
+                        packet = bytes([version, 2 | reset]) + b'\0\0\1\x65' + bytes(offset - 10)
+                        packet += len(body).to_bytes(4, 'big') + body
+                        self.assertEqual(synthetic_idr(packet), header != 0x41)
+                        with self.assertRaises(ValueError):
+                            synthetic_idr(packet[:-1])
+
+    def test_video_stalls_join_the_same_decoded_pairs_and_exclude_window_edges(self):
+        from measures import video_gap_pairs
+        frames = [(8, 2.01, 0.9), (9, 2.05, 1.1), (10, 2.09, 0.8), (11, 2.105, 0.6)]
+        sent = {n: {'sent': t, 'size': n * 100} for n, t in
+                [(8, 1.980), (9, 1.997), (10, 2.038), (11, 2.057)]}
+        rx = {8: 2.009, 9: 2.049, 10: 2.089, 11: 2.104}
+        sent[9]['idr'] = True
+        sent[11]['idr'] = True
+        report = video_gap_pairs(frames, sent, rx)
+        self.assertEqual((report['idr'], report['idr_over_30ms']), (2, 1))
+        self.assertEqual(report['over_30ms'], 2)
+        self.assertEqual(report['also_sent_over_30ms'], 1)
+        self.assertEqual(report['also_received_over_30ms'], 2)
+        self.assertEqual(report['longest_after_regular_send'],
+                         dict(send_ms=17, receive_ms=40, complete_ms=40, work_ms=1.1, bytes=900))
+        self.assertNotIn('also_received_over_30ms', video_gap_pairs(frames, sent))
+        self.assertIsNone(video_gap_pairs(frames[1:], sent)['longest_after_regular_send'])
+        self.assertEqual(video_gap_pairs(frames[:1], sent)['over_30ms'], 0)
+
     def test_color_study_does_not_change_the_shipping_decoder_or_its_raster_pool(self):
         from build import CORE, with_color_study
         path = CORE / 'PCVideo.swift'

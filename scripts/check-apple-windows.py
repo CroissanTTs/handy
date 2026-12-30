@@ -128,6 +128,19 @@ def limit_interop_codecs(peer, reviewed):
     print("Private copy uses one codec worker. Functional checks only.", flush=True)
 
 
+def trial_rolling_refresh(peer, reviewed):
+    """Change only the disposable RC 35 sender, never its negotiated protocol."""
+    source = peer / "windows/office_adaptive.py"
+    if reviewed != REVIEWED_015_RC35 or source.resolve() != source or not source.is_file():
+        raise ValueError("Expected the isolated RC 35 video sender")
+    original = source.read_text(encoding="utf-8")
+    argument = "rolling_refresh=self.mobile_tiles"
+    if original.count(argument) != 1:
+        raise ValueError("Unexpected RC 35 encoder configuration")
+    source.write_text(original.replace(argument, "rolling_refresh=True"), encoding="utf-8")
+    print("Experimental RC 35 rolling refresh in the private sender only", flush=True)
+
+
 def main():
     if sys.platform != "darwin":
         raise SystemExit("Requires macOS with Xcode")
@@ -235,6 +248,8 @@ def main():
                         help="reduce RC 35 video downstream from 10 to 1.8 Mbps for seconds 4–10, RTT stays 4 ms")
     parser.add_argument("--prepared-motion", action="store_true",
                         help="use the 16-frame ping-pong source from Windows video_path_probe")
+    parser.add_argument("--trial-rolling-refresh", action="store_true",
+                        help="compare RC 35 strip refresh on the Mac sink or hidden tablet, test copy only")
     parser.add_argument("--hidden-pad", action="store_true",
                         help="measure prepared RC 34/35 video callbacks in the hidden Catalyst tablet client")
     parser.add_argument("--preview-clipboard-sync", action="store_true",
@@ -254,6 +269,9 @@ def main():
                        and not args.sessions_only and not args.pc_names and args.pc_phase is None)
     if args.hidden_pad and not (prepared_sender and args.rc15_video_mobile):
         parser.error("--hidden-pad requires RC 34/35 --rc15-video-mobile LAB auto --prepared-motion")
+    if args.trial_rolling_refresh and not (prepared_sender and host_rc == 35
+                                           and (args.rc15_video or args.hidden_pad)):
+        parser.error("--trial-rolling-refresh needs RC 35 prepared automatic video and a local sink")
     viewer = host_rc in (33, 35) and args.rc15 and args.sessions_only in ("motion", "onset", "video")
     switch_tabs = host_rc == 35 and args.rc15 and args.sessions_only == "swift"
     if host_rc >= 33 and not (mobile_paste or (args.rc15 and product_clipboard) or viewer or prepared_sender or switch_tabs):
@@ -461,6 +479,8 @@ def main():
         if prepared_sender or switch_tabs or (mobile_paste and host_rc in REVIEWED_HOSTS) or (
                 host_rc == 32 and args.sessions_only in ("swift", "windows", "lock")):
             limit_interop_codecs(peer, reviewed)
+            if args.trial_rolling_refresh:
+                trial_rolling_refresh(peer, reviewed)
         elif args.low_load_interop or args.sessions_only in ("motion", "onset", "video", "clipboard", "selected"):
             limit_interop_codecs(peer, reviewed)
             if host_rc >= 23:
@@ -576,6 +596,7 @@ def main():
                                   mobile=bool(args.rc15_video_mobile), prepared=args.prepared_motion,
                                   weak=args.weak_link, require_status=telemetry or args.pc_phase is not None,
                                   stop_motion=bool(prepared_sender), hidden_pad=args.hidden_pad,
+                                  rolling_trial=args.trial_rolling_refresh,
                                   phase=args.pc_phase, names=args.pc_names,
                                   codec=office_video.H264Encoder if args.source_cadence else None)
                     return 0
