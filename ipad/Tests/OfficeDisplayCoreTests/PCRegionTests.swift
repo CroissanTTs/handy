@@ -60,6 +60,41 @@ final class PCRegionTests: XCTestCase {
         return decoder
     }
 
+    func testPreviewAndCursorAllocateNoCanvasUntilAPixelFragment() throws {
+        let decoder = PCDecoder(dictionary: true)
+        let preview = try XCTUnwrap(decoder.decode(.visual, visual(1)))
+        let original = try MacTestPicture.rgba(preview.image)
+        XCTAssertEqual(decoder.retainedCanvasBytes, 0)
+        let pointer = try XCTUnwrap(decoder.decode(.tiles, tiles(2, [])))
+        XCTAssertTrue(preview.image === pointer.image)
+        XCTAssertFalse(pointer.includesPixels)
+        XCTAssertEqual(decoder.retainedCanvasBytes, 0)
+        XCTAssertNil(try decoder.decode(.tiles, tiles(3, [0], flags: 0)))
+        XCTAssertEqual(decoder.retainedCanvasBytes, width * height * 4)
+        let edited = try XCTUnwrap(decoder.decode(.tiles, tiles(3, [])))
+        XCTAssertTrue(edited.includesPixels)
+        XCTAssertNotEqual(try MacTestPicture.rgba(edited.image), original)
+        XCTAssertEqual(try MacTestPicture.rgba(preview.image), original)
+        _ = try XCTUnwrap(decoder.decode(.visual, visual(4)))
+        XCTAssertEqual(decoder.retainedCanvasBytes, 0)
+        XCTAssertThrowsError(try decoder.decode(.tiles, tiles(5, [0], cached: true)))
+    }
+
+    func testCursorOnlyFastPathCannotBypassFrameValidation() throws {
+        let cursor = try tiles(2, [])
+        XCTAssertThrowsError(try PCDecoder().decode(.tiles, cursor))
+        for problem in [cursor + Data([0]), cursor.dropLast(), try tiles(3, [])] {
+            let decoder = PCDecoder()
+            _ = try decoder.decode(.visual, visual(1))
+            XCTAssertThrowsError(try decoder.decode(.tiles, problem))
+        }
+        let decoder = PCDecoder()
+        _ = try decoder.decode(.visual, visual(1))
+        var resized = cursor
+        resized[7] -= 1
+        XCTAssertThrowsError(try decoder.decode(.tiles, resized))
+    }
+
     func testCroppedJPEGUpdatesOnlyTheDeclaredTopLeftRegion() throws {
         let decoder = try prepared()
         let next = try XCTUnwrap(decoder.decode(.visual, visual(2, area: box)))

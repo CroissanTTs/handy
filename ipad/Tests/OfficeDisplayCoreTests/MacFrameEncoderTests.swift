@@ -25,6 +25,44 @@ final class MacFrameEncoderTests: XCTestCase {
 
     private let rgb = MacTestPicture.rgba
 
+    func testIdleImageReleasesScratchButPreservesCursorAndDictionary() async throws {
+        let encoder = MacFrameEncoder(dictionary: true)
+        let decoder = PCDecoder(dictionary: true)
+        let a = try MacTestPicture.draw(256, 192)
+        let b = try MacTestPicture.draw(256, 192) { canvas in
+            canvas.setFillColor(gray: 1, alpha: 1)
+            canvas.fill(CGRect(x: 64, y: 64, width: 64, height: 64))
+        }
+        func send(_ picture: HostPicture, _ sequence: UInt32, _ time: Double) async throws -> Packet? {
+            try await encoder.encode(picture, sequence: sequence, at: time, lastInput: time)
+        }
+        func expectScratch(_ expected: Int) async {
+            let bytes = await encoder.retainedScratchBytes
+            XCTAssertEqual(bytes, expected)
+        }
+        let first = try await send(a, 1, 1)
+        try decode(XCTUnwrap(first), decoder, .visual, 1)
+        let edit = try await send(b, 2, 1.02)
+        let edited = try decode(XCTUnwrap(edit), decoder, .tiles, 2)
+        let original = try rgb(edited.image)
+        let duplicate = try await send(b, 3, 1.04)
+        XCTAssertNil(duplicate)
+        await expectScratch(256 * 192 * 4)
+        let pointer = HostPicture(image: b.image, cursor: CGPoint(x: 12, y: 21))
+        let movement = try await send(pointer, 3, 2.5)
+        let moved = try decode(XCTUnwrap(movement), decoder, .tiles, 3)
+        XCTAssertTrue(edited.image === moved.image)
+        XCTAssertFalse(moved.includesPixels)
+        await expectScratch(0)
+        let clear = try await send(a, 4, 2.52)
+        try decode(XCTUnwrap(clear), decoder, .tiles, 4)
+        let restore = try await send(b, 5, 2.54)
+        XCTAssertEqual(restore?.references, 1)
+        let restored = try decode(XCTUnwrap(restore), decoder, .tiles, 5)
+        XCTAssertEqual(try rgb(restored.image), original)
+        XCTAssertEqual(try rgb(edited.image), original)
+    }
+
     func testNativeBGRAFastPathPreservesSnapshotsAndRejectsNonNativeRasters() throws {
         let w = 127, h = 93, row = w * 4
         let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))

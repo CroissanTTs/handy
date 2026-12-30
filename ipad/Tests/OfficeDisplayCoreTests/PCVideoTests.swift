@@ -518,6 +518,11 @@ final class PCVideoTests: XCTestCase {
         var cursor = Data(payloads[4].prefix(15))
         cursor[5] = 6
         cursor += Data(repeating: 0, count: 4)
+        let pointer = try XCTUnwrap(reference.decode(.tiles, cursor))
+        XCTAssertTrue(pointer.image === expected.image)
+        XCTAssertFalse(pointer.includesPixels)
+        XCTAssertEqual(reference.retainedCanvasBytes, 0)
+        XCTAssertNil(reference.video)
         guard case .frame(let update) = try media.consume(.tiles, cursor, geometry: size)
         else { return XCTFail("Cursor lost its canvas") }
         XCTAssertEqual(update.sequence, 6)

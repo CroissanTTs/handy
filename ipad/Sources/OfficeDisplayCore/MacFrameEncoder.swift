@@ -988,6 +988,8 @@ actor MacFrameEncoder {
     private(set) var nativeProbeBudget = 0
     private var previous: Bitmap?
     private var scratch: Bitmap?
+    private var lastRasterChange: TimeInterval?
+    var retainedScratchBytes: Int { scratch.map { $0.rowBytes * $0.height } ?? 0 }
     private var cursor: Cursor?
     private var cache = Cache()
     private let dictionary: Bool
@@ -1432,8 +1434,15 @@ actor MacFrameEncoder {
         let smoothVideo = cadence == .smooth && dictionary && rateKbps >= 4096
         if videoEncoder != nil || picture.raster.surfaceRowBytes == nil { nativeProbeBudget = 0 }
         if reused, let previous {
+            // The capture feed keeps returning the same immutable surface when
+            // still. Keep short animation gaps cheap, then release the spare
+            // canvas without losing the committed COPY or dictionary reference.
+            if scratch != nil, let lastRasterChange, now - lastRasterChange >= 1 {
+                scratch = nil
+            }
             bitmap = previous
         } else {
+            lastRasterChange = now
             let eligible = smoothVideo && regionBasis == nil && w * h >= 1280 * 720
             #if HANDY_VIDEO_TIMING
             let fullVideo = eligible && !picture.forceVideoCopy

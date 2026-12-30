@@ -46,6 +46,7 @@ private struct Body {
 public final class PCDecoder {
     public enum Failure: Error { case truncated, header, sequence, image, tile, video, unsupported }
     private var canvas: CGContext?
+    var retainedCanvasBytes: Int { canvas.map { $0.bytesPerRow * $0.height } ?? 0 }
     private var scrollCanvas: CGContext?
     var retainedScrollBytes: Int { scrollCanvas.map { $0.bytesPerRow * $0.height } ?? 0 }
     func discardScrollCanvas() { scrollCanvas = nil }
@@ -242,16 +243,7 @@ public final class PCDecoder {
                 guard let patch = image.cropping(to: area.rect) else { throw Failure.image }
                 return try apply(patch, to: area, sequence: sequence, x: x, y: y, visible: visible == 1)
             }
-            regionalVideo = false
-            regionBasis?.reset(width: width, height: height)
-            last = sequence
-            cache.removeAll(keepingCapacity: true)
-            bases.removeAll(keepingCapacity: true)
-            canvas = nil
-            snapshot = image
-            changed = false
-            return PCFrame(sequence: sequence, image: image, x: x, y: y, visible: visible == 1,
-                           isVideoPicture: true)
+            return replaceImage(image, sequence: sequence, x: x, y: y, visible: visible == 1, isVideo: true)
         }
         // Video stays in its native image until an F update actually needs a writable canvas.
         video = nil
@@ -261,6 +253,24 @@ public final class PCDecoder {
             guard body.bytes.count == size else { throw Failure.truncated }
             let patch = try body.image(.jpeg, length: size, width: area.width, height: area.height)
             return try apply(patch, to: area, sequence: sequence, x: x, y: y, visible: visible == 1)
+        }
+        if kind == .visual, regionBasis == nil {
+            // ImageIO has already decoded the entire preview. As for a full
+            // video image, import it only if a later tile needs to write.
+            let size = try body.number(4)
+            guard complete, body.bytes.count == size else { throw Failure.truncated }
+            let image = try body.image(.jpeg, length: size, width: width, height: height)
+            return replaceImage(image, sequence: sequence, x: x, y: y, visible: visible == 1, isVideo: false)
+        }
+        if kind == .tiles, canvas == nil, !reset, complete, pending == nil,
+           body.bytes.count == 4, body.bytes.allSatisfy({ $0 == 0 }),
+           let snapshot, snapshot.width == width, snapshot.height == height {
+            // A complete F packet with zero copies and zero patches updates
+            // only the pointer. Do not import a second full-size bitmap.
+            last = sequence
+            regionBasis?.completedTiles()
+            return PCFrame(sequence: sequence, image: snapshot, x: x, y: y,
+                           visible: visible == 1, includesPixels: false)
         }
         if reset || kind == .visual || canvas == nil {
             let reuse = !reset && kind == .tiles
@@ -340,6 +350,19 @@ public final class PCDecoder {
         guard let snapshot else { throw Failure.image }
         return PCFrame(sequence: sequence, image: snapshot, x: x, y: y, visible: visible == 1,
                        includesPixels: includesPixels)
+    }
+
+    private func replaceImage(_ image: CGImage, sequence: UInt32, x: Int, y: Int,
+                              visible: Bool, isVideo: Bool) -> PCFrame {
+        regionalVideo = false
+        regionBasis?.reset(width: image.width, height: image.height)
+        last = sequence
+        cache.removeAll(keepingCapacity: true)
+        bases.removeAll(keepingCapacity: true)
+        canvas = nil
+        snapshot = image
+        changed = false
+        return PCFrame(sequence: sequence, image: image, x: x, y: y, visible: visible, isVideoPicture: isVideo)
     }
 
     /// A regional reset replaces the AVC predictor, never the background.
