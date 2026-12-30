@@ -1,6 +1,20 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。96 的对照版本为 Windows 0.15 RC 35 和 Android 0.15 RC 38。按每台设备实际运行的构建号选记录页，旧版结果分别保存。见 [Apple 使用说明](apple-prototype.md#apple-96-的性能与恢复)和[跨端进度](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。97 的对照版本为 Windows 0.15 RC 35 和 Android 0.15 RC 38。按每台设备实际运行的构建号选记录页，旧版结果分别保存。见 [Apple 使用说明](apple-prototype.md#apple-97-的性能与稳定性)和[跨端进度](collaboration/apple-status.json)。
+
+## Apple 97 实机检查
+
+[iPad 控制 Mac](collaboration/handy-device-check.html#apple97-pad-rc35a38) · [iPad 控制 Windows](collaboration/handy-device-check.html#apple97-padpc-rc35a38) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple97-phone-rc35a38) · [iPhone 控制 Windows](collaboration/handy-device-check.html#apple97-phonepc-rc35a38)
+
+[Windows 控制 Mac](collaboration/handy-device-check.html#apple97-pcmac-rc35a38) · [Mac 控制 Windows](collaboration/handy-device-check.html#apple97-macpc-rc35a38) · [Android 控制 Mac](collaboration/handy-device-check.html#apple97-androidmac-rc35a38) · [Android 控制 Windows 对照](collaboration/handy-device-check.html#apple97-androidpc-rc35a38)
+
+可分开测试[只升级 Mac，移动 95](collaboration/handy-device-check.html#apple95mac97-pad-rc35a38)或[只升级移动端，Mac 94](collaboration/handy-device-check.html#apple97mac94-pad-rc35a38)。请按实际运行的版本记录。下方 96 的滚动、快速切换、复制顺序和性能标准继续适用。
+
+1. 使用同一段 60 Hz 视频。先在正常网络下记录 16 秒，再在受控测试链路下降低带宽后恢复，最后独立检查长往返链路。各段分开记录帧间隔、操作到可见反馈、总流量和恢复时间。切换网络时留意旧画面是否集中涌入，停止播放后核对最后的画面标记。
+2. 在 Mac 上连续切换桌面，滚动带固定页眉和页脚的网页，随后静置 20 秒。再次操作应立即反馈。切到另一台电脑再切回，确认暂停期间没有新画面，恢复后文字清楚、没有卡键。
+3. 移动端和 Mac 分别连接 Windows。核对真实显示帧数、输入响应与粘贴顺序。模拟断网时只调整隔离测试链路，确认对端能释放占用，恢复后能重新操作。只保留脱敏汇总。
+
+参见 [97 的隔离回放与局限](collaboration/handy-97.md)。实际显示、总下行和端到端时延均需在真机同一轮达标。
 
 ## Apple 96 实机检查
 
