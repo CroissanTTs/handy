@@ -756,8 +756,25 @@ actor MacFrameEncoder {
             return regions
         }
 
-        func tile(_ p: Region) -> Tile {
+        func tile(_ p: Region, dictionary: Bool) throws -> Tile {
             let bytes = lines
+            // Canonical top-down RGB8, not ImageIO output or a previously decoded preview.
+            // The dictionary never changes during a session. Read the visible
+            // rectangle once, and reuse the very same bytes as future zlib bases.
+            if dictionary {
+                var data = Data(count: p.width * p.height * 3)
+                let first = bytes[p.y] + p.x * 4
+                let status = data.withUnsafeMutableBytes { output in
+                    var source = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: first),
+                        height: vImagePixelCount(p.height), width: vImagePixelCount(p.width),
+                        rowBytes: bytes.pitch)
+                    var destination = vImage_Buffer(data: output.baseAddress, height: source.height,
+                        width: source.width, rowBytes: p.width * 3)
+                    return vImageConvert_BGRA8888toRGB888(&source, &destination, vImage_Flags(kvImageDoNotTile))
+                }
+                guard status == kvImageNoError else { throw PCDecoder.Failure.image }
+                return Tile(width: p.width, height: p.height, data: data)
+            }
             let row = p.width * 4
             var data = Data(count: row * p.height)
             data.withUnsafeMutableBytes { target in
@@ -774,25 +791,8 @@ actor MacFrameEncoder {
         let width, height: Int
         let data: Data
 
-        /// Canonical top-down RGB8, not ImageIO output or a previously decoded preview.
-        func rgb() -> Data {
-            var raw = Data(count: width * height * 3)
-            raw.withUnsafeMutableBytes { (out: UnsafeMutableRawBufferPointer) in
-                data.withUnsafeBytes { (input: UnsafeRawBufferPointer) in
-                    let src = input.bindMemory(to: UInt8.self)
-                    let dst = out.bindMemory(to: UInt8.self)
-                    for i in 0..<(width * height) {
-                        dst[3*i] = src[4*i+2]
-                        dst[3*i+1] = src[4*i+1]
-                        dst[3*i+2] = src[4*i]
-                    }
-                }
-            }
-            return raw
-        }
-
         func png() throws -> Data {
-            guard let provider = CGDataProvider(data: data as CFData),
+            guard data.count == width * height * 4, let provider = CGDataProvider(data: data as CFData),
                   let space = CGColorSpace(name: CGColorSpace.sRGB),
                   let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
                     bytesPerRow: width * 4, space: space,
@@ -860,7 +860,7 @@ actor MacFrameEncoder {
         mutating func append(_ p: Region, from bitmap: Bitmap, limit: Int,
                              tileLimit: Int = .max) throws -> Result {
             try Task.checkCancellation()
-            let tile = bitmap.tile(p)
+            let tile = try bitmap.tile(p, dictionary: dictionary)
             let known = cache.ids[tile]
             let grid = dictionary ? (p.y / 64) * 64 + p.x / 64 : nil
             var payload: Data
@@ -871,8 +871,8 @@ actor MacFrameEncoder {
             } else if let grid {
                 // Read the old slot first: it may also be this patch's destination.
                 let slot = cache.latest[grid]
-                let raw = tile.rgb()
-                let basis = slot.map { cache.slots[Int($0)-1].rgb() }
+                let raw = tile.data
+                let basis = slot.map { cache.slots[Int($0)-1].data }
                 source = slot ?? UInt32(PCTileCodec.independent)
                 payload = try PCTileCodec.pack(raw, basis: basis)
                 // Match the PC sender's bounded same-grid search for repeated animation.
@@ -882,7 +882,7 @@ actor MacFrameEncoder {
                     let candidate = PCTileCodec.Pattern(raw)
                     pattern = candidate
                     if let id = cache.closest(to: candidate, at: grid), id != source {
-                        let other = try PCTileCodec.pack(raw, basis: cache.slots[Int(id)-1].rgb())
+                        let other = try PCTileCodec.pack(raw, basis: cache.slots[Int(id)-1].data)
                         if other.count < payload.count { source = id; payload = other }
                     }
                 }
@@ -992,6 +992,7 @@ actor MacFrameEncoder {
     var retainedScratchBytes: Int { scratch.map { $0.rowBytes * $0.height } ?? 0 }
     private var cursor: Cursor?
     private var cache = Cache()
+    var retainedTileBytes: Int { cache.slots.reduce(0) { $0 + $1.data.count } }
     private let dictionary: Bool
     private var regionBasis: PCRegionBasis?
     private var patchBudget = 0

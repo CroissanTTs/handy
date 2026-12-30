@@ -845,6 +845,33 @@ final class MacFrameEncoderTests: XCTestCase {
         XCTAssertEqual(try rgb(current.image), try rgb(MacTestPicture.sample(3).image))
     }
 
+    func testDictionaryKeepsOnlyCanonicalRGBIncludingOddEdges() async throws {
+        for (w, h) in [(1, 1), (3, 19), (17, 13), (63, 63), (64, 64)] {
+            let encoder = MacFrameEncoder(dictionary: true)
+            let decoder = PCDecoder(dictionary: true)
+            let plain = try MacTestPicture.draw(256 + w, 128 + h)
+            let first = try await encode(encoder, 1, plain)
+            try decode(first, decoder, .visual, 1)
+            let painted = try MacTestPicture.draw(256 + w, 128 + h) { context in
+                context.setFillColor(red: 1, green: 0, blue: 0.5, alpha: 1)
+                context.fill(CGRect(x: 256, y: 128, width: w, height: h))
+                context.setFillColor(red: 0.125, green: 0.5, blue: 1, alpha: 1)
+                context.fill(CGRect(x: 255 + w, y: 127 + h, width: 1, height: 1))
+            }
+            let patch = try await encode(encoder, 2, painted)
+            let output = try decode(patch, decoder, .tiles, 2)
+            let bytes = await encoder.retainedTileBytes
+            XCTAssertEqual(bytes, w * h * 3)
+            XCTAssertEqual(patch.patches, 1)
+            XCTAssertEqual(try rgb(output.image), try rgb(painted.image))
+            try decode(try await encode(encoder, 3, plain), decoder, .tiles, 3)
+            let cached = try await encode(encoder, 4, painted)
+            XCTAssertEqual(cached.references, 1)
+            let restored = try decode(cached, decoder, .tiles, 4)
+            XCTAssertEqual(try rgb(restored.image), try rgb(painted.image))
+        }
+    }
+
     func testFreshBuffersAndOnlyVisibleCursorChangesProduceMedia() async throws {
         let encoder = MacFrameEncoder(), decoder = PCDecoder()
         let first = try await encode(encoder, 1, MacTestPicture.sample(1))
