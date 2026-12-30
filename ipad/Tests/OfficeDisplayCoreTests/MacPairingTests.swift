@@ -1039,6 +1039,21 @@ final class MacPairingTests: XCTestCase {
         XCTAssertEqual(PCDesktopPresence.decode(["type":"desktop_status","state":"host_locked"]), .locked)
     }
 
+    func testPresenceReadsTheHandshakeErrorEvenWhileTheStateIsStillPreparing() {
+        for reason in [NWError.tls(errSSLClosedAbort), .posix(.ECONNRESET)] {
+            XCTAssertEqual(PCDesktopPresence.beforeVerification(reason, state: .preparing), .unsupported)
+            XCTAssertEqual(PCDesktopPresence.beforeVerification(nil, state: .waiting(reason)), .unsupported)
+            XCTAssertEqual(PCDesktopPresence.beforeVerification(nil, state: .failed(reason)), .unsupported)
+        }
+        for reason in [NWError.posix(.ECONNREFUSED), .posix(.ETIMEDOUT), .posix(.ENETUNREACH)] {
+            XCTAssertEqual(PCDesktopPresence.beforeVerification(reason, state: .preparing), .unreachable)
+        }
+        XCTAssertEqual(PCDesktopPresence.beforeVerification(nil, state: .cancelled), .unreachable)
+        XCTAssertEqual(PCDesktopPresence.beforeVerification(.posix(.EACCES), state: .preparing), .restricted)
+        XCTAssertEqual(PCDesktopPresence.beforeVerification(.posix(.ECANCELED),
+                                                            state: .failed(.posix(.EPERM))), .restricted)
+    }
+
     func testDesktopReleaseRequiresKnownConflictAndWellFormedOffer() {
         let valid = String(repeating: "s", count: 43)
         for reason in [PCDesktopConflict.transfer, .controller, .temporary, .transition, .approval] {

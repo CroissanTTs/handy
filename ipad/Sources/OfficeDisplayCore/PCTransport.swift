@@ -237,6 +237,8 @@ final class PCStream: @unchecked Sendable {
     private let timer: DispatchSourceTimer
     private let lock = NSLock()
     private var failure: TransferError = .transport
+    private var receiveFailure: NWError?
+    var readError: NWError? { lock.withLock { receiveFailure } }
 
     init(_ link: NWConnection) {
         self.link = link
@@ -256,9 +258,10 @@ final class PCStream: @unchecked Sendable {
         lock.unlock()
     }
 
-    private func error() -> TransferError {
+    private func error(reading cause: NWError? = nil) -> TransferError {
         lock.lock()
         defer { lock.unlock() }
+        if let cause { receiveFailure = cause }
         return failure
     }
 
@@ -286,7 +289,7 @@ final class PCStream: @unchecked Sendable {
         return try await withCheckedThrowingContinuation { continuation in
             link.receive(minimumIncompleteLength: count, maximumLength: count) { [self] data, _, _, error in
                 guard let data, data.count == count, error == nil else {
-                    return continuation.resume(throwing: self.error())
+                    return continuation.resume(throwing: self.error(reading: error))
                 }
                 continuation.resume(returning: data)
             }

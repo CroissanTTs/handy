@@ -64,6 +64,26 @@ public enum PCDesktopPresence: Equatable, Sendable {
 
     enum QueryError: Error { case unreachable, restricted, unsupported, noStatusChannel }
 
+    /// Network.framework can finish the read before updating connection.state.
+    /// A TLS alert or reset alone proves neither an offline host nor a legacy
+    /// Handy version. Only a verified hello can establish missing support.
+    static func beforeVerification(_ readError: NWError?, state: NWConnection.State) -> QueryError {
+        let stateError: NWError?
+        switch state {
+        case .waiting(let reason), .failed(let reason): stateError = reason
+        default: stateError = nil
+        }
+        var result = QueryError.unreachable
+        for case let error? in [readError, stateError] {
+            switch error {
+            case .posix(.EACCES), .posix(.EPERM): return .restricted
+            case .tls, .posix(.ECONNRESET): result = .unsupported
+            default: break
+            }
+        }
+        return result
+    }
+
     /// ALPN is exclusive. Old peers never receive a probe framed as a desktop request.
     /// A total deadline also covers partial messages, rather than resetting per read.
     @MainActor
@@ -104,17 +124,7 @@ public enum PCDesktopPresence: Equatable, Sendable {
             if link.currentPath?.unsatisfiedReason == .localNetworkDenied { throw QueryError.restricted }
             if trust.rejected { throw QueryError.unsupported }
             if !trust.verified {
-                // A peer without a matching ALPN can reject TLS before sending
-                // its certificate, including via Network.framework's waiting state.
-                switch link.state {
-                case .waiting(let failure), .failed(let failure):
-                    switch failure {
-                    case .tls, .posix(.ECONNRESET): throw QueryError.unsupported
-                    case .posix(.EACCES), .posix(.EPERM): throw QueryError.restricted
-                    default: throw QueryError.unreachable
-                    }
-                default: throw QueryError.unreachable
-                }
+                throw beforeVerification(stream.readError, state: link.state)
             }
             throw error
         }
