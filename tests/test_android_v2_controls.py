@@ -14,9 +14,9 @@ PAGES = (5, 5, 8, 6, 4, 5, 5, 8, 4, 4, 5, 9, 4, 5, 5, 8, 7, 8, 9, 6, 4, 5, 4, 8,
 def test_each_apple_control_has_a_review_and_a_stable_address():
     audit = json.loads((ROOT / "docs/collaboration/android-v2-controls.json").read_text("utf-8"))
     assert audit["reference"]["sha256"] == "615f7d2c4fabbf90a8c3fd04ea40ad8c382d3677e665bd328333e2e58fb3d394"
-    assert audit["reference"]["build"] == 95
-    assert audit["reference"]["revision"] == "a86d8a77199be465af4174b3de970fe718070c09"
-    assert audit["reference"]["mobileSource"] == "26ac28c5d074f43d04d601a79bc4e1eba42df053"
+    assert audit["reference"]["build"] == 98
+    assert audit["reference"]["revision"] == "c91b3c4736a903626dd5571303121c52ed393490"
+    assert audit["reference"]["mobileSource"] == "5e5b65a81b1645ba35879ab250e2f0ea950d09c0"
     assert f'versionName "{audit["android"]}"' in PATCH
     pages = [(f"M{i:02}", count) for i, count in enumerate(PAGES, start=1)]
     assert [(p["page"], p["items"]) for p in audit["pages"]] == pages

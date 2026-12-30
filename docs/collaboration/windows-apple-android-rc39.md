@@ -2,6 +2,8 @@
 
 常规工具栏沿用移动 95 的设计表，已核对到 Apple 98，原设计表与应用工具栏未变。沿用 [RC 38 的桌面控件对照](windows-apple-android-rc38.md)。下方按实际补丁重新定位 175 个既有控件。登录限制和重启入口是本版新增行为，单独列出，尚未经过 Apple 真机验收。
 
+复核 Apple 95 到 98 的变化后，移动应用的视图与设计表保持一致。`PCSession.swift` 调整了画面确认的编码、后台释放画布和输入恢复时序。关联的 M08.3、M08.4、M14.5、M22.3、M26.1、M26.2 仍沿用原有画质、工作模式、分辨率、剪贴板及显示和控制入口。登录阶段禁用剪贴板与分辨率调整。恢复期间须分别核对画面和输入是否就绪，切后台或切换目标会使此前的重启确认失效。
+
 - [Android 候选构建](../release-android-0.15.0-rc.39.md) 保留旧应用身份。已连接时在「切换电脑」和「设置」增加按能力显示的重启操作。已配对的电脑处于离线时可直接连接已保存的 Handy 桌面。
 - [Windows 协议](../protocol/unattended-v1.md) 要求长期配对并具备控制权。登录时安卓只出示电脑键盘和触控，既有日常文字、粘贴、文件与语音能力不会沿用。回到普通桌面需要重新认证连接。
 - Android 的验证包括 [连接和输入](../../tests/java/OfficeUnattendedTest.java)、[前台会话交互](../../tests/java/OfficeUnattendedUiTest.java) 与 [自动化用例](../../tests/test_android_unattended.py)。[Apple 向控制端的改动及验收](apple-unattended-98.md) 以 Swift 补丁单独提供。不要把移植计划计作苹果构建已发布。
