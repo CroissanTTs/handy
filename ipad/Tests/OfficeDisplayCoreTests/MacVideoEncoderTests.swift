@@ -498,6 +498,49 @@ final class MacVideoEncoderTests: XCTestCase {
         XCTAssertNotNil(try decoder.decode(.h264, video.wire.dropFirst(5)))
     }
 
+    func testAVCCBlockOffsetAndSplitLengthProduceTheSameIndependentPicture() throws {
+        func piece(_ bytes: [UInt8]) throws -> CMBlockBuffer {
+            var block: CMBlockBuffer?
+            let padded = [UInt8(0xff)] + bytes + [0xff]
+            let status = padded.withUnsafeBytes { span -> OSStatus in
+                let status = CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil,
+                    blockLength: span.count, blockAllocator: nil, customBlockSource: nil, offsetToData: 1,
+                    dataLength: bytes.count, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block)
+                guard status == noErr, let block else { return status }
+                return CMBlockBufferReplaceDataBytes(with: span.baseAddress! + 1, blockBuffer: block,
+                    offsetIntoDestination: 0, dataLength: bytes.count)
+            }
+            XCTAssertEqual(status, noErr)
+            return try XCTUnwrap(block)
+        }
+        let bytes: [UInt8] = [0, 0, 0, 2, 9, 16, 0, 0, 0, 2, 6, 1,
+                              0, 0, 0, 2, 0x65, 0x80, 0, 0, 0, 2, 0x65, 0x40]
+        let sps = Data([0x67, 66, 0, 31]), pps = Data([0x68, 1])
+        func read(_ block: CMBlockBuffer, limit: Int = 32) throws -> MacVideoEncoder.Picture {
+            try MacVideoEncoder.annexB(block, length: 4, sps: sps, pps: pps, limit: limit)
+        }
+        let slice = (Data([99, 99]) + Data(bytes)).dropFirst(2)
+        let expected = try MacVideoEncoder.annexB(slice, length: 4, sps: sps, pps: pps, limit: 32)
+        XCTAssertEqual(try AVCAccessUnit(expected.body).types, [7, 8, 6, 5, 5])
+        for split in [2, 5, 10, 17, bytes.count] {
+            let block = try piece(Array(bytes.prefix(split)))
+            if split < bytes.count {
+                let tail = try piece(Array(bytes.dropFirst(split)))
+                XCTAssertEqual(CMBlockBufferAppendBufferReference(block, targetBBuf: tail,
+                    offsetToData: 0, dataLength: bytes.count - split, flags: 0), noErr)
+                XCTAssertFalse(CMBlockBufferIsRangeContiguous(block, atOffset: 0, length: bytes.count))
+            }
+            XCTAssertThrowsError(try read(block, limit: 31))
+            let frame = try read(block)
+            XCTAssertTrue(frame.idr)
+            XCTAssertEqual(frame.body, expected.body)
+            XCTAssertEqual(CMBlockBufferFillDataBytes(with: 0, blockBuffer: block,
+                offsetIntoDestination: 0, dataLength: bytes.count), noErr)
+            XCTAssertEqual(frame.body, expected.body)
+            XCTAssertThrowsError(try read(block))
+        }
+    }
+
     func testAVCCBoundariesAndMultipleSlices() throws {
         let sps = Data([0x67, 66, 0, 31]), pps = Data([0x68, 1])
         func convert(_ bytes: [UInt8], _ size: Int = 1, limit: Int = 1000) throws -> MacVideoEncoder.Picture {

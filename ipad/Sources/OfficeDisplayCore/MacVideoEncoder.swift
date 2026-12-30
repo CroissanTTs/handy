@@ -255,13 +255,6 @@ final class MacVideoEncoder {
         guard CMSampleBufferGetNumSamples(sample) == 1,
               let format = CMSampleBufferGetFormatDescription(sample),
               let block = CMSampleBufferGetDataBuffer(sample) else { throw Self.invalid }
-        let size = CMBlockBufferGetDataLength(block)
-        guard size > 0, size <= limit else { throw Self.invalid }
-        var data = Data(count: size)
-        let copied = data.withUnsafeMutableBytes {
-            CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: size, destination: $0.baseAddress!)
-        }
-        guard copied == noErr else { throw Self.invalid }
         var length: Int32 = 0
         func parameter(_ number: Int) throws -> Data {
             var bytes: UnsafePointer<UInt8>?, count = 0
@@ -272,42 +265,83 @@ final class MacVideoEncoder {
             return Data(bytes: bytes, count: count)
         }
         let sps = try parameter(0), pps = try parameter(1)
-        let picture = try Self.annexB(data, length: Int(length), sps: sps, pps: pps, limit: limit)
+        let picture = try Self.annexB(block, length: Int(length), sps: sps, pps: pps, limit: limit)
         guard !independent || picture.idr else { throw Self.invalid }
         canSkip = true
         index += 1
         return picture
     }
 
-    /// Convert one length-prefixed AVC sample, preserving all slices. Parameter sets come
-    /// from the format description, once per IDR. Never put a partial sample on the wire.
+    /// Keep the sample alive until every NAL is in the owned output. A length
+    /// field or slice may straddle segments, so only borrow a complete block.
+    static func annexB(_ block: CMBlockBuffer, length: Int, sps: Data, pps: Data, limit: Int) throws -> Picture {
+        let size = CMBlockBufferGetDataLength(block)
+        guard size > 0, size <= limit else { throw invalid }
+        var contiguous = 0
+        var address: UnsafeMutablePointer<Int8>?
+        if CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: &contiguous,
+            totalLengthOut: nil, dataPointerOut: &address) == noErr, contiguous == size, let address {
+            return try withExtendedLifetime(block) {
+                let bytes = UnsafeRawBufferPointer(start: address, count: size)
+                return try annexB(bytes, length: length, sps: sps, pps: pps, limit: limit)
+            }
+        }
+        var copy = Data(count: size)
+        let status = copy.withUnsafeMutableBytes {
+            CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: size, destination: $0.baseAddress!)
+        }
+        guard status == noErr else { throw invalid }
+        return try annexB(copy, length: length, sps: sps, pps: pps, limit: limit)
+    }
+
     static func annexB(_ data: Data, length: Int, sps: Data, pps: Data, limit: Int) throws -> Picture {
-        guard [1, 2, 4].contains(length), data.count <= limit, sps.first.map({ $0 & 31 }) == 7,
-              pps.first.map({ $0 & 31 }) == 8 else { throw invalid }
-        var rest = data, slices = [Data](), kind: UInt8?
-        while !rest.isEmpty {
-            guard rest.count >= length, slices.count < 254 else { throw invalid }
-            let count = rest.prefix(length).reduce(0) { ($0 << 8) | Int($1) }
-            rest = rest.dropFirst(length)
-            guard count >= 2, count <= rest.count, let first = rest.first, first & 128 == 0 else { throw invalid }
-            let type = first & 31
+        try data.withUnsafeBytes { try annexB($0, length: length, sps: sps, pps: pps, limit: limit) }
+    }
+
+    /// Validate the entire picture before copying any slices. Parameter sets
+    /// from the format description precede all original metadata on an IDR.
+    private static func annexB(_ data: UnsafeRawBufferPointer, length: Int, sps: Data, pps: Data,
+                               limit: Int) throws -> Picture {
+        guard [1, 2, 4].contains(length), data.count <= limit,
+              let base = data.baseAddress?.assumingMemoryBound(to: UInt8.self),
+              sps.first.map({ $0 & 31 }) == 7, pps.first.map({ $0 & 31 }) == 8 else { throw invalid }
+        var offset = 0, size = 0, slices = [Range<Int>](), kind: UInt8?
+        while offset < data.count {
+            guard data.count - offset >= length, slices.count < 254 else { throw invalid }
+            var count = 0
+            for _ in 0..<length {
+                count = (count << 8) | Int(data[offset])
+                offset += 1
+            }
+            guard count >= 2, count <= data.count - offset, data[offset] & 128 == 0 else { throw invalid }
+            let type = data[offset] & 31
+            let range = offset..<(offset + count)
+            offset += count
             switch type {
             case 1, 5:
                 guard kind == nil || kind == type else { throw invalid }
                 kind = type
             case 6, 12: break
-            case 7, 8, 9: rest = rest.dropFirst(count); continue
+            case 7, 8, 9: continue
             default: throw invalid
             }
-            slices.append(rest.prefix(count))
-            rest = rest.dropFirst(count)
+            size += count + 4
+            guard size <= limit else { throw invalid }
+            slices.append(range)
         }
         guard let kind else { throw invalid }
-        var body = Data(capacity: min(data.count + sps.count + pps.count + 8, limit))
-        for nal in (kind == 5 ? [sps, pps] : []) + slices {
-            guard body.count + 4 + nal.count <= limit else { throw invalid }
+        if kind == 5 { size += sps.count + pps.count + 8 }
+        guard size <= limit else { throw invalid }
+        var body = Data(capacity: size)
+        if kind == 5 {
             body.append(contentsOf: [0, 0, 0, 1])
-            body.append(nal)
+            body.append(sps)
+            body.append(contentsOf: [0, 0, 0, 1])
+            body.append(pps)
+        }
+        for range in slices {
+            body.append(contentsOf: [0, 0, 0, 1])
+            body.append(base + range.lowerBound, count: range.count)
         }
         return Picture(body: body, idr: kind == 5)
     }
