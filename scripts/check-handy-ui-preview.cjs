@@ -57,7 +57,7 @@ async function run(){
         assert.equal(current.ids.includes('keyVideo100'),route!=='macpc'&&controller>=100)
         assert.equal(current.ids.includes('shortcutName101'),viewer101,build+' '+route)
         assert.equal(current.ids.includes('shortcutOrder101'),viewer101,build+' '+route)
-        assert.equal(current.ids.includes('macPreview41'),paired101&&['pcmac','androidmac'].includes(route))
+        assert.equal(current.ids.includes('macPreview41'),host&&viewer101)
         if(release>=100&&route!=='androidpc'){
           const selected=route==='phone'||route==='pad'?build:route==='phonepc'||route==='padpc'?mobile:mac
           assert(current.key.endsWith('-'+selected+(route==='phone'||route==='pad'?'':'-'+route)),current.key)
@@ -73,7 +73,7 @@ async function run(){
             const previousPair=await openRelease(build,route,'rc40a39')
             assert.equal(previousPair.key===current.key,['phone','pad'].includes(route),route)
             assert.equal(previousPair.ids.includes('shortcutOrder101'),controller>=101)
-            assert(!previousPair.ids.includes('macPreview41'))
+            assert.equal(previousPair.ids.includes('macPreview41'),host&&controller>=101)
           }
           const earlier=await openRelease(build,route,'rc38a39')
           assert.equal(earlier.ids.includes('pages40'),false)
@@ -98,7 +98,8 @@ async function run(){
     }
     const items=[['padpc','switch96'],['pcmac','scroll96'],['phone','switch96']]
     if(release>=101)items.push(['pad','shortcutName101'],['phonepc','shortcutOrder101'],['macpc','shortcutOrder101'],
-      ['pcmac','shortcutName101'],['androidpc','shortcutOrder101'],['androidmac','macPreview41'],['pcmac','macPreview41'])
+      ['pcmac','shortcutName101'],['androidpc','shortcutOrder101'],['androidmac','macPreview41'],['pcmac','macPreview41'],
+      ['pad','macPreview41'],['phone','macPreview41'])
     if(release>=100)items.push(['padpc','keyVideo100'],['phone','keyVideo100'])
     if(release>=97)items.push(['pad','slowVideo97'])
     if(release>=99)items.push(['padpc','pages40'],['padpc','overlay99'],['phone','tools99'],['macpc','return99'],['androidmac','document99'])

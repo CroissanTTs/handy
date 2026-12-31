@@ -12,6 +12,12 @@
 
 **101 列表原稿**　[平板竖向](handy-design-v2.html#edits) · [平板横向](handy-design-v2.html#editswide) · [手机竖屏](handy-design-v2.html#editsphone) · [手机横屏](handy-design-v2.html#editsside)。按住行尾三横线拖动，轻点可逐项移动。短横屏把平台切换移入顶栏，提示和添加按钮并排。编辑区尺寸、热区与禁用规则见 [M19](handy-design-v2-controls.md#m19)。同一份原稿用于 Windows 与 Android 的交互核对，实作状态按各端回执记录。
 
+Windows RC 41 与 Android RC 40 已在对应端实现自动命名与排序。Windows 控制 Mac 时，按已生效的键位映射生成名称。显式指定的 Control 仍是 Control。右侧标识不可省略。符号和文字按键盘显示，不能从显示文本反向生成控制事件。见[首次跨端复核](handy-101-parity.md)。
+
+## 101 的恢复预览（M11、M27）
+
+Apple 101、Windows RC 41、Android RC 40 控制 Mac 时，切机、暂停、断线恢复只保留会话需要的状态，等待新画面，不用上一次桌面截图作恢复预览。同尺寸恢复保留本地视口。普通 Windows 桌面仍可按原条件保留最后一帧。系统登录和来源不明时禁止保留。应用内预览与系统切换器分项验收，具体范围见 [W-080](apple-source-privacy-101.md)。Apple 100 的历史行为见下表。
+
 ## 100 的恢复与无人值守对照
 
 Apple 100、Windows RC 40 和 Android RC 39 共用本稿。移动端沿用[逐控件表](handy-design-v2-controls.md)，下列补充说明跨页面行为。登录与重启是有条件的操作，不计入已核对的 175 项普通控件。

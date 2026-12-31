@@ -1,5 +1,7 @@
 # Apple 100 与 Windows RC 40、Android RC 39 双向核对
 
+后续见 [Apple 101、Windows RC 41 与 Android RC 40 的实测和待验项](handy-101-parity.md)。下面保留 100 的对照记录。
+
 机主离开已登录的 Mac 后，已批准设备可以在原授权内重连。**Mac 100 未提供重启后首次登录服务**。Windows 已提供可选的首次登录接收端，Apple 100 还没有为它准备的控制界面。普通远程桌面、锁屏和首次登录必须分开验收。
 
 核对基线为 [Apple 100](https://github.com/CroissanTTs/handy/tree/7e3dbd21afc6eff0174765ef81eea1b6bacfd640)、[Windows RC 40](https://github.com/CroissanTTs/handy/tree/7e2e6fa25ec5d787ecaed3f36a1add7b2236fa29) 和 [Android RC 39](https://github.com/CroissanTTs/handy/blob/8b882c861baacb807a3a0d91f9fdf4a2b4fae6fb/patches/android.patch)。[Windows R111](https://github.com/CroissanTTs/handy/blob/9ac7851594a4775c5d8dbe66d6570f31d07be329/docs/collaboration/windows-status.json) 为本次读取到的对端记录。以下结论区分实现、合成验证和实机验收。界面规则统一写在 [V2](handy-design-v2.md)，此页只记录版本、差异与交接。
