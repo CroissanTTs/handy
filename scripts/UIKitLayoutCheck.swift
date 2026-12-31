@@ -2106,15 +2106,20 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             guard settings["deviceResolution"] != nil, settings["deviceRefresh"] != nil,
                   add["addressContinue"]?.height ?? 0 >= 44 else { throw Failure(detail: "Missing picture or add controls") }
         }
-        var items = Data()
-        for (title, key) in [("复制", 8), ("粘贴", 9), ("新建窗口", 45)] {
-            items = try SavedShortcut.updating(items, original: nil, with: SavedShortcut(target: .windows, name: title, keys: [59, UInt16(key)]))
-        }
-        defaults.set(items, forKey: "handy.shortcutButtons.v1")
-        for area in [form, phone] {
-            let rows = try sample("editor", area, ShortcutButtonEditor())
+        let copy = SavedShortcut(target: .windows, keys: [59, 8])
+        let items = [copy, SavedShortcut(target: .mac, keys: [55, 9]),
+                     SavedShortcut(target: .windows, name: "新建窗口", keys: [59, 45]),
+                     SavedShortcut(target: .windows, keys: [59, 56, 1])]
+        defaults.set(try JSONEncoder().encode(items), forKey: "handy.shortcutButtons.v1")
+        for area in [form, phone, CGSize(width: 568, height: 320), CGSize(width: 610, height: 520)] {
+            let rows = try sample("editor", area, ShortcutButtonEditor(), scheme: area.width > area.height ? .dark : .light)
             guard let list = rows["chord.list"], let save = rows["chord.save"], let add = rows["chord.add"],
-                  save.maxY <= list.minY, list.maxY <= add.minY, add.maxY <= area.height else {
+                  let row = rows["chord.item." + copy.id.uuidString],
+                  let grip = rows["chord.move." + copy.id.uuidString],
+                  save.maxY <= list.minY, list.maxY <= add.minY, add.maxY <= area.height,
+                  list.height >= 2 * 70,
+                  grip.width >= 44, grip.height >= 44, grip.maxX <= area.width, row.maxX <= grip.minX,
+                  abs(grip.midY - row.midY) <= 1, grip.minY >= list.minY, grip.maxY <= list.maxY else {
                 throw Failure(detail: "Shortcut list or fixed actions misplaced \(rows)")
             }
         }

@@ -21,6 +21,17 @@ struct TouchFixture: App {
         if CommandLine.arguments.contains("--fresh-buttons") {
             UserDefaults.standard.removeObject(forKey: "handy.shortcutButtons.v1")
         }
+        if CommandLine.arguments.contains("--sample-shortcuts") {
+            // Interleaved storage catches sorting the global array by platform-local indices.
+            let items = [
+                SavedShortcut(target: .windows, keys: [59, 8]),
+                SavedShortcut(target: .mac, keys: [55, 9]),
+                SavedShortcut(target: .windows, name: "我的搜索", keys: [59, 3]),
+                SavedShortcut(target: .mac, keys: [54, 8]),
+                SavedShortcut(target: .windows, keys: [59, 9])
+            ]
+            UserDefaults.standard.set(try! JSONEncoder().encode(items), forKey: "handy.shortcutButtons.v1")
+        }
     }
 
     private static let samples = ["home.invalid", "studio.invalid"].enumerated().map { index, host in
@@ -275,7 +286,9 @@ private struct RateFixture: View {
             remote.floatingControls = !CommandLine.arguments.contains("--top-tools")
             if CommandLine.arguments.contains("--tablet-keys") {
                 workspace = ControllerWorkspace(initial: remote)
-                UserDefaults.standard.removeObject(forKey: "handy.shortcutButtons.v1")
+                if !CommandLine.arguments.contains("--keep-buttons") {
+                    UserDefaults.standard.removeObject(forKey: "handy.shortcutButtons.v1")
+                }
             }
             let controller = !mode.displays
             remote.mode = mode

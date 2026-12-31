@@ -13,7 +13,33 @@ struct SavedShortcut: Codable, Equatable, Identifiable {
     var summary: String {
         keys.map { PhysicalKeyEditor.name($0, windows: target == .windows) }.joined(separator: " + ")
     }
-    var title: String { name.isEmpty ? summary : name }
+    /// Keep an automatic name out of storage. Changing a key then updates
+    /// every presentation, including shortcuts created by older versions.
+    var automaticTitle: String {
+        keys.map { key in
+            let mac = target == .mac
+            switch key {
+            case 59: return "Ctrl"
+            case 62: return "右Ctrl"
+            case 56: return "Shift"
+            case 60: return "右Shift"
+            case 55: return mac ? "⌘" : "Win"
+            case 54: return mac ? "右⌘" : "右Win"
+            case 58: return mac ? "⌥" : "Alt"
+            case 61: return mac ? "右⌥" : "右Alt"
+            default: return PhysicalKeyEditor.name(key, windows: !mac)
+            }
+        }.joined(separator: "+")
+    }
+    var title: String { name.isEmpty ? automaticTitle : name }
+    var mappingDetail: String? {
+        let mapping = summary
+        return mapping == title ? nil : mapping
+    }
+    var menuTitle: String {
+        guard !name.isEmpty, let mappingDetail else { return title }
+        return title + "  " + mappingDetail
+    }
     /// Only the destination's plain Paste command has local clipboard
     /// semantics. Keep Shift+V recipes and the other platform's keys literal.
     var isPaste: Bool {
@@ -172,6 +198,20 @@ struct ShortcutEdits {
         items = try SavedShortcut.updating(items, original: old, with: value)
     }
 
+    /// List offsets refer to a single destination. Reject a stale snapshot
+    /// before moving, and leave the other destination in its original slots.
+    mutating func move(fromOffsets offsets: IndexSet, toOffset destination: Int,
+                       visible: [SavedShortcut]) throws {
+        guard let target = visible.first?.target, !offsets.isEmpty,
+              offsets.allSatisfy(visible.indices.contains), (0...visible.count).contains(destination)
+        else { throw SavedShortcut.Failure.changed }
+        let slots = items.indices.filter { items[$0].target == target }
+        guard slots.map({ items[$0] }) == visible else { throw SavedShortcut.Failure.changed }
+        var reordered = visible
+        reordered.move(fromOffsets: offsets, toOffset: destination)
+        for (slot, item) in zip(slots, reordered) { items[slot] = item }
+    }
+
     func commit(over data: Data) throws -> Data {
         guard data == original else { throw SavedShortcut.Failure.changed }
         return hasChanges ? try JSONEncoder().encode(items) : original
@@ -244,7 +284,9 @@ struct ShortcutButtonEditor: View {
                 }
                 .id(editing.id)
             } else {
-                overview
+                GeometryReader { area in
+                    overview(compact: area.size.height < 440 && area.size.width >= 440)
+                }
             }
         }
         .foregroundStyle(palette.ink).background(palette.canvas).tint(palette.accent)
@@ -263,7 +305,25 @@ struct ShortcutButtonEditor: View {
         #endif
     }
 
-    private var overview: some View {
+    private var platforms: some View {
+        HStack(spacing: 4) {
+            ForEach(SavedShortcut.Target.allCases) { platform in
+                let active = platform == target
+                Button { target = platform } label: {
+                    Text(platform.rawValue).font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .foregroundStyle(active ? palette.accent : palette.muted)
+                        .background(active ? palette.surface : .clear, in: RoundedRectangle(cornerRadius: 11))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+            }
+        }
+        .padding(4).background(palette.rail, in: RoundedRectangle(cornerRadius: 15))
+        .accessibilityIdentifier("chord.platform").measuredForLayoutCheck("chord.platform")
+    }
+
+    private func overview(compact: Bool) -> some View {
         let rows = (batch?.items ?? []).filter { $0.target == target }
         return VStack(spacing: 0) {
             HStack {
@@ -271,8 +331,13 @@ struct ShortcutButtonEditor: View {
                     if batch?.hasChanges == true { discarding = true }
                     else { dismiss() }
                 }.frame(minWidth: 44, minHeight: 44)
+                    .accessibilityIdentifier("chord.cancel")
                 Spacer(minLength: 4)
-                Text("快捷键设置").font(.headline).foregroundStyle(palette.ink)
+                if !compact {
+                    Text("快捷键设置").font(.headline).foregroundStyle(palette.ink)
+                } else {
+                    platforms.frame(maxWidth: 254)
+                }
                 Spacer(minLength: 4)
                 Button("保存", action: save).font(.body.weight(.semibold))
                     .frame(minWidth: 44, minHeight: 44)
@@ -280,23 +345,10 @@ struct ShortcutButtonEditor: View {
                     .accessibilityIdentifier("chord.save").measuredForLayoutCheck("chord.save")
             }
             .buttonStyle(.plain).foregroundStyle(palette.accent)
-            .padding(.horizontal, 18).padding(.vertical, 6)
-            HStack(spacing: 4) {
-                ForEach(SavedShortcut.Target.allCases) { platform in
-                    let active = platform == target
-                    Button { target = platform } label: {
-                        Text(platform.rawValue).font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .foregroundStyle(active ? palette.accent : palette.muted)
-                            .background(active ? palette.surface : .clear, in: RoundedRectangle(cornerRadius: 11))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
-                }
+            .padding(.horizontal, 18).padding(.vertical, compact ? 2 : 6)
+            if !compact {
+                platforms.padding(.horizontal, 20).padding(.bottom, 14)
             }
-            .padding(4).background(palette.rail, in: RoundedRectangle(cornerRadius: 15))
-            .padding(.horizontal, 20).padding(.bottom, 14)
-            .accessibilityIdentifier("chord.platform").measuredForLayoutCheck("chord.platform")
             Divider()
             if rows.isEmpty {
                 VStack(spacing: 12) {
@@ -310,16 +362,29 @@ struct ShortcutButtonEditor: View {
                 .measuredForLayoutCheck("chord.empty")
             } else {
                 List {
-                    ForEach(rows) { item in
-                        shortcutRow(item)
-                            .listRowInsets(EdgeInsets(top: 0, leading: 18, bottom: 0, trailing: 18))
-                            .listRowBackground(palette.surface)
-                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                Button(role: .destructive) { remove(item) } label: {
-                                    Label("删除", systemImage: "trash")
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
+                        HStack(spacing: 4) {
+                            shortcutRow(item)
+                            if rows.count > 1 {
+                                ShortcutMoveHandle(title: item.title, index: index, count: rows.count) { destination in
+                                    move(IndexSet(integer: index), to: destination, in: rows)
                                 }
-                                .accessibilityIdentifier("chord.swipeDelete")
+                                .foregroundStyle(palette.muted)
+                                .measuredForLayoutCheck("chord.move." + item.id.uuidString)
                             }
+                        }
+                        .moveDisabled(rows.count < 2)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 18, bottom: 0, trailing: 12))
+                        .listRowBackground(palette.surface)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) { remove(item) } label: {
+                                Label("删除", systemImage: "trash")
+                            }
+                            .accessibilityIdentifier("chord.swipeDelete")
+                        }
+                    }
+                    .onMove { offsets, destination in
+                        move(offsets, to: destination, in: rows)
                     }
                 }
                 .listStyle(.plain)
@@ -328,24 +393,42 @@ struct ShortcutButtonEditor: View {
                 .measuredForLayoutCheck("chord.list")
             }
             Divider()
-            VStack(spacing: 10) {
-                if !notice.isEmpty {
-                    Text(verbatim: notice).foregroundStyle(palette.warning).font(.callout)
-                } else if batch?.hasChanges == true {
-                    Text("修改尚未保存").font(.footnote).foregroundStyle(palette.muted)
-                }
-                Button { editing = SavedShortcut(target: target) } label: {
-                    Label("添加快捷键", systemImage: "plus").font(.headline)
-                        .frame(maxWidth: .infinity, minHeight: 50)
-                        .foregroundStyle(palette.onAccent)
-                        .background(palette.accent, in: RoundedRectangle(cornerRadius: 14))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).disabled(batch == nil || rows.count >= 48)
-                .accessibilityIdentifier("chord.add").measuredForLayoutCheck("chord.add")
+            let add = Button { editing = SavedShortcut(target: target) } label: {
+                Label("添加快捷键", systemImage: "plus").font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .foregroundStyle(palette.onAccent)
+                    .background(palette.accent, in: RoundedRectangle(cornerRadius: 14))
+                    .contentShape(Rectangle())
             }
-            .padding(.horizontal, 20).padding(.vertical, 14)
+            .buttonStyle(.plain).disabled(batch == nil || rows.count >= 48)
+            .accessibilityIdentifier("chord.add").measuredForLayoutCheck("chord.add")
+            Group {
+                if compact {
+                    HStack(spacing: 12) {
+                        editNotice(count: rows.count)
+                        Spacer(minLength: 0)
+                        add.frame(width: 160)
+                    }
+                } else {
+                    VStack(spacing: 10) {
+                        editNotice(count: rows.count)
+                        add
+                    }
+                }
+            }
+            .padding(.horizontal, 20).padding(.vertical, compact ? 4 : 14)
             .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private func editNotice(count: Int) -> some View {
+        if !notice.isEmpty {
+            Text(verbatim: notice).foregroundStyle(palette.warning).font(.callout)
+        } else if batch?.hasChanges == true {
+            Text("修改尚未保存").font(.footnote).foregroundStyle(palette.muted)
+        } else if count > 1 {
+            Text("按住右侧把手上下拖动排序").font(.footnote).foregroundStyle(palette.muted)
         }
     }
 
@@ -355,10 +438,13 @@ struct ShortcutButtonEditor: View {
                 Image(systemName: "command").font(.headline).foregroundStyle(palette.accent)
                     .frame(width: 38, height: 38).background(palette.tint, in: RoundedRectangle(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(verbatim: item.name.isEmpty ? "组合键" : item.name)
+                    Text(verbatim: item.title)
                         .font(.body.weight(.semibold)).foregroundStyle(palette.ink)
-                    Text(verbatim: item.summary).font(.subheadline.monospaced())
-                        .foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let mapping = item.mappingDetail {
+                        Text(verbatim: mapping).font(.subheadline.monospaced())
+                            .foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
@@ -376,12 +462,48 @@ struct ShortcutButtonEditor: View {
         catch { notice = error.localizedDescription }
     }
 
+    private func move(_ offsets: IndexSet, to destination: Int, in rows: [SavedShortcut]) {
+        guard editing == nil, rows.first?.target == target else { return }
+        do {
+            try batch?.move(fromOffsets: offsets, toOffset: destination, visible: rows)
+            notice = ""
+        } catch { notice = error.localizedDescription }
+    }
+
     private func save() {
         guard let batch else { return }
         do {
             if batch.hasChanges { shelf.data = try batch.commit(over: shelf.data) }
             dismiss()
         } catch { notice = error.localizedDescription }
+    }
+}
+
+/// Keep the grab area outside the editor button. List owns the drag and
+/// scrolling. A tap offers the same move without requiring a drag gesture.
+private struct ShortcutMoveHandle: View {
+    let title: String
+    let index: Int
+    let count: Int
+    let move: (Int) -> Void
+    @State private var options = false
+
+    var body: some View {
+        Image(systemName: "line.3.horizontal")
+            .font(.body.weight(.medium))
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+            .onTapGesture { options = true }
+            .accessibilityLabel(Text("移动\(title)"))
+            .accessibilityHint("按住拖动排序，或轻点选择上移或下移")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("chord.move")
+            .confirmationDialog("移动快捷键", isPresented: $options, titleVisibility: .visible) {
+                if index > 0 { Button("上移") { move(index - 1) } }
+                // List insertion offsets refer to positions before removal.
+                if index + 1 < count { Button("下移") { move(index + 2) } }
+                Button("取消", role: .cancel) {}
+            }
     }
 }
 
@@ -429,7 +551,8 @@ struct ShortcutComposer: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(spacing: 4) {
-                        TextField("名称（选填）", text: $draft.name)
+                        TextField("名称（选填）", text: $draft.name,
+                                  prompt: Text(verbatim: draft.keys.isEmpty ? "名称（选填）" : draft.automaticTitle))
                             .textFieldStyle(.plain).focused($enteringName)
                             .submitLabel(.done).onSubmit { enteringName = false }
                             .accessibilityLabel("快捷键名称").accessibilityIdentifier("chord.name")

@@ -279,6 +279,82 @@ final class TouchUITests: XCTestCase {
     }
 
     @MainActor
+    func testShortcutNamesAndDragOrderSurviveSaving() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--directory", "--sample-shortcuts"]
+        app.launch()
+        func tap(_ id: String) {
+            let button = app.buttons[id].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 6), "Missing \(id)")
+            if !button.isHittable { app.swipeUp() }
+            button.tap()
+        }
+        func check(_ expected: [String]) {
+            let query = app.buttons.matching(identifier: "chord.item")
+            let matches = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                let labels = query.allElementsBoundByIndex.map(\.label)
+                return labels.count == expected.count && zip(labels, expected).allSatisfy {
+                    $0.hasPrefix($1) && !$0.contains("组合键")
+                }
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [matches], timeout: 4), .completed,
+                           "Unexpected titles or order: \(query.allElementsBoundByIndex.map(\.label))")
+        }
+        func drag(_ from: Int, onto to: Int) {
+            let grips = app.descendants(matching: .any).matching(identifier: "chord.move")
+            let start = grips.element(boundBy: from), end = grips.element(boundBy: to)
+            XCTAssertTrue(start.isHittable && end.isHittable)
+            let center = CGVector(dx: 0.5, dy: 0.5)
+            let target = CGVector(dx: 0.5, dy: from < to ? 1 : 0)
+            start.coordinate(withNormalizedOffset: center).press(
+                forDuration: 0.8, thenDragTo: end.coordinate(withNormalizedOffset: target),
+                withVelocity: .slow, thenHoldForDuration: 0.45)
+        }
+        tap("home.settings")
+        tap("settings.shortcutList")
+        check(["Ctrl+C", "我的搜索", "Ctrl+V"])
+        drag(2, onto: 0)
+        check(["Ctrl+V", "Ctrl+C", "我的搜索"])
+        drag(1, onto: 2)
+        check(["Ctrl+V", "我的搜索", "Ctrl+C"])
+        tap("Mac")
+        check(["⌘+V", "右⌘+C"])
+        tap("chord.move")
+        tap("下移")
+        check(["右⌘+C", "⌘+V"])
+        app.buttons.matching(identifier: "chord.move").element(boundBy: 1).tap()
+        tap("上移")
+        check(["⌘+V", "右⌘+C"])
+        tap("chord.save")
+        tap("settings.shortcutList")
+        check(["Ctrl+V", "我的搜索", "Ctrl+C"])
+        // Reordering must not consume a tap on the row or prevent a swipe.
+        tap("chord.item")
+        tap("常用")
+        tap("chord.key.124")
+        tap("chord.done")
+        check(["Ctrl+→", "我的搜索", "Ctrl+C"])
+        let row = app.buttons.matching(identifier: "chord.item").element(boundBy: 1)
+        row.swipeLeft(velocity: .slow)
+        let remove = app.buttons["chord.swipeDelete"].firstMatch
+        if remove.waitForExistence(timeout: 1) { remove.tap() }
+        check(["Ctrl+→", "Ctrl+C"])
+        tap("chord.cancel")
+        tap("放弃修改")
+        tap("settings.shortcutList")
+        check(["Ctrl+V", "我的搜索", "Ctrl+C"])
+        app.terminate()
+        app.launchArguments = ["--rates", "--tablet-keys", "--keep-buttons"]
+        app.launch()
+        tap("工具栏")
+        tap("desktop.quickInput")
+        let buttons = app.buttons.matching(identifier: "desktop.savedKey")
+        XCTAssertTrue(buttons.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(buttons.allElementsBoundByIndex.map(\.label), ["Ctrl+V", "我的搜索", "Ctrl+C"])
+    }
+
+    @MainActor
     func testShortcutNameSurvivesKeyboardDismissalInSettings() throws {
         try checkShortcutKeyboard(fromDesktop: false)
     }
@@ -317,16 +393,25 @@ final class TouchUITests: XCTestCase {
         editor.typeText("Alpha")
         let board = app.keyboards.firstMatch
         XCTAssertTrue(board.waitForExistence(timeout: 4), "This test needs the iPad software keyboard")
+        XCTAssertFalse(board.frame.intersection(app.frame).isEmpty)
+        XCTAssertTrue(app.buttons["chord.hideKeyboard"].exists)
         let collapse = board.buttons.matching(NSPredicate(
             format: "label MATCHES[c] %@", ".*(hide keyboard|dismiss keyboard|隐藏键盘|收起键盘).*")).firstMatch
         if collapse.exists { collapse.tap() }
         else { board.coordinate(withNormalizedOffset: CGVector(dx: 0.965, dy: 0.91)).tap() }
-        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: board)
+        // UIKit may retain a zero-height keyboard node and local hardware-key
+        // focus after the software keyboard hides. Check actual screen coverage.
+        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            app.keyboards.allElementsBoundByIndex.allSatisfy {
+                !$0.exists || $0.frame.intersection(app.frame).isEmpty
+            }
+        }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 4), .completed)
         XCTAssertTrue(editor.exists, "Hiding the keyboard also dismissed the editor")
         XCTAssertEqual(editor.value as? String, "Alpha")
         XCTAssertFalse(app.buttons["chord.done"].isEnabled)
         tap("chord.key.59")
+        XCTAssertFalse(app.buttons["chord.hideKeyboard"].exists)
         editor.tap()
         editor.typeText("B\n")
         XCTAssertTrue(editor.exists)

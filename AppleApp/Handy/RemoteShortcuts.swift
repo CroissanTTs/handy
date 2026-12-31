@@ -120,7 +120,7 @@ struct RemoteShortcutItems: View {
         if !buttons.isEmpty {
             Section("我的快捷按钮") {
                 ForEach(buttons) { item in
-                    Button(item.name.isEmpty ? item.summary : item.title + "  " + item.summary) {
+                    Button(item.menuTitle) {
                         play(item)
                     }
                     .disabled(!item.available(legacyMac: legacyMac))
@@ -264,7 +264,9 @@ struct MobileShortcutPanel: View {
                     VStack(spacing: 2) {
                         Text(verbatim: item.title).font(.callout.weight(.semibold))
                         if !available { Text("当前连接不支持").font(.caption) }
-                        else if !item.name.isEmpty { Text(verbatim: item.summary).font(.caption) }
+                        else if !item.name.isEmpty, let mapping = item.mappingDetail {
+                            Text(verbatim: mapping).font(.caption)
+                        }
                     }
                     .lineLimit(2).minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity, minHeight: 54)

@@ -2593,6 +2593,7 @@ struct MacEntryCheck {
     }
 
     private static func checkSavedShortcuts() throws {
+        try checkShortcutOrdering()
         let suite = "HandyButtons." + UUID().uuidString
         guard let prefs = UserDefaults(suiteName: suite) else { throw Failure("Shortcut preferences") }
         defer { prefs.removePersistentDomain(forName: suite) }
@@ -2616,7 +2617,7 @@ struct MacEntryCheck {
         command.toggle(49)
         command.toggle(55)
         let search = PCKeys.chord([91, 0x139])
-        guard decoded == [button], command.events(mac: true) == search, !command.title.isEmpty,
+        guard decoded == [button], command.events(mac: true) == search, command.title == "⌘+空格",
               (try? SavedShortcut.updating(stored, original: nil, with: button)) == nil,
               (try? SavedShortcut.updating(stored, original: command, with: nil)) == nil,
               (try? SavedShortcut.updating(Data([1]), original: nil, with: command)) == nil,
@@ -2654,6 +2655,47 @@ struct MacEntryCheck {
         guard !remote.sendSavedShortcut(button, generation: generation), sink.inputs == arrow + search,
               !window.isVisible else { throw Failure("Stale shortcut callback") }
         print("Offline chord choices, saved buttons, key-up order, target changes and focus checks passed")
+    }
+
+    private static func checkShortcutOrdering() throws {
+        let copy = SavedShortcut(target: .windows, keys: [59, 8])
+        let named = SavedShortcut(target: .windows, name: "搜索", keys: [59, 3])
+        let paste = SavedShortcut(target: .windows, keys: [59, 9])
+        let mac = SavedShortcut(target: .mac, keys: [55, 9])
+        let right = SavedShortcut(target: .mac, keys: [54, 8])
+        let original = [copy, mac, named, right, paste]
+        let data = try JSONEncoder().encode(original)
+        guard original.map(\.title) == ["Ctrl+C", "⌘+V", "搜索", "右⌘+C", "Ctrl+V"],
+              SavedShortcut(target: .windows, keys: [59, 56, 1]).title == "Ctrl+Shift+S",
+              SavedShortcut(target: .mac, keys: [58, 55, 53]).title == "⌥+⌘+Esc",
+              SavedShortcut(target: .windows, keys: [36]).title == "Enter",
+              SavedShortcut(target: .windows, keys: [62, 9]).title != paste.title,
+              SavedShortcut(target: .windows, keys: [83]).title != SavedShortcut(target: .windows, keys: [18]).title
+        else { throw Failure("Automatic shortcut titles") }
+        let win = [copy, named, paste]
+        var batch = try ShortcutEdits(data)
+        try batch.move(fromOffsets: IndexSet(integer: 0), toOffset: 3, visible: win)
+        guard batch.items == [named, mac, paste, right, copy], batch.hasChanges,
+              try SavedShortcut.decode(data) == original,
+              (try? batch.move(fromOffsets: IndexSet(integer: 2), toOffset: 0, visible: win)) == nil,
+              (try? batch.commit(over: Data())) == nil else { throw Failure("Stale or cross-platform shortcut move") }
+        try batch.move(fromOffsets: IndexSet(integer: 2), toOffset: 0, visible: [named, paste, copy])
+        guard !batch.hasChanges, try batch.commit(over: data) == data,
+              (try? batch.move(fromOffsets: IndexSet(integer: 3), toOffset: 0, visible: win)) == nil,
+              (try? batch.move(fromOffsets: IndexSet(integer: 1), toOffset: 4, visible: win)) == nil,
+              batch.items == original else { throw Failure("Shortcut move bounds or undo") }
+        try batch.move(fromOffsets: IndexSet([0, 1]), toOffset: 3, visible: win)
+        try batch.move(fromOffsets: IndexSet(integer: 1), toOffset: 0, visible: [mac, right])
+        var cleared = named
+        cleared.name = "  \n "
+        try batch.apply(cleared, replacing: named)
+        let saved = try batch.commit(over: data)
+        let restored = try ShortcutEdits(saved)
+        guard restored.items.map(\.title) == ["Ctrl+V", "右⌘+C", "Ctrl+C", "⌘+V", "Ctrl+F"],
+              restored.items.last?.name == "", restored.items.last?.id == named.id,
+              restored.items.first?.events(mac: false) == paste.events(mac: false)
+        else { throw Failure("Saved shortcut order, identity or automatic title") }
+        print("Automatic shortcut titles, platform-local ordering, stale moves, undo and storage passed")
     }
 
     private final class DirectoryDefaults: UserDefaults {
