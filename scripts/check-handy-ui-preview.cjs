@@ -16,7 +16,7 @@ async function run(){
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
   await page.goto(sheet)
   const checkDefaultSheet=async()=>{
-    assert.equal(await page.inputValue("#build"),"99")
+    assert.equal(await page.inputValue("#build"),"100")
     assert.equal(await page.inputValue("#suite"),"rc40a39")
   }
   await checkDefaultSheet()
@@ -33,11 +33,11 @@ async function run(){
   }
   const predecessors=[90,89,88,87,86,85,84,83,82,81,80,79,78,75]
   const apple92=['92',...[91,...predecessors].map(n=>'92mac'+n),...predecessors.map(n=>n+'mac92')]
-  for(const release of [99,98,97,96]){
+  for(const release of [100,99,98,97,96]){
     const flag='--apple'+release
     if(process.argv.length!==2&&!process.argv.includes(flag))continue
     const latest=String(release)
-    const previous=release===99?[98,97,96,95,94]:release===98?[97,96,95,94]:release===97?[96,95,94]:[95,94,92]
+    const previous=release>=97?Array.from({length:release-94},(_,i)=>release-1-i):[95,94,92]
     for(const build of [latest,...previous.flatMap(n=>[latest+'mac'+n,n+'mac'+latest]),'95mac94']){
       const [mobile,mac=mobile]=build.split('mac').map(Number)
       for(const route of routes75){
@@ -52,6 +52,13 @@ async function run(){
         assert.deepEqual(bad,[],build+' '+route+' '+bad.join(', '))
         assert.equal(current.ids.includes('overlay99'),mobile99,build+' '+route)
         assert.equal(current.ids.includes('tools99'),mobile99)
+        assert.equal(current.ids.includes('keyVideo100'),route!=='macpc'&&controller>=100)
+        if(release>=100&&route!=='androidpc'){
+          const selected=route==='phone'||route==='pad'?build:route==='phonepc'||route==='padpc'?mobile:mac
+          assert(current.key.endsWith('-'+selected+(route==='phone'||route==='pad'?'':'-'+route)),current.key)
+          if(String(selected).includes('mac'))assert(current.version.includes(mobile+' · Mac '+mac),current.version)
+          else assert(current.version.includes((route==='androidmac'?'Mac ':'Apple ')+selected),current.version)
+        }
         assert.equal(current.ids.includes('return99'),controller>=99)
         assert.equal(current.ids.includes('document99'),host&&mac>=99)
         if(latestPair&&route.includes('pc'))assert.match(current.version,/Windows 0\.15 RC 40\b/)
@@ -79,6 +86,7 @@ async function run(){
       }
     }
     const items=[['padpc','switch96'],['pcmac','scroll96'],['phone','switch96']]
+    if(release>=100)items.push(['padpc','keyVideo100'],['phone','keyVideo100'])
     if(release>=97)items.push(['pad','slowVideo97'])
     if(release>=99)items.push(['padpc','pages40'],['padpc','overlay99'],['phone','tools99'],['macpc','return99'],['androidmac','document99'])
     if(release>=98)items.push(['pcmac','winKeys37'],['macpc','viewerMemory98'],['pad','hostMemory98'])

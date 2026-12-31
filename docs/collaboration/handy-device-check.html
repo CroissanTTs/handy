@@ -109,6 +109,13 @@ footer{padding:20px 2px}
 <div class="title"><h1>真机功能验收</h1>
 <div class="selectors">
  <select id="build" aria-label="Apple 构建">
+ <option value="100">Apple 100</option>
+ <option value="100mac99">移动 100 · Mac 99</option><option value="99mac100">移动 99 · Mac 100</option>
+ <option value="100mac98">移动 100 · Mac 98</option><option value="98mac100">移动 98 · Mac 100</option>
+ <option value="100mac97">移动 100 · Mac 97</option><option value="97mac100">移动 97 · Mac 100</option>
+ <option value="100mac96">移动 100 · Mac 96</option><option value="96mac100">移动 96 · Mac 100</option>
+ <option value="100mac95">移动 100 · Mac 95</option><option value="95mac100">移动 95 · Mac 100</option>
+ <option value="100mac94">移动 100 · Mac 94</option><option value="94mac100">移动 94 · Mac 100</option>
  <option value="99">Apple 99</option>
  <option value="99mac98">移动 99 · Mac 98</option><option value="98mac99">移动 98 · Mac 99</option>
  <option value="99mac97">移动 99 · Mac 97</option><option value="97mac99">移动 97 · Mac 99</option>
@@ -548,16 +555,18 @@ const suite90='rc31a34'
 const suite89='rc29a34'
 const pairedSuites=new Set([...availableSuites].filter(id=>/^rc(?:28|29|30|31|32|33|34|35|37|38|40)a\d{2}$/.test(id)))
 const mixedBuild=build=>availableBuilds.has(build)&&build.includes('mac')
+const mobileBuild=value=>value.split('mac')[0]
+const macBuild=value=>value.split('mac').slice(-1)[0]
 function buildKey(id,selection=$('build').value){
- if(id.startsWith('android'))return selection.slice(-2)
+ if(id.startsWith('android'))return macBuild(selection)
  if(!mixedBuild(selection)||id==='phone'||id==='pad')return selection
- return mobileRoute(id)?selection.slice(0,2):selection.slice(-2)
+ return mobileRoute(id)?mobileBuild(selection):macBuild(selection)
 }
 function receiveStages(id,selection=$('build').value){
- return !id.startsWith('android')&&id!=='pcmac'&&Number(buildKey(id,selection).slice(0,2))>=82
+ return !id.startsWith('android')&&id!=='pcmac'&&Number(mobileBuild(buildKey(id,selection)))>=82
 }
 function cappedController(id,selection=$('build').value){
- return receiveStages(id,selection)&&Number(buildKey(id,selection).slice(0,2))>=83
+ return receiveStages(id,selection)&&Number(mobileBuild(buildKey(id,selection)))>=83
 }
 function videoFields(id,selection,rc25=suite25()){
  if(rc25&&id==='pcmac')return {...commonVideo,...pcMetrics}
@@ -567,7 +576,7 @@ function videoFields(id,selection,rc25=suite25()){
 }
 function hasScrollInput(id,selection=$('build').value,rc23=suite23()){
  if(id.startsWith('android'))return rc23
- return ['phone','pad','phonepc','padpc','macpc'].includes(id)&&Number(buildKey(id,selection).slice(0,2))>=78
+ return ['phone','pad','phonepc','padpc','macpc'].includes(id)&&Number(mobileBuild(buildKey(id,selection)))>=78
 }
 function scrollKey(id){
  const mode=$('scrollMode').value
@@ -579,7 +588,7 @@ function scrollLabel(){
    (hasScrollInput(id)?' · 双指'+$('inputMode').selectedOptions[0].textContent:'')
 }
 const release51=()=>$('build').value.endsWith('51')
-const supportsRC8=()=>Number($('build').value.slice(-2))>=52
+const supportsRC8=()=>Number(macBuild($('build').value))>=52
 const currentBuilds=()=>release51()||supportsRC8()
 const defaultPC=()=>{
  const newest=Math.max(...$('build').value.split('mac').map(Number))
@@ -651,7 +660,7 @@ function version(id){
  const android=suite28()?'Android 0.15 RC '+recentAndroid():android22()?'Android 0.15 RC 22':suite27()?'Android 0.15 RC 21':suite26()?'Android 0.15 RC 20':suite25()?'Android 0.15 RC 17':suite24()?'Android 0.15 RC 16':suite23()?'Android 0.15 RC 14':android13()?'Android 0.15 RC 13':suite22()?'Android 0.15 RC 12':android11()?'Android 0.15 RC 11':suite21()?'Android 0.15 RC 10':suite20()?'Android 0.15 RC 9':suite15()?'Android 0.15 RC 8':suite14()?'Android 0.15 RC 7':suite12()?'Android 0.15 RC 6':suite9()?'Android 0.15 RC 5':suite6()?'Android 0.15 RC 4':currentSuite(id)?'Android 0.15 RC 3':'Android 0.14 RC 2'
  if(id==='androidpc')return android+' · '+windows
  if(id==='androidmac')return android+' · Mac '+build
- if(mixedBuild(build))return (id==='pad'?'iPad':'iPhone')+' '+build.slice(0,2)+' · Mac '+build.slice(-2)
+ if(mixedBuild(build))return (id==='pad'?'iPad':'iPhone')+' '+mobileBuild(build)+' · Mac '+macBuild(build)
  return 'Apple '+build+(id.includes('pc')?' · '+windows:'')
 }
 const mobileRoute=id=>!['macpc','pcmac'].includes(id)
@@ -661,8 +670,8 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
  const macHost=['phone','pad','pcmac','androidmac'].includes(id)
  const pair=buildKey(id,selection)
  const mixed=mixedBuild(pair)
- const build=Number(pair.slice(0,2))
- const hostBuild=mixed?Number(pair.slice(-2)):build
+ const build=Number(mobileBuild(pair))
+ const hostBuild=mixed?Number(macBuild(pair)):build
  const extendedKeys=!android&&(macHost?hostBuild>=68&&(id==='pcmac'?rc19:build>=68):build>=68&&rc19)
  const legacyKeys=macHost&&hostBuild<68&&!android&&(id==='pcmac'?rc19:build>=68)
  const tablet=id.startsWith('pad')&&build>=53
@@ -695,6 +704,9 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
  const required=[
  ...(!macHost&&windowsBuild>=40?[
    ['pages40','重复文字翻页','打开有重复行的长文档。先慢滚，再快速翻页，停住后向反方向滚动。对照原文核对行序、小字、残影和停顿。分别记录首段和后续滚动的帧间隔与流量。',true]
+ ]:[]),
+ ...(appleMobile&&build>=100?[
+   ['keyVideo100','播放视频时展开电脑键盘','在测试桌面播放全屏视频，连续八轮打开电脑键盘、切到功能栏、收起、展开、关闭。观察画面是否停住。再用空白文档试按组合键，向左滑到最右一列，旋转屏幕后滚到最后一排。确认滑动不误输入、按键不重复、关闭后不再发送。',true]
  ]:[]),
  ...(appleMobile&&build>=99?[
    ['overlay99','控制中心和后台','在桌面双指缩放。拉下控制中心，先在 1 秒内返回，再停留 3 秒返回。最后回主屏幕停留 15 秒再回来。分别记录看到新画面、可以操作的等待时间。确认没有误触或重复授权。',true],
@@ -1291,7 +1303,7 @@ function saved(key) {
  for(const id of Object.keys(routes)){
   const pair=key.match(/^handy-check-w(28|29|30|31|32|33|34|35|37|38|40)a(\d{2})-/)
   if(pair&&!pairedSuites.has('rc'+pair[1]+'a'+pair[2]))continue
-  const current=key.match(/^handy-check-(?:w[45]a3|w[678]a4|w9a5|w12a6|w14a7|w1[56789]a8|w20a9|w21a1[01]|w22a1[23]|w23a14|w24a16|w25a17|w26a20|w27a2[12]|w(?:28|29|30|31|32|33|34|35|37|38|40)a\d{2})-(?:(47|[5-9][0-9])-)?([a-z]+)$/)
+  const current=key.match(/^handy-check-(?:w[45]a3|w[678]a4|w9a5|w12a6|w14a7|w1[56789]a8|w20a9|w21a1[01]|w22a1[23]|w23a14|w24a16|w25a17|w26a20|w27a2[12]|w(?:28|29|30|31|32|33|34|35|37|38|40)a\d{2})-(?:(47|[5-9][0-9]|[1-9]\d{2})-)?([a-z]+)$/)
   if(current){
    if(current[2]!==id)continue
   }else{
@@ -1458,7 +1470,7 @@ function report(changed=false){
 function render(previousPeer=null){
  const id=$('route').value,data=current(id),android=id.startsWith('android')
  for(const option of $('build').options)option.textContent=(id==='androidpc'?'对照 ':'')+
-  (mixedBuild(option.value)?'移动 '+option.value.slice(0,2)+' · Mac '+option.value.slice(-2):'Apple '+option.value)
+  (mixedBuild(option.value)?'移动 '+mobileBuild(option.value)+' · Mac '+macBuild(option.value):'Apple '+option.value)
  const legacyChoice=['49','47mac49'].includes($('build').value)
  $('suite').hidden=!legacyChoice&&!currentBuilds()
  for(const choice of $('suite').options){
@@ -1490,12 +1502,12 @@ function render(previousPeer=null){
  const currentBuild=buildKey(id)
  const target=id.endsWith('pc')?'windows':'mac'
  $('keyboardCheck').href='handy-keyboard-check.html#'+target
- const latest=Number(currentBuild.slice(0,2))>=49
- const newMac=Number(currentBuild.slice(-2))>=49
+ const latest=Number(mobileBuild(currentBuild))>=49
+ const newMac=Number(macBuild(currentBuild))>=49
  const rc=suite28()?'0.15 RC '+pairedWindows():suite27()?'0.15 RC 27':suite26()?'0.15 RC 26':suite25()?'0.15 RC 25':suite24()?'0.15 RC 24':suite23()?'0.15 RC 23':suite22()?'0.15 RC 22':suite21()?'0.15 RC 21':suite20()?'0.15 RC 20':suite19()?'0.15 RC 19':suite18()?'0.15 RC 18':suite17()?'0.15 RC 17':suite16()?'0.15 RC 16':suite15()?'0.15 RC 15':suite14()?'0.15 RC 14':suite12()?'0.15 RC 12':suite9()?'0.15 RC 9':suite8()?'0.15 RC 8':suite7()?'0.15 RC 7':suite6()?'0.15 RC 6':windows5(id)?'0.15 RC 5':currentSuite(id)?'0.15 RC 4':latest?'0.15 RC 1':'0.14 RC 1'
  const windows=latest||currentSuite(id)?'在 Windows '+rc+' 完整版的「共享本机」核对接收地址，按需点「扫码配对」。':
   '在 Windows 0.14 RC 1 完整版点「开始接收」。'
- const autoReceive=Number(currentBuild.slice(-2))>=55
+ const autoReceive=Number(macBuild(currentBuild))>=55
  const mac=autoReceive?'在 Mac 的「共享本机」确认自动接收与系统权限。若已手动停止，请重新开始接收。':'在 Mac 的「'+(newMac?'共享本机':'共享此 Mac')+'」中按需开启主屏幕与键鼠。'
  const androidSteps='在 Android '+(suite28()?'0.15 RC '+recentAndroid():android22()?'0.15 RC 22':suite27()?'0.15 RC 21':suite26()?'0.15 RC 20':suite25()?'0.15 RC 17':suite24()?'0.15 RC 16':suite23()?'0.15 RC 14':android13()?'0.15 RC 13':suite22()?'0.15 RC 12':android11()?'0.15 RC 11':suite21()?'0.15 RC 10':suite20()?'0.15 RC 9':suite15()?'0.15 RC 8':suite14()?'0.15 RC 7':suite12()?'0.15 RC 6':suite9()?'0.15 RC 5':suite6()?'0.15 RC 4':currentSuite(id)?'0.15 RC 3':'0.14 RC 2')+' 的「我的电脑」选择测试主机，点「'+(suite21()?'连接桌面':'桌面')+'」。使用常规连接，保持主机分辨率。'
  if(android){
@@ -1507,7 +1519,7 @@ function render(previousPeer=null){
   $('guide').textContent=mac+(autoReceive?'':'点「开始接收」。')+'使用 Windows '+rc+' 正式查看端。'
  }else{
   $('guide').textContent=mac+
-   (autoReceive?'':Number(currentBuild.slice(-2))>=48?'首次可点「接收并显示二维码」，已有地址可直接「开始接收」。':'点「开始接收」后可显示添加设备二维码。')+
+   (autoReceive?'':Number(macBuild(currentBuild))>=48?'首次可点「接收并显示二维码」，已有地址可直接「开始接收」。':'点「开始接收」后可显示添加设备二维码。')+
    '在移动端核对目标，使用「显示与控制」和'+(latest?'「自动均衡」4096 kbps。':'「自动」。')+'测试图不能代替主屏幕验收。'
  }
  $('inputModeField').hidden=!hasScrollInput(id)
@@ -1580,7 +1592,7 @@ for(const [selector,fields] of [...modeFields,['inputMode',scrollMetrics]])$(sel
  report()
 }
 function openBuild(){
- const match=location.hash.match(/^#apple(\d{2}(?:mac\d{2})?)(?:-(phone|pad|phonepc|padpc|macpc|pcmac|androidpc|androidmac))?(-previous|-rc\d{1,2}(?:a\d{2})?)?$/)
+ const match=location.hash.match(/^#apple(\d{2,3}(?:mac\d{2,3})?)(?:-(phone|pad|phonepc|padpc|macpc|pcmac|androidpc|androidmac))?(-previous|-rc\d{1,2}(?:a\d{2})?)?$/)
  const requested=match&&availableBuilds.has(match[1])&&
   (!match[3]||match[3]==='-rc4'||availableSuites.has(match[3].slice(1)))?match:null
  if(requested)$('build').value=requested[1]
