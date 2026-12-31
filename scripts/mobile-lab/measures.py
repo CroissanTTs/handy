@@ -370,7 +370,7 @@ def pc_video_window(strategy, units, captures, client, down, up, feedback, peak,
                        max_callback_gap_ms=round(max(callback_gaps), 2),
                        callback_stalls_40ms=sum(gap > 40 for gap in callback_gaps),
                        capture_callback_ms=stats(1000*(t-starts[n]) for n, t in zip(ids, times) if lo <= t < hi))
-            if {'keyboard_at', 'keyboard_transitions', 'footprint_bytes'} & client.keys():
+            if {'keyboard_at', 'keyboard_transitions', 'keyboard_layout_ms', 'footprint_bytes'} & client.keys():
                 row['keyboard'] = keyboard_samples(client, True)
                 row['keyboard']['transitions'] = keyboard_windows(client.get('keyboard_at'), times)
             return row
@@ -674,11 +674,15 @@ def keyboard_windows(actions, frames):
 def keyboard_samples(client, cycling):
     transitions = client.get('keyboard_transitions')
     samples = client.get('footprint_bytes')
+    layouts = client.get('keyboard_layout_ms')
     if (type(transitions) is not int or transitions != (40 if cycling else 0)
+            or not isinstance(layouts, list) or len(layouts) != transitions
+            or any(type(n) not in (int, float) or not 0 < n < 200 for n in layouts)
             or not isinstance(samples, list) or len(samples) != 9
             or any(type(n) is not int or n <= 0 for n in samples)):
         raise ValueError('incomplete keyboard or footprint evidence')
-    return dict(cycles=transitions // 5, sampled_mib=[round(n / 1048576, 2) for n in samples])
+    return dict(cycles=transitions // 5, sampled_mib=[round(n / 1048576, 2) for n in samples],
+                open_layout_ms=[round(n, 2) for n in layouts[::5]])
 
 
 def video_clicks(sent, applied, markers, starts, callbacks, packets, lo, hi):

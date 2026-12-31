@@ -261,6 +261,15 @@ final class HiddenLink {
         guard remote.keyboardDock == target, remote.desktopPointerEnabled else { throw LabError.invalid }
     }
 
+    private func keyboardMounted(in view: UIView) -> Bool {
+        if let board = view as? KeyboardSurface.Scroller {
+            return board.isUserInteractionEnabled && board.bounds.height > 0 && board.subviews.contains {
+                $0.accessibilityIdentifier == "computer.key.36" && $0.bounds.width >= 44
+            }
+        }
+        return view.subviews.contains { keyboardMounted(in: $0) }
+    }
+
     // Observe the application's real publisher, including coalescing on the
     // main actor. A hidden app has no refresh clock or presentation samples.
     private func video(_ remote: Remote, folder: URL, leaf: String, size: CGSize,
@@ -268,7 +277,7 @@ final class HiddenLink {
         var times = [Double](), ids = [UInt32](), terminal = [UInt32]()
         let clicks = try clickEcho ? LabVideoClicks() : nil
         let cycleKeyboard = ProcessInfo.processInfo.environment["LAB_CYCLE_KEYBOARD"] == "1"
-        var footprints = [UInt64](), transitions = [Double]()
+        var footprints = [UInt64](), transitions = [Double](), layouts = [Double]()
         var invalid = false
         let subscription = remote.displayFrames.updates.compactMap { $0 }.sink { frame in
             guard frame.includesPixels else { return }
@@ -307,8 +316,18 @@ final class HiddenLink {
                 let index = event % docks.count
                 if cycleKeyboard {
                     step = "keyboard change \(transitions.count)"
-                    transitions.append(labClock())
+                    let changed = labClock()
+                    transitions.append(changed)
                     try cycle(remote, target: docks[index])
+                    // Hidden windows don't run a display pass. Give SwiftUI
+                    // a run-loop turn, then include layout in the 200 ms window.
+                    step = "keyboard layout \(event)"
+                    repeat {
+                        try await Task.sleep(nanoseconds: 4_000_000)
+                        root.layoutIfNeeded()
+                        guard labClock() - changed < 0.2 else { throw LabError.invalid }
+                    } while index == 0 && !keyboardMounted(in: root)
+                    layouts.append((labClock() - changed) * 1000)
                 }
                 guard remote.desktopPointerEnabled else { throw LabError.invalid }
                 step = "video scheduling"
@@ -320,6 +339,10 @@ final class HiddenLink {
                     try await LabVideoClicks.waitForSlot(event, from: start)
                 }
                 guard !cycleKeyboard || remote.keyboardDock == docks[index] else { throw LabError.invalid }
+                if cycleKeyboard, index == 0 || index == docks.count - 1 {
+                    step = "keyboard mounted state \(event)"
+                    guard keyboardMounted(in: root) == (index == 0) else { throw LabError.invalid }
+                }
                 if index == docks.count - 1 { footprints.append(try footprint()) }
             }
         }
@@ -335,7 +358,7 @@ final class HiddenLink {
                         "controller_decode": snapshot.decoded.map { [$0[1], $0[0], $0[2]] },
                         "click_sent": clicks.sent, "click_markers": clicks.markers,
                         "keyboard_transitions": transitions.count, "keyboard_at": transitions,
-                        "footprint_bytes": footprints,
+                        "footprint_bytes": footprints, "keyboard_layout_ms": layouts,
                         "fallback": metrics.videoFallback], to: folder.appendingPathComponent("mobile.json"))
             return
         }
@@ -351,6 +374,7 @@ final class HiddenLink {
         if cycleKeyboard {
             report["keyboard_at"] = transitions
             report["keyboard_transitions"] = transitions.count
+            report["keyboard_layout_ms"] = layouts
             report["footprint_bytes"] = footprints
         }
         try output(report, to: folder.appendingPathComponent("mobile.json"))

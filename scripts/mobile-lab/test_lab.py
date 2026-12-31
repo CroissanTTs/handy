@@ -549,12 +549,17 @@ class Measurements(unittest.TestCase):
 
     def test_hidden_keyboard_counts_all_rounds_and_checks_memory_before_comparing(self):
         from measures import keyboard_samples
-        sample = dict(keyboard_transitions=40, footprint_bytes=[(38+i)*1048576 for i in range(9)])
+        sample = dict(keyboard_transitions=40, keyboard_layout_ms=[12.25]*40,
+                      footprint_bytes=[(38+i)*1048576 for i in range(9)])
         result = keyboard_samples(sample, True)
         self.assertEqual(result['sampled_mib'], [38, 39, 40, 41, 42, 43, 44, 45, 46])
         self.assertEqual(result['cycles'], 8)
-        self.assertEqual(keyboard_samples(dict(sample, keyboard_transitions=0), False)['cycles'], 0)
+        self.assertEqual(result['open_layout_ms'], [12.25]*8)
+        self.assertEqual(keyboard_samples(dict(sample, keyboard_transitions=0, keyboard_layout_ms=[]), False)['cycles'], 0)
         for change in (dict(keyboard_transitions=39), dict(keyboard_transitions=False),
+                       dict(keyboard_layout_ms=None), dict(keyboard_layout_ms=[5]*39),
+                       dict(keyboard_layout_ms=[True]*40), dict(keyboard_layout_ms=[float('nan')]*40),
+                       dict(keyboard_layout_ms=[0]*40), dict(keyboard_layout_ms=[201]*40),
                        dict(footprint_bytes=[1] * 8), dict(footprint_bytes=[0] * 9),
                        dict(footprint_bytes=[True] * 9), dict(footprint_bytes=None)):
             with self.assertRaises(ValueError):
@@ -1367,7 +1372,8 @@ class Measurements(unittest.TestCase):
         self.assertEqual(measure(shifted)['max_callback_gap_ms'], 146)
         self.assertEqual(measure(shifted)['max_decode_gap_ms'], 100)
         self.assertEqual(measure(shifted)['max_gap_ms'], 100)
-        cycling = dict(hidden, keyboard_transitions=40, keyboard_at=[51.7+i*.393 for i in range(40)],
+        cycling = dict(hidden, keyboard_transitions=40, keyboard_layout_ms=[11]*40,
+                       keyboard_at=[51.7+i*.393 for i in range(40)],
                        footprint_bytes=[10*1048576]*9)
         self.assertEqual(measure(cycling)['keyboard']['transitions']['open']['over_40ms'], 8)
         self.assertEqual(measure(cycling)['keyboard']['sampled_mib'], [10]*9)
