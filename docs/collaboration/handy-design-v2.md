@@ -12,7 +12,7 @@
 
 **101 列表原稿**　[平板竖向](handy-design-v2.html#edits) · [平板横向](handy-design-v2.html#editswide) · [手机竖屏](handy-design-v2.html#editsphone) · [手机横屏](handy-design-v2.html#editsside)。按住行尾三横线拖动，轻点可逐项移动。短横屏把平台切换移入顶栏，提示和添加按钮并排。编辑区尺寸、热区与禁用规则见 [M19](handy-design-v2-controls.md#m19)。同一份原稿用于 Windows 与 Android 的交互核对，实作状态按各端回执记录。
 
-Windows RC 41 与 Android RC 40 已在对应端实现自动命名与排序。Windows 控制 Mac 时，按已生效的键位映射生成名称。显式指定的 Control 仍是 Control。右侧标识不可省略。符号和文字按键盘显示，不能从显示文本反向生成控制事件。见[首次跨端复核](handy-101-parity.md)。
+Windows RC 41 与 Android RC 40 已实现自动命名与排序。Android RC 42 进一步对照上述四个窗口尺寸，包括短横屏布局和旋转后保留草稿。Windows 控制 Mac 时，按已生效的键位映射生成名称。显式指定的 Control 仍是 Control。右侧标识不可省略。符号和文字按键盘显示，不能从显示文本反向生成控制事件。见[首次跨端复核](handy-101-parity.md)。
 
 ## 101 的恢复预览（M11、M27）
 

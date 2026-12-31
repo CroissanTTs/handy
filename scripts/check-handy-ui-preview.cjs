@@ -17,7 +17,7 @@ async function run(){
   await page.goto(sheet)
   const checkDefaultSheet=async()=>{
     assert.equal(await page.inputValue("#build"),"101")
-    assert.equal(await page.inputValue("#suite"),"rc41a40")
+    assert.equal(await page.inputValue("#suite"),"rc41a42")
   }
   await checkDefaultSheet()
   const routes75=['androidmac','pcmac','phone','pad','androidpc','macpc','phonepc','padpc']
@@ -26,7 +26,7 @@ async function run(){
   const openRelease = async(build,route,suite='rc23a14')=>{
     await page.goto(sheet+'#apple'+build+'-'+route+(suite?'-'+suite:''))
     const newest=Math.max(...build.split('mac').map(Number))
-    const expected=suite||(newest>=101?'rc41a40':newest>=99?'rc40a39':newest>=98?'rc37a38':newest>=95?'rc35a38':newest>=93?'rc33a37':newest>=90?'rc31a34':newest>=89?'rc29a34':newest>=88?'rc29a31':newest>=87?'rc29a29':newest>=86?'rc28a25':newest>=85?'rc27a22':newest>=84?'rc26a20':newest>=83?'rc25a17':newest>=81?'rc24a16':newest>=79?'rc23a14':'rc22a13')
+    const expected=suite||(newest>=101?'rc41a42':newest>=99?'rc40a39':newest>=98?'rc37a38':newest>=95?'rc35a38':newest>=93?'rc33a37':newest>=90?'rc31a34':newest>=89?'rc29a34':newest>=88?'rc29a31':newest>=87?'rc29a29':newest>=86?'rc28a25':newest>=85?'rc27a22':newest>=84?'rc26a20':newest>=83?'rc25a17':newest>=81?'rc24a16':newest>=79?'rc23a14':'rc22a13')
     await page.waitForFunction(([b,r,s])=>$('build').value===b&&$('route').value===r&&$('suite').value===s,[build,route,expected])
     return page.evaluate(id=>({ids:[...document.querySelectorAll('#list [data-id]')].map(el=>el.dataset.id),
       key:storeKey(id),version:version(id),input:!$('inputModeField').hidden}),route)
@@ -47,7 +47,7 @@ async function run(){
         const latestPair=Math.max(mobile,mac)>=99
         const paired101=Math.max(mobile,mac)>=101
         const viewer101=controller>=101||paired101&&(route.startsWith('android')||route==='pcmac')
-        const expected=await openRelease(build,route,paired101?'rc41a40':latestPair?'rc40a39':recent?'rc37a38':'rc35a38')
+        const expected=await openRelease(build,route,paired101?'rc41a42':latestPair?'rc40a39':recent?'rc37a38':'rc35a38')
         const current=await openRelease(build,route,'')
         assert.equal(current.key,expected.key)
         const mobile99=route!=='macpc'&&controller>=99
@@ -58,6 +58,7 @@ async function run(){
         assert.equal(current.ids.includes('shortcutName101'),viewer101,build+' '+route)
         assert.equal(current.ids.includes('shortcutOrder101'),viewer101,build+' '+route)
         assert.equal(current.ids.includes('macPreview41'),host&&viewer101)
+        assert.equal(current.ids.includes('shortLayout42'),paired101&&route.startsWith('android'))
         if(release>=100&&route!=='androidpc'){
           const selected=route==='phone'||route==='pad'?build:route==='phonepc'||route==='padpc'?mobile:mac
           assert(current.key.endsWith('-'+selected+(route==='phone'||route==='pad'?'':'-'+route)),current.key)
@@ -70,6 +71,10 @@ async function run(){
         assert.equal(current.ids.includes('pages40'),latestPair&&!host)
         if(latestPair){
           if(paired101){
+            const sameWindows=await openRelease(build,route,'rc41a40')
+            assert.equal(sameWindows.key===current.key,!route.startsWith('android'),build+' '+route)
+            assert(!sameWindows.ids.includes('shortLayout42'))
+            assert.equal(sameWindows.ids.includes('shortcutName101'),viewer101)
             const previousPair=await openRelease(build,route,'rc40a39')
             assert.equal(previousPair.key===current.key,['phone','pad'].includes(route),route)
             assert.equal(previousPair.ids.includes('shortcutOrder101'),controller>=101)
@@ -80,7 +85,7 @@ async function run(){
           assert.equal(earlier.key===current.key,!route.includes('pc')&&!(paired101&&route==='androidmac'))
           if(route.includes('pc'))assert.match(earlier.version,/Windows 0\.15 RC 38\b/)
         }
-        if(latestPair&&route.startsWith('android'))assert.match(current.version,paired101?/Android 0\.15 RC 40\b/:/Android 0\.15 RC 39\b/)
+        if(latestPair&&route.startsWith('android'))assert.match(current.version,paired101?/Android 0\.15 RC 42\b/:/Android 0\.15 RC 39\b/)
         assert.equal(current.ids.includes('switch96'),controller>=96)
         assert.equal(current.ids.includes('scroll96'),host&&mac>=96)
         assert.equal(current.ids.includes('slowVideo97'),host&&mac>=97)
@@ -99,7 +104,7 @@ async function run(){
     const items=[['padpc','switch96'],['pcmac','scroll96'],['phone','switch96']]
     if(release>=101)items.push(['pad','shortcutName101'],['phonepc','shortcutOrder101'],['macpc','shortcutOrder101'],
       ['pcmac','shortcutName101'],['androidpc','shortcutOrder101'],['androidmac','macPreview41'],['pcmac','macPreview41'],
-      ['pad','macPreview41'],['phone','macPreview41'])
+      ['pad','macPreview41'],['phone','macPreview41'],['androidpc','shortLayout42'],['androidmac','shortLayout42'])
     if(release>=100)items.push(['padpc','keyVideo100'],['phone','keyVideo100'])
     if(release>=97)items.push(['pad','slowVideo97'])
     if(release>=99)items.push(['padpc','pages40'],['padpc','overlay99'],['phone','tools99'],['macpc','return99'],['androidmac','document99'])

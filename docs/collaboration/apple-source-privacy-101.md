@@ -27,7 +27,7 @@ Apple 100 及更早版本没有这项保证。旧主机不会收到新的字段�
 
 - [AppKit](../../scripts/MacEntryCheck.swift) 和 [UIKit](../../scripts/UIKitLayoutCheck.swift) 使用合成桌面。同尺寸恢复保留位置和缩放，重连不保留 Mac、未知或缺失平台静帧。普通 Windows 可保留。四页切换 12 次，当前 Mac 页面进入后台时，测试持有的桌面图为 0 张，当前 Windows 页为 1 张。没有打开机主的桌面或读取真实剪贴板。
 - [26 个离线用例](../../scripts/test_apple_source_privacy.py)检验提案。用内存标记区分两代来源，涵盖首次进入、同尺寸替换、解锁、新底图未绘制、旧授权、乱序、撤权、迟到确认和后台中断。这些用例没有传输层、实际解码器、系统窗口或新增协议字段。
-- [对端回执](https://github.com/CroissanTTs/handy/blob/fb759270850eabbd0fdfdb92ef3a3ecbe117e1da/docs/collaboration/windows-apple-100-followup.md)及[共同交互说明](handy-design-v2.md)分别记录对端实现和各端差异。以[实机检查表](handy-device-check.html#apple101-pad-rc41a40)记录本机运行版本。回环不能替代真实系统锁屏和系统任务切换器验收。
+- [对端回执](https://github.com/CroissanTTs/handy/blob/fb759270850eabbd0fdfdb92ef3a3ecbe117e1da/docs/collaboration/windows-apple-100-followup.md)及[共同交互说明](handy-design-v2.md)分别记录对端实现和各端差异。以[实机检查表](handy-device-check.html#apple101-pad-rc41a42)记录本机运行版本。回环不能替代真实系统锁屏和系统任务切换器验收。
 
 逐项执行，上一项结束后再开始下一项。
 

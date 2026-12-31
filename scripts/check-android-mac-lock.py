@@ -56,14 +56,15 @@ RC38_RC39 = (RC37_RC38[-1], ("8b882c861baacb807a3a0d91f9fdf4a2b4fae6fb", "95de39
 # Android RC 40 changes the viewer and shortcut editor. Its transport
 # classes must still be identical to the reviewed RC 39 implementation.
 RC39_RC40 = (RC38_RC39[-1], ("103f8d186344376b3f4258682cb0a59c3c24bb1a", "2ec277e5ea910e55cc494ffc0dbfd7dc80a8793670bf7457ca81356ae967db42"))
-KEY_CASES_40 = "c0a95c3ee0c43c1f9398bbcf06571cb65dbd150b06d876a4caaf09b86c3e2cf1"
+RC40_RC42 = (RC39_RC40[-1], ("4cc7bac9532cf0238fe96694bac2ac0202f9ee5c", "c4579c22bb929be33e7866c627a2503705925e24cdd59febf7b6a8f3d67361a2"))
+KEY_CASES_40_42 = "c0a95c3ee0c43c1f9398bbcf06571cb65dbd150b06d876a4caaf09b86c3e2cf1"
 REVIEWED = {
     11: PATCHES, 13: RC12_RC13, 14: RC14, 16: RC15_RC16, 17: RC16_RC17,
     20: RC19_RC20, 21: RC21, 22: RC21_RC22, 23: RC22_RC23, 24: RC23_RC24,
     25: RC24_RC25, 26: RC25_RC26, 27: RC26_RC27, 28: RC27_RC28, 29: RC28_RC29,
     30: RC29_RC30, 31: RC30_RC31,
     32: RC31_RC32, 33: RC32_RC33, 34: RC33_RC34, 35: RC34_RC35, 36: RC35_RC36, 37: RC36_RC37, 38: RC37_RC38,
-    39: RC38_RC39, 40: RC39_RC40,
+    39: RC38_RC39, 40: RC39_RC40, 42: RC40_RC42,
 }
 EXPECTED_CHANGES = {23: {"PcPairing"}, 27: {"OfficeConnection", "PcPairing"},
                     35: {"DesktopPresence", "OfficeChannel"},
@@ -156,10 +157,10 @@ def run(temporary, provider, idle, policy, rc, covers=False, video_rows=False, c
     if shortcuts:
         # No activity, clipboard, remote session, or OS keyboard. Only the
         # reviewed Java key layouts, labels and in-memory event sink.
-        commit, digest = RC39_RC40[-1]
+        commit, digest = REVIEWED[rc][-1]
         test = subprocess.check_output(["git", "--no-replace-objects", "cat-file", "blob",
                                         commit + ":tests/java/ShortcutKeysTest.java"], cwd=ROOT)
-        if hashlib.sha256(test).hexdigest() != KEY_CASES_40:
+        if hashlib.sha256(test).hexdigest() != KEY_CASES_40_42:
             raise ValueError("Unexpected shortcut fixture")
         for name, source in sources(commit, digest, ["DesktopKeys", "ShortcutKeys", "PanelInput", "Macro"]).items():
             (temporary / (name + ".java")).write_text(source, encoding="utf-8")
@@ -173,7 +174,8 @@ def run(temporary, provider, idle, policy, rc, covers=False, video_rows=False, c
     print(f"Verified RC {rc} sources for {len(latest)} transport classes", flush=True)
     if len(REVIEWED[rc]) == 2:
         changes = ", ".join(sorted(EXPECTED_CHANGES.get(rc, set()))) or "none"
-        print(f"Changes since RC {rc - 1}: {changes}", flush=True)
+        previous = 40 if rc == 42 else rc - 1
+        print(f"Changes since RC {previous}: {changes}", flush=True)
     if shortcuts:
         subprocess.run([jdk / "java", *limits, "-Djava.awt.headless=true", "-cp", os.pathsep.join(map(str, (temporary, jar))),
                         "com.limelight.control.ShortcutKeysTest"], env=java_env, cwd=temporary, check=True, timeout=45)
@@ -240,16 +242,16 @@ def main():
     parser.add_argument("--idle", action="store_true", help="hold the synthetic lock beyond the Android media timeout")
     parser.add_argument("--policy", choices=("office", "auto", "video"), default="office")
     parser.add_argument("--covers", action="store_true", help="Mac protection transitions and two local returns")
-    parser.add_argument("--shortcuts", action="store_true", help="run the offline RC 40 keyboard cases without a host")
+    parser.add_argument("--shortcuts", action="store_true", help="run the offline RC 40/42 keyboard cases without a host")
     parser.add_argument("--clipboard", action="store_true",
                         help="verify Android paste revisions against a private Mac clipboard")
     parser.add_argument("--video-rows", action="store_true",
                         help="decode an odd-width Mac AVC sequence on a reviewed RC 34 or later transport")
     args = parser.parse_args()
-    if args.shortcuts and (args.rc != 40 or args.policy != "office" or args.idle or args.covers or args.video_rows or args.clipboard):
-        parser.error("--shortcuts needs --rc40 without a session test")
-    if args.clipboard and (args.rc not in (37, 38, 39, 40) or args.policy != "office" or args.idle or args.covers or args.video_rows):
-        parser.error("--clipboard needs --rc37 through --rc40 and the isolated office test")
+    if args.shortcuts and (args.rc not in (40, 42) or args.policy != "office" or args.idle or args.covers or args.video_rows or args.clipboard):
+        parser.error("--shortcuts needs --rc40 or --rc42 without a session test")
+    if args.clipboard and (args.rc not in (37, 38, 39, 40, 42) or args.policy != "office" or args.idle or args.covers or args.video_rows):
+        parser.error("--clipboard needs --rc37 through --rc40 or --rc42 and the isolated office test")
     if args.video_rows and (args.rc < 34 or args.policy == "office" or args.idle or args.covers):
         parser.error("--video-rows needs a reviewed RC 34 or later and --policy auto or video without --idle or --covers")
     if args.covers and (args.rc < 13 or args.policy != "office" or args.idle):
