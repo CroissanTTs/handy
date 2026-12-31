@@ -1,6 +1,22 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。98 的对照版本为 Windows 0.15 RC 37 和 Android 0.15 RC 38。按每台设备实际运行的构建号选记录页，旧版结果分别保存。见 [Apple 使用说明](apple-prototype.md#apple-98-的内存与性能)和[跨端进度](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。99 的对照版本为 Windows 0.15 RC 40 和 Android 0.15 RC 39。按每台设备实际运行的构建号选记录页，旧版结果分别保存。见 [Apple 使用说明](apple-prototype.md#apple-99-的连接恢复)和[跨端进度](collaboration/apple-status.json)。
+
+## Apple 99 实机检查
+
+[iPad 控制 Mac](collaboration/handy-device-check.html#apple99-pad-rc40a39) · [iPad 控制 Windows](collaboration/handy-device-check.html#apple99-padpc-rc40a39) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple99-phone-rc40a39) · [iPhone 控制 Windows](collaboration/handy-device-check.html#apple99-phonepc-rc40a39)
+
+[Windows 控制 Mac](collaboration/handy-device-check.html#apple99-pcmac-rc40a39) · [Mac 控制 Windows](collaboration/handy-device-check.html#apple99-macpc-rc40a39) · [Android 控制 Mac](collaboration/handy-device-check.html#apple99-androidmac-rc40a39) · [Android 控制 Windows 对照](collaboration/handy-device-check.html#apple99-androidpc-rc40a39)
+
+分开验证[移动 99 控制 Mac 94](collaboration/handy-device-check.html#apple99mac94-pad-rc40a39)、[移动 95 控制 Mac 99](collaboration/handy-device-check.html#apple95mac99-pad-rc40a39)和两端 99。用同一份无隐私的测试文档和带帧号的视频，每次只测一个方向。延续 98 的内存检查。
+
+1. 首次配对在等待批准时切回主屏幕。回到 Handy 后完成授权。已配对的电脑再试一次，建连中切出再返回，确认没有多余会话或重复确认。
+2. 手机或平板上打开系统控制中心，先在 1 秒内收起，再停留 3 秒收起。把 Handy 真正切到后台 15 秒，再回来。从设备列表切回原桌面，检查缩放位置、鼠标状态和权限。分别记录恢复到新画面、首次可输入及屏幕真正显示的时间。
+3. 开启系统键盘和自带键盘，展开、折叠功能栏，连续开合侧栏。编辑快捷键时短暂打开控制中心，确认仍可继续编辑。拖拽时切换电脑，检查是否松开按键，旧手势不能再生效。
+4. 用同一个已配对的测试设备检查断网恢复、等待时撤销和手动断开。重复三次记录重拨等待和内存回落。Mac 受控时另测弱网文档的小字、光标和首次局部编辑。
+5. 在同一轮全屏视频中验证每秒实显 60 帧、总下行低于 700 KB/s、操作到可见反馈低于 30 毫秒。分别记录往返时间、接收帧率和实显帧率。不要用静态桌面恢复用时替代视频测量。
+
+见[99 的恢复对照与范围](collaboration/handy-99.md)。只记录方向、版本、条件、计时、数量和结果。不要记录真实地址、凭据、屏幕或剪贴板内容。
 
 ## Apple 98 实机检查
 

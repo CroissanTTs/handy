@@ -16,8 +16,8 @@ async function run(){
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
   await page.goto(sheet)
   const checkDefaultSheet=async()=>{
-    assert.equal(await page.inputValue("#build"),"98")
-    assert.equal(await page.inputValue("#suite"),"rc37a38")
+    assert.equal(await page.inputValue("#build"),"99")
+    assert.equal(await page.inputValue("#suite"),"rc40a39")
   }
   await checkDefaultSheet()
   const routes75=['androidmac','pcmac','phone','pad','androidpc','macpc','phonepc','padpc']
@@ -26,27 +26,43 @@ async function run(){
   const openRelease = async(build,route,suite='rc23a14')=>{
     await page.goto(sheet+'#apple'+build+'-'+route+(suite?'-'+suite:''))
     const newest=Math.max(...build.split('mac').map(Number))
-    const expected=suite||(newest>=98?'rc37a38':newest>=95?'rc35a38':newest>=93?'rc33a37':newest>=90?'rc31a34':newest>=89?'rc29a34':newest>=88?'rc29a31':newest>=87?'rc29a29':newest>=86?'rc28a25':newest>=85?'rc27a22':newest>=84?'rc26a20':newest>=83?'rc25a17':newest>=81?'rc24a16':newest>=79?'rc23a14':'rc22a13')
+    const expected=suite||(newest>=99?'rc40a39':newest>=98?'rc37a38':newest>=95?'rc35a38':newest>=93?'rc33a37':newest>=90?'rc31a34':newest>=89?'rc29a34':newest>=88?'rc29a31':newest>=87?'rc29a29':newest>=86?'rc28a25':newest>=85?'rc27a22':newest>=84?'rc26a20':newest>=83?'rc25a17':newest>=81?'rc24a16':newest>=79?'rc23a14':'rc22a13')
     await page.waitForFunction(([b,r,s])=>$('build').value===b&&$('route').value===r&&$('suite').value===s,[build,route,expected])
     return page.evaluate(id=>({ids:[...document.querySelectorAll('#list [data-id]')].map(el=>el.dataset.id),
       key:storeKey(id),version:version(id),input:!$('inputModeField').hidden}),route)
   }
   const predecessors=[90,89,88,87,86,85,84,83,82,81,80,79,78,75]
   const apple92=['92',...[91,...predecessors].map(n=>'92mac'+n),...predecessors.map(n=>n+'mac92')]
-  for(const release of [98,97,96]){
+  for(const release of [99,98,97,96]){
     const flag='--apple'+release
     if(process.argv.length!==2&&!process.argv.includes(flag))continue
     const latest=String(release)
-    const previous=release===98?[97,96,95,94]:release===97?[96,95,94]:[95,94,92]
+    const previous=release===99?[98,97,96,95,94]:release===98?[97,96,95,94]:release===97?[96,95,94]:[95,94,92]
     for(const build of [latest,...previous.flatMap(n=>[latest+'mac'+n,n+'mac'+latest]),'95mac94']){
       const [mobile,mac=mobile]=build.split('mac').map(Number)
       for(const route of routes75){
         const host=['phone','pad','pcmac','androidmac'].includes(route)
         const controller=route==='macpc'?mac:['phone','pad','phonepc','padpc'].includes(route)?mobile:0
         const recent=Math.max(mobile,mac)>=98
-        const expected=await openRelease(build,route,recent?'rc37a38':'rc35a38')
+        const latestPair=Math.max(mobile,mac)>=99
+        const expected=await openRelease(build,route,latestPair?'rc40a39':recent?'rc37a38':'rc35a38')
         const current=await openRelease(build,route,'')
         assert.equal(current.key,expected.key)
+        const mobile99=route!=='macpc'&&controller>=99
+        assert.deepEqual(bad,[],build+' '+route+' '+bad.join(', '))
+        assert.equal(current.ids.includes('overlay99'),mobile99,build+' '+route)
+        assert.equal(current.ids.includes('tools99'),mobile99)
+        assert.equal(current.ids.includes('return99'),controller>=99)
+        assert.equal(current.ids.includes('document99'),host&&mac>=99)
+        if(latestPair&&route.includes('pc'))assert.match(current.version,/Windows 0\.15 RC 40\b/)
+        assert.equal(current.ids.includes('pages40'),latestPair&&!host)
+        if(latestPair){
+          const earlier=await openRelease(build,route,'rc38a39')
+          assert.equal(earlier.ids.includes('pages40'),false)
+          assert.equal(earlier.key===current.key,!route.includes('pc'))
+          if(route.includes('pc'))assert.match(earlier.version,/Windows 0\.15 RC 38\b/)
+        }
+        if(latestPair&&route.startsWith('android'))assert.match(current.version,/Android 0\.15 RC 39\b/)
         assert.equal(current.ids.includes('switch96'),controller>=96)
         assert.equal(current.ids.includes('scroll96'),host&&mac>=96)
         assert.equal(current.ids.includes('slowVideo97'),host&&mac>=97)
@@ -57,14 +73,15 @@ async function run(){
         if(recent){
           const prior=await openRelease(build,route,'rc35a38')
           assert.equal(prior.ids.includes('winKeys37'),false)
-          assert.equal(prior.key===current.key,['phone','pad','androidmac'].includes(route))
+          assert.equal(prior.key===current.key,['phone','pad'].includes(route)||route==='androidmac'&&!latestPair)
         }
         assert.equal(new Set(current.ids).size,current.ids.length)
       }
     }
     const items=[['padpc','switch96'],['pcmac','scroll96'],['phone','switch96']]
     if(release>=97)items.push(['pad','slowVideo97'])
-    if(release===98)items.push(['pcmac','winKeys37'],['macpc','viewerMemory98'],['pad','hostMemory98'])
+    if(release>=99)items.push(['padpc','pages40'],['padpc','overlay99'],['phone','tools99'],['macpc','return99'],['androidmac','document99'])
+    if(release>=98)items.push(['pcmac','winKeys37'],['macpc','viewerMemory98'],['pad','hostMemory98'])
     for(const [route,item] of items){
       const current=await openRelease(latest,route,'')
       await page.click('[data-id='+item+'] [data-status=issue]')
