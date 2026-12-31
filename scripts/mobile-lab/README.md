@@ -697,6 +697,28 @@ nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc
 
 比较 Mac 发送上限时，另将 `--synthetic-surface opaque` 分别改为 `--synthetic-surface opaque-900`、`--synthetic-surface opaque-720`。依次对应 1920 × 1080、1600 × 900、1280 × 720。测试保持完整合成图案和相同的运动时间线，接收端按尺寸复核输入标记。只在取得的缓冲上比较，未测系统采集缩放的时间或实际面板。记录性能核周期占比，避免把调度变化当成单纯的缩放收益。
 
+## Apple 99 前后台、连接与输入
+
+按顺序单独运行，每轮结束后再开始下一轮。[恢复计时说明](../../docs/collaboration/handy-99.md)区分收到新画面、允许输入和真实显示。短暂失焦的测量只含本地回调。持续失焦、回前台和切回标签分别检查暂停、画面和输入。Windows 的默认测试在输入标记前插入 120 毫秒等待，单独的 `--return-timing` 取消人为等待，仍检查完整授权。
+
+```sh
+nice -n 19 .venv/apple/bin/python -IB scripts/check-mobile-layout.py --sessions-only
+nice -n 19 .venv/apple/bin/python -IB scripts/check-mobile-layout.py --motion-only
+nice -n 19 .venv/apple/bin/python -IB scripts/check-mobile-layout.py --link
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15-link --rc15-38 --low-load-interop
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15-link --rc15-38 --low-load-interop --return-timing
+```
+
+Android RC 39 使用 Windows 分支 `8b882c8` 中的 20 个传输与输入类，只有 `OfficeConnection` 相对 RC 38 有改动。仅连接 Mac 合成接收端。使用本机 JDK 21、FFmpeg 和下文锁定摘要的依赖。把 `$provider` 指向本机已准备的 jar。无需启动 Android 模拟器、系统登录服务或重启操作。
+
+```sh
+nice -n 19 .venv/apple/bin/python -IB scripts/check-android-mac-lock.py --provider "$provider" --rc39
+nice -n 19 .venv/apple/bin/python -IB scripts/check-android-mac-lock.py --provider "$provider" --rc39 --clipboard
+nice -n 19 .venv/apple/bin/python -IB scripts/check-android-mac-lock.py --provider "$provider" --rc39 --policy auto --video-rows
+nice -n 19 .venv/apple/bin/python -IB scripts/check-android-mac-lock.py --provider "$provider" --rc39 --policy video --idle
+nice -n 19 .venv/apple/bin/python -IB scripts/check-android-mac-lock.py --provider "$provider" --rc39 --covers
+```
+
 ## Apple 98 独立内存测试
 
 使用 macOS 14 或更新版本和 Xcode。每次新建私有测试目录。下列命令逐条运行，等待上一条结束。只用本地合成图，不启动 Handy，不连接设备，不读取屏幕和剪贴板。测试程序独立链接 Release 核心与 XCTest 画面生成器，不随 App 分发。
@@ -779,7 +801,7 @@ nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc
 
 每条 `credit-recovery` 记录只含恢复方式、处理毫秒数和字节数。`normal` 强制独立帧并复用硬件，`expired` 让备用位过期后重新创建。两者各 12 条。耗时受硬件和负载影响，测试只断言顺序、实际硬件复用、像素和独立解码。常规运行还验证改档、取消和硬件重启失败。
 
-Android RC 37 需已准备 JDK 21、锁定版本的 bcprov-jdk18on 1.85.2 和本地 FFmpeg。下方 `$provider` 指向本地 jar，脚本核对摘要。保留较早的 `--rc36` 选项供比较，剪贴板回归仅对 RC 37 开放。
+Android RC 37 需已准备 JDK 21、锁定版本的 bcprov-jdk18on 1.85.2 和本地 FFmpeg。下方 `$provider` 指向本地 jar，脚本核对摘要。保留较早的 `--rc36` 选项供比较，剪贴板回归支持 RC 37、38、39。
 
 ```sh
 nice -n 19 .venv/apple/bin/python -IB scripts/check-handy-mobile-controls.py --android-rc37
