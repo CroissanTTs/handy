@@ -313,16 +313,16 @@ public final class PCDecoder {
             return PCFrame(sequence: sequence, image: snapshot, x: x, y: y,
                            visible: visible == 1, includesPixels: false)
         }
-        if reset || kind == .visual || canvas == nil {
-            let reuse = !reset && kind == .tiles
-            if !reuse { regionBasis?.reset(width: width, height: height) }
-            if reuse && (snapshot?.width != width || snapshot?.height != height) { throw Failure.header }
+        let freshImport = !reset && kind == .tiles && canvas == nil
+        if reset || kind == .visual || freshImport {
+            if !freshImport { regionBasis?.reset(width: width, height: height) }
+            if freshImport && (snapshot?.width != width || snapshot?.height != height) { throw Failure.header }
             cache.removeAll(keepingCapacity: true)
             canvas = makeCanvas(width: width, height: height)
-            if reuse, let snapshot {
+            if freshImport, let snapshot {
                 canvas?.draw(snapshot, in: CGRect(x: 0, y: 0, width: width, height: height))
             }
-            changed = !reuse
+            changed = !freshImport
         }
         guard var canvas, canvas.width == width, canvas.height == height else { throw Failure.header }
         if kind == .visual {
@@ -344,7 +344,9 @@ public final class PCDecoder {
                 let w = try body.number(), h = try body.number()
                 _ = try destination(dx, dy, w, h)
                 guard sx + w <= width, sy + h <= height else { throw Failure.tile }
-                if !changed, sx == dx, let next = scrolled(canvas, from: sy, to: dy, rows: h,
+                // The import has never been published. A first COPY can
+                // safely move its bytes without allocating a second canvas.
+                if !freshImport, !changed, sx == dx, let next = scrolled(canvas, from: sy, to: dy, rows: h,
                                                           x: dx, columns: w) {
                     self.canvas = next
                     canvas = next

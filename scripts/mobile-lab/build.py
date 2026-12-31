@@ -177,7 +177,7 @@ def with_repeat_switch(body):
 
 
 def with_canvas_switch(body, owner):
-    branch = 'if !changed, sx == dx, let next = scrolled('
+    branch = 'if !freshImport, !changed, sx == dx, let next = scrolled('
     if body.count(branch) != 1:
         raise ValueError('PCDecoder scroll comparison point changed')
     return body.replace(branch, 'if !' + owner + '.inPlace, ' + branch[3:])

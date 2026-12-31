@@ -470,9 +470,9 @@ class Measurements(unittest.TestCase):
 
     def test_canvas_comparison_does_not_change_offsets_or_region_checks(self):
         from build import with_canvas_switch
-        token = 'if !changed, sx == dx, let next = scrolled('
+        token = 'if !freshImport, !changed, sx == dx, let next = scrolled('
         self.assertEqual(with_canvas_switch('before ' + token + 'after', 'LabVideo'),
-                         'before if !LabVideo.inPlace, !changed, sx == dx, let next = scrolled(after')
+                         'before if !LabVideo.inPlace, !freshImport, !changed, sx == dx, let next = scrolled(after')
         for invalid in ['', token + token]:
             with self.assertRaises(ValueError):
                 with_canvas_switch(invalid, 'WindowSink')

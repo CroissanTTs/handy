@@ -175,6 +175,47 @@ final class PCRegionTests: XCTestCase {
         return data
     }
 
+    func testFirstScrollImportsTheColorPreviewOnceAndPreservesEveryPublishedImage() throws {
+        let picture = try MacTestPicture.draw(width, height) { context in
+            for i in 0..<8 {
+                context.setFillColor(red: CGFloat(i % 3) / 2, green: CGFloat(i) / 7,
+                                     blue: CGFloat(7 - i) / 7, alpha: 1)
+                context.fill(CGRect(x: i * 7, y: i * 16, width: 124, height: 16))
+            }
+        }
+        let bytes = NSMutableData()
+        let writer = try XCTUnwrap(CGImageDestinationCreateWithData(bytes, UTType.jpeg.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(writer, picture.image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(writer))
+        var initial = header(1, version: 1, flags: 3)
+        initial.append(contentsOf: [0, 0] + pair(bytes.length))
+        initial.append(bytes as Data)
+        for dy in [0, 9] {
+            let decoder = PCDecoder(dictionary: true, regions: false)
+            let first = try XCTUnwrap(decoder.decode(.visual, initial))
+            let original = try MacTestPicture.rgba(first.image)
+            let cursor = try XCTUnwrap(decoder.decode(.tiles, tiles(2, [])))
+            XCTAssertTrue(first.image === cursor.image)
+            XCTAssertEqual(decoder.retainedCanvasBytes, 0)
+            let sy = 9 - dy
+            let fields = [7, sy, 7, dy, width - 19, height - 9]
+            let second = try XCTUnwrap(decoder.decode(.tiles, copy(3, fields)))
+            XCTAssertEqual(decoder.retainedScrollBytes, 0, "A fresh import is private until publication")
+            XCTAssertEqual(decoder.retainedCanvasBytes, width * height * 4)
+            var expected = original
+            for y in 0..<(height - 9) {
+                let from = ((y + sy) * width + 7) * 4, to = ((y + dy) * width + 7) * 4
+                let count = (width - 19) * 4
+                expected.replaceSubrange(to..<(to + count), with: original[from..<(from + count)])
+            }
+            XCTAssertEqual(try MacTestPicture.rgba(second.image), expected)
+            _ = try decoder.decode(.tiles, copy(4, fields))
+            XCTAssertEqual(decoder.retainedScrollBytes, width * height * 4)
+            XCTAssertEqual(try MacTestPicture.rgba(second.image), expected)
+            XCTAssertEqual(try MacTestPicture.rgba(first.image), original)
+        }
+    }
+
     func testTileCopiesUseTheCurrentPixelsAndLeavePublishedFramesIntact() throws {
         let picture = try MacTestPicture.draw(width, height) { context in
             for y in 0..<height {
