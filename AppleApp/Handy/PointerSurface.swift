@@ -338,6 +338,7 @@ final class TouchCanvas: UIView {
 
     #if HANDY_ENTRY_CHECK
     func testDragFeedback(_ dragging: Bool) { showDrag(dragging) }
+    var testInputRoute: (PCInput) -> Void { send }
     #endif
     private var initialBounds = CGRect.zero
     private var contacts = Set<UITouch>()

@@ -545,8 +545,10 @@ final class Remote: ObservableObject {
     private var retiredGeneration: UUID?
     private var directoryNeedsRefresh = false
     private var delayedPause: Task<Void, Never>?
+    private var pauseDeadline: TimeInterval?
 
     private func cancelDelayedPause() {
+        pauseDeadline = nil
         delayedPause?.cancel()
         delayedPause = nil
     }
@@ -561,10 +563,11 @@ final class Remote: ObservableObject {
     }
 
     private func pauseIfStillInactive() {
-        guard canParkInactiveDisplay, delayedPause == nil else { return }
+        guard let deadline = pauseDeadline, canParkInactiveDisplay, delayedPause == nil else { return }
         let id = connectionID
         delayedPause = Task { @MainActor [weak self] in
-            do { try await Task.sleep(nanoseconds: 2_000_000_000) }
+            let remaining = max(0, deadline - ProcessInfo.processInfo.systemUptime)
+            do { try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000)) }
             catch { return }
             guard !Task.isCancelled, let self, self.connectionID == id else { return }
             self.delayedPause = nil
@@ -610,7 +613,12 @@ final class Remote: ObservableObject {
             inactiveWindow = false
             updateDisplayActivity()
         case .inactive:
-            if losingFocus { pauseIfStillInactive() }
+            // The first picture can arrive while Control Center is already
+            // covering the app. Count the grace period from focus loss once.
+            if losingFocus && busy && selectedPage && !backgrounded && mode.displays {
+                pauseDeadline = ProcessInfo.processInfo.systemUptime + 2
+                pauseIfStillInactive()
+            }
         default: break
         }
     }
@@ -1706,6 +1714,7 @@ final class Remote: ObservableObject {
             if pendingResolution != nil { applySavedResolution() }
             #if os(iOS)
             if first && retryNumber == nil { restorePresentation() }
+            if first { pauseIfStillInactive() }
             #endif
         case .reconnecting(let attempt, let limit, let reason):
             #if os(iOS)

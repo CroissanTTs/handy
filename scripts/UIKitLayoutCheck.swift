@@ -287,6 +287,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             try checkDirectoryNames()
             try checkDesktopRetention()
             try checkRoundTrip()
+            try checkOverlayWhileOpening()
             try checkStatusReturn()
             try checkSessionNavigation()
             return
@@ -1737,6 +1738,43 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 throw Failure(detail: "Foreground missed a change or resumed a hidden desktop")
             }
         }
+    }
+
+    private static func checkOverlayWhileOpening() throws {
+        let suite = "HandyOpeningOverlay." + UUID().uuidString
+        guard let defaults = ReturnDefaults(suiteName: suite) else { throw Failure(detail: "No profile") }
+        defer { defaults.removePersistentDomain(forName: suite); PictureStore.binding = nil }
+        let sink = LayoutInput(), peer = Remote(store: PictureStore.self, preferences: defaults)
+        let host = "192.0.2.24", pin = String(repeating: "51", count: 32)
+        PictureStore.binding = pin
+        sink.didPark = { [weak peer] in peer?.fixtureEvent(.displayPending) }
+        sink.edits = []
+        peer.attachPairedFixture(sink, host: host, pin: pin)
+        guard let image = UIGraphicsImageRenderer(size: CGSize(width: 120, height: 80))
+            .image(actions: { _ in }).cgImage else { throw Failure(detail: "No opening frame") }
+        let frame = PCFrame(sequence: 1, image: image, x: 10, y: 12, visible: true)
+        peer.sceneChanged(.inactive)
+        RunLoop.current.run(until: Date().addingTimeInterval(1.2))
+        peer.sceneChanged(.inactive)
+        peer.fixtureEvent(.features(try PCFeatures(platform: "windows",
+            capabilities: ["input", "input-v1", "display-pause-v1"], splitMode: .desktop)))
+        guard !peer.isParked, !peer.ready else { throw Failure(detail: "Parked an unready link") }
+        peer.fixtureEvent(.frame(frame))
+        guard !peer.isParked else { throw Failure(detail: "An opening frame skipped the grace period") }
+        peer.routedInput(.key(65, true))
+        RunLoop.current.run(until: Date().addingTimeInterval(1.1))
+        guard peer.isParked, peer.pausedPicture?.image === image, sink.backgroundTransitions == [true],
+              sink.edits?.isEmpty == true else {
+            throw Failure(detail: "Opening under a system overlay kept streaming after the original grace period")
+        }
+        peer.sceneChanged(.active)
+        guard !peer.canInput, peer.frame == nil else { throw Failure(detail: "Input before first new frame") }
+        peer.fixtureEvent(.frame(frame))
+        guard peer.canInput, sink.backgroundTransitions == [true, false], sink.stops == 0 else {
+            throw Failure(detail: "First frame under an overlay lost its session")
+        }
+        peer.disconnect()
+        print("Opening under an overlay paused once at the original deadline and resumed with a new frame")
     }
 
     private static func checkDirectoryNames() throws {
@@ -5048,7 +5086,13 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                       scroll.contains(where: { $0.allowedScrollTypesMask == .continuous }),
                       scroll.allSatisfy({ $0.allowedTouchTypes.isEmpty && !$0.cancelsTouchesInView })
                 else { throw Failure(detail: "Desktop pointer routing \(canvas.frame), \(hover.count) hover, \(scroll.count) wheels") }
-                let oldInput = remote.routedInput
+                let oldInput = canvas.testInputRoute
+                let oldRecognizers = recognizers.map(ObjectIdentifier.init)
+                func hasBadge() -> Bool {
+                    container.subviews.contains { $0.accessibilityIdentifier == "desktop.dragging" }
+                }
+                canvas.testDragFeedback(true)
+                guard hasBadge() else { throw Failure(detail: "Missing drag before losing focus") }
                 let prior = remote.inputGeneration
                 remote.sceneActivity(false)
                 guard !remote.changeDisplayRate(.kbps256, generation: remote.inputGeneration) else {
@@ -5061,17 +5105,28 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                     throw Failure(detail: "Stale rate action")
                 }
 
-                func verifyCanvases(_ count: Int, after action: String) throws {
+                func verifyCanvases(_ count: Int, after action: String, reusing: Bool = false) throws {
                     RunLoop.current.run(until: Date().addingTimeInterval(0.08))
                     root.layoutIfNeeded()
                     canvases.removeAll()
                     collect(root)
-                    guard canvases.count == count, canvases.first !== canvas else {
+                    guard canvases.count == count, (canvases.first === canvas) == reusing else {
                         throw Failure(detail: "Unexpected desktop surface after " + action)
                     }
                 }
 
-                try verifyCanvases(1, after: "focus change")
+                try verifyCanvases(1, after: "focus change", reusing: true)
+                guard !hasBadge(), remote.inputGeneration != prior,
+                      canvas.gestureRecognizers?.map(ObjectIdentifier.init) == oldRecognizers else {
+                    throw Failure(detail: "Focus return kept a drag or recreated pointer recognizers")
+                }
+                sink.edits = []
+                oldInput(.click(3, 4, 1, true))
+                canvas.testInputRoute(.click(20, 18, 1, true))
+                guard sink.edits == [.click(20, 18, 1, true)] else {
+                    throw Failure(detail: "Reused canvas leaked old input or did not bind the fresh route")
+                }
+                sink.edits = nil
                 let image = remote.frame
                 remote.frame = nil
                 try verifyCanvases(0, after: "display invalidation")
