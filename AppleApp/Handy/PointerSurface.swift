@@ -220,11 +220,13 @@ struct MobileTouchSurface: UIViewRepresentable {
     var signal: CGRect? = nil
     var disconnect: CGRect? = nil
     var shortcutHandle: CGRect? = nil
+    var inputGeneration: UUID?
     var zoomChanged: ((DesktopZoom) -> Void)?
     let send: (PCInput) -> Void
 
     func makeUIView(context: Context) -> TouchCanvas {
         let canvas = TouchCanvas(surface: surface, zoom: zoom, relativeTouches: relativeTouches, send: send)
+        canvas.bindInput(inputGeneration)
         canvas.fineScrolling = scrollMode.usesFineDeltas(macOS: macTarget)
         canvas.media = media
         canvas.reservedTouches = reservedTouches
@@ -236,6 +238,7 @@ struct MobileTouchSurface: UIViewRepresentable {
     }
 
     func updateUIView(_ view: TouchCanvas, context: Context) {
+        view.bindInput(inputGeneration)
         view.fineScrolling = scrollMode.usesFineDeltas(macOS: macTarget)
         view.media = media
         view.reservedTouches = reservedTouches
@@ -250,6 +253,7 @@ struct MobileTouchSurface: UIViewRepresentable {
 }
 
 final class TouchCanvas: UIView {
+    private var inputGeneration: UUID?
     private var surface: PCTouchGesture.Surface
     private(set) var zoom: DesktopZoom
     private var send: (PCInput) -> Void
@@ -361,15 +365,28 @@ final class TouchCanvas: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    // End contacts against the old route before publishing the next callbacks.
+    // Replacing the entire UIView here also tore down all pointer recognizers.
+    fileprivate func bindInput(_ generation: UUID?) {
+        guard inputGeneration != generation else { return }
+        cancel()
+        contacts.removeAll()
+        for recognizer in pointerRecognizers where recognizer.state == .began || recognizer.state == .changed {
+            recognizer.isEnabled = false
+            recognizer.isEnabled = true
+        }
+        inputGeneration = generation
+    }
+
     func configure(_ next: PCTouchGesture.Surface, zoom: DesktopZoom, relativeTouches: Bool,
                    send: @escaping (PCInput) -> Void) {
         if next != surface || zoom != self.zoom || relativeTouches != self.relativeTouches {
-            cancel()
+            let changedKind = (surface == .trackpad) != (next == .trackpad)
             self.relativeTouches = relativeTouches
             self.zoom = zoom
             surface = next
-            configureRecognizers()
             resetMapping()
+            if changedKind { configureRecognizers() }
         }
         self.send = send
     }

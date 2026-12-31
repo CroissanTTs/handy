@@ -58,7 +58,8 @@ final class ControllerWorkspace: ObservableObject {
     #endif
 
     init(initial: Remote) {
-        filePage = initial.newPage()
+        // showFiles loads the current directory immediately before display.
+        filePage = initial.newPage(loadDirectory: false)
         filePage.address = ""
         current = Page(remote: initial)
         observe(current)
@@ -219,7 +220,9 @@ final class ControllerWorkspace: ObservableObject {
         page.remote.sceneChanged(phase)
         #endif
         current = page
+        #if os(macOS)
         page.remote.refreshSavedHosts()
+        #endif
         updateCover()
         page.remote.selectPage(true)
     }
@@ -265,8 +268,8 @@ final class ControllerWorkspace: ObservableObject {
     #if os(iOS)
     func sceneChanged(_ value: ScenePhase) {
         phase = value
-        current.remote.sceneChanged(value)
-        filePage.sceneChanged(value)
+        current.remote.sceneChanged(value, directoryVisible: !showingFiles)
+        filePage.sceneChanged(value, directoryVisible: showingFiles)
     }
     #else
     func showSettings() {

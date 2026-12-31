@@ -33,6 +33,14 @@ private enum PictureStore: ClientDeviceStore {
     static func forget(_ address: String) { binding = nil }
 }
 
+private final class ReturnDefaults: UserDefaults {
+    var reads = 0
+    override func stringArray(forKey key: String) -> [String]? {
+        if key == "devices" { reads += 1 }
+        return super.stringArray(forKey: key)
+    }
+}
+
 @MainActor
 private final class LayoutInput: DesktopInputLink {
     var edits: [PCInput]?
@@ -275,6 +283,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             return
         }
         if args.contains("--sessions-only") {
+            try checkRoundTrip()
+            try checkStatusReturn()
             try checkSessionNavigation()
             return
         }
@@ -1543,6 +1553,169 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             throw Failure(detail: "Remote desktop overrode a local change")
         }
         print("Resolution menu, stale input, local changes and restore passed")
+    }
+
+    /// Use the same paired desktop for a transient overlay, suspension and a
+    /// tab change. Count calls made by the UI, not transport-internal resets.
+    private static func checkRoundTrip() throws {
+        for platform in ["windows", "macos"] {
+            let suite = "HandyReturnCheck." + UUID().uuidString
+            guard let defaults = ReturnDefaults(suiteName: suite) else { throw Failure(detail: "No profile") }
+            defer { defaults.removePersistentDomain(forName: suite); PictureStore.binding = nil }
+            let pin = String(repeating: "48", count: 32), host = "192.0.2.9"
+            PictureStore.binding = pin
+            defaults.set([host], forKey: "devices")
+            defaults.set(true, forKey: MobileInputPreferences.keyboardTouch)
+            let peer = Remote(store: PictureStore.self, preferences: defaults)
+            let desk = ControllerWorkspace(initial: peer), id = desk.current.id
+            desk.sceneChanged(.active)
+            let startupReads = defaults.reads
+            let sink = LayoutInput()
+            sink.edits = []
+            peer.attachPairedFixture(sink, host: host, pin: pin)
+            peer.fixtureEvent(.features(try PCFeatures(platform: platform,
+                capabilities: ["input", "input-v1", "display-pause-v1"], splitMode: .desktop)))
+            guard let image = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 90))
+                .image(actions: { _ in }).cgImage else { throw Failure(detail: "No frame") }
+            let frame = PCFrame(sequence: 1, image: image, x: 32, y: 40, visible: true)
+            peer.fixtureEvent(.frame(frame))
+            desk.synchronize(id)
+            var changes: [KeyboardDock] = []
+            let observer = peer.$keyboardDock.dropFirst().sink { changes.append($0) }
+            defer { observer.cancel() }
+            guard peer.beginDirectTyping(generation: peer.inputGeneration),
+                  peer.setKeyboardDock(.bar, generation: peer.inputGeneration),
+                  peer.setKeyboardDock(.collapsed, generation: peer.inputGeneration) else {
+                throw Failure(detail: "Keyboard could not be parked")
+            }
+            peer.releaseTouchesKeepingBar()
+            guard peer.setKeyboardDock(.bar, generation: peer.inputGeneration),
+                  peer.setKeyboardDock(.computer, generation: peer.inputGeneration) else {
+                throw Failure(detail: "Keyboard could not be restored")
+            }
+            let dockChanges = changes
+            let zoom = DesktopZoom(scale: 1.45, center: CGPoint(x: 0.4, y: 0.45))
+            peer.zoomFromTouch(zoom, generation: peer.inputGeneration)
+            guard peer.desktopZoom == zoom else { throw Failure(detail: "Keyboard pointer not enabled") }
+            let old = peer.routedInput
+            sink.releases = 0
+            defaults.reads = 0
+            desk.sceneChanged(.inactive)
+            desk.sceneChanged(.inactive)
+            peer.routedInput(.key(65, true))
+            desk.sceneChanged(.active)
+            desk.sceneChanged(.active)
+            old(.button(1, true))
+            guard peer.frame?.image === image, peer.desktopZoom == zoom, peer.keyboardDock == .computer,
+                  sink.backgroundTransitions.isEmpty, sink.edits?.isEmpty == true else {
+                throw Failure(detail: "Transient overlay reset the desktop or accepted stale input")
+            }
+            let focus = (sink.releases, defaults.reads)
+            sink.releases = 0
+            defaults.reads = 0
+            desk.sceneChanged(.inactive)
+            desk.sceneChanged(.background)
+            peer.fixtureEvent(.displayPending)
+            desk.sceneChanged(.background)
+            desk.sceneChanged(.inactive)
+            desk.sceneChanged(.active)
+            guard peer.pausedPicture?.image === image, peer.pausedPicture?.zoom == zoom, !peer.canInput,
+                  peer.keyboardDock == .hidden else { throw Failure(detail: "Stale frame enabled control") }
+            peer.fixtureEvent(.waitingForInput(true))
+            peer.fixtureEvent(.frame(frame))
+            guard !peer.canInput, peer.keyboardDock == .hidden else { throw Failure(detail: "Grant pending") }
+            peer.fixtureEvent(.waitingForInput(false))
+            guard peer.canInput, peer.keyboardDock == .computer, peer.desktopZoom == zoom else {
+                throw Failure(detail: "Resume lost keyboard or viewport")
+            }
+            let suspension = (sink.releases, defaults.reads)
+            sink.releases = 0
+            defaults.reads = 0
+            desk.showDevices()
+            peer.fixtureEvent(.displayPending)
+            guard desk.current.id != id, desk.current.remote.devices == [host] else {
+                throw Failure(detail: "Directory lost the selected device")
+            }
+            let directoryReads = defaults.reads
+            defaults.reads = 0
+            desk.select(id)
+            peer.fixtureEvent(.frame(frame))
+            let selection = (sink.releases, defaults.reads)
+            guard sink.backgroundTransitions == [true, false, true, false], sink.stops == 0,
+                  peer.canInput, peer.desktopZoom == zoom, peer.keyboardDock == .computer,
+                  peer.pausedPicture == nil else { throw Failure(detail: "Tab return changed the connection") }
+            print("Return \(platform) startup=\(startupReads) dock=\(dockChanges.count) focus=\(focus) " +
+                  "suspend=\(suspension) directory=\(directoryReads) resume=\(selection) (release, reads)")
+            guard startupReads == 1, dockChanges == [.bar, .collapsed, .bar, .computer],
+                  focus == (1, 0), suspension == (1, 0), directoryReads == 1, selection == (1, 0) else {
+                throw Failure(detail: "Redundant work while parking/restoring a desktop")
+            }
+            // Closing the control center does not uncover a still-covered tab.
+            sink.releases = 0
+            desk.setClientVisible(false)
+            peer.fixtureEvent(.displayPending)
+            desk.sceneChanged(.inactive)
+            desk.sceneChanged(.background)
+            desk.sceneChanged(.active)
+            guard peer.isParked && !peer.canInput && sink.backgroundTransitions.last == true else {
+                throw Failure(detail: "Inactive cover resumed a hidden desktop")
+            }
+            desk.setClientVisible(true)
+            peer.fixtureEvent(.frame(frame))
+            guard peer.canInput, peer.keyboardDock == .computer, peer.desktopZoom == zoom, sink.releases == 1 else {
+                throw Failure(detail: "Covered desktop lost keyboard or viewport")
+            }
+            let added = "192.0.2.10"
+            defaults.set([host, added], forKey: "devices")
+            desk.showDevices()
+            guard desk.current.remote.devices == [host, added] else {
+                throw Failure(detail: "Reused directory has stale devices")
+            }
+            desk.sceneChanged(.background)
+            defaults.set([added], forKey: "devices")
+            desk.sceneChanged(.active)
+            guard desk.current.remote.devices == [added], peer.isParked else {
+                throw Failure(detail: "Foreground missed a change or resumed a hidden desktop")
+            }
+        }
+    }
+
+    private static func checkStatusReturn() throws {
+        guard !DirectoryPresence.shouldProbe(.idle, age: 0.25, manual: false),
+              !DirectoryPresence.shouldProbe(.controlled, age: 2, manual: false),
+              DirectoryPresence.shouldProbe(.controlled, age: 2, manual: true),
+              DirectoryPresence.shouldProbe(.busy, age: 20, manual: false),
+              DirectoryPresence.shouldProbe(nil, age: 1, manual: false) else {
+            throw Failure(detail: "Brief focus change repeated a fresh directory query")
+        }
+        let directory = DirectoryPresence(), host = "desktop.invalid"
+        var probes = 0
+        func run(_ plan: DirectoryPresence.Plan, for seconds: TimeInterval) {
+            let task = Task { @MainActor in
+                await directory.refresh(plan) { name in
+                    guard name == host else { return .unknown }
+                    probes += 1
+                    return probes == 1 ? .idle : .controlled
+                }
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+            task.cancel()
+        }
+        var plan = DirectoryPresence.Plan(page: ObjectIdentifier(directory), targets: [host], direct: nil, revision: 0)
+        run(plan, for: 0.45)
+        plan.inactive = true
+        run(plan, for: 0.28)
+        plan.inactive = false
+        run(plan, for: 0.35)
+        guard probes == 1, directory.values[host] == .idle else { throw Failure(detail: "Status churn") }
+        directory.requestRefresh()
+        run(.init(page: plan.page, targets: [host], direct: nil, revision: directory.revision), for: 0.5)
+        guard probes == 2, directory.values[host] == .controlled, !directory.refreshing else {
+            throw Failure(detail: "Manual refresh did not bypass debounce")
+        }
+        run(.init(page: plan.page, targets: [], direct: nil, revision: directory.revision), for: 0.1)
+        guard directory.values.isEmpty else { throw Failure(detail: "Closed directory kept a status") }
+        print("Status return: transient interruption reused one result, manual refresh and close passed")
     }
 
     private static func checkPictureRecovery() throws {

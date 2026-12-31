@@ -53,6 +53,10 @@ final class RailMotionFixture {
         let size = root.bounds.size
         let group = placement.groupRect(in: size)
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        guard let touchSurface = root.hitTest(center, with: nil) as? TouchCanvas else {
+            throw Failure(detail: "No desktop contact at the start of the motion test")
+        }
+        let stale = remote.routedInput
         let exit = PCMobileStage.disconnect(in: size)
         let zoom = remote.desktopZoom
         let overlay = placement.rail(in: size, expanded: true, interactive: true)
@@ -96,6 +100,9 @@ final class RailMotionFixture {
             try check("unchanged desktop", remote.ready && remote.busy && expected === remote.frame?.image &&
                       remote.desktopZoom == zoom)
             try check("desktop contact", remoteHit(center) == (modal == nil))
+            if modal == nil {
+                try check("same touch surface across rail changes", root.hitTest(center, with: nil) === touchSurface)
+            }
             try check("safe disconnect", remoteHit(CGPoint(x: exit.midX, y: exit.midY)) == (!expanded && modal == nil))
             let rail = expanded ? overlay : handle
             for rect in [group, rail] {
@@ -108,6 +115,7 @@ final class RailMotionFixture {
         // Reverse twice inside a normal 200 ms transition.
         actions.toggle()
         step(0.04)
+        stale(.button(1, true))
         // A new image with a cursor update must not wait for the rail to finish.
         var next = PCFrame(sequence: frame.sequence + 1, image: fresh, x: 1, y: 2, visible: true)
         next.isVideoPicture = true

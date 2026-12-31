@@ -317,6 +317,7 @@ final class DirectoryPresence: ObservableObject {
         let targets: [String]
         let direct: String?
         let revision: UInt
+        var inactive = false
     }
     @Published private(set) var values: [String: PCDesktopPresence] = [:]
     @Published private(set) var revision: UInt = 0
@@ -333,59 +334,70 @@ final class DirectoryPresence: ObservableObject {
     }
 
     static func shouldProbe(_ value: PCDesktopPresence?, age: TimeInterval, manual: Bool) -> Bool {
-        manual || value != .unsupported || age >= 120
+        guard !manual, let value, age >= 0 else { return true }
+        return age >= (value == .unsupported ? 120 : 20)
     }
 
     private var updated: [String: TimeInterval] = [:]
     private var last: Plan?
     private static var probing = false
 
-    private func expire(_ plan: Plan) {
+    private func expire(_ targets: Set<String>) {
         let cutoff = ProcessInfo.processInfo.systemUptime - 45
-        let stale = updated.keys.filter { !plan.targets.contains($0) || (values[$0] != .unsupported && (updated[$0] ?? 0) < cutoff) }
+        let stale = updated.keys.filter { !targets.contains($0) || (values[$0] != .unsupported && (updated[$0] ?? 0) < cutoff) }
         for host in stale {
             updated[host] = nil
             values[host] = nil
         }
     }
 
-    func refresh(_ plan: Plan, remote: Remote) async {
+    func refresh(_ plan: Plan, probe: (String) async -> PCDesktopPresence) async {
         guard !Task.isCancelled else { return }
-        var manual = plan.revision != completed
-        defer {
-            if manual, plan == last, revision == plan.revision { completed = plan.revision }
-        }
         if last?.page != plan.page || last?.direct != plan.direct || plan.targets.isEmpty {
             if !values.isEmpty { values.removeAll() }
             updated.removeAll()
         }
         last = plan
-        guard !plan.targets.isEmpty else { return }
-        expire(plan)
+        // Brief interruptions keep only the visible status. A closed page,
+        // real background transition or changed route still clears it.
+        if plan.targets.isEmpty {
+            if revision == plan.revision { completed = plan.revision }
+            return
+        }
+        let targets = Set(plan.targets)
+        expire(targets)
+        guard !plan.inactive else { return }
+        var manual = plan.revision != completed
         do {
             // Debounce foreground/navigation churn without delaying real connections.
             try await Task.sleep(nanoseconds: 200_000_000)
             while !Task.isCancelled {
+                var wait: TimeInterval = 20
                 for host in plan.targets {
-                    // Unsupported hosts should not see a failed ALPN exchange every cycle.
-                    if let previous = updated[host],
-                       !Self.shouldProbe(values[host], age: ProcessInfo.processInfo.systemUptime - previous,
-                                         manual: manual) { continue }
+                    if let previous = updated[host] {
+                        let age = ProcessInfo.processInfo.systemUptime - previous
+                        if !Self.shouldProbe(values[host], age: age, manual: manual) {
+                            let interval: TimeInterval = values[host] == .unsupported ? 120 : 20
+                            wait = min(wait, interval - age)
+                            continue
+                        }
+                    }
                     while Self.probing { try await Task.sleep(nanoseconds: 200_000_000) }
                     try Task.checkCancellation()
+                    guard plan == last else { return }
                     Self.probing = true
-                    let result = await remote.checkDesktopPresence(host)
+                    let result = await probe(host)
                     Self.probing = false
                     try Task.checkCancellation()
                     guard plan == last else { return }
                     updated[host] = ProcessInfo.processInfo.systemUptime
                     if values[host] != result { values[host] = result }
-                    expire(plan)
+                    expire(targets)
                     try await Task.sleep(nanoseconds: 120_000_000)
                 }
                 if manual, plan == last, revision == plan.revision { completed = plan.revision }
                 manual = false
-                try await Task.sleep(nanoseconds: 20_000_000_000)
+                try await Task.sleep(nanoseconds: UInt64(max(0.1, wait) * 1_000_000_000))
             }
         } catch { /* The owning SwiftUI task ended. */ }
     }
@@ -628,13 +640,14 @@ struct ComputerHome<Status: View>: View {
         #if HANDY_ENTRY_CHECK
         let hosts: [String] = []  // UI snapshots never read credentials or make connections.
         #else
-        let visible = scenePhase == .active && !browsingFiles && !remote.busy && !remote.isParked &&
+        let visible = scenePhase != .background && !browsingFiles && !remote.busy && !remote.isParked &&
             remote.invitation == nil && remote.fileTarget == nil && !remote.devices.isEmpty &&
             panel == nil && remote.occupancy == nil && remote.certificateChange == nil
         let hosts = visible ? DirectoryPresence.targets(in: rows) { workspace?.savedDisplay($0) != nil } : []
         #endif
         return .init(page: ObjectIdentifier(remote), targets: hosts,
-                     direct: remote.preferDirect ? selected : nil, revision: directory.revision)
+                     direct: remote.preferDirect ? selected : nil, revision: directory.revision,
+                     inactive: scenePhase != .active)
     }
     @ObservedObject private var book = DeviceNameBook.shared
     @State private var nameEditor: DeviceNameSelection?
@@ -675,6 +688,7 @@ struct ComputerHome<Status: View>: View {
     }
 
     var body: some View {
+        let plan = presencePlan
         GeometryReader { geo in
             if browsingFiles, let workspace {
                 DeviceFileDirectory(files: workspace.filePage, close: workspace.showDevices,
@@ -716,8 +730,8 @@ struct ComputerHome<Status: View>: View {
             }
             .animation(HandyMotion.selection(reducedMotion), value: remote.occupancy?.id ?? workspace?.interruption?.id)
         }
-        .task(id: presencePlan, priority: .utility) { [presencePlan] in
-            await directory.refresh(presencePlan, remote: remote)
+        .task(id: plan, priority: .utility) {
+            await directory.refresh(plan, probe: remote.checkDesktopPresence)
         }
         #if os(macOS)
         .onDisappear { search.stop() }

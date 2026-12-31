@@ -1958,12 +1958,12 @@ struct Desktop: View {
                                        relativeTouches: mouse, media: stage?.touchMedia,
                                        reservedTouches: reserved, signal: signal,
                                        disconnect: stage?.floatingDisconnect, shortcutHandle: shortcutHandle,
+                                       inputGeneration: generation,
                                        zoomChanged: { remote.zoomFromTouch($0, generation: generation) },
                                        send: remote.typingWithPointer ? remote.typingPointer : remote.routedInput)
                         .padding(.top, stage?.touchTop ?? 0)
                         .padding(.bottom, remote.typingDirectly ? DirectTypingPanel.height :
                                     (portrait.map { $0.dock.maxY - $0.keys.minY } ?? 0))
-                        .id(generation)
                         .accessibilityLabel(mouse ? "鼠标，单指移动，按稳再拖动，双指轻点右击或滚动，捏合缩放" :
                                                    "直接触摸，轻点单击，单指拖动，双指滚动")
                     #else
@@ -2252,7 +2252,7 @@ struct Desktop: View {
             #if os(iOS)
             // A compact-height settings sheet can cover the entire desktop.
             // Its input route is already suspended until dismissal.
-            if remote.keyboardDock.localEditor { return }
+            if remote.keyboardDock.localEditor || remote.isParked { return }
             #endif
             remote.releaseInputs()
         }

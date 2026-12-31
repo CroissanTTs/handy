@@ -392,8 +392,8 @@ final class Remote: ObservableObject {
         return recentIllustrations[host]
     }
 
-    private func refreshIllustrations(updating change: (String, PCDeviceLook?)? = nil) {
-        let hosts = preferences.stringArray(forKey: "devices") ?? []
+    private func refreshIllustrations(hosts snapshot: [String]? = nil, updating change: (String, PCDeviceLook?)? = nil) {
+        let hosts = snapshot ?? preferences.stringArray(forKey: "devices") ?? []
         let looks = PCDeviceArtwork(defaults: preferences).pairedLooks(
             for: hosts, legacyNames: preferences.data(forKey: Devices.nameDirectoryKey), updating: change)
         if looks != recentIllustrations { recentIllustrations = looks }
@@ -425,8 +425,9 @@ final class Remote: ObservableObject {
     }
 
     func setObscured(_ value: Bool) {
+        guard obscured != value else { return }
         #if os(iOS)
-        if value { stopMirroring() }
+        if value { rememberDock(); stopMirroring() }
         #endif
         obscured = value
         updateDisplayActivity()
@@ -436,10 +437,13 @@ final class Remote: ObservableObject {
         let park = !selectedPage || inactiveWindow || obscured || (busy && fileTarget != nil)
         guard backgrounded != park else { return }
         backgrounded = park
+        #if os(iOS)
+        if !park && foreground { retiredGeneration = nil }
+        #endif
         if park {
             if releaseTask != nil { disconnect("已停止接管，请重新检查桌面状态") }
             clearOccupancy()
-            releaseInputs()
+            releaseForSuspension()
             session?.enterBackground()
         } else if pending != nil {
             finishApproval()
@@ -536,6 +540,8 @@ final class Remote: ObservableObject {
     #if os(iOS)
     private var foreground = false
     private var pendingDock: KeyboardDock?
+    private var retiredGeneration: UUID?
+    private var directoryNeedsRefresh = false
 
     private func rememberDock() {
         guard foreground, selectedPage, savesBinding, mode == .desktop, ready else { return }
@@ -556,8 +562,8 @@ final class Remote: ObservableObject {
         reconcileClipboard()
     }
 
-    func sceneChanged(_ phase: ScenePhase) {
-        sceneActivity(phase == .active)
+    func sceneChanged(_ phase: ScenePhase, directoryVisible: Bool = true) {
+        sceneActivity(phase == .active, directoryVisible: directoryVisible)
         switch phase {
         case .background:
             inactiveWindow = true
@@ -573,22 +579,40 @@ final class Remote: ObservableObject {
         }
     }
 
-    func sceneActivity(_ active: Bool) {
+    func sceneActivity(_ active: Bool, directoryVisible: Bool = true) {
+        guard foreground != active else { return }
         if !active { rememberDock() }
         foreground = active
         if active {
             keyboardTouchPreferenceChanged()
-            refreshSavedHosts()
+            if directoryVisible && !busy && directoryNeedsRefresh { refreshSavedHosts() }
             if !backgrounded {
+                retiredGeneration = nil
                 finishApproval()
                 resumeVerifiedSession()
                 restorePresentation()
             }
         } else {
-            releaseInputs()
+            directoryNeedsRefresh = true
+            releaseForSuspension()
         }
     }
     #endif
+
+    // Losing focus, parking a tab and dropping its paused image can all
+    // arrive together. Retire the same input route once. Transport pause,
+    // permission changes and reconnects still have their own safeguards.
+    private func releaseForSuspension() {
+        #if os(iOS)
+        if !foreground || backgrounded {
+            guard retiredGeneration != inputGeneration else { return }
+            releaseInputs()
+            retiredGeneration = inputGeneration
+            return
+        }
+        #endif
+        releaseInputs()
+    }
     var waitingForDisplay: Bool { ready && mode.displays && frame == nil }
     private var supportsInput: Bool {
         ready && !waitingForDisplay && !waitingForInput && mode != .view && features?.input == true
@@ -745,7 +769,7 @@ final class Remote: ObservableObject {
                 zoomBeforeTyping = nil
                 #endif
                 desktopZoom = DesktopZoom()
-                releaseInputs()
+                releaseForSuspension()
             }
         }
     }
@@ -834,6 +858,8 @@ final class Remote: ObservableObject {
             let credentials = try await Task.detached(priority: .utility) { [store] in
                 try store.probeCredentials(host)
             }.value
+            guard !Task.isCancelled, probeAllowed(host),
+                  (selectedHost == host ? preference : .system) == path else { return .unknown }
             guard let credentials else { return .unpaired }
             let identity = try Curve25519.Signing.PrivateKey(rawRepresentation: credentials.key)
             return await PCDesktopPresence.check(host: host, port: port, pin: credentials.pin, identity: identity,
@@ -1086,7 +1112,7 @@ final class Remote: ObservableObject {
     private let limits: PCStartLimits
 
     init(store: ClientDeviceStore.Type = Devices.self, preferences: UserDefaults = .standard,
-         port: UInt16 = OfficeWire.port, limits: PCStartLimits = PCStartLimits()) {
+         port: UInt16 = OfficeWire.port, limits: PCStartLimits = PCStartLimits(), loadDirectory: Bool = true) {
         self.store = store
         self.preferences = preferences
         self.port = port
@@ -1113,14 +1139,16 @@ final class Remote: ObservableObject {
         #if os(iOS)
         restoreDisplayDefaults()
         #endif
-        refreshSavedHosts()
-        address = preferredHost ?? devices.first ?? ""
+        if loadDirectory {
+            refreshSavedHosts()
+            address = preferredHost ?? devices.first ?? ""
+        }
     }
 
     /// Create independent form state without reading credentials or carrying
     /// a QR constraint, guest key, pending approval or live transfer across.
-    func newPage() -> Remote {
-        let page = Remote(store: store, preferences: preferences, port: port, limits: limits)
+    func newPage(loadDirectory: Bool = true) -> Remote {
+        let page = Remote(store: store, preferences: preferences, port: port, limits: limits, loadDirectory: loadDirectory)
         page.mode = mode
         #if os(macOS)
         page.strategy = baseStrategy ?? strategy
@@ -1134,12 +1162,13 @@ final class Remote: ObservableObject {
     /// recent entries, or change the destination being edited in this one.
     func refreshSavedHosts() {
         var seen = Set<String>()
-        let known = (preferences.stringArray(forKey: "devices") ?? [])
-            .compactMap(PCDestination.validated).filter { seen.insert($0).inserted }
+        let hosts = preferences.stringArray(forKey: "devices") ?? []
+        let known = hosts.compactMap(PCDestination.validated).filter { seen.insert($0).inserted }
         let preferred = preferences.string(forKey: "preferredHost").flatMap(PCDestination.validated)
         if devices != known { devices = known }
-        refreshIllustrations()
+        refreshIllustrations(hosts: hosts)
         #if os(iOS)
+        directoryNeedsRefresh = false
         let saved = preferences.dictionary(forKey: historyKey) as? [String: Date] ?? [:]
         let history = saved.filter { seen.contains($0.key) }
         // Do not resurrect an earlier pairing's date when an address is reused.
@@ -1613,7 +1642,7 @@ final class Remote: ObservableObject {
                 parkedViewport = (frame.image.width, frame.image.height, desktopZoom)
             }
             recoveryViewport = nil
-            releaseInputs()
+            releaseForSuspension()
             frame = nil
         case .frame(let picture):
             #if os(iOS)
@@ -1834,6 +1863,9 @@ final class Remote: ObservableObject {
             mode = previous
         }
         status = reason
+        #if os(iOS)
+        if directoryNeedsRefresh && foreground && !backgrounded { refreshSavedHosts() }
+        #endif
     }
 
     /// Local framing never requests a display change or a new input grant.
@@ -2446,9 +2478,7 @@ final class Remote: ObservableObject {
     /// Opening a local tool terminates any drag but does not dismiss the
     /// parked shortcut bar. A background, link or grant change still clears it.
     func releaseTouchesKeepingBar() {
-        let prior = keyboardDock
-        releaseInputs()
-        if prior == .bar || prior == .collapsed { keyboardDock = prior }
+        releaseInputs(keepingKeyboard: keyboardDock == .bar || keyboardDock == .collapsed)
     }
 
     /// Dismissing the system keyboard is a focus transition, not a disconnect.
@@ -2466,7 +2496,7 @@ final class Remote: ObservableObject {
         case .appearance: guard dock == .computer else { return false }
         case .bar: break
         }
-        releaseInputs()
+        releaseInputs(keepingKeyboard: true)
         keyboardDock = dock
         return true
     }
@@ -2582,6 +2612,10 @@ final class Remote: ObservableObject {
     }
 
     func releaseInputs() {
+        releaseInputs(keepingKeyboard: false)
+    }
+
+    private func releaseInputs(keepingKeyboard: Bool) {
         #if os(iOS)
         if typingDirectly, let zoomBeforeTyping, desktopZoom == DesktopZoom(), frame != nil {
             desktopZoom = zoomBeforeTyping
@@ -2589,13 +2623,13 @@ final class Remote: ObservableObject {
         zoomBeforeTyping = nil
         #endif
         routing.reset()
-        releaseHeldInputs()
+        releaseHeldInputs(keepingKeyboard: keepingKeyboard)
     }
 
-    private func releaseHeldInputs() {
+    private func releaseHeldInputs(keepingKeyboard: Bool = false) {
         #if os(iOS)
         restoreKeyboardBar = false
-        if keyboardDock != .hidden { keyboardDock = .hidden }
+        if !keepingKeyboard && keyboardDock != .hidden { keyboardDock = .hidden }
         clipboardModifiers.removeAll()
         cancelPaste()
         displayFrames.releaseMouse()
