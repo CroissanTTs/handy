@@ -49,8 +49,9 @@ private final class LayoutInput: DesktopInputLink {
         edits?.append(value)
     }
     var backgroundTransitions: [Bool] = []
+    var didPark: (() -> Void)?
     var stops = 0
-    func enterBackground() { backgroundTransitions.append(true) }
+    func enterBackground() { backgroundTransitions.append(true); didPark?() }
     func enterForeground() { backgroundTransitions.append(false) }
     func stop() { stops += 1 }
     var releases = 0
@@ -283,6 +284,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             return
         }
         if args.contains("--sessions-only") {
+            try checkDirectoryNames()
+            try checkDesktopRetention()
             try checkRoundTrip()
             try checkStatusReturn()
             try checkSessionNavigation()
@@ -1699,6 +1702,101 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 throw Failure(detail: "Foreground missed a change or resumed a hidden desktop")
             }
         }
+    }
+
+    private static func checkDirectoryNames() throws {
+        let base = ["工作电脑", "Office", "office", "OFFICE", "Café", "Cafe\u{301}", "i", "İ", "家庭 · Mac", "家用"]
+        let computers = (0..<256).map { index in
+            let host = "display-\(index).invalid"
+            let row = ComputerRow(host: host, preferred: index == 0, saved: index % 3 != 0, nearby: index % 3 == 0)
+            return TabletComputer(row: row, profile: .empty, look: nil, lastSession: nil,
+                                  displayTitle: index % 5 == 0 ? "Device-\(index)" : base[index % base.count])
+        }
+        let hosts = computers.map(\.id)
+        let labels = Dictionary(uniqueKeysWithValues: computers.map { ($0.id, $0.title) })
+        let start = ProcessInfo.processInfo.systemUptime
+        let actual = TabletComputer.named(computers)
+        let elapsed = ProcessInfo.processInfo.systemUptime - start
+        let reversed = TabletComputer.named(computers.reversed())
+        guard actual.map(\.id) == hosts, actual.map(\.title) == reversed.reversed().map(\.title) else {
+            throw Failure(detail: "Directory labels depended on display order")
+        }
+        for item in actual {
+            let expected = DeviceLabel.distinguish(labels[item.id]!, host: item.id, candidates: hosts) {
+                labels[$0] ?? ""
+            }
+            guard item.title == expected else { throw Failure(detail: "Device label changed") }
+        }
+        print("Directory names 256 hosts, stable across order and locale: \(Int(elapsed * 1_000_000)) us")
+    }
+
+    private static func checkDesktopRetention() throws {
+        final class Witness {
+            weak var image: CGImage?
+            let bytes: Int
+            init(_ image: CGImage) {
+                self.image = image
+                bytes = image.height * image.bytesPerRow
+            }
+        }
+        let suite = "HandyRetention." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "Missing test suite") }
+        defer { defaults.removePersistentDomain(forName: suite); PictureStore.binding = nil }
+        let first = Remote(store: PictureStore.self, preferences: defaults)
+        let desk = ControllerWorkspace(initial: first)
+        desk.sceneChanged(.active)
+        var images: [Witness] = []
+        func offer(_ peer: Remote) throws {
+            try autoreleasepool {
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = 1
+                format.opaque = true
+                format.preferredRange = .standard
+                let size = CGSize(width: 1920, height: 1080)
+                let source = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+                    UIColor(red: CGFloat(images.count % 20) / 20, green: 0.25, blue: 0.8, alpha: 1).setFill()
+                    ctx.fill(CGRect(origin: .zero, size: size))
+                }
+                guard let image = source.cgImage else { throw Failure(detail: "No image for retention test") }
+                images.append(Witness(image))
+                peer.fixtureEvent(.frame(PCFrame(sequence: UInt32(images.count), image: image,
+                                                  x: 25, y: 23, visible: true)))
+                guard peer.canInput, peer.pausedPicture == nil else { throw Failure(detail: "No live frame") }
+            }
+        }
+        for n in 0..<4 {
+            let peer = desk.current.remote
+            let sink = LayoutInput()
+            sink.didPark = { [weak peer] in peer?.fixtureEvent(.displayPending) }
+            let pin = String(repeating: "5\(n)", count: 32)
+            PictureStore.binding = pin
+            peer.attachPairedFixture(sink, host: "192.0.2.\(30 + n)", pin: pin)
+            peer.fixtureEvent(.features(try PCFeatures(platform: n.isMultiple(of: 2) ? "windows" : "macos",
+                capabilities: ["input", "input-v1", "display-pause-v1"], splitMode: .desktop)))
+            desk.synchronize(desk.current.id)
+            try offer(peer)
+            if n < 3 { desk.showDevices() }
+        }
+        guard desk.tabs.count == 4 else { throw Failure(detail: "Missing mobile sessions") }
+        for n in 0..<12 {
+            desk.select(desk.tabs[n % 4].id)
+            try offer(desk.current.remote)
+            guard images.filter({ $0.image != nil }).count == 2 else {
+                throw Failure(detail: "Old desktop images accumulated or last picture missing")
+            }
+        }
+        let active = desk.current.remote
+        desk.sceneChanged(.background)
+        let resident = images.filter { $0.image != nil }
+        print("Four tabs, twelve switches, parked images \(resident.count), pixel storage \(resident.reduce(0) { $0 + $1.bytes })")
+        guard resident.count == 1, active.pausedPicture?.image === images.last?.image,
+              desk.tabs.allSatisfy({ $0.remote.busy && $0.remote.isParked && !$0.remote.canInput }) else {
+            throw Failure(detail: "App background kept unnecessary desktops or lost the last image")
+        }
+        desk.sceneChanged(.active)
+        try offer(active)
+        desk.closeAll()
+        guard images.allSatisfy({ $0.image == nil }) else { throw Failure(detail: "Closed tab retained pixels") }
     }
 
     private static func checkStatusReturn() throws {

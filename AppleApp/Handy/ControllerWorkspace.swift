@@ -215,14 +215,12 @@ final class ControllerWorkspace: ObservableObject {
         old.remote.controllerWindow = nil
         page.remote.controllerWindow = window
         page.remote.windowActivity(windowActive)
+        if !windowActive { page.remote.refreshSavedHosts() }
         #else
         old.remote.sceneActivity(false)
         page.remote.sceneChanged(phase)
         #endif
         current = page
-        #if os(macOS)
-        page.remote.refreshSavedHosts()
-        #endif
         updateCover()
         page.remote.selectPage(true)
     }
@@ -265,11 +263,19 @@ final class ControllerWorkspace: ObservableObject {
         filePage.setObscured(!clientVisible || panel != nil)
     }
 
+    // With no visible desktop, just the current tab needs a return picture.
+    // Keep all sockets, authority and per-tab viewports independent.
+    private func trimParkedPictures() {
+        guard current.remote.pausedPicture != nil else { return }
+        for tab in tabs where tab.id != current.id { tab.remote.discardPicture() }
+    }
+
     #if os(iOS)
     func sceneChanged(_ value: ScenePhase) {
         phase = value
         current.remote.sceneChanged(value, directoryVisible: !showingFiles)
         filePage.sceneChanged(value, directoryVisible: showingFiles)
+        if value == .background { trimParkedPictures() }
     }
     #else
     func showSettings() {
@@ -288,6 +294,7 @@ final class ControllerWorkspace: ObservableObject {
     func windowActivity(_ active: Bool) {
         windowActive = active
         current.remote.windowActivity(active)
+        if !active { trimParkedPictures() }
     }
     #endif
 }

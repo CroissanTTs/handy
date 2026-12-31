@@ -20,13 +20,40 @@ enum DeviceLabel {
         guard matches.count > 1, let index = matches.firstIndex(of: host) else { return title }
         return "\(title) · \(index + 1)"
     }
+
+    /// Resolve a whole directory in one pass over sorted labels. Preserve the
+    /// exact localized equality and address ordering used by a single title.
+    static func directory(_ labels: [String: String]) -> [String: String] {
+        guard labels.count > 1 else { return labels }
+        let ordered = labels.sorted { lhs, rhs in
+            let order = lhs.value.localizedCaseInsensitiveCompare(rhs.value)
+            return order == .orderedSame ? lhs.key < rhs.key : order == .orderedAscending
+        }
+        var result = labels
+        var first = 0
+        while first < ordered.count {
+            var end = first + 1
+            while end < ordered.count,
+                  ordered[first].value.localizedCaseInsensitiveCompare(ordered[end].value) == .orderedSame {
+                end += 1
+            }
+            if end > first + 1 {
+                for index in first..<end {
+                    let entry = ordered[index]
+                    result[entry.key] = "\(entry.value) · \(index - first + 1)"
+                }
+            }
+            first = end
+        }
+        return result
+    }
 }
 
 extension Remote {
     func deviceLabel(_ address: String? = nil, among hosts: [String] = []) -> String {
         guard let host = address ?? selectedHost else { return "选择电脑" }
         func name(_ id: String) -> String {
-            let saved = devices.contains(id)
+            let saved = listedHosts.contains(id)
             let profile = saved ? DeviceNameBook.shared.profile(.host(id)) : .empty
             let look = lastIllustration(id)
             return DeviceLabel.name(host: id, profile: profile, kind: look?.kind.title, saved: saved)

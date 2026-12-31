@@ -1036,12 +1036,17 @@ struct ComputerHome<Status: View>: View {
 
     private func directory(wide: Bool, top: @escaping () -> Void) -> some View {
         let all = rows
+        let titles = DeviceLabel.directory(Dictionary(uniqueKeysWithValues: all.map { row in
+            let profile = row.saved ? book.profile(.host(row.host)) : .empty
+            return (row.host, DeviceLabel.name(host: row.host, profile: profile,
+                    kind: remote.lastIllustration(row.host)?.kind.title, saved: row.saved))
+        }))
         let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let discovered = book.list?.discovered ?? []
         let shared = filtering ? discovered.filter { $0.matches(value) } : discovered
         let visible = all.filter {
             !filtering || value.isEmpty || $0.host.localizedCaseInsensitiveContains(value)
-                || remote.deviceLabel($0.host).localizedCaseInsensitiveContains(value)
+                || titles[$0.host]?.localizedCaseInsensitiveContains(value) == true
                 || remote.lastIllustration($0.host)?.kind.title.localizedCaseInsensitiveContains(value) == true
                 || book.list?.hosts[$0.host]?.title?.localizedCaseInsensitiveContains(value) == true
                 || book.list?.hosts[$0.host]?.alias?.localizedCaseInsensitiveContains(value) == true
@@ -1077,7 +1082,7 @@ struct ComputerHome<Status: View>: View {
                     .foregroundStyle(palette.muted).font(.callout)
             }
             ForEach(visible) { row in
-                computer(row, wide: wide) {
+                computer(row, title: titles[row.host] ?? "电脑", wide: wide) {
                     remote.selectComputer(row.host)
                     top()
                 }
@@ -1123,7 +1128,7 @@ struct ComputerHome<Status: View>: View {
         }
     }
 
-    private func computer(_ row: ComputerRow, wide: Bool, select: @escaping () -> Void) -> some View {
+    private func computer(_ row: ComputerRow, title: String, wide: Bool, select: @escaping () -> Void) -> some View {
         let selected = row.host == self.selected
         let look = remote.lastIllustration(row.host)
         let profile = row.saved ? book.profile(.host(row.host)) : .empty
@@ -1136,7 +1141,7 @@ struct ComputerHome<Status: View>: View {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 5) {
                             if row.preferred { Image(systemName: "pin.fill").font(.caption) }
-                            Text(verbatim: remote.deviceLabel(row.host, among: rows.map(\.host)))
+                            Text(verbatim: title)
                                 .font(.body.weight(.medium)).lineLimit(1)
                                 .truncationMode(.middle).privacySensitive()
                         }

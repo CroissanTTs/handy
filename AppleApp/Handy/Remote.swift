@@ -388,7 +388,7 @@ final class Remote: ObservableObject {
     #endif
 
     func lastIllustration(_ host: String?) -> PCDeviceLook? {
-        guard let host, devices.contains(host), certificateChange == nil else { return nil }
+        guard let host, listedHosts.contains(host), certificateChange == nil else { return nil }
         return recentIllustrations[host]
     }
 
@@ -763,7 +763,12 @@ final class Remote: ObservableObject {
         didSet { updatePrivatePresentation() }
     }
     @Published private(set) var endMS: Int?
-    @Published private(set) var devices: [String]
+    // Membership for display labels and artwork only. Connections still
+    // read the current saved binding and identity from the device store.
+    private(set) var listedHosts = Set<String>()
+    @Published private(set) var devices: [String] {
+        didSet { listedHosts = Set(devices) }
+    }
     @Published private(set) var preferredHost: String?
     var selectedHost: String? { PCDestination.validated(address) }
     var isPreferred: Bool { preferredHost != nil && preferredHost == selectedHost }

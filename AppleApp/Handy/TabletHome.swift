@@ -139,12 +139,10 @@ struct TabletComputer: Identifiable {
     }
 
     static func named(_ computers: [Self]) -> [Self] {
-        let labels = Dictionary(uniqueKeysWithValues: computers.map { ($0.id, $0.title) })
+        let labels = DeviceLabel.directory(Dictionary(uniqueKeysWithValues: computers.map { ($0.id, $0.title) }))
         return computers.map { item in
             var result = item
-            result.displayTitle = DeviceLabel.distinguish(item.title, host: item.id, candidates: Array(labels.keys)) {
-                labels[$0] ?? ""
-            }
+            result.displayTitle = labels[item.id]
             return result
         }
     }
