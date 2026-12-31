@@ -494,7 +494,7 @@ actor MacFrameEncoder {
 
         // Give thin light or dark strokes on a flat background more of the
         // initial budget. Count local luminance differences only, without OCR.
-        func hasFineStrokes() -> Bool {
+        func hasFineStrokes(includingSparseText: Bool = false) -> Bool {
             guard width > 4 else { return false }
             let data = pixels.assumingMemoryBound(to: UInt8.self)
             var samples = 0, flat = 0, strokes = 0
@@ -512,7 +512,9 @@ actor MacFrameEncoder {
                     if min(a, b) > 64 || max(a, b) < -64 { strokes += 1 }
                 }
             }
-            return samples > 0 && flat * 10 >= samples * 6 && strokes * 100 >= samples
+            guard samples > 0 else { return false }
+            if includingSparseText && flat * 10 >= samples * 9 { return strokes * 400 >= samples }
+            return flat * 10 >= samples * 6 && strokes * 100 >= samples
         }
 
         // Stop before PNG compression if too many blocks changed. A full V resets the cache.
@@ -1093,6 +1095,7 @@ actor MacFrameEncoder {
     }
     private let submitVideo: MacVideoEncoder.Submit
     private let cadence: MacStreamCadence
+    private var progressiveResume: Bool
 
     func releaseUnusedSurfaces() {
         scratch = nil
@@ -1105,9 +1108,11 @@ actor MacFrameEncoder {
 
     init(rateKbps: Int = 4096, strategy: PCStrategy = .office, dictionary: Bool = false,
          regions: Bool = false, cadence: MacStreamCadence = .standard,
+         resumeAckMS: Double? = nil,
          submitVideo: @escaping MacVideoEncoder.Submit = MacVideoEncoder.submit) {
         self.submitVideo = submitVideo
         self.cadence = cadence
+        progressiveResume = dictionary && !regions && (resumeAckMS ?? 0) >= 180
         self.dictionary = dictionary
         if regions && dictionary { regionBasis = PCRegionBasis() }
         self.rateKbps = rateKbps
@@ -1328,7 +1333,21 @@ actor MacFrameEncoder {
         let target = max(rateKbps * 125, 64_000, 8192 + blocks * 13 / 4) - 24
         let ceiling = min(OfficeWire.mediaLimit - 19, rateKbps * 125 * 8 - 24)
         try Task.checkCancellation()
-        let normal = try Self.compress(image, as: .jpeg, quality: 0.7)
+        // The first replacement document blocks input until it arrives. On a
+        // slow link use the existing progressive encoder once, with the same
+        // quantization and native geometry. Keep subsequent edits on the fast path.
+        let compactDocument = progressiveResume && previous == nil && strategy != .video &&
+            rateKbps >= 2048 && (1280 * 720...1920 * 1200).contains(w * h) &&
+            bitmap.hasFineStrokes(includingSparseText: true)
+        progressiveResume = false
+        let normal: Data
+        do {
+            normal = try Self.compress(image, as: .jpeg, quality: 0.7, progressive: compactDocument)
+        } catch where compactDocument {
+            // A failed size optimization must not strand a paused viewer.
+            try Task.checkCancellation()
+            normal = try Self.compress(image, as: .jpeg, quality: 0.7)
+        }
         if normal.count <= min(target, ceiling) {
             // The first JPEG is exclusive. A large photographic preview can
             // block the first moving sample for most of a second. Make one

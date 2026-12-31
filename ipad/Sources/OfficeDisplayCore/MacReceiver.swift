@@ -1831,7 +1831,8 @@ private final class MacPeer {
         frames = MacFrameWindow(rateKbps: rateKbps, sequence: frames.sequence,
                                 pipelineVideo: split.enabled, pcTiles: dictionary && !regions, cadence: cadence)
         encoder = MacFrameEncoder(rateKbps: rateKbps, strategy: strategy,
-                                  dictionary: dictionary, regions: regions, cadence: cadence)
+                                  dictionary: dictionary, regions: regions, cadence: cadence,
+                                  resumeAckMS: metrics.ackMS)
         pauseChanged(true)
         guard active === current, stage == .stream else { return }
         timeout(15)

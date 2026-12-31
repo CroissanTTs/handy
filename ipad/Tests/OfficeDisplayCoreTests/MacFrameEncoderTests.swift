@@ -25,6 +25,87 @@ final class MacFrameEncoderTests: XCTestCase {
 
     private let rgb = MacTestPicture.rgba
 
+    func testReturningDocumentKeepsNativeDetailAndReducesBytesOnSlowAcknowledgements() async throws {
+        func page(_ edit: Bool) throws -> HostPicture {
+            try MacTestPicture.draw(1920, 1080) { canvas in
+                canvas.setFillColor(gray: 0.1, alpha: 1)
+                canvas.fill(CGRect(x: 0, y: 0, width: 1920, height: 1080))
+                canvas.setFillColor(gray: 0.92, alpha: 1)
+                for y in stride(from: 64, to: 980, by: 26) {
+                    for x in stride(from: 192, to: 400 + y % 240, by: 9) {
+                        canvas.fill(CGRect(x: x, y: y, width: 2, height: 13))
+                    }
+                }
+                if edit { canvas.fill(CGRect(x: 717, y: 92, width: 2, height: 13)) }
+            }
+        }
+        let picture = try page(false)
+        func sender(_ ack: Double?, modern: Bool = true) -> MacFrameEncoder {
+            MacFrameEncoder(strategy: .auto, dictionary: modern, cadence: .smooth, resumeAckMS: ack)
+        }
+        let regular = try await encode(sender(nil), 12, picture)
+        let fast = try await encode(sender(12), 12, picture)
+        let legacy = try await encode(sender(510, modern: false), 12, picture)
+        let compact = sender(510)
+        let slow = try await encode(compact, 12, picture)
+        let decoder = PCDecoder(dictionary: true)
+        let before = try decode(regular, PCDecoder(dictionary: true), .visual, 12)
+        let after = try decode(slow, decoder, .visual, 12)
+        XCTAssertEqual(fast.wire, regular.wire)
+        XCTAssertEqual(legacy.wire.count, regular.wire.count)
+        let original = try rgb(picture.image), baseline = try rgb(before.image), result = try rgb(after.image)
+        var peak = 0, total = 0, oldError = 0, newError = 0
+        XCTAssertEqual(before.image.width, after.image.width)
+        XCTAssertEqual(before.image.height, after.image.height)
+        for index in baseline.indices {
+            let difference = abs(Int(baseline[index]) - Int(result[index]))
+            peak = max(peak, difference)
+            total += difference
+            oldError += abs(Int(baseline[index]) - Int(original[index]))
+            newError += abs(Int(result[index]) - Int(original[index]))
+        }
+        // Different ImageIO decode paths round the inverse transform slightly
+        // differently. Bound both local differences and absolute source error.
+        print("Returning document channel error \(peak) peak, sum \(total), source \(oldError) vs \(newError)")
+        XCTAssertLessThanOrEqual(peak, 3)
+        XCTAssertLessThan(total, baseline.count / 20)
+        XCTAssertLessThanOrEqual(newError, oldError + oldError / 50)
+        XCTAssertFalse(slow.softened)
+        print("Returning document bytes: regular \(regular.wire.count), slow \(slow.wire.count)")
+        XCTAssertLessThan(slow.wire.count, regular.wire.count)
+        let edited = try page(true)
+        let next = try await encode(compact, 13, edited)
+        let patched = try decode(next, decoder, .tiles, 13)
+        let offset = (92 * 1920 + 717) * 4
+        let expected = try rgb(edited.image)[offset]
+        XCTAssertNotEqual(baseline[offset], expected)
+        XCTAssertEqual(try rgb(patched.image)[offset], expected)
+    }
+
+    func testReturningSparseDocumentUsesOnlyOneCompactPreview() async throws {
+        func sparse(_ width: Int) throws -> HostPicture {
+            try MacTestPicture.draw(width, 1080) { canvas in
+                canvas.setFillColor(gray: 0.12, alpha: 1)
+                canvas.fill(CGRect(x: 0, y: 0, width: width, height: 1080))
+                canvas.setFillColor(gray: 0.94, alpha: 1)
+                for y in stride(from: 48, to: 920, by: 28) {
+                    for x in stride(from: 192, to: 316, by: 9) {
+                        canvas.fill(CGRect(x: x, y: y, width: 2, height: 11))
+                    }
+                }
+            }
+        }
+        let before = try sparse(1920), changed = try sparse(1824)
+        let normal = MacFrameEncoder(dictionary: true)
+        let slow = MacFrameEncoder(dictionary: true, resumeAckMS: 240)
+        let first = try await encode(normal, 7, before)
+        let reduced = try await encode(slow, 7, before)
+        XCTAssertLessThan(reduced.wire.count, first.wire.count)
+        let resized = try await encode(normal, 8, changed)
+        let next = try await encode(slow, 8, changed)
+        XCTAssertEqual(next.wire, resized.wire)
+    }
+
     func testIdleImageReleasesScratchButPreservesCursorAndDictionary() async throws {
         let encoder = MacFrameEncoder(dictionary: true)
         let decoder = PCDecoder(dictionary: true)
