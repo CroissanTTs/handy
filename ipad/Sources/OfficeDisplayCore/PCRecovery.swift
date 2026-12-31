@@ -148,10 +148,12 @@ struct PCRecoveryPlan {
     private var attemptsUsed = 0
     private var interruptions = 0
     private var attemptsThisTime = 0
+    private var displayReturn: (at: TimeInterval, idleDeadline: TimeInterval)?
 
     var expires: TimeInterval? { interruptedAt.map { $0 + 20 } }
 
     mutating func becameReady(at now: TimeInterval) -> PCRecoveryReport? {
+        displayReturn = nil
         guard onlineSince == nil else { return nil }
         onlineSince = now
         guard let start = interruptedAt else { return nil }
@@ -161,14 +163,21 @@ struct PCRecoveryPlan {
     }
 
     /// Count foreground time only, both for the deadline and for earning a fresh budget.
-    mutating func pause(for interval: TimeInterval) {
+    mutating func pause(for interval: TimeInterval, resumingDisplayAt resumed: TimeInterval? = nil) {
         let elapsed = max(0, interval)
         interruptedAt = interruptedAt.map { $0 + elapsed }
         onlineSince = onlineSince.map { $0 + elapsed }
+        // A suspended process can learn about the peer's 15 s idle timeout
+        // only after waking. No timer, dial or extension of the host lease.
+        displayReturn = nil
+        if let resumed, onlineSince != nil, interruptedAt == nil, elapsed > PCDisplayPause.idleTimeout {
+            displayReturn = (resumed, resumed - elapsed + PCDisplayPause.idleTimeout)
+        }
     }
 
     mutating func retry(_ cause: PCEndCause, at now: TimeInterval, interruptedOpening: Bool = false,
                         failedAt: TimeInterval? = nil) -> Retry? {
+        defer { displayReturn = nil }
         // An occupied desktop is retryable only while the previous socket is being released.
         guard cause == .network || (cause == .busy && interruptedAt != nil) else { return nil }
         if onlineSince != nil || (interruptedOpening && interruptedAt == nil) {
@@ -180,7 +189,13 @@ struct PCRecoveryPlan {
         }
         guard let expires, attemptsUsed < Self.delays.count else { return nil }
         let delay = Self.delays[attemptsUsed]
-        let notBefore = min(now, failedAt ?? now) + Double(delay)
+        var notBefore = min(now, failedAt ?? now) + Double(delay)
+        // Only credit the first network failure while awaiting the resumed
+        // picture. Never accelerate a later failure or refill the retry budget.
+        if attemptsUsed == 0, cause == .network, let displayReturn,
+           now >= displayReturn.at, now - displayReturn.at < Double(delay) {
+            notBefore = min(notBefore, displayReturn.idleDeadline + Double(delay))
+        }
         guard max(now, notBefore) < expires else { return nil }
         attemptsUsed += 1
         attemptsThisTime += 1

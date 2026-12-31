@@ -4,6 +4,7 @@ import Foundation
 /// keeps the current UI intent, then calls request again after confirm.
 struct PCDisplayPause {
     static let capability = "display-pause-v1"
+    static let idleTimeout: TimeInterval = 15
     private(set) var paused = false
     private(set) var pending: Bool?
     // A switch discards the local canvas immediately. If the preceding

@@ -172,6 +172,7 @@ public final class PCConnection {
     private var retryTask: Task<Void, Never>?
     private var expiryTask: Task<Void, Never>?
     private var backgroundSince: TimeInterval?
+    private var parkedVerifiedDisplay = false
     private var deferredEnd: (reason: String, cause: PCEndCause, failedAt: TimeInterval)?
     private var scheduledRetry: PCRecoveryPlan.Retry?
     private var interruptedOpening = false
@@ -325,6 +326,8 @@ public final class PCConnection {
     public func enterBackground() {
         guard started, !stopped, backgroundSince == nil else { return }
         backgroundSince = now
+        parkedVerifiedDisplay = ready && supportsDisplayPause && autoReconnect &&
+            !pair && visit == .regular && pin != nil && validateBinding != nil
         #if os(macOS)
         revisionBeforePause = clipboardChannel?.observedRevision
         closeClipboard()
@@ -349,7 +352,9 @@ public final class PCConnection {
     public func enterForeground() {
         guard !stopped, let since = backgroundSince else { return }
         backgroundSince = nil
-        plan.pause(for: now - since)
+        let resumed = now
+        plan.pause(for: resumed - since, resumingDisplayAt: parkedVerifiedDisplay ? resumed : nil)
+        parkedVerifiedDisplay = false
         guard validateBinding?() != false else { return invalidBinding() }
         if let ended = deferredEnd {
             deferredEnd = nil

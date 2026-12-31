@@ -152,6 +152,50 @@ final class PCRecoveryTests: XCTestCase {
         XCTAssertNil(expired.retry(.terminal, at: 20, failedAt: 5))
     }
 
+    func testDelayedNetworkCloseAfterSuspendedDisplayOnlyAdvancesFirstRetry() throws {
+        func returning(_ duration: Double) -> PCRecoveryPlan {
+            var plan = PCRecoveryPlan()
+            _ = plan.becameReady(at: 0)
+            plan.pause(for: duration, resumingDisplayAt: 1 + duration)
+            return plan
+        }
+        var short = returning(14)
+        XCTAssertEqual(short.retry(.network, at: 15)?.remaining(at: 15), 1)
+        var partial = returning(15.5)
+        let half = try XCTUnwrap(partial.retry(.network, at: 16.5, failedAt: 16.49))
+        XCTAssertEqual(half.remaining(at: 16.5), 0.5, accuracy: 0.001)
+        var suspended = returning(17)
+        let retry = try XCTUnwrap(suspended.retry(.network, at: 18.05))
+        XCTAssertEqual(retry.remaining(at: 18.05), 0)
+        XCTAssertEqual(retry.attempt, 1)
+        XCTAssertEqual(suspended.expires, 38.05)
+        XCTAssertEqual(suspended.retry(.network, at: 19)?.remaining(at: 19), 2)
+        XCTAssertEqual(suspended.retry(.network, at: 22)?.remaining(at: 22), 4)
+        XCTAssertNil(suspended.retry(.network, at: 27))
+    }
+
+    func testReturnCreditExpiresOnFreshPictureLaterFailureAndRepeatedFlaps() throws {
+        var parked = PCRecoveryPlan()
+        _ = parked.becameReady(at: 0)
+        var other = parked
+        other.pause(for: 20)
+        XCTAssertEqual(other.retry(.network, at: 21)?.remaining(at: 21), 1)
+        parked.pause(for: 20, resumingDisplayAt: 21)
+        var fresh = parked
+        XCTAssertNil(fresh.becameReady(at: 21.2))
+        XCTAssertEqual(fresh.retry(.network, at: 21.5)?.remaining(at: 21.5), 1)
+        var late = parked
+        XCTAssertEqual(late.retry(.network, at: 22.5)?.remaining(at: 22.5), 1)
+        for cause: PCEndCause in [.busy, .terminal, .pairingRequired] {
+            var blocked = parked
+            XCTAssertNil(blocked.retry(cause, at: 21.1))
+        }
+        _ = parked.retry(.network, at: 21.1)
+        _ = parked.becameReady(at: 21.3)
+        parked.pause(for: 100, resumingDisplayAt: 122)
+        XCTAssertEqual(parked.retry(.network, at: 122)?.remaining(at: 122), 2)
+    }
+
     func testTimeInBackgroundDoesNotSpendOrRefillTheRetryBudget() throws {
         var plan = PCRecoveryPlan()
         XCTAssertNil(plan.retry(.terminal, at: 1, interruptedOpening: true))

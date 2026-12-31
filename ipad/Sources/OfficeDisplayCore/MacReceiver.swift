@@ -1587,7 +1587,7 @@ private final class MacPeer {
                 if displayPaused {
                     if awaitingPausePong && resumeFence == nil {
                         awaitingPausePong = false
-                        timeout(15)
+                        timeout(PCDisplayPause.idleTimeout)
                     }
                 } else if stage == .controller {
                     if awaitingControllerPong {
@@ -1835,7 +1835,7 @@ private final class MacPeer {
                                   resumeAckMS: metrics.ackMS)
         pauseChanged(true)
         guard active === current, stage == .stream else { return }
-        timeout(15)
+        timeout(PCDisplayPause.idleTimeout)
         send(["type": "display_paused", "paused": true])
         pauseWatch = Task { [weak self, weak current] in
             while !Task.isCancelled {
