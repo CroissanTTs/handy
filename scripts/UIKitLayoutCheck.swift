@@ -1881,6 +1881,17 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             throw Failure(detail: "Brief focus change repeated a fresh directory query")
         }
         let directory = DirectoryPresence(), host = "desktop.invalid"
+        let row = directory.reading(host), detail = directory.reading(host)
+        let other = directory.reading("other.invalid")
+        guard row === detail, other !== row else { throw Failure(detail: "Status observation was not per device") }
+        var observed: [PCDesktopPresence?] = []
+        var unrelated = 0
+        let badge = row.$value.sink { observed.append($0) }
+        let unrelatedBadge = other.objectWillChange.sink { unrelated += 1 }
+        defer { badge.cancel(); unrelatedBadge.cancel() }
+        var listChanges = 0
+        let listObserver = directory.objectWillChange.sink { listChanges += 1 }
+        defer { listObserver.cancel() }
         var probes = 0
         func run(_ plan: DirectoryPresence.Plan, for seconds: TimeInterval) {
             let task = Task { @MainActor in
@@ -1900,14 +1911,25 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         plan.inactive = false
         run(plan, for: 0.35)
         guard probes == 1, directory.values[host] == .idle else { throw Failure(detail: "Status churn") }
+        guard listChanges == 0 else {
+            throw Failure(detail: "One device status caused \(listChanges) whole-directory invalidations")
+        }
         directory.requestRefresh()
         run(.init(page: plan.page, targets: [host], direct: nil, revision: directory.revision), for: 0.5)
-        guard probes == 2, directory.values[host] == .controlled, !directory.refreshing else {
+        guard probes == 2, directory.values[host] == .controlled, !directory.refreshing, listChanges == 2 else {
             throw Failure(detail: "Manual refresh did not bypass debounce")
         }
         run(.init(page: plan.page, targets: [], direct: nil, revision: directory.revision), for: 0.1)
-        guard directory.values.isEmpty else { throw Failure(detail: "Closed directory kept a status") }
-        print("Status return: transient interruption reused one result, manual refresh and close passed")
+        guard directory.values.isEmpty, listChanges == 2, observed == [nil, .idle, .controlled, nil],
+              unrelated == 0, detail.value == nil else { throw Failure(detail: "Incorrect row or detail status changes") }
+        weak var released: DirectoryPresence.Reading?
+        do {
+            let temporary = directory.reading("removed.invalid")
+            released = temporary
+            guard released != nil else { throw Failure(detail: "Missing temporary status") }
+        }
+        guard released == nil else { throw Failure(detail: "Directory retained a closed badge") }
+        print("Status return: cached one probe, row and detail updated, no other badge or list invalidations")
     }
 
     private static func checkPictureRecovery() throws {

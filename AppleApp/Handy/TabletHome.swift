@@ -134,6 +134,12 @@ struct TabletComputer: Identifiable {
     var id: String { row.host }
     var displayTitle: String?
     var presence: PCDesktopPresence?
+    func observing(_ value: PCDesktopPresence?) -> Self {
+        var item = self
+        item.presence = value ?? presence
+        return item
+    }
+
     var title: String {
         displayTitle ?? DeviceLabel.name(host: id, profile: profile, kind: look?.kind.title, saved: row.saved)
     }
@@ -198,6 +204,7 @@ extension HandyPalette {
 struct TabletDirectory<Shared: View>: View {
     let palette: HandyPalette
     let computers: [TabletComputer]
+    let directory: DirectoryPresence
     let selected: String?
     let portrait: Bool
     let height: CGFloat
@@ -273,7 +280,11 @@ struct TabletDirectory<Shared: View>: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
-                    ForEach(visible) { item in computer(item) }
+                    ForEach(visible) { item in
+                        DirectoryValue(reading: directory.reading(item.id)) { value in
+                            computer(item.observing(value))
+                        }
+                    }
                     if visible.isEmpty && !hasShared {
                         VStack(spacing: 10) {
                             Image(systemName: term.isEmpty ? "display" : "magnifyingglass").font(.largeTitle)

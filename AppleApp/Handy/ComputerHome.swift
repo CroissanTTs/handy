@@ -319,7 +319,31 @@ final class DirectoryPresence: ObservableObject {
         let revision: UInt
         var inactive = false
     }
-    @Published private(set) var values: [String: PCDesktopPresence] = [:]
+    // A probe changes one badge, not the order or names of the directory.
+    // The list and the selected detail share a reading while either is visible.
+    final class Reading: ObservableObject {
+        @Published fileprivate(set) var value: PCDesktopPresence?
+
+        init(_ value: PCDesktopPresence?) { self.value = value }
+    }
+
+    private(set) var values: [String: PCDesktopPresence] = [:]
+    private let visible = NSMapTable<NSString, Reading>.strongToWeakObjects()
+
+    func reading(_ host: String) -> Reading {
+        let key = host as NSString
+        if let current = visible.object(forKey: key) { return current }
+        let next = Reading(values[host])
+        visible.setObject(next, forKey: key)
+        return next
+    }
+
+    private func set(_ value: PCDesktopPresence?, for host: String) {
+        guard values[host] != value else { return }
+        values[host] = value
+        visible.object(forKey: host as NSString)?.value = value
+    }
+
     @Published private(set) var revision: UInt = 0
     @Published private var completed: UInt = 0
     var refreshing: Bool { revision != completed }
@@ -347,21 +371,21 @@ final class DirectoryPresence: ObservableObject {
         let stale = updated.keys.filter { !targets.contains($0) || (values[$0] != .unsupported && (updated[$0] ?? 0) < cutoff) }
         for host in stale {
             updated[host] = nil
-            values[host] = nil
+            set(nil, for: host)
         }
     }
 
     func refresh(_ plan: Plan, probe: (String) async -> PCDesktopPresence) async {
         guard !Task.isCancelled else { return }
         if last?.page != plan.page || last?.direct != plan.direct || plan.targets.isEmpty {
-            if !values.isEmpty { values.removeAll() }
+            for host in Array(values.keys) { set(nil, for: host) }
             updated.removeAll()
         }
         last = plan
         // Brief interruptions keep only the visible status. A closed page,
         // real background transition or changed route still clears it.
         if plan.targets.isEmpty {
-            if revision == plan.revision { completed = plan.revision }
+            if refreshing && revision == plan.revision { completed = plan.revision }
             return
         }
         let targets = Set(plan.targets)
@@ -391,7 +415,7 @@ final class DirectoryPresence: ObservableObject {
                     try Task.checkCancellation()
                     guard plan == last else { return }
                     updated[host] = ProcessInfo.processInfo.systemUptime
-                    if values[host] != result { values[host] = result }
+                    set(result, for: host)
                     expire(targets)
                     try await Task.sleep(nanoseconds: 120_000_000)
                 }
@@ -401,6 +425,13 @@ final class DirectoryPresence: ObservableObject {
             }
         } catch { /* The owning SwiftUI task ended. */ }
     }
+}
+
+struct DirectoryValue<Content: View>: View {
+    @ObservedObject var reading: DirectoryPresence.Reading
+    @ViewBuilder var content: (PCDesktopPresence?) -> Content
+
+    var body: some View { content(reading.value) }
 }
 
 struct DeviceStatusBadge: View {
@@ -696,7 +727,7 @@ struct ComputerHome<Status: View>: View {
             } else {
                 #if os(iOS)
                 tabletHome(TabletHomeLayout(directory: geo.size, largeType: stacked,
-                                            bottomInset: geo.safeAreaInsets.bottom))
+                                            bottomInset: geo.safeAreaInsets.bottom), canRefresh: !plan.targets.isEmpty)
                 #else
                 ScrollViewReader { reader in
                     standardPage(width: geo.size.width, compact: geo.size.height < 535, reader: reader)
@@ -801,14 +832,13 @@ struct ComputerHome<Status: View>: View {
         return entries
     }
 
-    @ViewBuilder private func tabletHome(_ layout: TabletHomeLayout) -> some View {
+    @ViewBuilder private func tabletHome(_ layout: TabletHomeLayout, canRefresh: Bool) -> some View {
         let computers = TabletComputer.named(tabletRows.map { row in
             #if HANDY_ENTRY_CHECK
             if let sample = tabletSamples.first(where: { $0.id == row.host }) { return sample }
             #endif
             return TabletComputer(row: row, profile: row.saved ? book.profile(.host(row.host)) : .empty,
-                                  look: remote.lastIllustration(row.host), lastSession: remote.lastSessions[row.host],
-                                  presence: directory.values[row.host])
+                                  look: remote.lastIllustration(row.host), lastSession: remote.lastSessions[row.host])
         })
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let shared = tabletFilter == .all ? (book.list?.discovered ?? []).filter {
@@ -818,9 +848,10 @@ struct ComputerHome<Status: View>: View {
         let detail = target != nil && (!layout.portrait || remote.tabletDetailVisible)
         HStack(spacing: 0) {
             if !layout.portrait || !detail {
-                TabletDirectory(palette: palette, computers: computers, selected: selected, portrait: layout.portrait,
+                TabletDirectory(palette: palette, computers: computers, directory: directory,
+                                selected: selected, portrait: layout.portrait,
                                 height: layout.window.height, query: $query, filter: $tabletFilter,
-                                hasShared: !shared.isEmpty, canRefresh: !presencePlan.targets.isEmpty,
+                                hasShared: !shared.isEmpty, canRefresh: canRefresh,
                                 refreshing: directory.refreshing, refresh: directory.requestRefresh,
                                 choose: remote.selectComputer,
                                 settings: { panel = .settings }, add: add, activity: { host in
@@ -834,22 +865,24 @@ struct ComputerHome<Status: View>: View {
             if !layout.portrait { Divider() }
             if let item = target, detail {
                 let saved = remote.invitation == nil ? workspace?.savedDisplay(item.id) : nil
-                TabletDestination(layout: layout, palette: palette, remote: remote, item: item,
-                                  desktopMode: saved?.grantedMode, open: {
-                    if let saved {
-                        workspace?.resumeDisplay(saved.id, host: item.id)
-                        return
+                DirectoryValue(reading: directory.reading(item.id)) { value in
+                    TabletDestination(layout: layout, palette: palette, remote: remote, item: item.observing(value),
+                                      desktopMode: saved?.grantedMode, open: {
+                        if let saved {
+                            workspace?.resumeDisplay(saved.id, host: item.id)
+                            return
+                        }
+                        remote.mode = .desktop
+                        open()
+                    }, control: {
+                        if remote.invitation == nil, workspace?.openExisting(item.id, mode: .control) == true { return }
+                        remote.connectMouse()
+                    }) {
+                        tabletOptions(item)
+                    } status: {
+                        invitationNotice
+                        statusBlock
                     }
-                    remote.mode = .desktop
-                    open()
-                }, control: {
-                    if remote.invitation == nil, workspace?.openExisting(item.id, mode: .control) == true { return }
-                    remote.connectMouse()
-                }) {
-                    tabletOptions(item)
-                } status: {
-                    invitationNotice
-                    statusBlock
                 }
                 // The destination owns its fade. Two nested reveals would
                 // briefly darken every device change to almost black.
@@ -1132,8 +1165,7 @@ struct ComputerHome<Status: View>: View {
         let selected = row.host == self.selected
         let look = remote.lastIllustration(row.host)
         let profile = row.saved ? book.profile(.host(row.host)) : .empty
-        let state = DeviceStatusBadge(palette: palette, presence: directory.values[row.host], saved: row.saved,
-                                      nearby: row.nearby, connectedMode: workspace?.savedDisplay(row.host)?.grantedMode)
+        let mode = workspace?.savedDisplay(row.host)?.grantedMode
         return HStack(spacing: 8) {
             Button(action: select) {
                 HStack(spacing: 10) {
@@ -1155,7 +1187,10 @@ struct ComputerHome<Status: View>: View {
                             Text("改名待确认").font(.caption).foregroundStyle(palette.muted)
                         }
                         HStack(spacing: 6) {
-                            state
+                            DirectoryValue(reading: directory.reading(row.host)) { value in
+                                DeviceStatusBadge(palette: palette, presence: value, saved: row.saved,
+                                                  nearby: row.nearby, connectedMode: mode)
+                            }
                             if wide, let look { Text("· " + look.kind.title).lineLimit(1) }
                         }
                         .font(.caption).foregroundStyle(palette.muted)
