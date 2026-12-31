@@ -21,7 +21,7 @@ using Microsoft.Win32;
 
 namespace Handy {
 internal static partial class Setup {
-    internal const string Version = "0.15.0-rc.39";
+    internal const string Version = "0.15.0-rc.40";
     internal const string Worker = "HandySignIn", Guard = "HandySession";
     internal const string Key = @"SOFTWARE\HandySignIn";
     const string Rule = "Handy Sign-in (private peers only)";

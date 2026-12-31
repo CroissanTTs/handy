@@ -154,6 +154,9 @@ def test_reused_runtime_skips_stale_assets_and_private_state(tmp_path):
 
 def test_reviewed_source_list_matches_product_inputs():
     wanted = set(release.source_paths(release.ROOT, release.BUILD))
+    assert {'docs/release-0.15.0-rc.39.md', 'docs/release-0.15.0-rc.40.md',
+            'docs/collaboration/windows-rc40-scroll.md', 'scripts/benchmark_page_shift.py',
+            'tests/test_pc_page_shift.py'} <= wanted
     assert {'windows/pc_picture.py', 'windows/picture_editor.py', 'windows/login_item.py', 'windows/pc_recovery.py',
             'tests/test_picture_profiles.py', 'tests/test_pc_recovery.py', 'tests/test_login_item.py',
             'tests/test_login_reception.py', 'tests/test_apple72_brand.py', 'tests/picture_ui_smoke.py',
@@ -332,10 +335,10 @@ def test_names_and_transport_compatibility():
     assert release.EXECUTABLE in intro
     assert release.product_name(release.BUILD, True)+'.zip' in intro
     assert release.android_filename(release.BUILD) in intro
-    assert release.BUILD == '0.15.0-rc.39'
+    assert release.BUILD == '0.15.0-rc.40'
     assert release.ANDROID_BUILD == '0.15.0-rc.39'
-    assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.39'
-    assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.39'
+    assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.40'
+    assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.40'
     with pytest.raises(TypeError):
         release.package(pc=True)
     for path in ('windows/start.cmd', 'windows/rtsp-10s-baseline.cmd', 'windows/rtsp-60s-test.cmd',

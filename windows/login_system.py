@@ -12,7 +12,7 @@ from typing import NamedTuple
 
 from windows.login_console import REQUIRED, ProviderError, console_settings
 
-INSTALL = '0.15.0-rc.39'
+INSTALL = '0.15.0-rc.40'
 BRIDGE = 'HandySignIn'
 GUARD = 'HandySession'
 REGISTRY = r'SOFTWARE\HandySignIn'

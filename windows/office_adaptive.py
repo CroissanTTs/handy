@@ -1770,6 +1770,16 @@ class AdaptiveEncoder:
                                now-self._motion_probe >= DEFAULT_BURST_BYTES/(self.limit_kbps*125)))
             cooled = self._switch_time is None or now - self._switch_time >= 2
             size = self._large_png_cost(image, change) if (cooled or active_video) and not local_edit else 0
+            # Repeating rows can fool the usual scroll vote and overstate
+            # the first jump's cost. Measure real bytes against an exact PC
+            # dictionary only. A costly result can still switch to video.
+            # Above one sampled byte per bounding pixel, skip this retry:
+            # a photo pan would otherwise compress a whole noisy canvas.
+            if (threshold <= size <= (x1-x0)*(y1-y0)
+                    and self.pc_cadence and self.pc_tiles and self.dict_tiles
+                    and not self.mobile_tiles and self.strategy == 'auto' and not self.lossy
+                    and not constrained and not active_video and change.confirm_page_shift()):
+                size = 0
             if active_video and broad:
                 self._motion_probe = now
             # A second independently expensive full-screen change should not

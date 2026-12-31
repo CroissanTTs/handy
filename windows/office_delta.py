@@ -301,6 +301,43 @@ class FrameChange:
             return left, sy+top-pane[3], left, top, width, stop-top
         return None
 
+    def confirm_page_shift(self):
+        """Recover an ambiguous row vote before promoting a page jump to video.
+
+        Search at most 64 KiB per picture, one candidate per direction.
+        Repeated labels can match the entire sample. Only a byte comparison
+        of the full overlap qualifies the frame for a real tile measurement.
+        """
+        if (not self.box or self.old.mode != 'RGB' or self.new.mode != 'RGB'
+                or self.old.size != self.new.size or self.scroll is not None):
+            return False
+        x, top, right, bottom = self.box
+        h = bottom-top
+        if right-x < 2*TILE or h < 3*TILE:
+            return False
+        width = min(24, 65536 // (3*h))
+        if not width:
+            return False
+        band = (x, top, x+width, bottom)
+        a, b = self.old.crop(band).tobytes(), self.new.crop(band).tobytes()
+        stride = 3*width
+        for old, new, down in ((a, b, False), (b, a, True)):
+            offset = old.find(new[:stride*TILE], stride)
+            if offset < 0 or offset % stride:
+                continue
+            shift = offset // stride
+            height = h-shift
+            if height < max(2*TILE, h//5):
+                continue
+            sy, dy = (top, top+shift) if down else (top+shift, top)
+            if _same_rgb(self.old, self.new, (x, sy, right, sy+height), dy):
+                # With little overlap, splitting across a copy boundary can
+                # cost more than the existing dictionary of whole tiles.
+                if 4*height >= 3*h:
+                    self.scroll = x, sy, x, dy, right-x, height
+                return True
+        return False
+
     def _scroll_with_fixed_rail(self):
         """Retry once when a header/footer edit extends into a stationary rail."""
         x, y, right, bottom = self.box

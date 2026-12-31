@@ -193,7 +193,9 @@ docs/release-0.15.0-rc.35.md
 docs/release-0.15.0-rc.36.md
 docs/release-0.15.0-rc.37.md
 docs/release-0.15.0-rc.38.md
+docs/release-0.15.0-rc.39.md
 docs/collaboration/windows-rc39-performance.md
+docs/collaboration/windows-rc40-scroll.md
 docs/release-android-0.15.0-rc.11.md
 docs/release-android-0.15.0-rc.22.md
 docs/release-android-0.15.0-rc.23.md
@@ -265,6 +267,7 @@ scripts/package.ps1
 scripts/package_windows.py
 scripts/benchmark_receive_memory.py
 scripts/benchmark_send_memory.py
+scripts/benchmark_page_shift.py
 scripts/prepare_console.py
 scripts/prepare-voice.py
 scripts/prepare.py
@@ -554,6 +557,7 @@ tests/test_pc_interop_fixture.py
 tests/test_pc_keyboard_104.py
 tests/test_pc_keyboard_contract.py
 tests/test_pc_motion_probe.py
+tests/test_pc_page_shift.py
 tests/test_pc_mouse_check.py
 tests/test_pc_multi_windows.py
 tests/test_pc_permissions.py
