@@ -73,11 +73,12 @@ class Binding:
                 and paired(peer.data, self.address, self.fingerprint, self.public_id))
 
 
-def preview_allowed(receiver):
-    """Only a known ordinary Windows source can be shown outside the live surface.
+def can_keep_still(receiver):
+    """Decide if the application may retain pixels for a pause or reconnect.
 
     Current Mac desktops can replace a normal picture with a system lock window
-    without any distinct privacy signal. Never infer status from the pixels.
+    without any distinct privacy signal. The OS can preview an active window
+    independently. That never gives this application permission to save a copy.
     """
     return getattr(receiver, 'platform', None) == 'windows' and not getattr(receiver, 'login', False)
 
@@ -92,7 +93,7 @@ class Still:
     def remember(cls, viewer):
         image = viewer._last_presented
         if (not isinstance(image, Image.Image) or viewer.temporary or getattr(viewer, 'login', False)
-                or not preview_allowed(viewer.desktop.receiver) or under_pressure()):
+                or not can_keep_still(viewer.desktop.receiver) or under_pressure()):
             return None
         binding = viewer._binding
         if (binding is None or binding.address != viewer.address
@@ -109,7 +110,7 @@ class Still:
         return cls(binding, image)
 
     def matches(self, peer, receiver):
-        return preview_allowed(receiver) and self.binding.matches(peer, receiver)
+        return can_keep_still(receiver) and self.binding.matches(peer, receiver)
 
 
 def opening_text(hub, job):

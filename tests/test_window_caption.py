@@ -107,7 +107,8 @@ def present(view, sequence):
     view.confirm_paint(sequence, view._epoch)
 
 
-@pytest.mark.parametrize('platform, control', [('windows', True), ('windows', False)])
+@pytest.mark.parametrize('platform', ['windows', 'macos'])
+@pytest.mark.parametrize('control', [True, False])
 def test_regular_desktop_goes_live_after_a_confirmed_paint_and_stays_live_on_blur(
         api, viewer, platform, control):
     from windows.pc_desktop import ReceiverFeatures
@@ -131,12 +132,14 @@ def test_regular_desktop_goes_live_after_a_confirmed_paint_and_stays_live_on_blu
         assert api.writes[-2:] == [(handle, 7, 0), (handle, 11, 0)]
 
 
-@pytest.mark.parametrize('case', ['login', 'temporary', 'superseded', 'cancelled', 'finished'])
+@pytest.mark.parametrize('case', ['login', 'temporary', 'superseded', 'cancelled', 'finished', 'unknown'])
 def test_sensitive_or_expired_desktops_never_go_live(api, viewer, case):
     from windows.pc_desktop import ReceiverFeatures
 
     if case == 'login':
         viewer.desktop.receiver = ReceiverFeatures(dict(platform='windows', capabilities=['input', 'login-v1']))
+    elif case == 'unknown':
+        viewer.desktop.receiver = ReceiverFeatures(dict(platform='other', capabilities=['input']))
     elif case == 'temporary':
         viewer.job.peer.temporary = True
     elif case == 'superseded':
@@ -183,30 +186,111 @@ def test_pause_and_resume_never_expose_a_parked_or_unacknowledged_frame(api, vie
 
 
 @pytest.mark.parametrize('controlled', [False, True])
-def test_mac_never_has_a_thumbnail_even_after_same_size_replacement(api, viewer, controlled):
+def test_mac_live_window_preview_never_keeps_pixels_across_same_size_replacement(api, viewer, controlled):
     from tests.test_pc_viewer_pause import STATE
     from windows.pc_desktop import ReceiverFeatures
     viewer.desktop.receiver = ReceiverFeatures(dict(platform='macos',
         capabilities=['display-pause-v1']+(['input'] if controlled else [])))
 
+    viewer.interactive = controlled
     present(viewer, 1)
     initial = viewer.frame
     assert viewer._last_presented is None
-    for seq in (2, 3):  # synthetic cover, then ordinary source again
+    assert api.writes[-2:] == [(api.outer, 7, 0), (api.outer, 11, 0)]
+    for seq in (2, 3):  # The current protocol cannot identify the kind of replacement.
+        old_epoch = viewer._epoch
         viewer.desktop._received_source = True
         viewer.desktop._display_state(STATE)
+        viewer._set_preview(True, remap=True)
+        assert api.writes[-2:] == [(api.outer, 7, 1), (api.outer, 11, 1)]
         viewer.wait_for_display()
         assert viewer.frame is None
         viewer.frame = initial
+        viewer.confirm_paint(1, old_epoch)
+        viewer._set_preview(True, remap=True)
+        assert api.writes[-2:] == [(api.outer, 7, 1), (api.outer, 11, 1)]
         present(viewer, seq)
         viewer._set_preview(True, remap=True)
         assert viewer.frame[0]==seq and viewer._last_presented is viewer._still is None
-        assert api.writes and all(value==1 for _,_,value in api.writes)
+        assert api.writes[-2:] == [(api.outer, 7, 0), (api.outer, 11, 0)]
     at_close = []
     viewer.hub.viewer_closed = lambda *_: at_close.extend(api.writes[-2:])
     viewer.close()
     viewer.confirm_paint(2, viewer._epoch)
     assert at_close == api.writes[-2:] == [(api.outer, 7, 1), (api.outer, 11, 1)]
+
+
+def test_mac_task_preview_toggle_never_publishes_an_unconfirmed_frame(api, viewer):
+    assert viewer.desktop.receiver.platform == 'macos'
+    viewer.preview_option.set(False)
+    viewer.change_task_preview()
+    viewer.preview_option.set(True)
+    viewer.change_task_preview()
+    assert all(value == 1 for _, _, value in api.writes)
+    present(viewer, 1)
+    assert viewer._live_preview
+    viewer.preview_option.set(False)
+    viewer.change_task_preview()
+    assert not viewer._live_preview
+    present(viewer, 2)
+    viewer.fullscreen()
+    assert api.writes[-2:] == [(api.outer, 7, 1), (api.outer, 11, 1)]
+    assert not viewer.reconnect_plan().task_preview
+    # A static desktop may never send another picture. Reuse only the live window.
+    viewer.preview_option.set(True)
+    viewer.change_task_preview()
+    assert viewer._live_preview and viewer._last_presented is viewer._still is None
+    assert viewer.desktop._take_commands() == [dict(type='ack', sequence=i) for i in (1, 2)]
+    viewer.job.peer.cancelled.set()
+    viewer.change_task_preview()
+    assert not viewer._live_preview
+
+
+def test_saved_preview_changes_neither_resolution_nor_remote_controls(api, viewer, tmp_path):
+    from dataclasses import replace
+    from windows import pc_pairing, pc_picture
+
+    peer = viewer.job.peer
+    pc_pairing.write_map(tmp_path/'pc-peers.json', {viewer.address: peer.fingerprint})
+    original = pc_picture.select(tmp_path, viewer.address, peer.fingerprint)
+    initial = replace(original.value, strategy='office', refresh=30)
+    assert pc_picture.save(tmp_path, original, initial)
+    viewer.desktop.picture = pc_picture.select(tmp_path, viewer.address, peer.fingerprint)
+    viewer.picture_setup()
+    present(viewer, 1)
+    viewer.preview_option.set(False)
+    viewer.change_task_preview()
+    assert not viewer._live_preview
+    saved = pc_picture.select(tmp_path, viewer.address, peer.fingerprint)
+    assert saved.value == replace(initial, task_preview=False)
+    assert viewer.picture_selection == saved
+    plan = viewer.reconnect_plan()
+    assert not plan.task_preview and 'task_preview' not in plan.config
+    assert viewer.desktop._take_commands() == [dict(type='ack', sequence=1)]
+    viewer.job.resume = plan
+    viewer.picture_setup()
+    viewer._set_preview(True)
+    assert not viewer._live_preview
+    # A stale tab must never overwrite a newer, unrelated picture setting.
+    other = replace(saved.value, refresh=60)
+    assert pc_picture.save(tmp_path, saved, other)
+    viewer.preview_option.set(True)
+    viewer.change_task_preview()
+    assert viewer._live_preview and '未能保存' in viewer.note.get()
+    assert pc_picture.select(tmp_path, viewer.address, peer.fingerprint).value == other
+
+
+def test_missing_profile_and_opted_out_retry_start_private(api, viewer):
+    viewer.desktop.device_hints = True
+    viewer.desktop.picture = None
+    viewer.picture_setup()
+    present(viewer, 1)
+    assert not viewer._live_preview
+    viewer.desktop.device_hints = False
+    viewer.job.resume = SimpleNamespace(task_preview=False)
+    viewer.picture_setup()
+    present(viewer, 2)
+    assert not viewer._live_preview and all(value == 1 for _, _, value in api.writes)
 
 
 def test_recovery_curtain_stays_private_until_the_new_owner_and_paint_are_accepted(api, viewer, monkeypatch):

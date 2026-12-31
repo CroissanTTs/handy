@@ -20,11 +20,13 @@ class Preference:
     strategy: str | None = None
     resolution: tuple[int, int] | None = None
     refresh: int = 0
+    task_preview: bool = True
 
     def valid(self):
         size = self.resolution
         return (self.strategy in tuple(value for _, value in STRATEGIES)
                 and type(self.refresh) is int and self.refresh in LIMITS
+                and type(self.task_preview) is bool
                 and (size is None or (isinstance(size, tuple) and len(size) == 2
                      and all(type(n) is int for n in size) and size in tuple(v for _, v in PRESETS))))
 
@@ -61,7 +63,8 @@ def _read(data, address, pin):
     if type(raw) is not dict:
         raise ValueError
     size = raw.get('resolution')
-    value = Preference(raw.get('strategy'), tuple(size) if type(size) is list else size, raw.get('refresh', 0))
+    value = Preference(raw.get('strategy'), tuple(size) if type(size) is list else size,
+                       raw.get('refresh', 0), raw.get('task_preview', True))
     if not value.valid():
         raise ValueError
     return Selection(address, pin, device_profiles.is_windows_host(data, pin), value), entries

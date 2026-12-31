@@ -50,6 +50,11 @@ class PictureEditor:
             t.label(body, '临时调整 Windows 桌面，断开后恢复。\n选「原始分辨率」可取消记忆。', 13, v.MUTED).pack(
                 anchor='w', pady=(u(7), 0))
         divider()
+        self.preview = picker('Alt+Tab 预览', (('显示当前画面', True), ('只显示图标', False)), value.task_preview)
+        if not selection.windows:
+            t.label(body, 'Mac 锁屏时，预览也可能显示锁屏画面。', 13, v.MUTED).pack(
+                anchor='w', pady=(u(7), 0))
+        divider()
         self.more = t.button(body, '更多设置  ▸', self.toggle_more, 'Ghost.TButton')
         self.more.pack(anchor='w')
         self.extra = tk.Frame(body, bg=v.PANEL)
@@ -90,7 +95,8 @@ class PictureEditor:
     def save(self):
         strategy = picture.STRATEGIES[self.mode.current()][1]
         size = picture.PRESETS[self.size.current()][1] if self.size else self.selection.value.resolution
-        if not picture.save(self.data, self.selection, picture.Preference(strategy, size, self.refresh)):
+        choice = picture.Preference(strategy, size, self.refresh, self.preview.current() == 0)
+        if not picture.save(self.data, self.selection, choice):
             self.error.configure(text='设备记录或画面设置已变化，或无法保存。请重新打开画面设置。')
             self.error.pack(anchor='w', pady=(self.theme.u(8), 0))
             return

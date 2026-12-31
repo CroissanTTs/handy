@@ -195,6 +195,7 @@ docs/release-0.15.0-rc.37.md
 docs/release-0.15.0-rc.38.md
 docs/release-0.15.0-rc.39.md
 docs/release-0.15.0-rc.40.md
+docs/release-0.15.0-rc.41.md
 docs/release-android-0.15.0-rc.40.md
 docs/release-android-0.15.0-rc.42.md
 docs/collaboration/windows-apple-100.md
@@ -769,6 +770,7 @@ tests/test_legacy_handy.py
 tests/test_name_channel.py
 tests/test_name_ui.py
 tests/test_window_caption.py
+tests/task_preview_smoke.py
 docs/protocol/device-name-v1.json
 docs/protocol/display-pause-v1.json
 docs/protocol/device-name-v1.md

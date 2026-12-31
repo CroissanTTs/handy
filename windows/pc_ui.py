@@ -524,6 +524,7 @@ class Reconnect:
     keep_local_display: bool = False
     target: str = ''
     auto_retry: bool = True
+    task_preview: bool = True
     delays = (800, 1800, 4000)
 
 

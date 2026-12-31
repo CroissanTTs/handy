@@ -202,6 +202,8 @@ class Viewer:
     _next_preview_check = 0
     _preview_revision = None
     _live_preview = False
+    _task_preview = True
+    _presented_epoch = None
     _preview_redraw = None
     _windowed = ''
     _maximized = False
@@ -278,6 +280,7 @@ class Viewer:
         self.initial_adapt = self.adapt.get()
         self.mode = tk.StringVar(self.window, config['strategy'])
         self.picture_setup()
+        self.preview_option = tk.BooleanVar(self.window, self._task_preview)
         self.rate = tk.IntVar(self.window, config['rate_kbps'])
         self.info = tk.StringVar(self.window)
         self.note = tk.StringVar(self.window, '点击画面控制  ·  Ctrl + Alt + Home 释放键盘')
@@ -304,6 +307,9 @@ class Viewer:
         self.resolution_entry = None
         picture.configure(postcommand=self.refresh_picture_menu)
         picture.add_checkbutton(label='文字增强（仅本机缩小时）', variable=self.text_detail, command=self.change_detail)
+        if self.can_preview_window():
+            picture.add_checkbutton(label='在 Alt+Tab 中显示远程画面', variable=self.preview_option,
+                                    command=self.change_task_preview)
         picture.add_command(label='专注全屏（移到顶部显示标签）', command=lambda: self.fullscreen(immersive=True))
         picture.add_separator()
         if features.supports('reconfigure'):
@@ -390,7 +396,7 @@ class Viewer:
             # The first idle flush maps the HWND. Cover its canvas before that
             # flush, even when restoring a full-screen or maximized layout.
             self.frame_wait = True
-            self._still = getattr(job, 'recovery_picture', None) if pc_recovery.preview_allowed(features) else None
+            self._still = getattr(job, 'recovery_picture', None) if pc_recovery.can_keep_still(features) else None
             self.note.set('正在更新画面，显示新画面后恢复控制' if self.interactive else '正在更新画面')
             self._show_recovery()
         self.window.update_idletasks()
@@ -583,14 +589,42 @@ class Viewer:
                 else:
                     self.set_foreground(True)
 
+    def can_preview_window(self):
+        # DWM composes the live Tk window. Keep this independent of whether we
+        # can hold on to any image after the stream stops or changes sources.
+        return (not self.login and not self.temporary
+                and self.desktop.receiver.platform in ('windows', 'macos'))
+
+    def change_task_preview(self):
+        if not self.current() or not self.foreground or not self.can_preview_window():
+            self._set_preview()
+            return
+        self._task_preview = self.preview_option.get()
+        # Closing a preview must not wait for disk access. Enabling it on an
+        # idle desktop needs no new network frame, but requires an accepted one.
+        self._set_preview(True)
+        selection = self.picture_selection
+        if selection and self.job.peer.fingerprint == selection.pin and self.address == selection.address:
+            value = replace(selection.value, task_preview=self._task_preview)
+            if pc_picture.save(self.hub.data, selection, value):
+                self.picture_selection = replace(selection, value=value)
+                if not self._task_preview:
+                    self.note.set('这台电脑的 Alt+Tab 预览已改为只显示图标')
+                elif self.desktop.receiver.platform == 'macos':
+                    self.note.set('Alt+Tab 显示当前画面，Mac 锁屏时也可能显示锁屏画面')
+                else:
+                    self.note.set('Alt+Tab 显示这台电脑的当前画面')
+                return
+        self.note.set('本次预览设置已生效，未能保存到设备。请重新打开画面设置。')
+
     def _set_preview(self, live=False, *, remap=False):
         """Only a confirmed, current desktop can appear in Alt+Tab. Focus controls input separately."""
-        live = bool(live and self.foreground and not self._minimized and self.frame
+        live = bool(live and self._task_preview and self.foreground and not self._minimized and self.frame
+                    and self._presented_epoch == self._epoch
                     and self._preview_redraw != self._epoch
                     and not self.frame_wait and self._recovery is None and not self.desktop.waiting_for_frame
                     and self._surface_revision == self.desktop.surface_revision
-                    and getattr(self, 'job', None) is not None and pc_recovery.preview_allowed(self.desktop.receiver)
-                    and not self.temporary
+                    and getattr(self, 'job', None) is not None and self.can_preview_window()
                     and self.current())
         if remap or self._live_preview != live:
             self._live_preview = live
@@ -603,7 +637,7 @@ class Viewer:
 
     def _show_recovery(self):
         self._set_preview()
-        if not pc_recovery.preview_allowed(self.desktop.receiver):
+        if not pc_recovery.can_keep_still(self.desktop.receiver):
             self._still = self._last_presented = None
         self.hide_focus_tip()
         self._recovery = pc_recovery.resuming(self, self._still)
@@ -620,7 +654,7 @@ class Viewer:
             if self._binding is None:
                 self._binding = pc_recovery.Binding.current(self.job.peer, self.desktop.receiver)
             # Keep identity and input revalidation even when preview pixels are forbidden.
-            if self._binding is not None and pc_recovery.preview_allowed(self.desktop.receiver):
+            if self._binding is not None and pc_recovery.can_keep_still(self.desktop.receiver):
                 self._last_presented = self.frame[1]
             else:
                 self._last_presented = None
@@ -695,7 +729,7 @@ class Viewer:
             self.frame_wait = True
             self.desktop.set_foreground(False)
             if (self.desktop.surface_revision != self._surface_revision
-                    or not pc_recovery.preview_allowed(self.desktop.receiver)):
+                    or not pc_recovery.can_keep_still(self.desktop.receiver)):
                 # The state may have arrived between two Tk polls.
                 self._still = self._last_presented = None
             if self.pause_supported and self._still is None:
@@ -737,6 +771,7 @@ class Viewer:
                          maximized=self._maximized if self.full else self.window.state() == 'zoomed',
                          diagnostics=bool(getattr(self, 'diagnostics', None) and self.diagnostics.get()),
                          text_detail=self.desktop.text_detail,
+                         task_preview=self._task_preview,
                          keep_local_display=self.desktop.local_display_override,
                          target=notices.target_label(self.address, self.display_name),
                          auto_retry=self.reconnect_option.get() if hasattr(self, 'reconnect_option') else True)
@@ -911,6 +946,11 @@ class Viewer:
     def picture_setup(self):
         self.picture_selection = getattr(self.desktop, 'picture', None)
         value = self.picture_selection.value if self.picture_selection else pc_picture.Preference()
+        # An unreadable profile may contain a prior opt-out. A retry cannot
+        # override either a local opt-out or a newer choice on disk.
+        readable = self.picture_selection is not None or not self.desktop.device_hints
+        self._task_preview = (readable and value.task_preview
+                              and getattr(getattr(self.job, 'resume', None), 'task_preview', True))
         self.paint_clock = pc_picture.PictureClock(value.refresh)
         if self.picture_selection and not getattr(self.job.peer, 'resume_pin', None) and value.strategy:
             self.mode.set(value.strategy)
@@ -1677,6 +1717,8 @@ class Viewer:
             if not self._revalidate_recovery():
                 return
         if not self.closed and self.desktop.presented(sequence):
+            if self.frame and self.frame[0] == sequence:
+                self._presented_epoch = self._epoch
             self.clear_recovery()
             self.apply_saved_resolution()
             if self.frame_wait:

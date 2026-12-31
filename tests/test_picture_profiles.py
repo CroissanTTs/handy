@@ -51,12 +51,30 @@ def test_local_alias_is_never_a_trusted_picture_key(tmp_path, pin):
 
 @pytest.mark.parametrize('name,bad', [
     ('strategy', 'local'), ('strategy', 0), ('refresh', 120), ('refresh', False), ('refresh', 30.0),
+    ('task_preview', 'false'), ('task_preview', 1), ('task_preview', None),
     ('resolution', (1080, 1920)), ('resolution', (1280., 720)), ('resolution', [1280, 720])])
 def test_invalid_profiles_cannot_change_display(tmp_path, name, bad):
     p = paired(tmp_path)
     snapshot = p.select(tmp_path, WIN, ONE)
     assert not p.save(tmp_path, snapshot, replace(snapshot.value, **{name:bad}))
     assert p.select(tmp_path, WIN, ONE).value == p.Preference()
+
+
+def test_native_preview_preference_stays_with_the_paired_computer_only(tmp_path):
+    p = paired(tmp_path)
+    mac = p.select(tmp_path, MAC, TWO)
+    assert mac.value.task_preview
+    off = replace(mac.value, task_preview=False)
+    assert p.save(tmp_path, mac, off)
+    assert p.select(tmp_path, WIN, ONE).value.task_preview
+    pc_pairing.write_map(tmp_path / 'pc-peers.json', {WIN: ONE, MOVED: TWO})
+    assert p.select(tmp_path, MOVED, TWO).value == off
+    assert not p.save(tmp_path, mac, mac.value)
+    restored = p.select(tmp_path, MOVED, TWO)
+    assert p.save(tmp_path, restored, replace(off, refresh=30))
+    assert not p.select(tmp_path, MOVED, TWO).value.task_preview
+    assert p.save(tmp_path, p.select(tmp_path, MOVED, TWO), p.Preference())
+    assert TWO not in pc_pairing.read_map(tmp_path/'pc-picture.json')
 
 
 def test_corrupt_record_does_not_interrupt_new_desktop_or_replace_other_data(tmp_path):
@@ -67,6 +85,15 @@ def test_corrupt_record_does_not_interrupt_new_desktop_or_replace_other_data(tmp
     assert p.select(tmp_path, WIN, ONE) is None
     assert not p.save(tmp_path, saved, p.Preference('office', None, 30))
     assert path.read_bytes() == b'bad'
+
+
+def test_rc41_picture_record_defaults_to_live_and_invalid_preview_does_not_fail_open(tmp_path):
+    p = paired(tmp_path)
+    path = tmp_path/'pc-picture.json'
+    pc_pairing.write_map(path, {TWO: {'strategy': 'office', 'resolution': None, 'refresh': 30}})
+    assert p.select(tmp_path, MAC, TWO).value == p.Preference('office', None, 30, True)
+    pc_pairing.write_map(path, {TWO: {'task_preview': 'false'}})
+    assert p.select(tmp_path, MAC, TWO) is None
 
 
 def test_forget_only_clears_last_address_of_a_pin(tmp_path, monkeypatch):
