@@ -439,6 +439,7 @@ final class Remote: ObservableObject {
         backgrounded = park
         #if os(iOS)
         if !park && foreground { retiredGeneration = nil }
+        if park { cancelDelayedPause() }
         #endif
         if park {
             if releaseTask != nil { disconnect("已停止接管，请重新检查桌面状态") }
@@ -533,6 +534,7 @@ final class Remote: ObservableObject {
         discardPicture()
         #if os(iOS)
         pendingDock = nil
+        cancelDelayedPause()
         stopMirroring()
         #endif
     }
@@ -542,6 +544,35 @@ final class Remote: ObservableObject {
     private var pendingDock: KeyboardDock?
     private var retiredGeneration: UUID?
     private var directoryNeedsRefresh = false
+    private var delayedPause: Task<Void, Never>?
+
+    private func cancelDelayedPause() {
+        delayedPause?.cancel()
+        delayedPause = nil
+    }
+
+    // A brief system overlay should cost no display round trip. A longer
+    // interruption can use the existing negotiated pause on the same link.
+    private var canParkInactiveDisplay: Bool {
+        !foreground && !backgrounded && busy && ready && mode.displays && frame != nil &&
+        selectedPage && savesBinding && activePin != nil && target == address &&
+        !fileIntent && check == nil && pending == nil && session != nil &&
+        features?.canPauseDisplay == true
+    }
+
+    private func pauseIfStillInactive() {
+        guard canParkInactiveDisplay, delayedPause == nil else { return }
+        let id = connectionID
+        delayedPause = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: 2_000_000_000) }
+            catch { return }
+            guard !Task.isCancelled, let self, self.connectionID == id else { return }
+            self.delayedPause = nil
+            guard self.canParkInactiveDisplay else { return }
+            self.inactiveWindow = true
+            self.updateDisplayActivity()
+        }
+    }
 
     private func rememberDock() {
         guard foreground, selectedPage, savesBinding, mode == .desktop, ready else { return }
@@ -563,9 +594,11 @@ final class Remote: ObservableObject {
     }
 
     func sceneChanged(_ phase: ScenePhase, directoryVisible: Bool = true) {
+        let losingFocus = foreground && phase == .inactive
         sceneActivity(phase == .active, directoryVisible: directoryVisible)
         switch phase {
         case .background:
+            cancelDelayedPause()
             inactiveWindow = true
             if check != nil || fileIntent {
                 disconnect("已暂停，请回到前台后重新开始此操作")
@@ -575,6 +608,8 @@ final class Remote: ObservableObject {
         case .active:
             inactiveWindow = false
             updateDisplayActivity()
+        case .inactive:
+            if losingFocus { pauseIfStillInactive() }
         default: break
         }
     }
@@ -584,6 +619,7 @@ final class Remote: ObservableObject {
         if !active { rememberDock() }
         foreground = active
         if active {
+            cancelDelayedPause()
             keyboardTouchPreferenceChanged()
             if directoryVisible && !busy && directoryNeedsRefresh { refreshSavedHosts() }
             if !backgrounded {

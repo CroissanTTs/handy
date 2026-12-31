@@ -1665,6 +1665,27 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             guard peer.canInput, peer.keyboardDock == .computer, peer.desktopZoom == zoom, sink.releases == 1 else {
                 throw Failure(detail: "Covered desktop lost keyboard or viewport")
             }
+            let prior = sink.backgroundTransitions.count
+            desk.sceneChanged(.inactive)
+            // An additional inactive notification cannot restart the grace period.
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+            guard !peer.isParked else { throw Failure(detail: "Brief overlay paused the display") }
+            desk.sceneChanged(.inactive)
+            RunLoop.current.run(until: Date().addingTimeInterval(1.85))
+            guard peer.isParked, sink.backgroundTransitions.count == prior + 1,
+                  sink.backgroundTransitions.last == true, sink.stops == 0 else {
+                throw Failure(detail: "Extended inactivity did not park exactly one desktop")
+            }
+            peer.fixtureEvent(.displayPending)
+            desk.sceneChanged(.active)
+            guard !peer.isParked, !peer.canInput, peer.pausedPicture?.zoom == zoom else {
+                throw Failure(detail: "Input before foreground picture")
+            }
+            peer.fixtureEvent(.frame(frame))
+            guard peer.canInput, peer.keyboardDock == .computer, peer.desktopZoom == zoom,
+                  sink.backgroundTransitions.count == prior + 2 else {
+                throw Failure(detail: "Long overlay lost the view, keyboard or link")
+            }
             let added = "192.0.2.10"
             defaults.set([host, added], forKey: "devices")
             desk.showDevices()
