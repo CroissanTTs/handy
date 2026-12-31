@@ -168,6 +168,7 @@ public final class OfficeRecoveryUiTest {
                 check(!app.currentDesktop(s.tools),"old expanded controls cannot end the next desktop");
                 s.onDisplayPaused(true,link.epoch);Handler.drain();
                 check(OfficeSessions.find(s.id)==s&&s.still!=null&&session(app)==null,"held desktop keeps only its own still");
+                check((s.still.image!=null)==windows,"parked Mac holds only its zoom and no pixels");
                 app.onDestroy();
                 app=new OfficeActivity();app.intent.putExtra(OfficeSessions.RESTORE,s.id);
                 app.onCreate(null);app.onResume();
@@ -175,6 +176,8 @@ public final class OfficeRecoveryUiTest {
             } else {
                 app.onPause();
                 check(link.paused&&link.suspended&&s.still!=null&&progress(app).image==null,"background is opaque and has stopped media");
+                check((s.still.image!=null)==windows,"Mac background keeps no transition image");
+                if(!windows)check(!canvas(app).bitmap,"Mac background retires the old composite");
                 s.onDisplayPaused(true,link.epoch);Handler.drain();
                 app.onStop();Handler.advance(2000);
                 check(session(app)==s&&!link.closed&&link.suspended&&!app.currentDesktop(s.tools)&&
@@ -197,7 +200,7 @@ public final class OfficeRecoveryUiTest {
                     "restore only this desktop's toolbar, placement and local orientation");
             check(progress(app).getVisibility()==View.VISIBLE&&s.awaitingPicture&&!app.tabletControl()&&link.suspended,
                     "recovery screen stays in front without live input");
-            check((progress(app).image!=null)!=mode.equals("low-memory"),"show the old picture only while valid");
+            check((progress(app).image!=null)==(windows&&!mode.equals("low-memory")),"show only eligible pictures");
             s.onDisplayPaused(false,link.epoch);s.onDisplayResumed(link.epoch);s.onInputReady();Handler.drain();
             check(link.presented==1&&link.acks.equals(List.of(1L))&&!app.tabletControl(),"still is not a frame, ACK or permission");
             if(mode.equals("cancel")) {
@@ -234,7 +237,8 @@ public final class OfficeRecoveryUiTest {
                 Handler.advance(21000);
                 check(session(app)==null&&progress(app).image==null,"no retry or pixels for "+mode);
             } else {
-                check(progress(app).image!=null&&progress(app).getVisibility()==View.VISIBLE,"short network drop retains a still");
+                check((progress(app).image!=null)==windows&&progress(app).getVisibility()==View.VISIBLE,
+                        "network drop retains an eligible Windows picture only");
                 if(mode.equals("cancel"))progress(app).back.run();
                 if(mode.equals("stopped"))app.onPause();
                 if(mode.equals("changed"))set(app,"pcClient","c".repeat(64));
@@ -251,7 +255,7 @@ public final class OfficeRecoveryUiTest {
                         Handler.advance(20000);
                         check(session(app)==null&&fresh.connection.closed&&progress(app).image==null,"recovery deadline closes outstanding attempt");
                     } else {
-                        hello(app,windows,true);check(progress(app).image!=null,"old frame remains during TLS");
+                        hello(app,windows,true);check((progress(app).image!=null)==windows,"only Windows has retry pixels");
                         image(app,1);Handler.advance(21000);
                         check(session(app)==fresh&&app.tabletControl()&&progress(app).image==null&&fresh.connection.acks.equals(List.of(1L))&&
                                 fresh.connection.inputs.isEmpty(),"restore without replaying old input");
@@ -396,6 +400,10 @@ public final class OfficeRecoveryUiTest {
                     "Only the new independent picture can release control");
             input.sendUtf8Text("fresh");
             check(link.inputs.equals(List.of("text")),"New control is operational");
+            link.pauseCapable=true;
+            app.onPause();
+            check(current.still!=null&&current.still.image==null&&!canvas(app).bitmap,
+                    "same size Mac replacements must not be remembered as pixels");
             finish(app);
         }
     }
@@ -415,6 +423,7 @@ public final class OfficeRecoveryUiTest {
             OfficeVideoSurface.Callback pending=s.video.callback;
             check(!pending.cancelledBeforeSubmit(),"live ticket was refused");
             if(switching)app.switchSession("");else app.onPause();
+            check(s.still!=null&&(s.still.image!=null)==windows,"no Mac video readback on switch or pause");
             check(pending.cancelledBeforeSubmit()&&link.suspended&&s.slots.availablePermits()==2,
                     "an old reset reaching submit after pause must be cancelled");
             s.onDisplayPaused(true,link.epoch);Handler.drain();

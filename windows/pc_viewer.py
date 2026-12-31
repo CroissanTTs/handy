@@ -390,7 +390,7 @@ class Viewer:
             # The first idle flush maps the HWND. Cover its canvas before that
             # flush, even when restoring a full-screen or maximized layout.
             self.frame_wait = True
-            self._still = None if self.login else getattr(job, 'recovery_picture', None)
+            self._still = getattr(job, 'recovery_picture', None) if pc_recovery.preview_allowed(features) else None
             self.note.set('正在更新画面，显示新画面后恢复控制' if self.interactive else '正在更新画面')
             self._show_recovery()
         self.window.update_idletasks()
@@ -422,6 +422,7 @@ class Viewer:
 
     def desktop_tools(self, header, keys, target, features):
         """Create shortcuts, text, voice, clipboard and file tools only on regular desktops."""
+        from windows import pc_keyboard
         if self.win_option is not None:
             keys.add_checkbutton(label='将 Win 组合键发送到 Mac', variable=self.win_option,
                                  command=self.change_win_shortcuts)
@@ -431,12 +432,22 @@ class Viewer:
                                  command=self.change_keys)
         keys.add_command(label='下一组按键附加 Win / ⌘', command=self.arm_win)
         keys.add_separator()
+        if self.interactive:
+            self.shortcut_ctrl = tk.BooleanVar(self.window, target == 'macos')
+            custom = tk.Menu(keys, tearoff=False, font=(FONT, 10), bg=v.MENU, fg=TEXT,
+                             activebackground=v.TINT, activeforeground=MINT, disabledforeground=v.MUTED)
+            custom.configure(postcommand=lambda: self.shortcut_menu(custom))
+            keys.add_cascade(label='我的快捷键', menu=custom)
         for platform, shortcuts in (('Windows 快捷键', SHORTCUTS), ('Mac 快捷键', MAC_SHORTCUTS)):
             group = tk.Menu(keys, tearoff=False, font=('Segoe UI', 10))
             keys.add_cascade(label=platform, menu=group)
             send = self.mac_shortcut if shortcuts is MAC_SHORTCUTS else self.chord
+            layout = 'macos' if shortcuts is MAC_SHORTCUTS else 'windows'
             for title, codes in shortcuts:
-                group.add_command(label=title, command=lambda seq=codes, action=send: action(seq))
+                caption = pc_keyboard.format_positions(tuple(map(pc_keymap.canonical, codes)), layout)
+                label = title.partition('    ')[0]
+                group.add_command(label=label, accelerator=caption if label != caption else '',
+                                  command=lambda seq=codes, action=send: action(seq))
         clip = header.menu('剪贴板')
         self.clip_keys = '⌘C / ⌘V' if target == 'macos' else 'Ctrl+C / Ctrl+V'
         if target == 'macos' and not features.supports('clipboard-copy-v1'):
@@ -469,6 +480,62 @@ class Viewer:
             clip.add_command(label='请在被控端允许后重新连接', state='disabled')
         if not (features.supports('files-v1') or features.supports('files-v2')):
             file_button.configure(state='disabled')
+
+    def shortcut_menu(self, menu):
+        """Read the active keyboard on each open, never the other platform or text recipes."""
+        from windows import pc_combo, pc_keyboard
+        menu.delete(0, 'end')
+        if self.login or not self.interactive or not self.foreground or not self.current():
+            return
+        receiver = self.desktop.receiver
+        target = receiver.platform
+        platform = 'macos' if target == 'macos' else 'windows'
+        book = pc_combo.Favorites(self.hub.data, platform)
+        try:
+            entries = book.read()
+        except (OSError, ValueError, RecursionError):
+            menu.add_command(label='无法读取本机快捷键', state='disabled')
+            return
+        mapped = self.shortcut_ctrl.get()
+        generation, epoch = self.desktop.input_generation, self._epoch
+
+        def run(key, source):
+            # Native menus can still own Tk's grab in their command callback.
+            if (self.login or not self.interactive or not self.foreground or not self.current()
+                    or self.desktop.receiver is not receiver or receiver.platform != target or self._epoch != epoch
+                    or self.desktop.input_generation != generation or self.resume_wait or self.frame_wait
+                    or not self.frame or self.desktop.waiting_for_frame or self._recovery is not None
+                    or self.clip_job or not self.keyboard.get() or self.shortcut_ctrl.get() != mapped
+                    or not notices.foreground(self.window)):
+                return
+            try:
+                if book.read().get(key) != source:
+                    self.note.set('快捷键已更改，请重新打开菜单')
+                    return
+                (step,) = pc_combo.compile_target(source, receiver, mapped)
+            except (OSError, ValueError, RecursionError):
+                self.note.set('快捷键不可用，未发送')
+                return
+            self.cancel_pending_paste()
+            self.hub.release_others(self)
+            self.controls.release()
+            if not self.desktop.send_actions(step.events, generation=generation):
+                self.note.set('目标电脑暂时无法接收，未发送')
+
+        shortcuts = entries.shortcuts()
+        if not shortcuts:
+            menu.add_command(label='暂无快捷键', state='disabled')
+        for key in shortcuts:
+            title, caption = pc_keyboard.shortcut_labels(entries, key, platform, mapped)
+            try:
+                pc_combo.compile_target(entries[key], receiver, mapped)
+            except ValueError:
+                menu.add_command(label=title, accelerator='当前布局不支持', state='disabled')
+            else:
+                menu.add_command(label=title, accelerator=caption,
+                                 command=lambda k=key, s=entries[key]: self.window.after_idle(run, k, s))
+        menu.add_separator()
+        menu.add_command(label='编辑与排序…', command=self.open_actions)
 
     def install_native(self):
         # A queued callback from a withdrawn HWND must stay invalid even if
@@ -522,7 +589,8 @@ class Viewer:
                     and self._preview_redraw != self._epoch
                     and not self.frame_wait and self._recovery is None and not self.desktop.waiting_for_frame
                     and self._surface_revision == self.desktop.surface_revision
-                    and getattr(self, 'job', None) is not None and not self.login and not self.temporary
+                    and getattr(self, 'job', None) is not None and pc_recovery.preview_allowed(self.desktop.receiver)
+                    and not self.temporary
                     and self.current())
         if remap or self._live_preview != live:
             self._live_preview = live
@@ -535,6 +603,8 @@ class Viewer:
 
     def _show_recovery(self):
         self._set_preview()
+        if not pc_recovery.preview_allowed(self.desktop.receiver):
+            self._still = self._last_presented = None
         self.hide_focus_tip()
         self._recovery = pc_recovery.resuming(self, self._still)
         self._next_preview_check = time.monotonic() + 1
@@ -549,8 +619,11 @@ class Viewer:
         if self.frame and getattr(self, 'job', None) is not None and not self.temporary and not self.login:
             if self._binding is None:
                 self._binding = pc_recovery.Binding.current(self.job.peer, self.desktop.receiver)
-            if self._binding is not None:
+            # Keep identity and input revalidation even when preview pixels are forbidden.
+            if self._binding is not None and pc_recovery.preview_allowed(self.desktop.receiver):
                 self._last_presented = self.frame[1]
+            else:
+                self._last_presented = None
         self._still = None
         if self._recovery is not None:
             self._hide_recovery()
@@ -621,7 +694,8 @@ class Viewer:
                 self.paint_ack = None
             self.frame_wait = True
             self.desktop.set_foreground(False)
-            if self.desktop.surface_revision != self._surface_revision:
+            if (self.desktop.surface_revision != self._surface_revision
+                    or not pc_recovery.preview_allowed(self.desktop.receiver)):
                 # The state may have arrived between two Tk polls.
                 self._still = self._last_presented = None
             if self.pause_supported and self._still is None:

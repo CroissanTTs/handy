@@ -3,7 +3,7 @@ import queue
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from windows import pc_combo, pc_keyboard, pc_keymap as km, voice_input, visuals as v
+from windows import pc_combo, pc_keyboard, voice_input, visuals as v
 from windows.look_editor import tool
 from windows.host_ui import DARK, LINE, TINT
 from windows.pc_ui import (BG, CARD, MINT, MUTED, TEXT, _section, _theme, button,
@@ -13,6 +13,8 @@ from windows.pc_ui import (BG, CARD, MINT, MUTED, TEXT, _section, _theme, button
 def open_actions(viewer):
     existing = getattr(viewer, 'actions_panel', None)
     if existing and not existing.closed:
+        if existing.page == 2:
+            existing.reload_keys()
         existing.window.deiconify()
         existing.window.lift()
         existing.window.focus_set()
@@ -38,8 +40,11 @@ def editor(parent):
 
 
 class Actions:
+    page = None
+
     def __init__(self, viewer):
         self.viewer = viewer
+        self.target_receiver = viewer.desktop.receiver
         self.closed = False
         self._timers = {}
         self.recorder = None
@@ -66,7 +71,7 @@ class Actions:
         theme.label(status, color=MUTED, bg=BG, size=13, textvariable=self.note,
                     wraplength=theme.u(500)).pack(side='left')
         self.pages = [tk.Frame(box, bg=BG) for _ in self.tabs]
-        self.favorites = pc_combo.Favorites(viewer.hub.data)
+        self.favorites = pc_combo.Favorites(viewer.hub.data, self.key_platform)
         self.presets = {}
         self.player = pc_combo.Player(self.schedule_step, self.ready, self.send, self.note.set)
         self.combo_page(self.pages[0])
@@ -99,7 +104,8 @@ class Actions:
         t, u = self.theme, self.theme.u
         head = row(parent)
         t.label(head, '我的快捷键', 18, TEXT, BG, True).pack(side='left')
-        button(head, '新建快捷键', self.edit_key, side='right', style='Primary.TButton')
+        self.add_key = button(head, '新建快捷键', self.edit_key, side='right', style='Primary.TButton')
+        self.sort_button = button(head, '拖动排序', self.sort_keys, side='right', style='Outline.TButton')
         button(head, '刷新', self.reload_keys, side='right', style='Outline.TButton')
         self.tiles = tk.Frame(parent, bg=BG)
         self.tiles.pack(fill='both', expand=True, pady=(u(10), 0))
@@ -117,23 +123,34 @@ class Actions:
         self.render_keys()
 
     def reload_keys(self):
+        self.keys_revision = self.favorites.revision
         try:
             self.key_presets = self.favorites.read()
         except (ValueError, OSError, RecursionError):
             self.note.set('无法读取本机快捷键，未更改收藏')
             self.key_presets = {}
+            self.add_key.state(['disabled'])
         else:
+            self.add_key.state(['!disabled' if len(self.key_presets) < 48 else 'disabled'])
             self.refresh_recipes(self.key_presets)
         self.render_keys()
 
+    def selected_key(self):
+        selected = self.saved.curselection()
+        return list(self.presets)[selected[0]] if selected else None
+
+    def labels(self, entries, name):
+        if pc_combo.single_key(entries[name]):
+            return pc_keyboard.shortcut_labels(entries, name, self.key_platform, self.shortcut.get())
+        return name, ''
+
     def refresh_recipes(self, entries):
         """Show edits in both tabs without overwriting an unsaved multi-step draft."""
-        if entries == self.presets:
+        if list(entries.items()) == list(self.presets.items()):
             return
-        selected = self.saved.curselection()
-        name = self.saved.get(selected[0]) if selected else None
+        name = self.selected_key()
         title, source = self.title.get(), self.source.get('1.0','end-1c')
-        if name is not None and title == name and self.presets.get(name) == source:
+        if name is not None and title == self.presets.label(name) and self.presets.get(name) == source:
             self.list_presets(entries, name)
         elif not title and not source and not self.presets:
             self.list_presets(entries)
@@ -144,8 +161,8 @@ class Actions:
             child.destroy()
         self.buttons.clear()
         self.paging.pack_forget()
-        platform = self.key_platform
         rows = [(name, src) for name, src in self.key_presets.items() if pc_combo.single_key(src)]
+        self.sort_button.state(['!disabled' if len(rows) > 1 else 'disabled'])
         self.start = min(self.start, max(0, (len(rows)-1)//9 * 9))
         if self.page == 2:
             # Give a short keypad just enough room, keeping the remote
@@ -164,40 +181,47 @@ class Actions:
             self.prev_group.state(['!disabled' if self.start else 'disabled'])
             self.next_group.state(['!disabled' if self.start+9 < len(rows) else 'disabled'])
         for i, (name, source) in enumerate(rows[self.start:self.start+9]):
+            title, caption = self.labels(self.key_presets, name)
+            supported = True
             try:
                 self.compile_recipe(source)
-                shortcut = pc_keyboard.format_key(pc_combo.single_key(source), platform, self.shortcut.get())
             except ValueError:
-                shortcut = None
+                caption, supported = '当前布局不支持', False
             card = ttk.Frame(self.tiles, style='Panel.TFrame', padding=(u(8), u(6)))
             card.grid(row=i//3, column=i%3, sticky='ew', padx=u(4), pady=u(4))
             body = tk.Frame(card, bg=CARD)
             body.pack(fill='both', expand=True)
             edit = tool(body, t, 'pencil-line', '编辑快捷键', lambda n=name: self.edit_key(n), panel=True)
             edit.pack(side='right')
-            title = name if len(name) <= 11 else name[:10]+'…'
-            cap = tk.Button(body, text=title+'\n'+(shortcut or '当前布局不支持'), bg=CARD, fg=TEXT,
+            text = title + ('\n' + caption if caption else '')
+            cap = tk.Button(body, text=text, height=2, bg=CARD, fg=TEXT,
                             font=t.font(14), cursor='hand2', relief='flat', anchor='w', justify='left',
                             activeforeground=MINT, activebackground=v.HOVER, disabledforeground=v.MUTED,
                             width=1, padx=u(8), pady=u(5), bd=0, highlightthickness=1,
                             highlightbackground=CARD, highlightcolor=MINT,
                             command=lambda n=name, s=source: self.run_key(n, s))
             cap.pack(side='left', fill='both', expand=True)
-            if not shortcut:
+            if not supported:
                 cap.configure(state='disabled', cursor='')
-            details = name+'   ·   '+(shortcut or '当前布局不支持')
+            details = title + ('   ·   ' + caption if caption else '')
             cap.bind('<Enter>', lambda _, hint=details: self.note.set(hint))
             cap.bind('<FocusIn>', lambda _, hint=details: self.note.set(hint))
             self.buttons[name] = cap
 
+    def sort_keys(self):
+        self.stop()
+        def saved(_):
+            self.start = 0
+            self.reload_keys()
+            self.note.set('已保存快捷键顺序')
+        return pc_keyboard.ShortcutOrder(self.window, self.favorites, self.key_presets, saved,
+                                         map_ctrl=self.shortcut.get())
+
     def edit_key(self, name=None):
         self.stop()
         def saved(entries, label):
-            self.key_presets = entries
-            self.refresh_recipes(entries)
-            buttons = [n for n, s in entries.items() if pc_combo.single_key(s)]
-            self.start = buttons.index(label)//9*9
-            self.render_keys()
+            self.start = entries.shortcuts().index(label)//9*9
+            self.reload_keys()
             self.note.set('已保存到本机，点击按钮可发送')
         try:
             return pc_keyboard.edit_button(
@@ -234,10 +258,13 @@ class Actions:
         self.title = ttk.Entry(head, width=8)
         self.title.pack(side='left', fill='x', expand=True, padx=(0, 6))
         button(head, '保存到本机', self.save, style='Outline.TButton')
-        self.shortcut = tk.BooleanVar(parent, self.viewer.desktop.receiver.platform == 'macos')
+        if not hasattr(self.viewer, 'shortcut_ctrl'):
+            self.viewer.shortcut_ctrl = tk.BooleanVar(self.viewer.window, self.key_platform == 'macos')
+        self.shortcut = self.viewer.shortcut_ctrl
         if self.viewer.desktop.receiver.platform == 'macos':
             tk.Checkbutton(right, text='将 CTRL 映射为 ⌘    CONTROL 和 CMD 保持原键',
-                           variable=self.shortcut, selectcolor=BG, bg=BG, fg=TEXT, font=t.font(13),
+                           variable=self.shortcut, command=self.refresh_labels,
+                           selectcolor=BG, bg=BG, fg=TEXT, font=t.font(13),
                            activebackground=BG, activeforeground=MINT).pack(anchor='w', pady=(t.u(8), 0))
         embed = row(right, (t.u(8), 0))
         button(embed, '从键盘添加', self.choose_step, style='Outline.TButton')
@@ -279,14 +306,17 @@ class Actions:
         t.label(footer, '录音和转写结果不会自动发送或保存。', 13, MUTED, BG).pack(side='left')
 
     def ready(self):
-        return not self.closed and self.viewer.action_ready(self.window)
+        receiver = getattr(self, 'target_receiver', None)
+        return (not self.closed and (receiver is None or
+                (receiver is self.viewer.desktop.receiver and self.key_platform == self.favorites.platform))
+                and self.viewer.action_ready(self.window))
 
     def send(self, events):
         return self.viewer.send_actions(self.window, events)
 
     def select_tab(self,index):
         self.stop()
-        if getattr(self, 'page', None) == 2 and index != 2:
+        if self.page == 2 and index != 2:
             width, height, min_w, min_h = self.full_size
             self.window.minsize(min_w, min_h)
             self.window.geometry(f'{width}x{height}')
@@ -308,17 +338,25 @@ class Actions:
             self.note.set('无法读取收藏，原有文件将保留')
 
     def list_presets(self,entries, name=None):
-        self.presets=entries
-        self.saved.delete(0,'end')
-        for title in entries:
-            self.saved.insert('end',title)
+        self.presets = entries if isinstance(entries, pc_combo.Entries) else pc_combo.Entries(self.key_platform, entries)
+        self.refresh_labels()
         if entries:
+            self.saved.selection_clear(0, 'end')
             selected=list(entries).index(name) if name in entries else 0
             self.saved.selection_set(selected)
             self.saved.see(selected)
             self.load()
         else:
             self.new()
+
+    def refresh_labels(self):
+        selected = self.saved.curselection()
+        self.saved.delete(0, 'end')
+        for key in self.presets:
+            self.saved.insert('end', self.labels(self.presets, key)[0])
+        if selected and selected[0] < len(self.presets):
+            self.saved.selection_set(selected[0])
+            self.saved.see(selected[0])
 
     def new(self):
         self.stop()
@@ -330,9 +368,9 @@ class Actions:
     def load(self):
         if not self.saved.curselection():
             return
-        name = self.saved.get(self.saved.curselection()[0])
+        name = self.selected_key()
         self.title.delete(0,'end')
-        self.title.insert(0,name)
+        self.title.insert(0,self.presets.label(name))
         self.source.delete('1.0','end')
         self.source.insert('1.0',self.presets[name])
 
@@ -341,7 +379,14 @@ class Actions:
         try:
             source = self.source.get('1.0','end-1c')
             self.compile_recipe(source)
-            updated = self.favorites.change(self.presets,name,source)
+            argument = pc_combo.single_key(source)
+            selected = self.selected_key() if argument else None
+            if argument and (not name or selected in self.presets.automatic):
+                original = selected if selected is not None and pc_combo.single_key(self.presets[selected]) else None
+                updated = self.favorites.bind_shortcut(self.presets, original, name, argument)
+                name = updated.saved_key
+            else:
+                updated = self.favorites.change(self.presets, name, source)
             self.list_presets(updated,name)
             self.note.set('已保存到本机')
         except ValueError as exc:
@@ -352,8 +397,9 @@ class Actions:
     def remove(self):
         if not self.saved.curselection():
             return
-        name=self.saved.get(self.saved.curselection()[0])
-        if not messagebox.askyesno('删除组合',f'删除本机收藏「{name}」？',parent=self.window) or self.closed:
+        name = self.selected_key()
+        title, _ = self.labels(self.presets, name)
+        if not messagebox.askyesno('删除组合',f'删除本机收藏「{title}」？',parent=self.window) or self.closed:
             return
         try:
             self.list_presets(self.favorites.change(self.presets,name,None))
@@ -368,15 +414,7 @@ class Actions:
         self.argument.selection_range(0,'end')
 
     def compile_recipe(self, source):
-        receiver = self.viewer.desktop.receiver
-        steps = pc_combo.compile_steps(source, mac=receiver.platform == 'macos', map_ctrl=self.shortcut.get())
-        if km.legacy_mac(receiver):
-            for step in steps:
-                for event in step.events:
-                    if event['type'] == 'key' and km.canonical(event['code']) in km.LEGACY_UNAVAILABLE:
-                        name = km.key_names('windows')[km.canonical(event['code'])]
-                        raise ValueError(f'当前 Mac 版本不支持 {name}，请更新 Mac 或更换按键')
-        return steps
+        return pc_combo.compile_target(source, self.viewer.desktop.receiver, self.shortcut.get())
 
     def append(self):
         before=self.source.get('1.0','end-1c')
@@ -397,7 +435,8 @@ class Actions:
             self.note.set('请先确认当前画面已就绪，并开启远端键盘')
             return
         try:
-            if not pc_combo.single_key(source) or self.favorites.read().get(name) != source:
+            entries = self.favorites.read()
+            if not pc_combo.single_key(source) or entries.get(name) != source:
                 self.note.set('快捷键已更改，请刷新后再试')
                 return
             (step,) = self.compile_recipe(source)
@@ -408,7 +447,7 @@ class Actions:
             self.note.set('无法读取快捷键，未发送')
             return
         if self.send(step.events):
-            self.note.set('已发送「' + name + '」')
+            self.note.set('已发送「' + self.labels(entries, name)[0] + '」')
         else:
             self.note.set('目标电脑暂时无法接收，未发送')
 
@@ -470,6 +509,8 @@ class Actions:
         if not self.viewer.current():
             self.close()
             return
+        if self.page == 2 and self.favorites.revision != self.keys_revision:
+            self.reload_keys()
         if self.recorder:
             if not self.ready():
                 self.stop()

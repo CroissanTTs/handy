@@ -2,13 +2,13 @@
   "format": 1,
   "reference": {
     "repo": "CroissanTTs/handy",
-    "revision": "c91b3c4736a903626dd5571303121c52ed393490",
-    "build": 98,
-    "mobileSource": "5e5b65a81b1645ba35879ab250e2f0ea950d09c0",
+    "revision": "e167dd5c0fcdcda20709d92e51cf396865ad562b",
+    "build": 100,
+    "mobileSource": "641e0ad4f5c32a8f02e636bbd7f60a35035f675b",
     "path": "docs/collaboration/handy-design-v2-controls.md",
     "sha256": "615f7d2c4fabbf90a8c3fd04ea40ad8c382d3677e665bd328333e2e58fb3d394"
   },
-  "android": "0.15.0-rc.39",
+  "android": "0.15.0-rc.40",
   "scope": "移动控制端，手机与平板横竖屏。逐项比对设计、源码和所覆盖的自动化场景。没有将模拟截图视作实机验证。",
   "states": {
     "aligned": "控件和交互对齐",
@@ -133,7 +133,7 @@
     {"page":"M15","row":4,"control":"光标大小","state":"aligned","evidence":"TabletSessionTools 小、标准、大等宽，指针图形依次 12、15、18。OfficeActivity 复查当前连接和权限后更新。三档均复用两条轮廓，只移动落点，独立于桌面放大倍率。"},
     {"page":"M15","row":5,"control":"移动、缩放与拖拽中","state":"platform","evidence":"DragBadge 使用 108 × 42、圆角 21 和 16 字号，按安全区及短画面避让落点，不拦截触摸。TrackpadTouch 在真拖拽时只触发一次 Android 长按触感。"},
     {"page":"M16","row":1,"control":"点输入","state":"platform","evidence":"InputDock.keyboard 聚焦 1×1 不可点的 LiveImeView，44 dp 单行保留已授权的安卓光标放大。LiveIme 先处理本地组字和退格。"},
-    {"page":"M16","row":2,"control":"已保存快捷键","state":"aligned","evidence":"InputDock.favorite 只列当前目标的用户保存项，14 sp、内距 12、间距 4、热区至少 44×44。组字和批次未结束时不执行，切机清除旧回调。"},
+    {"page":"M16","row":2,"control":"已保存快捷键","state":"aligned","evidence":"InputDock.favorite 只列当前目标已保存的快捷键，按保存顺序显示自动名称或自定义名称。14 sp、内距 12、间距 4、热区至少 44×44。组字和批次未结束时不执行，切机清除旧回调。"},
     {"page":"M16","row":3,"control":"快捷键设置","state":"aligned","evidence":"InputDock.openPanel 和 ControlPanel.showShortcutEditor 由右侧第一个滑杆进入当前目标的 ShortcutList，关闭后按原会话恢复停靠栏。"},
     {"page":"M16","row":4,"control":"打开电脑键盘、收起电脑键盘","state":"aligned","evidence":"SessionArt77.Tool 第二项为键盘与 15×15 的 V 徽标，打开电脑键盘时强调填充。选中仍保持 V，点击回到功能栏。KeyboardParityTest.checkIcon 按实际尺寸核对矢量图像。"},
     {"page":"M16","row":5,"control":"语音输入","state":"aligned","evidence":"InputDock.openPanel 第三项麦克风先停靠，并重新检查可输入状态及会话，再调用语音入口。"},
@@ -157,10 +157,10 @@
     {"page":"M18","row":8,"control":"键帽文字、Shift 键、自定义键帽文字","state":"aligned","evidence":"KeyboardSettings 的 Mac 配列页支持按地区自定义键帽。Shift 的三种选项均有中文读屏名称。编辑宽度上限 580、格高 48。文字未改禁用应用，最多 8 个字符，清空恢复，非法输入保留原值。"},
     {"page":"M19","row":1,"control":"快捷键设置、取消、保存","state":"aligned","evidence":"ShortcutList 顶栏水平 18、垂直 6，居中标题与左右 44 dp 操作。取消询问未保存内容。保存前重新校验原配置以保护其他窗口的修改。"},
     {"page":"M19","row":2,"control":"系统切换、暂无快捷键","state":"aligned","evidence":"ShortcutList 平台分段外边距 20，内边距和间距 4，按钮高 44，选中为表面色。跟随当前目标切换，两端各保留草稿，空态有键盘图形。"},
-    {"page":"M19","row":3,"control":"快捷键列表、删除","state":"aligned","evidence":"ShortcutList 以 38×38 命令键图形和右折角展示行。ShortcutKeys.summary 将左右修饰键和数字键盘明确标出，不重写原按钮名称或发送值。滑动删除可撤销，统一保存后生效。"},
+    {"page":"M19","row":3,"control":"快捷键列表、删除","state":"aligned","evidence":"ShortcutList 支持拖动排序，也能轻点 48 dp 手柄上移或下移。只改当前平台的草稿，点行编辑，滑动删除可撤销。保存后功能栏沿用新顺序。保留原名称和隐藏操作，不更改实体键映射。"},
     {"page":"M19","row":4,"control":"添加快捷键","state":"platform","evidence":"ShortcutList 固定 50 dp 添加快捷键，使用加号矢量。安卓 ComboLibrary 同平台的快捷键和多步操作合计上限 48，保留现有数据规则。"},
     {"page":"M19","row":5,"control":"添加快捷键、编辑快捷键、返回、完成","state":"aligned","evidence":"ShortcutList.edit 和 ComboEditor.bindCompletion 保留原值，未选键时完成禁用，返回放弃本项，完成先回列表不写入。"},
-    {"page":"M19","row":6,"control":"名称（选填）、收起键盘","state":"aligned","evidence":"ComboEditor 名称栏圆角 12，名称输入区与行高均至少 50 dp，聚焦时显示 23 dp 下折键盘图，点击区 44×44。收起不提交，保留名称、按键、分组和列表草稿。"},
+    {"page":"M19","row":6,"control":"名称（选填）、收起键盘","state":"aligned","evidence":"ComboEditor 名称未填或清空时按目标系统自动命名，以 + 连接按键，区分左右，单键显示键名。编辑后继续跟随按键变化。圆角 12，输入区与行高至少 50 dp，下折键盘图 23 dp、点击区 44×44。收起保留草稿。"},
     {"page":"M19","row":7,"control":"选择按键、清空、修饰键","state":"aligned","evidence":"ShortcutKeyboard 按 PCKeyLayout 的 Ctrl、Shift、Alt 或 Option、Win 或 Cmd 排列左右修饰键。重复点取消，至多五键且普通键可替换，空时禁用清空。"},
     {"page":"M19","row":8,"control":"按键分组","state":"platform","evidence":"ShortcutKeyboard 五组键帽按 6 dp 格距和 92/44 dp 最小宽度排布，方向键使用矢量图。手输和常用组合收在说明下的更多输入方式，不挤占首行。多步分步编辑保留直接输入。"},
     {"page":"M19","row":9,"control":"删除快捷键","state":"aligned","evidence":"ShortcutList 只为已有按键提供带垃圾桶的 48 dp 删除行。确认后回草稿列表，统一保存后生效。"},
@@ -223,7 +223,7 @@
     {"page":"M27","row":5,"control":"关闭单台","state":"aligned","evidence":"HandyWorkspace 为每个标签提供独立的 44 × 44 dp 关闭键和带名称的读屏提示。弹窗、失焦、会话已替换时拒绝旧操作。主动断开不加入中断队列。"},
     {"page":"M27","row":6,"control":"添加电脑","state":"aligned","evidence":"右侧加号为独立 44 dp 入口，添加电脑表单出现后不接受重复点击。关闭表单保留原会话。与桌面内先回目录的连接另一台电脑区分。"},
     {"page":"M27","row":7,"control":"切回桌面、仅显示","state":"aligned","evidence":"HandyWorkspace 按证书、认证来源、原地址及会话 ID 再确认。已获准仅显示时状态与恢复按实际权限。旧主按钮不能触发新连接。WorkspaceParityTest 同时检查地址变化、授权降级和同名替换。"},
-    {"page":"M27","row":8,"control":"后台、恢复","state":"aligned","evidence":"OfficeSessions 独立管理连接和最多两张后台预览，OfficeStill 只在内存使用。恢复依赖原身份、模式与有效新帧，授权变化清除过渡画面，切换不回放输入。"},
-    {"page":"M27","row":9,"control":"恢复失败、返回","state":"aligned","evidence":"OfficeSessions 与 HandyWorkspace 按原目标与模式排队，安全回到设备页后才显示 DesktopAlerts。身份、地址、授权或目标有变化时撤销原重试，按返回只处理本条。重试只使用原凭据与模式，不发起配对。"}
+    {"page":"M27","row":8,"control":"后台、恢复","state":"aligned","evidence":"OfficeSessions 允许普通 Windows 桌面在内存中保留最多两张后台预览。Mac 只保留视口，切机和断线不留帧。Windows 登录画面不保存。区分短暂失焦和真正离开，离开首次配对会结束等待。恢复须同一身份、新帧和当前授权，输入不回放。"},
+    {"page":"M27","row":9,"control":"恢复失败、返回","state":"aligned","evidence":"OfficeSessions 与 HandyWorkspace 按原目标与模式排队，返回设备页才显示 DesktopAlerts。首帧前也保留身份或权限错误，明确取消与撤权停止自动重试。重试使用原凭据与模式，不发起配对。"}
   ]
 }

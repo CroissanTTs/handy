@@ -1536,6 +1536,16 @@ class OfficeReceiver:
     def reviewing_files(self):
         return self.file_grants.reviewing.is_set()
 
+    @property
+    def desktop_in_use(self):
+        """Select a non-modal status view. Never use this as an authorization check."""
+        if not self._claim_lock.acquire(blocking=False):
+            return True
+        try:
+            return bool(self._active or self._viewer is not None or self._collaborators)
+        finally:
+            self._claim_lock.release()
+
     def begin_file_review(self):
         self.file_grants.reviewing.set()
         loop = self._loop

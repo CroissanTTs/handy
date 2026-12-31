@@ -21,7 +21,7 @@ def resources(monkeypatch):
     monkeypatch.setattr(recovery, 'under_pressure', lambda: False)
 
 
-def displayed(tmp_path, *, platform='macos', control=True):
+def displayed(tmp_path, *, platform='windows', control=True):
     hub, view, other = session(tmp_path)
     view.diagnostics = Value(False)
     peer, desk = view.job.peer, view.desktop
@@ -45,10 +45,14 @@ def test_resume_shows_only_confirmed_pixels_until_a_new_real_paint(tmp_path, mon
     v.frame = (2, Image.new('RGB', (80, 80), 'red'), (1, 1, True))
     desk._pending[2] = (desk._started, 0)
     screen = Mock()
-    monkeypatch.setattr(recovery, 'resuming', lambda view, still: screen if still.image is prior else None)
+    def resume(view, still):
+        assert (still.image is prior) if platform=='windows' else (still is None)
+        return screen
+    monkeypatch.setattr(recovery, 'resuming', resume)
     v.set_foreground(False)
     assert v.frame is v.photo is v.rendered is v._last_presented is None
-    assert v._still.image is prior and not other._still and v._recovery is None
+    assert (v._still.image is prior) if platform=='windows' else (v._still is None)
+    assert not other._still and v._recovery is None
     assert desk._take_commands() == [PAUSE]
     desk._display_paused(PAUSED)
     v.set_foreground(True)
@@ -73,7 +77,8 @@ def test_resume_shows_only_confirmed_pixels_until_a_new_real_paint(tmp_path, mon
     v.canvas.coords.assert_called_with(v.background, 0, 20)
     v.confirm_paint(3, v._epoch)
     screen.close.assert_called_once()
-    assert v._still is v._recovery is None and v._last_presented is fresh
+    assert v._still is v._recovery is None
+    assert v._last_presented is (fresh if platform=='windows' else None)
     assert desk.metrics()['presented_frames'] == 2
     assert desk._take_commands() == [dict(type='ack', sequence=3)]
     v.click(SimpleNamespace(x=4, y=40), 1, True)
@@ -127,7 +132,7 @@ def test_return_revalidates_pair_and_permissions_before_obscured_pixels_are_visi
     elif change == 'port':
         p.port += 1
     elif change == 'grant':
-        v.desktop.receiver = ReceiverFeatures(dict(platform='macos', capabilities=[CAP]))
+        v.desktop.receiver = ReceiverFeatures(dict(platform='windows', capabilities=[CAP]))
     else:
         p.temporary = True
     v.set_foreground(True)
@@ -207,8 +212,8 @@ def test_reconnecting_display_drops_all_input_until_fresh_post_auth_paint(tmp_pa
     desk.run(configuration())
 
 
-def interrupted(tmp_path, monkeypatch):
-    hub, v, other = displayed(tmp_path)
+def interrupted(tmp_path, monkeypatch, platform='windows'):
+    hub, v, other = displayed(tmp_path,platform=platform)
     v.full, v.immersive, v._windowed = True, True, '900x520+10+20'
     v.desktop.set_text_detail(True)
     v.diagnostics.set(True)
@@ -229,12 +234,13 @@ def interrupted(tmp_path, monkeypatch):
     assert attempt.plan.geometry == '900x520+10+20' and attempt.plan.immersive and attempt.plan.full
     assert attempt.plan.diagnostics and attempt.plan.text_detail
     assert all(not isinstance(value, (Image.Image, recovery.Still)) for value in vars(attempt.plan).values())
-    assert attempt.screen is screen and screen.still is not None and other.current()
+    assert attempt.screen is screen and (screen.still is not None)==(platform=='windows') and other.current()
     return hub, attempt, screen
 
 
-def test_short_disconnect_preserves_screen_through_retries_then_detaches_new_paint(tmp_path, monkeypatch):
-    hub, first, screen = interrupted(tmp_path, monkeypatch)
+@pytest.mark.parametrize('platform',['windows','macos'])
+def test_short_disconnect_preserves_screen_through_retries_then_detaches_new_paint(tmp_path, monkeypatch,platform):
+    hub, first, screen = interrupted(tmp_path, monkeypatch,platform)
     hub.window.after.call_args.args[1]()
     first.job.retryable = True
     first.job.done.set()
@@ -244,10 +250,10 @@ def test_short_disconnect_preserves_screen_through_retries_then_detaches_new_pai
     hub.window.after.call_args.args[1]()
     p = second.job.peer
     p.fingerprint, p.public_id = p.resume_pin, p.expected_public_id
-    second.desktop.receiver = ReceiverFeatures(dict(platform='macos', capabilities=['input']))
+    second.desktop.receiver = ReceiverFeatures(dict(platform=platform, capabilities=['input']))
     second.desktop.frames.put_nowait((1, Image.new('RGB', (80, 80)), (0, 0, False)))
     inherited = []
-    hub.open_viewer = lambda _, job, config: inherited.append(job.recovery_picture)
+    hub.open_viewer = lambda _, job, config: inherited.append(getattr(job,'recovery_picture',None))
     hub.poll_retries()
     assert inherited == [screen.still] and second.job.recovery_picture is None
     assert not hub.retries and screen.close.called and not hub.job

@@ -4,7 +4,7 @@ import tkinter as tk
 from tkinter import font as tkfont, ttk
 
 from windows import pc_combo, pc_keymap as km, visuals as v
-from windows.pc_ui import _theme
+from windows.pc_ui import _theme, scroll_when_needed
 
 
 HEIGHT = 6.18
@@ -126,10 +126,26 @@ def display_names(positions, platform):
     return tuple(names[code] for code in positions)
 
 
-def format_key(argument, platform, map_ctrl=True):
-    positions = pc_combo.key_positions(argument, platform, map_ctrl)
+def format_positions(positions, platform):
     labels = display_names(positions, platform)
-    return ' + '.join(k.removeprefix('左 ') for k in labels)
+    symbols = {'左 Cmd': '⌘', '右 Cmd': '右 ⌘'}
+    return '+'.join(symbols.get(label, label.removeprefix('左 ')) for label in labels)
+
+
+def format_key(argument, platform, map_ctrl=True):
+    return format_positions(pc_combo.key_positions(argument, platform, map_ctrl), platform)
+
+
+def shortcut_labels(entries, key, platform, map_ctrl=True):
+    """Keep the optional user name distinct from the displayed target keys."""
+    argument = pc_combo.single_key(entries[key])
+    name = entries.label(key)
+    try:
+        caption = format_key(argument, platform, map_ctrl)
+    except ValueError:
+        # An old shared entry may only be usable on the other keyboard.
+        return name or format_key(argument, suggested_platform(argument)), '当前布局不支持'
+    return name or caption, caption if name and name != caption else ''
 
 
 def suggested_platform(argument):
@@ -295,7 +311,152 @@ class Keyboard(tk.Canvas):
         return 'break'
 
 
-class ShortcutDialog:
+class _LocalDialog:
+    def mapped(self, event):
+        # A tab switch or minimize can hide the owner and its transient editor.
+        # Never take input away from another visible dialog.
+        w = self.window
+        if event.widget is w and w.grab_current() in (None, self.previous_grab):
+            w.grab_set()
+
+    def unmapped(self, event):
+        w = self.window
+        if event.widget is w and w.winfo_exists() and w.grab_current() is w:
+            w.grab_release()
+
+    def cancel(self):
+        if not self.window.winfo_exists():
+            return
+        self.window.destroy()
+        if (self.previous_grab is not None and self.previous_grab.winfo_exists() and
+                self.previous_grab.winfo_viewable() and self.previous_grab.grab_current() is None):
+            self.previous_grab.grab_set()
+        if self.parent.winfo_exists() and self.parent.winfo_viewable():
+            self.parent.focus_set()
+
+
+class ShortcutOrder(_LocalDialog):
+    """Reorder the local draft. This window has no send or playback callback."""
+    def __init__(self, parent, book, entries, saved, *, map_ctrl=True):
+        self.parent, self.previous_grab = parent, parent.grab_current()
+        self.book, self.previous, self.saved = book, entries.copy(), saved
+        self.keys, self.dragging = entries.shortcuts(), None
+        t = _theme(parent)
+        u = t.u
+        self.window = w = tk.Toplevel(parent)
+        w.withdraw()
+        w.transient(parent.winfo_toplevel())
+        title = ('Mac' if book.platform == 'macos' else 'Windows') + ' 快捷键排序'
+        w.title(title + '  ·  Handy')
+        w.configure(bg=v.BASE, padx=u(18), pady=u(16))
+        w.protocol('WM_DELETE_WINDOW', self.cancel)
+        w.bind('<Escape>', lambda _: self.cancel())
+        w.bind('<Map>', self.mapped, add='+')
+        w.bind('<Unmap>', self.unmapped, add='+')
+        width = min(u(608), w.winfo_screenwidth()-24)
+        height = min(u(520), w.winfo_screenheight()-90)
+        w.minsize(min(width, u(464)), min(height, u(304)))
+        w.geometry(f'{width}x{height}')
+        header = tk.Frame(w, bg=v.BASE)
+        header.pack(fill='x')
+        t.label(header, title, 18, v.INK, v.BASE, True).pack(side='left')
+        self.save_button = t.button(header, '保存', self.save, 'Primary.TButton')
+        self.save_button.pack(side='right')
+        t.button(header, '取消', self.cancel, 'Outline.TButton').pack(side='right', padx=u(8))
+        self.note = t.label(w, '上下拖动整行，或选中后点「上移」「下移」。保存后生效。', 13, v.MUTED, v.BASE)
+        self.note.pack(fill='x', pady=u(12))
+        footer = tk.Frame(w, bg=v.BASE)
+        footer.pack(side='bottom', fill='x', pady=(u(12), 0))
+        self.up = t.button(footer, '上移', lambda: self.move(-1), 'Outline.TButton')
+        self.up.pack(side='left')
+        self.down = t.button(footer, '下移', lambda: self.move(1), 'Outline.TButton')
+        self.down.pack(side='left', padx=u(8))
+        self.position = t.label(footer, '', 13, v.MUTED, v.BASE)
+        self.position.pack(side='right')
+        self.rows = rows = ttk.Treeview(w, columns=('drag', 'keys'), show='', selectmode='browse',
+                                        style='Compact.Remote.Treeview', cursor='size_ns')
+        rows.column('drag', width=u(64), anchor='center', stretch=False)
+        rows.column('keys', width=u(320), anchor='w')
+        scroll_when_needed(rows)
+        rows.pack(fill='both', expand=True)
+        for index, key in enumerate(self.keys):
+            title, caption = shortcut_labels(entries, key, book.platform, map_ctrl)
+            text = title + ('    ·    ' + caption if caption else '')
+            rows.insert('', 'end', iid=str(index), values=('拖动', text))
+        rows.bind('<<TreeviewSelect>>', self.update_buttons)
+        rows.bind('<ButtonPress-1>', self.start_drag)
+        rows.bind('<B1-Motion>', self.drag)
+        rows.bind('<ButtonRelease-1>', self.end_drag)
+        rows.bind('<Alt-Up>', lambda _: self.move(-1))
+        rows.bind('<Alt-Down>', lambda _: self.move(1))
+        if self.keys:
+            rows.selection_set('0')
+            rows.focus('0')
+        self.update_buttons()
+        w.deiconify()
+        rows.focus_set()
+
+    def order(self):
+        return [self.keys[int(row)] for row in self.rows.get_children()]
+
+    def update_buttons(self, _=None):
+        selected = self.rows.selection()
+        index = self.rows.index(selected[0]) if selected else -1
+        self.up.state(['!disabled' if index > 0 else 'disabled'])
+        self.down.state(['!disabled' if 0 <= index < len(self.keys)-1 else 'disabled'])
+        self.save_button.state(['!disabled' if self.order() != self.keys else 'disabled'])
+        self.position.configure(text=f'{index+1} / {len(self.keys)}')
+
+    def move(self, offset):
+        selected = self.rows.selection()
+        if selected:
+            row = selected[0]
+            index = self.rows.index(row) + offset
+            if 0 <= index < len(self.keys):
+                self.rows.move(row, '', index)
+                self.rows.see(row)
+                self.update_buttons()
+        return 'break'
+
+    def start_drag(self, event):
+        self.dragging = self.rows.identify_row(event.y)
+        if self.dragging:
+            self.rows.selection_set(self.dragging)
+            self.rows.focus(self.dragging)
+            self.rows.focus_set()
+        return 'break'
+
+    def drag(self, event):
+        if self.dragging:
+            height = self.rows.winfo_height()
+            if event.y < 0 or event.y >= height:
+                self.rows.yview_scroll(-1 if event.y < 0 else 1, 'units')
+            target = self.rows.identify_row(max(2, min(height-3, event.y)))
+            if not target and event.y > 0:
+                target = self.rows.get_children()[-1]
+            if target and target != self.dragging:
+                self.rows.move(self.dragging, '', self.rows.index(target))
+                self.update_buttons()
+        return 'break'
+
+    def end_drag(self, _):
+        self.dragging = None
+        return 'break'
+
+    def save(self):
+        try:
+            entries = self.book.reorder(self.previous, self.order())
+        except ValueError as exc:
+            self.note.configure(text=str(exc), fg=v.RED)
+            return
+        except (OSError, RecursionError):
+            self.note.configure(text='无法保存排序，请检查本机数据目录。', fg=v.RED)
+            return
+        self.cancel()
+        self.saved(entries)
+
+
+class ShortcutDialog(_LocalDialog):
     """Edit a local button or insert one step. No session sender is available here."""
     def __init__(self, parent, platform, commit, *, name='', argument=None, switchable=False,
                  step=False, map_ctrl=True):
@@ -308,7 +469,7 @@ class ShortcutDialog:
         u = t.u
         self.window = w = tk.Toplevel(parent)
         w.withdraw()
-        title = '选择按键' if step else ('编辑快捷键' if name else '新建快捷键')
+        title = '选择按键' if step else ('编辑快捷键' if argument else '新建快捷键')
         w.title(title + '  ·  Handy')
         w.transient(parent.winfo_toplevel())
         w.configure(bg=v.BASE)
@@ -337,11 +498,13 @@ class ShortcutDialog:
         if not step:
             line = tk.Frame(body, bg=v.BASE)
             line.pack(fill='x', pady=(u(13), 0))
-            t.label(line, '按钮名称', 14, v.TEXT, v.BASE).pack(side='left', padx=(0, u(16)))
+            t.label(line, '名称（可选）', 14, v.TEXT, v.BASE).pack(side='left', padx=(0, u(16)))
             self.name = ttk.Entry(line, width=16, font=t.font(15))
             self.name.pack(side='left', fill='x', expand=True)
             self.name.insert(0, name)
             self.name.bind('<Return>', lambda _: self.save())
+            self.auto_name = t.label(line, '', 13, v.MUTED, v.BASE)
+            self.auto_name.pack(side='left', padx=(u(12), 0))
 
         line = tk.Frame(body, bg=v.BASE)
         line.pack(fill='x', pady=(u(12), u(10)))
@@ -374,18 +537,6 @@ class ShortcutDialog:
         w.deiconify()
         (self.name if self.name is not None else self.keyboard).focus_set()
 
-    def mapped(self, event):
-        # A tab switch or minimize can hide the owner and its transient editor.
-        # Never take input away from another visible dialog.
-        w = self.window
-        if event.widget is w and w.grab_current() in (None, self.previous_grab):
-            w.grab_set()
-
-    def unmapped(self, event):
-        w = self.window
-        if event.widget is w and w.winfo_exists() and w.grab_current() is w:
-            w.grab_release()
-
     def switch(self, platform):
         if any(k not in km.key_names(platform) for k in self.selected):
             self.message('这个布局没有部分已选键，请先取消这些按键', True)
@@ -416,6 +567,9 @@ class ShortcutDialog:
     def update_choice(self):
         self.keyboard.set_selection(self.selected)
         self.draw_preview()
+        if not self.step:
+            title = format_positions(self.selected, self.platform) if self.selected else '按键名称'
+            self.auto_name.configure(text='留空使用 ' + title)
         for button in (self.save_button, self.clear_button):
             button.state(['!disabled' if self.selected else 'disabled'])
         self.message('')
@@ -477,8 +631,6 @@ class ShortcutDialog:
             return
         try:
             name = self.name.get().strip() if self.name is not None else ''
-            if not self.step and not name:
-                name = ' + '.join(display_names(self.selected, self.platform))
             argument = self.saved_argument or pc_combo.key_argument(self.selected, self.platform)
             self.commit(name, argument)
         except ValueError as exc:
@@ -489,27 +641,21 @@ class ShortcutDialog:
             return
         self.cancel()
 
-    def cancel(self):
-        if not self.window.winfo_exists():
-            return
-        self.window.destroy()
-        if (self.previous_grab is not None and self.previous_grab.winfo_exists() and
-                self.previous_grab.winfo_viewable() and self.previous_grab.grab_current() is None):
-            self.previous_grab.grab_set()
-        if self.parent.winfo_exists() and self.parent.winfo_viewable():
-            self.parent.focus_set()
-
 
 def edit_button(parent, book, previous, saved, *, original=None, platform=None, map_ctrl=True):
     """Use one editor for the home page and an active desktop."""
     argument = pc_combo.single_key(previous[original]) if original is not None else None
-    target = platform or suggested_platform(argument)
-
     def commit(name, keys):
-        saved(book.bind_shortcut(previous, original, name, keys), name)
+        target, before = book, previous
+        if dialog.platform != book.platform:
+            target = pc_combo.Favorites(book.path.parent, dialog.platform)
+            before = target.read()
+        entries = target.bind_shortcut(before, original, name, keys)
+        saved(entries, entries.saved_key)
 
-    return ShortcutDialog(parent, target, commit, name=original or '', argument=argument,
-                          switchable=platform is None, map_ctrl=map_ctrl)
+    dialog = ShortcutDialog(parent, platform or book.platform, commit, name=previous.label(original) or '',
+                            argument=argument, switchable=platform is None and not argument, map_ctrl=map_ctrl)
+    return dialog
 
 
 def insert_step(parent, field, *, platform=None, preflight=None):

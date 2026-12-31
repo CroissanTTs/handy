@@ -14,9 +14,9 @@ PAGES = (5, 5, 8, 6, 4, 5, 5, 8, 4, 4, 5, 9, 4, 5, 5, 8, 7, 8, 9, 6, 4, 5, 4, 8,
 def test_each_apple_control_has_a_review_and_a_stable_address():
     audit = json.loads((ROOT / "docs/collaboration/android-v2-controls.json").read_text("utf-8"))
     assert audit["reference"]["sha256"] == "615f7d2c4fabbf90a8c3fd04ea40ad8c382d3677e665bd328333e2e58fb3d394"
-    assert audit["reference"]["build"] == 98
-    assert audit["reference"]["revision"] == "c91b3c4736a903626dd5571303121c52ed393490"
-    assert audit["reference"]["mobileSource"] == "5e5b65a81b1645ba35879ab250e2f0ea950d09c0"
+    assert audit["reference"]["build"] == 100
+    assert audit["reference"]["revision"] == "e167dd5c0fcdcda20709d92e51cf396865ad562b"
+    assert audit["reference"]["mobileSource"] == "641e0ad4f5c32a8f02e636bbd7f60a35035f675b"
     assert f'versionName "{audit["android"]}"' in PATCH
     pages = [(f"M{i:02}", count) for i, count in enumerate(PAGES, start=1)]
     assert [(p["page"], p["items"]) for p in audit["pages"]] == pages
@@ -61,6 +61,11 @@ def test_each_apple_control_has_a_review_and_a_stable_address():
     assert all(by_id["M26", row]["state"] == "aligned" for row in range(6, 13))
     assert by_id["M11", 5]["control"] == "受限空间、仅显示"
     assert by_id["M26", 20]["control"] == "旧平板竖屏操作区"
+    assert "自动命名" in by_id["M19", 6]["evidence"]
+    assert "拖动排序" in by_id["M19", 3]["evidence"]
+    assert "保存顺序" in by_id["M16", 2]["evidence"]
+    assert "Mac 只保留视口" in by_id["M27", 8]["evidence"]
+    assert "首帧前" in by_id["M27", 9]["evidence"]
     assert by_id["M27", 9]["control"] == "恢复失败、返回"
     for page, first, last, exceptions in [("M26", 13, 20, {17, 19}), ("M27", 1, 9, {4})]:
         for row in range(first, last + 1):

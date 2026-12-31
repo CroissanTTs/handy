@@ -117,11 +117,27 @@ def test_invalid_dependencies_cannot_turn_on_access(home,change):
 def test_failed_startup_does_not_leave_access_enabled(home):
     home.network.set_auto_receive(False)
     home.login.update = lambda *args: False
-    with pytest.raises(setup.SetupError):
+    with pytest.raises(setup.SetupError,match='登录启动项'):
         home.owner.enable(home.login.snapshot())
     assert not home.owner.active()
     assert not system.accept_boot(home.cfg)
     assert not home.network.auto_receive()
+
+
+@pytest.mark.parametrize('step,reason',[('files','NTFS'),('auto','自动接收')])
+def test_activation_failure_shows_only_the_failed_step(home,monkeypatch,step,reason):
+    def fail(*args):
+        raise PermissionError('private user data')
+    if step=='files':
+        monkeypatch.setattr(home.files,'enable',fail)
+    else:
+        home.network.set_auto_receive(False)
+        update=home.network.set_auto_receive
+        monkeypatch.setattr(home.network,'set_auto_receive',lambda enable:fail() if enable else update(False))
+    with pytest.raises(setup.SetupError,match=reason) as error:
+        home.owner.enable(home.login.snapshot())
+    assert 'private' not in str(error.value)
+    assert not home.login.saved and not system.accept_boot(home.cfg)
 
 
 @pytest.mark.parametrize('action',['manual','stop','remove'])

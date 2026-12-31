@@ -108,6 +108,14 @@ def test_no_activation_from_cancelled_or_obsolete_owner_dialog(home, monkeypatch
     assert not (home.data/ui.system.MARK).exists()
 
 
+def test_installed_but_not_enabled_is_explicit_and_never_reinstalls(home,monkeypatch):
+    w,calls,pending=screen(home,monkeypatch,installed=True)
+    assert '尚未启用' in w.scope.text and w.switch.text=='启用无人值守'
+    assert not home.owner.active() and not home.login.saved
+    w.toggle()
+    assert home.owner.active() and not calls and not pending and home.login.saved==[True]
+
+
 @pytest.mark.parametrize('inactive', ['stopped','temporary','unavailable','paused'])
 def test_does_not_elevate_in_unavailable_state(home, monkeypatch, inactive):
     w, calls, pending = screen(home, monkeypatch)

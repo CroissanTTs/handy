@@ -494,7 +494,9 @@ final class HandyWorkspaceProbe {
         check(find(root,"Ctrl + Shift + S")!=null,"preview-win");
         render("picker-win");
         check("key CTRL+SHIFT+S".equals(call(root,"source"))&&
-                "Ctrl + Shift + S".equals(call(root,"label")),"replace-only");
+                "".equals(call(root,"label"))&&
+                "自动命名 · Ctrl+Shift+S".contentEquals(((android.widget.EditText)HandyAppProbe.get(root,"name")).getHint()),
+                "replace-only");
         openShortcut(true,"切换桌面","");
         tapKey("常用");tapKey("Control + ←");
         check("key CTRL+LEFT".equals(call(root,"source")),"mac-space-left");

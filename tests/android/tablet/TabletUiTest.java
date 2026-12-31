@@ -1,6 +1,7 @@
 package com.limelight.control;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Application;
 import android.content.ClipData;
 import android.content.ClipDescription;
@@ -16,6 +17,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.EditText;
 import android.widget.TextView;
 
 import com.limelight.nvstream.http.ComputerDetails;
@@ -23,12 +25,16 @@ import com.limelight.nvstream.http.PairingManager;
 import com.limelight.ui.HandyUi;
 
 import org.junit.Test;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.shadows.ShadowAlertDialog;
+import org.robolectric.shadows.ShadowLooper;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -871,9 +877,9 @@ public class TabletUiTest {
         click(page,"完成");layout(page,420,780);render(page,"shortcuts-draft");
         assertTrue(page.pending());
         assertEquals(0,ComboLibrary.read(context,true).length());
-        View row=required(page,"Cmd + 空格，左 Command + 空格");
+        View row=required(page,"⌘+空格");
         drag(page,x(row)+row.getWidth()-32,y(row)+20,-170,0);layout(page,420,780);
-        assertNull(find(page,"Cmd + 空格"));
+        assertNull(find(page,"⌘+空格"));
         click(page,"撤销删除");layout(page,420,780);
         click(page,"保存全部快捷操作");
         assertEquals(1,saves[0]);assertFalse(page.pending());
@@ -885,6 +891,250 @@ public class TabletUiTest {
         click(page,"保存全部快捷操作");
         assertEquals(1,saves[0]);assertTrue(page.pending());
         assertEquals(0,ComboLibrary.read(context,true).length());
+    }
+
+    private static View grip(View page,String name) {
+        View handle=required(page,"拖动排序，"+name+"，点按可上移或下移");
+        assertTrue(handle.isClickable()&&handle.isFocusable());
+        assertTrue(handle.getWidth()>=48&&handle.getHeight()>=48);
+        return handle;
+    }
+    private static void dragShortcut(View page,String name,String target) {
+        View handle=grip(page,name);
+        drag(page,x(handle)+24,y(handle)+24,0,y(grip(page,target))-y(handle));
+    }
+    private static void shortcutOrder(View page,String... names) {
+        float last=-1;
+        for(String name:names) {
+            float current=y(grip(page,name));
+            assertTrue(name+" at "+current+" should follow "+last,current>last);
+            last=current;
+        }
+    }
+
+    @Test public void shortcutAutoNameTracksTheChordWithoutOverwritingTypedNames() throws Exception {
+        Activity a=Robolectric.buildActivity(Activity.class).create().get();
+        JSONArray original=new JSONArray()
+                .put(new JSONObject().put("label","Ctrl+S").put("macro","key CTRL+S"))
+                .put(new JSONObject().put("label","粘贴").put("macro","key RCTRL+V"));
+        ComboLibrary.write(a,false,original);
+        int[] saves={0};
+        ShortcutList page=new ShortcutList(a,false,()->saves[0]++);
+        layout(page,320,640);
+        assertNull(find(page,"Ctrl+S，Ctrl+S"));
+        click(page,"Ctrl+S");layout(page,320,640);
+        EditText name=(EditText)required(page,"快捷键名称");
+        assertEquals("Ctrl+S",name.getText().toString());
+        click(page,"A");click(page,"完成");layout(page,320,640);
+        click(page,"Ctrl+S，Ctrl+A");
+        name=(EditText)required(page,"快捷键名称");
+        name.setText("");
+        assertEquals("自动命名 · Ctrl+A",name.getHint().toString());
+        click(page,"左 Shift");click(page,"S");
+        assertEquals("",name.getText().toString());
+        assertEquals("自动命名 · Ctrl+Shift+S",name.getHint().toString());
+        click(page,"完成");layout(page,320,640);
+        required(page,"Ctrl+Shift+S");required(page,"粘贴，右Ctrl+V");
+        assertEquals(original.toString(),ComboLibrary.read(a,false).toString());
+        click(page,"保存全部快捷操作");
+        assertEquals(1,saves[0]);
+        JSONObject auto=ComboLibrary.read(a,false).getJSONObject(0);
+        assertEquals("Ctrl+Shift+S",auto.getString("label"));
+        assertTrue(auto.getBoolean("autoName"));
+        page=new ShortcutList(a,false,()->saves[0]++);
+        click(page,"Ctrl+Shift+S");layout(page,320,640);
+        name=(EditText)required(page,"快捷键名称");
+        assertEquals("",name.getText().toString());
+        click(page,"D");click(page,"完成");layout(page,320,640);
+        required(page,"Ctrl+Shift+D");assertNull(find(page,"Ctrl+Shift+S"));
+        click(page,"Ctrl+Shift+D");
+        name=(EditText)required(page,"快捷键名称");
+        name.setText("自定义");click(page,"P");click(page,"完成");
+        click(page,"保存全部快捷操作");
+        JSONObject fixed=ComboLibrary.read(a,false).getJSONObject(0);
+        assertFalse(fixed.has("autoName"));
+        assertEquals("自定义",fixed.getString("label"));
+        assertEquals("key CTRL+SHIFT+P",fixed.getString("macro"));
+        assertEquals(original.get(1).toString(),ComboLibrary.read(a,false).get(1).toString());
+    }
+
+    @Test public void shortcutDragAndTapReorderOnlyVisibleDraftSlots() throws Exception {
+        Activity a=Robolectric.buildActivity(Activity.class).create().get();
+        JSONArray original=new JSONArray()
+                .put(ComboLibrary.entry("复制","key CTRL+C",false))
+                .put(ComboLibrary.entry("两步","text abc\nwait 30",false))
+                .put(ComboLibrary.entry("","key RCTRL+V",false))
+                .put(ComboLibrary.entry("另存为","key CTRL+SHIFT+S",false));
+        JSONArray mac=new JSONArray().put(ComboLibrary.entry("","key RCMD+C",true))
+                .put(ComboLibrary.entry("","key CMD+V",true));
+        ComboLibrary.write(a,false,original);ComboLibrary.write(a,true,mac);
+        int[] saves={0},cancels={0};
+        ShortcutList page=new ShortcutList(a,false,()->saves[0]++,()->cancels[0]++);
+        layout(page,320,640);
+        assertNull(find(page,"两步"));
+        shortcutOrder(page,"复制","右Ctrl+V","另存为");
+        render(page,"shortcuts-order-320");
+        dragShortcut(page,"复制","另存为");layout(page,320,640);
+        shortcutOrder(page,"右Ctrl+V","另存为","复制");
+        assertTrue(page.pending());assertNull(find(page,"快捷键名称"));
+        assertEquals(original.toString(),ComboLibrary.read(a,false).toString());
+        page.requestClose();
+        AlertDialog ask=ShadowAlertDialog.getLatestAlertDialog();
+        ask.getButton(AlertDialog.BUTTON_POSITIVE).performClick();ShadowLooper.idleMainLooper();
+        layout(page,320,640);
+        assertEquals(1,cancels[0]);assertFalse(page.pending());
+        shortcutOrder(page,"复制","右Ctrl+V","另存为");
+        dragShortcut(page,"另存为","复制");layout(page,320,640);
+        shortcutOrder(page,"另存为","复制","右Ctrl+V");
+        View handle=grip(page,"另存为");
+        drag(page,x(handle)+24,y(handle)+24,0,0);
+        AlertDialog move=ShadowAlertDialog.getLatestAlertDialog();
+        assertFalse(move.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled());
+        assertEquals("下移",move.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString());
+        move.getButton(AlertDialog.BUTTON_POSITIVE).performClick();ShadowLooper.idleMainLooper();
+        layout(page,320,640);shortcutOrder(page,"复制","另存为","右Ctrl+V");
+        grip(page,"右Ctrl+V").performClick();
+        move=ShadowAlertDialog.getLatestAlertDialog();
+        assertFalse(move.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
+        assertEquals("上移",move.getButton(AlertDialog.BUTTON_NEUTRAL).getText().toString());
+        move.getButton(AlertDialog.BUTTON_NEUTRAL).performClick();ShadowLooper.idleMainLooper();
+        layout(page,320,640);shortcutOrder(page,"复制","右Ctrl+V","另存为");
+        assertFalse(page.pending());
+        dragShortcut(page,"复制","另存为");layout(page,320,640);
+        View second=required(page,"另存为，Ctrl+Shift+S");
+        drag(page,190,y(second)+20,-119,0);layout(page,320,640);
+        assertNull(find(page,"另存为"));
+        click(page,"撤销删除");layout(page,320,640);
+        shortcutOrder(page,"右Ctrl+V","另存为","复制");
+        click(page,"Mac");layout(page,320,640);
+        shortcutOrder(page,"右⌘+C","⌘+V");
+        click(page,"Windows");layout(page,320,640);
+        shortcutOrder(page,"右Ctrl+V","另存为","复制");
+        assertEquals(0,saves[0]);assertEquals(original.toString(),ComboLibrary.read(a,false).toString());
+        click(page,"保存全部快捷操作");
+        assertEquals(1,saves[0]);assertFalse(page.pending());
+        JSONArray saved=ComboLibrary.read(a,false);
+        int[] expected={2,1,3,0};
+        for(int i=0;i<expected.length;i++)assertEquals(original.get(expected[i]).toString(),saved.get(i).toString());
+        assertEquals(mac.toString(),ComboLibrary.read(a,true).toString());
+        page=new ShortcutList(a,false,()->fail("unexpected save"));
+        layout(page,520,780);shortcutOrder(page,"右Ctrl+V","另存为","复制");
+    }
+
+    @Test @Config(shadows=SessionChromeParityTest.FocusedDesktop.class)
+    public void shortcutSessionUpdatesStripAndMenuOnlyOnSaveAndNeverSendsKeys() throws Exception {
+        OfficeActivity a=Robolectric.buildActivity(OfficeActivity.class).get();
+        JSONArray mac=new JSONArray().put(ComboLibrary.entry("","key CMD+V",true))
+                .put(ComboLibrary.entry("第二项","key RSHIFT+V",true));
+        ComboLibrary.write(a,true,mac);
+        Input input=new Input();
+        FrameLayout host=new FrameLayout(a);
+        ControlPanel panel=new ControlPanel(a,host,input,editing->{});
+        try {
+            panel.setMacPeer(true);
+            panel.setReady(true);
+            panel.showTextInput();layout(host,1024,768);
+            View previous=required(host,"执行快捷键，⌘+V");
+            assertTrue(x(previous)<x(required(host,"执行快捷键，第二项")));
+            click(host,"快捷键设置");ShadowLooper.idleMainLooper();
+            AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+            View page=dialog.getWindow().getDecorView();
+            assertTrue(dialog.isShowing());
+            dragShortcut(page,"⌘+V","第二项");ShadowLooper.idleMainLooper();
+            shortcutOrder(page,"第二项","⌘+V");
+            assertEquals(mac.toString(),ComboLibrary.read(a,true).toString());
+            click(page,"保存全部快捷操作");ShadowLooper.idleMainLooper();
+            assertFalse(dialog.isShowing());
+            panel.showTextInput();layout(host,1024,768);
+            assertTrue(x(required(host,"执行快捷键，第二项"))<x(required(host,"执行快捷键，⌘+V")));
+            previous.performClick();
+            panel.dismissInput();layout(host,1024,768);
+            click(host,"展开快捷键和组合操作");click(host,"组合");layout(host,1024,768);
+            assertTrue(x(required(host,"执行 第二项，长按编辑"))<x(required(host,"执行 ⌘+V，长按编辑")));
+            click(host,"编辑收藏");ShadowLooper.idleMainLooper();
+            AlertDialog menu=ShadowAlertDialog.getLatestAlertDialog();
+            View choices=menu.getWindow().getDecorView();
+            assertTrue(y(required(choices,"第二项"))<y(required(choices,"⌘+V")));
+            menu.dismiss();ShadowLooper.idleMainLooper();
+            assertTrue(input.events.isEmpty());
+        } finally {panel.close();}
+    }
+
+    @Test public void shortcutInterruptedDragAndLongListScrollAreLocal() throws Exception {
+        var owner=Robolectric.buildActivity(Activity.class).setup();
+        try {
+            Activity a=owner.get();
+            JSONArray original=new JSONArray();
+            for(int i=0;i<48;i++)original.put(ComboLibrary.entry("按键 "+i,"key A",false));
+            ComboLibrary.write(a,false,original);
+            ShortcutList page=new ShortcutList(a,false,()->fail("unexpected save"));
+            a.setContentView(page);ShadowLooper.idleMainLooper();
+            assertFalse(required(page,"新建快捷键").isEnabled());
+            View handle=grip(page,"按键 0");
+            View ancestor=handle;
+            while(!(ancestor instanceof android.widget.ScrollView))ancestor=(View)ancestor.getParent();
+            android.widget.ScrollView scroll=(android.widget.ScrollView)ancestor;
+            float start=y(handle)-y(page)+24,edge=y(scroll)-y(page)+scroll.getHeight()-8;
+            float left=x(handle)-x(page)+24;
+            for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE,MotionEvent.ACTION_CANCEL}) {
+                MotionEvent e=MotionEvent.obtain(0,action*50L,action,left,action==0?start:edge,0);
+                try {assertTrue(page.dispatchTouchEvent(e));} finally {e.recycle();}
+                if(action==MotionEvent.ACTION_MOVE) {
+                    ShadowLooper.idleMainLooper(240,java.util.concurrent.TimeUnit.MILLISECONDS);
+                    assertTrue("edge drag must scroll",scroll.getScrollY()>0);
+                    assertFalse(page.pending());
+                }
+            }
+            int stopped=scroll.getScrollY();
+            ShadowLooper.idleMainLooper(240,java.util.concurrent.TimeUnit.MILLISECONDS);
+            assertEquals(stopped,scroll.getScrollY());
+            assertFalse(page.pending());assertFalse(handle.isPressed());
+            assertEquals(original.toString(),ComboLibrary.read(a,false).toString());
+            scroll.scrollTo(0,0);shortcutOrder(page,"按键 0","按键 1","按键 47");
+        } finally {owner.pause().stop().destroy();}
+    }
+
+    @Test public void shortcutWrappedTitlesCrossShortRowsAndLegacyNamesRemainLiteral() throws Exception {
+        Activity a=Robolectric.buildActivity(Activity.class).create().get();
+        String longTitle="保存当前项目的另一份副本并打开工作目录";
+        JSONArray original=new JSONArray()
+                .put(ComboLibrary.entry("Ctrl + S","key CTRL+S",false))
+                .put(ComboLibrary.entry(longTitle,"key RCTRL+RSHIFT+RALT+RWIN+PRINTSCREEN",false));
+        ComboLibrary.write(a,false,original);
+        HandyUi.preferences(a).edit().putString("theme","dark").apply();
+        RuntimeEnvironment.setFontScale(1.3f);
+        try {
+            ShortcutList page=new ShortcutList(a,false,()->fail("unexpected commit"));
+            layout(page,320,690);
+            render(page,"shortcuts-wrapped-320");
+            required(page,"Ctrl + S");assertNull(find(page,"Ctrl+S"));
+            View tall=grip(page,longTitle),shorter=grip(page,"Ctrl + S");
+            assertTrue(y(tall)-y(shorter)>90);
+            drag(page,x(tall)+24,y(tall)+24,0,-48);layout(page,320,690);
+            shortcutOrder(page,longTitle,"Ctrl + S");
+            assertEquals(original.toString(),ComboLibrary.read(a,false).toString());
+        } finally {RuntimeEnvironment.setFontScale(1f);}
+    }
+
+    @Test public void shortcutNamesAreOptionalOnlyForSingleKeyRecipes() throws Exception {
+        Activity a=Robolectric.buildActivity(Activity.class).create().get();
+        JSONObject imported=new JSONObject().put("macro","按键 RCTRL+Y");
+        ComboLibrary.write(a,false,new JSONArray().put(imported));
+        JSONObject loaded=ComboLibrary.read(a,false).getJSONObject(0);
+        assertEquals("右Ctrl+Y",ComboLibrary.title(loaded,false));
+        assertFalse(loaded.has("label"));
+        ComboWorkspace recipes=new ComboWorkspace(a,false,false,null);
+        layout(recipes,390,640);
+        EditText source=(EditText)required(recipes,"组合步骤");
+        source.setText("文字 内容\n等待 5");click(recipes,"保存");
+        assertEquals(1,ComboLibrary.read(a,false).length());
+        source.setText("按键 CTRL+SHIFT+S");click(recipes,"保存");
+        JSONArray saved=ComboLibrary.read(a,false);
+        assertEquals(2,saved.length());
+        assertEquals("Ctrl+Shift+S",ComboLibrary.title(saved.getJSONObject(1),false));
+        assertEquals("",ComboLibrary.enteredName(saved.getJSONObject(1)));
+        assertEquals(imported.toString(),saved.getJSONObject(0).toString());
+        recipes.dispose();
     }
 
     @Test public void touchSwitchCancelsThePreviousPadAndHidesTheOldPointer() {

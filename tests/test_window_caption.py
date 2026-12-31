@@ -107,7 +107,7 @@ def present(view, sequence):
     view.confirm_paint(sequence, view._epoch)
 
 
-@pytest.mark.parametrize('platform, control', [('windows', True), ('macos', True), ('windows', False)])
+@pytest.mark.parametrize('platform, control', [('windows', True), ('windows', False)])
 def test_regular_desktop_goes_live_after_a_confirmed_paint_and_stays_live_on_blur(
         api, viewer, platform, control):
     from windows.pc_desktop import ReceiverFeatures
@@ -182,18 +182,26 @@ def test_pause_and_resume_never_expose_a_parked_or_unacknowledged_frame(api, vie
     assert not viewer.native.enabled
 
 
-def test_surface_change_and_teardown_hide_old_pixels_before_reuse(api, viewer):
+@pytest.mark.parametrize('controlled', [False, True])
+def test_mac_never_has_a_thumbnail_even_after_same_size_replacement(api, viewer, controlled):
     from tests.test_pc_viewer_pause import STATE
+    from windows.pc_desktop import ReceiverFeatures
+    viewer.desktop.receiver = ReceiverFeatures(dict(platform='macos',
+        capabilities=['display-pause-v1']+(['input'] if controlled else [])))
 
     present(viewer, 1)
     initial = viewer.frame
-    viewer.desktop._received_source = True
-    viewer.desktop._display_state(STATE)
-    viewer.wait_for_display()
-    assert viewer.frame is None and api.writes[-2:] == [(api.outer, 7, 1), (api.outer, 11, 1)]
-    viewer.frame = initial
-    present(viewer, 2)
-    assert api.writes[-1] == (api.outer, 11, 0)
+    assert viewer._last_presented is None
+    for seq in (2, 3):  # synthetic cover, then ordinary source again
+        viewer.desktop._received_source = True
+        viewer.desktop._display_state(STATE)
+        viewer.wait_for_display()
+        assert viewer.frame is None
+        viewer.frame = initial
+        present(viewer, seq)
+        viewer._set_preview(True, remap=True)
+        assert viewer.frame[0]==seq and viewer._last_presented is viewer._still is None
+        assert api.writes and all(value==1 for _,_,value in api.writes)
     at_close = []
     viewer.hub.viewer_closed = lambda *_: at_close.extend(api.writes[-2:])
     viewer.close()
@@ -223,7 +231,9 @@ def test_recovery_curtain_stays_private_until_the_new_owner_and_paint_are_accept
 def test_recovery_removal_waits_for_a_clean_redraw_and_cannot_unhide_a_new_epoch(
         api, viewer, monkeypatch, interrupted):
     from windows import pc_recovery
+    from windows.pc_desktop import ReceiverFeatures
 
+    viewer.desktop.receiver=ReceiverFeatures(dict(platform='windows',capabilities=['input','display-pause-v1']))
     present(viewer, 1)
     monkeypatch.setattr(pc_recovery, 'resuming', Mock())
     viewer._show_recovery()
@@ -245,6 +255,7 @@ def test_root_and_two_viewers_keep_independent_choices_at_map_even_without_theme
     root = SimpleNamespace(winfo_class=lambda: 'Handy', winfo_id=lambda: 1)
     root.bind_class = lambda tag, event, callback, add: bindings.setdefault(tag, callback)
     login = next(other for other in viewer.hub.viewers.values() if other is not viewer)
+    viewer.desktop.receiver=ReceiverFeatures(dict(platform='windows',capabilities=['input']))
     login.window.winfo_id.return_value = 456
     login.desktop.receiver = ReceiverFeatures(dict(platform='windows', capabilities=['input', 'login-v1']))
     api.ancestor.side_effect = lambda client, _: client

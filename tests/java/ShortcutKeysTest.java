@@ -117,6 +117,19 @@ public final class ShortcutKeysTest {
         eq(ShortcutKeys.summary("CLEAR",true),"数字键盘 Clear");
         eq(ShortcutKeys.label("WIN+D",false),"Win + D");
         eq(ShortcutKeys.label("CTRL+SLASH",false),"Ctrl + /");
+        eq(ShortcutKeys.name("ctrl+shift+s",false),"Ctrl+Shift+S");
+        eq(ShortcutKeys.name("SHIFT+CONTROL+S",false),"Shift+Ctrl+S");
+        eq(ShortcutKeys.name("WIN+V",true),"⌘+V");
+        eq(ShortcutKeys.name("CMD+V",false),"Win+V");
+        eq(ShortcutKeys.name("RSHIFT+CTRL+ROPTION+RCMD+V",true),"右⇧+⌃+右⌥+右⌘+V");
+        eq(ShortcutKeys.name("RCTRL+RSHIFT+RALT+RWIN+S",false),"右Ctrl+右Shift+右Alt+右Win+S");
+        eq(ShortcutKeys.name("CTRL+RCTRL+K",false),"Ctrl+右Ctrl+K");
+        eq(ShortcutKeys.name("F12",true),"F12");
+        eq(ShortcutKeys.name("NUMENTER",false),"数字键盘 Enter");
+        eq(ShortcutKeys.name("CMD+SPACE",true),"⌘+空格");
+        eq(ShortcutKeys.name("OPTION+LEFT",false),"Alt+←");
+        eq(ShortcutKeys.name("CTRL+SLASH",false),"Ctrl+/");
+        eq(ShortcutKeys.name("",false),"");
         invalid(()->ShortcutKeys.pick("CTRL+SHIFT+ALT+WIN+D","RCTRL"));
         invalid(()->ShortcutKeys.pick("A+B","RSHIFT"));
         invalid(()->ShortcutKeys.validate("CTRL+INSERT",true));
@@ -132,6 +145,10 @@ public final class ShortcutKeysTest {
                 for(String[] row:ShortcutKeys.rows(i,mac))for(String token:row) {
                     ShortcutKeys.validate(token,mac);
                     eq(ShortcutKeys.cap(token,mac).isEmpty(),false);
+                    String title=ShortcutKeys.name(token,mac);
+                    eq(title.isEmpty(),false);
+                    String longest=ShortcutKeys.name("RSHIFT+SHIFT+RCTRL+CTRL+"+token,mac);
+                    eq(longest.length()<=40,true);
                     shown.add(PanelInput.key(token));
                 }
             }

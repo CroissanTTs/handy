@@ -36,28 +36,75 @@ class ActionsPage:
         self.home, self.page = home, page
         t, u = home.theme, home.theme.u
         self.book = pc_combo.Favorites(home.prefs.path.parent)
-        self.items = {}
+        self.items = pc_combo.Entries(self.book.platform)
         header = home._heading(page, '快捷操作')
-        t.button(header, '新建快捷键', self.edit_key, 'Primary.TButton', 'plus', v.ON_ACCENT).pack(side='right')
-        t.button(header, '新建组合', self.edit, 'Outline.TButton').pack(side='right', padx=u(8))
+        self.add_key = t.button(header, '新建快捷键', self.edit_key, 'Primary.TButton', 'plus', v.ON_ACCENT)
+        self.add_key.pack(side='right')
+        self.add_recipe = t.button(header, '新建组合', self.edit, 'Outline.TButton')
+        self.add_recipe.pack(side='right', padx=u(8))
+        layouts = tk.Frame(page, bg=v.BASE)
+        layouts.pack(fill='x', pady=(0, u(10)))
+        self.switches = {}
+        for platform, text in (('windows', 'Windows'), ('macos', 'Mac')):
+            button = t.button(layouts, text, lambda p=platform: self.switch(p), 'Tab.TButton')
+            button.pack(side='left', padx=(0, u(4)))
+            self.switches[platform] = button
+        self.sort_button = t.button(layouts, '拖动排序', self.sort_keys, 'Outline.TButton')
+        self.sort_button.pack(side='right')
+        self.instructions = '快捷键按目标系统分别保存，组合操作共用。连接后可从「快捷操作」或「键盘」菜单发送。'
         self.hint = t.label(
-            page, '点选键盘，为一个按钮绑定一组按键。连接后，点击桌面上方的「快捷操作」即可使用。', 14, v.TEXT, v.BASE
+            page, self.instructions, 14, v.TEXT, v.BASE
         )
         self.hint.pack(fill='x', pady=(0, u(19)))
         self.hint.bind('<Configure>', lambda e: self.hint.configure(wraplength=max(30, e.width)))
         self.list = tk.Frame(page, bg=v.BASE)
         self.list.pack(fill='both', expand=True)
+        self.revision = self.book.revision
+        home.root.bind('<FocusIn>', self.sync, add='+')
+
+    def sync(self, _):
+        if self.list.winfo_ismapped() and self.revision != self.book.revision:
+            self.refresh()
+
+    def switch(self, platform):
+        self.book = pc_combo.Favorites(self.book.path.parent, platform)
+        self.hint.configure(text=self.instructions)
+        self.refresh()
+
+    def sort_keys(self):
+        def saved(_):
+            self.refresh()
+            self.hint.configure(text='已保存快捷键顺序。')
+        return pc_keyboard.ShortcutOrder(self.home.root, self.book, self.items, saved)
+
+    def labels(self, name):
+        macro = self.items[name]
+        if pc_combo.single_key(macro):
+            return pc_keyboard.shortcut_labels(self.items, name, self.book.platform)
+        return name, preview(macro)
 
     def refresh(self):
         t, u = self.home.theme, self.home.theme.u
+        self.revision = self.book.revision
         for child in self.list.winfo_children():
             child.destroy()
+        for platform, button in self.switches.items():
+            button.configure(style='Selected.TButton' if platform == self.book.platform else 'Tab.TButton')
         try:
             self.items = self.book.read()
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
+            self.items = pc_combo.Entries(self.book.platform)
+            for button in (self.sort_button, self.add_key, self.add_recipe):
+                button.state(['disabled'])
             self.hint.config(text='组合记录无法读取，请检查本机数据目录。')
             return
-        for name, macro in self.items.items():
+        for button in (self.add_key, self.add_recipe):
+            button.state(['!disabled' if len(self.items) < 48 else 'disabled'])
+        keys = self.items.shortcuts()
+        self.sort_button.state(['!disabled' if len(keys) > 1 else 'disabled'])
+        if not keys:
+            t.label(self.list, '还没有快捷键。点击「新建快捷键」添加。', 14, v.MUTED, v.BASE).pack(fill='x')
+        for name in self.items:
             line = tk.Frame(self.list, bg=v.BASE, pady=u(10))
             line.pack(fill='x')
             t.label(line, '', image=t.icon('command', v.ACCENT, 19), bg=v.BASE).pack(
@@ -67,29 +114,37 @@ class ActionsPage:
             t.button(line, '编辑', lambda pick=name: self.edit(pick), 'Outline.TButton').pack(
                 side='right', padx=u(8)
             )
-            t.label(line, name, 15, v.INK, v.BASE, True, width=1).pack(fill='x')
-            arg = pc_combo.single_key(macro)
-            caption = pc_keyboard.format_key(arg, pc_keyboard.suggested_platform(arg)) if arg else preview(macro)
-            t.label(line, caption, 13, v.MUTED, v.BASE, width=1).pack(fill='x', pady=(u(2), 0))
+            title, caption = self.labels(name)
+            title_label = t.label(line, title, 15, v.INK, v.BASE, True, width=1, cursor='hand2')
+            title_label.pack(fill='both', expand=True)
+            title_label.bind('<Button-1>', lambda _, pick=name: self.edit(pick))
+            if caption:
+                detail = t.label(line, caption, 13, v.MUTED, v.BASE, width=1, cursor='hand2')
+                detail.pack(fill='x', pady=(u(2), 0))
+                detail.bind('<Button-1>', lambda _, pick=name: self.edit(pick))
             tk.Frame(self.list, height=1, bg=v.THIN).pack(fill='x')
 
     def remove(self, name):
         if not messagebox.askyesno(
-            '删除组合', '确定删除「' + name + '」？', parent=self.home.root, default='no'
+            '删除组合', '确定删除「' + self.labels(name)[0] + '」？', parent=self.home.root, default='no'
         ):
             return
         try:
             self.book.change(self.items, name, None)
-        except (ValueError, OSError) as exc:
+        except (ValueError, OSError, RecursionError) as exc:
             self.hint.config(text=str(exc))
         self.refresh()
 
     def edit_key(self, selected=None):
         def saved(entries, name):
-            self.refresh()
-            self.hint.configure(text=f'已保存「{name}」。在远程桌面上方的「快捷操作」中点击即可发送。')
+            self.switch(entries.platform)
+            title, _ = pc_keyboard.shortcut_labels(entries, name, entries.platform)
+            self.hint.configure(text=f'已保存「{title}」。在远程桌面上方的「快捷操作」中点击即可发送。')
 
-        return pc_keyboard.edit_button(self.home.root, self.book, self.items.copy(), saved, original=selected)
+        try:
+            return pc_keyboard.edit_button(self.home.root, self.book, self.items.copy(), saved, original=selected)
+        except ValueError as exc:
+            self.hint.configure(text=str(exc))
 
     def edit(self, selected=None):
         if selected is not None and pc_combo.single_key(self.items[selected]):
@@ -134,8 +189,15 @@ class ActionsPage:
                 note.config(text='名称已存在，请换一个名称。')
                 return
             try:
-                self.book.change(original, label, text.get('1.0', 'end-1c'))
-            except (ValueError, OSError) as exc:
+                source = text.get('1.0', 'end-1c')
+                argument = pc_combo.single_key(source)
+                if argument:
+                    pc_combo.compile_steps(source, mac=original.platform == 'macos')
+                if argument and not label:
+                    self.book.bind_shortcut(original, None, '', argument)
+                else:
+                    self.book.change(original, label, source)
+            except (ValueError, OSError, RecursionError) as exc:
                 note.config(text=str(exc))
                 return
             w.destroy()

@@ -166,6 +166,11 @@ public class PictureSettingsUiTest {
         desktop.afterDraw(()->receipts[0]++);
         OfficeStill still=OfficeStill.capture(win,client,false,desktop,null,false,false);
         assertNotNull(still);assertNotNull(still.image);
+        OfficeStill cropOnly=OfficeStill.viewportOnly(mac,client,false,desktop);
+        assertNotNull(cropOnly);assertNull(cropOnly.image);
+        assertEquals(2f,cropOnly.crop.factor(),.001f);
+        assertTrue(cropOnly.matches(mac,client,false));
+        assertFalse(cropOnly.matches(win,client,false));
         assertTrue(still.image.getWidth()*still.image.getHeight()<=640*1024);
         assertEquals(Color.MAGENTA,still.image.getPixel(10,10));
         source.eraseColor(Color.BLUE);

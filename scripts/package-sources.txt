@@ -194,6 +194,13 @@ docs/release-0.15.0-rc.36.md
 docs/release-0.15.0-rc.37.md
 docs/release-0.15.0-rc.38.md
 docs/release-0.15.0-rc.39.md
+docs/release-0.15.0-rc.40.md
+docs/release-android-0.15.0-rc.40.md
+docs/collaboration/windows-apple-100.md
+docs/collaboration/windows-apple-100-followup.md
+docs/collaboration/windows-apple-android-rc40.md
+tests/test_pc_shortcut_order.py
+tests/unattended_ui_smoke.py
 docs/collaboration/windows-rc39-performance.md
 docs/collaboration/windows-rc40-scroll.md
 docs/release-android-0.15.0-rc.11.md

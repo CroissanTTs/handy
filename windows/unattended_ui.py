@@ -21,6 +21,7 @@ class Controller:
         self.ready = self.closed = False
         self.epoch = 0
         self.timer = self.countdown = None
+        self.summary = None
         self.restart = app.runtime.restart = Restart(self._available,execute,clock=clock)
 
     def _available(self):
@@ -118,14 +119,65 @@ class Controller:
         self.ready = False
         self.restart.cancel()
         self.dismiss()
+        self.dismiss_status()
         if self.timer is not None:
             self.app.root.after_cancel(self.timer)
+
+    def status_text(self):
+        # Do not run refresh() here. It can modify enrollment and file access.
+        try:
+            if self.enrollment.active():
+                return '已启用' if self.ready else '等待本机检查'
+            if os.path.lexists(self.app.runtime.data/system.MARK):
+                return '启用记录需要本机检查'
+            return '组件已安装，尚未启用' if self.enrollment.record() else '尚未启用'
+        except (setup.SetupError,OSError,RuntimeError,ValueError):
+            return '需要本机检查'
+
+    def dismiss_status(self):
+        w,self.summary=self.summary,None
+        if w is not None:
+            try:
+                w.destroy()
+            except tk.TclError:
+                pass
+
+    def show_status(self):
+        # A remote click must never enter owner review or cancel a reboot.
+        # This window stays read-only even if the last client disconnects.
+        if self.summary is not None and self.summary.winfo_exists():
+            self.summary.deiconify()
+            self.summary.lift()
+            self.summary_state.configure(text=self.status_text())
+            return
+        t=self.app.home.theme
+        u=t.u
+        w=self.summary=tk.Toplevel(self.app.root,bg=v.BASE)
+        w.title('Handy · 无人值守状态')
+        w.protocol('WM_DELETE_WINDOW',self.dismiss_status)
+        w.bind('<Escape>',lambda _:self.dismiss_status())
+        w.transient(self.app.root)
+        t.label(w,'无人值守',21,v.INK,v.BASE,True).pack(anchor='w',padx=u(22),pady=(u(20),u(12)))
+        panel=tk.Frame(w,bg=v.PANEL)
+        panel.pack(fill='x',padx=u(20))
+        self.summary_state=t.label(panel,self.status_text(),16,v.INK,v.PANEL,True)
+        self.summary_state.pack(anchor='w',padx=u(16),pady=(u(14),u(5)))
+        t.label(panel,'远程连接期间只能查看状态。要修改设置，请先断开远程桌面和鼠标连接，'
+                '保留常规接收，再到这台电脑上重新打开「无人值守」。',
+                14,v.TEXT,v.PANEL,wraplength=u(390)).pack(
+                    anchor='w',padx=u(16),pady=(0,u(14)))
+        t.button(w,'关闭',self.dismiss_status,'Accent.TButton').pack(
+            anchor='e',padx=u(20),pady=(u(14),u(18)))
 
     def open(self):
         app = self.app
         if app.closing or app.working or app.runtime.temporary is not None:
             app.status.set('请等待当前操作完成或结束临时共享。')
             return
+        if getattr(app.runtime.office,'desktop_in_use',False):
+            self.show_status()
+            return
+        self.dismiss_status()
         if self.restart.pending:
             self.cancel()
         app._local_dialog('signin_window',lambda: Settings(self).top)
@@ -187,7 +239,7 @@ class Settings:
         t=self.app.home.theme
         u=t.u
         w=self.top=tk.Toplevel(self.app.root,bg=v.BASE)
-        w.title('Handy · 无人值守')
+        w.title('Handy · 无人值守 · 仅限本机设置')
         w.protocol('WM_DELETE_WINDOW',self.close)
         w.bind('<Escape>',lambda _:self.close())
         heading=tk.Frame(w,bg=v.BASE)
@@ -250,7 +302,7 @@ class Settings:
                 self.owner.check()
                 ok=ready=True
                 local='TightVNC 仅供本机访问，登录服务已验证。'
-                info='已就绪。启用后登录时将自动打开 Handy。'
+                info='组件已就绪，尚未启用。请在本机点击「启用无人值守」。'
             except setup.SetupError as error:
                 info=str(error)
                 local='已安装登录组件，请检查本机服务。'
@@ -293,10 +345,10 @@ class Settings:
         self.local.configure(text=local)
         self.service.configure(text=startup)
         self.scope.configure(text=info)
-        self.switch.configure(text='暂停' if self.enabled else ('启用' if ready else '启用无人值守'),
+        self.switch.configure(text='暂停' if self.enabled else '启用无人值守',
                               style='Outline.TButton' if self.enabled else 'Accent.TButton')
         self.switch.state(['!disabled' if self.enabled or ok else 'disabled'])
-        self.note.configure(text=message or '首次登录前仅开放画面和键鼠。远程连接需让 Tailscale 在登录前运行。')
+        self.note.configure(text=message or '此页仅限本机操作。关闭后恢复远程键鼠。首次登录前请确认网络可用。')
 
     def toggle(self):
         if self.busy:

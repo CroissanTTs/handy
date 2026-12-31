@@ -66,7 +66,84 @@ def test_existing_marker_without_fresh_check_does_not_claim_ready(owner,monkeypa
     assert '已就绪' not in window.scope.text
     (window.owner.data/ui.system.MARK).unlink()
     window.inspect()
-    assert window.switch.text=='启用' and '已就绪' in window.scope.text
+    assert window.switch.text=='启用无人值守' and '尚未启用' in window.scope.text
+
+
+@pytest.mark.parametrize('kind',['legacy','pc','side','busy','viewer'])
+def test_connected_desktop_can_only_open_a_dismissible_status(owner,monkeypatch,kind):
+    from windows.office_server import OfficeReceiver
+    import threading
+    office=OfficeReceiver.__new__(OfficeReceiver)
+    office._claim_lock=threading.Lock()
+    office._viewer=object() if kind=='viewer' else None
+    office._active=kind=='legacy'
+    office._collaborators={object(): 'controller' if kind=='side' else 'display'} if kind in ('pc','side') else {}
+    if kind=='busy':
+        office._claim_lock.acquire()
+    a,m=owner.app,owner.controller
+    a.runtime.office=office
+    a.working=False
+    a._local_dialog=lambda *_:pytest.fail('owner interlock would block remote clicks')
+    m.enrollment.refresh=lambda:pytest.fail('status must not touch configuration')
+    hits=[]
+    monkeypatch.setattr(m,'show_status',lambda: hits.append('read only'))
+    m.open()
+    assert hits==['read only'] and not a.runtime.file_grants.reviewing.is_set()
+    assert not owner.results and owner.paused==0
+
+
+def test_unattended_management_is_still_protected_without_a_session(owner,monkeypatch):
+    a,m=owner.app,owner.controller
+    a.working=False
+    opened=[]
+    a._local_dialog=lambda name,build:opened.append(name)
+    monkeypatch.setattr(m,'show_status',lambda:pytest.fail('not a remote session'))
+    m.open()
+    assert opened==['signin_window']
+
+
+def test_read_only_status_never_enrolls_or_reports_installation_as_enabled(owner):
+    m=owner.controller
+    from unittest.mock import Mock
+    m.enrollment=Mock()
+    m.enrollment.active.return_value=False
+    m.enrollment.record.return_value=object()
+    assert '需要本机检查' in m.status_text()
+    (owner.app.runtime.data/ui.system.MARK).unlink()
+    assert '尚未启用' in m.status_text()
+    m.enrollment.active.return_value=True
+    m.ready=True
+    assert m.status_text()=='已启用'
+    m.enrollment.active.side_effect=PermissionError('private path')
+    assert '检查' in m.status_text() and 'private' not in m.status_text()
+    assert not any(call[0] in ('refresh','enable','disable') for call in m.enrollment.mock_calls)
+
+
+def test_summary_has_no_grab_no_settings_and_does_not_cancel_restart(owner,monkeypatch):
+    from unittest.mock import Mock
+    a,m=owner.app,owner.controller
+    a.working=False
+    a.runtime.office.desktop_in_use=True
+    w=Mock()
+    w.winfo_exists.return_value=True
+    t=Mock()
+    t.u=lambda n:n
+    a.home=SimpleNamespace(theme=t)
+    monkeypatch.setattr(ui.tk,'Toplevel',Mock(return_value=w))
+    monkeypatch.setattr(ui.tk,'Frame',Mock())
+    a._local_dialog=Mock()
+    assert m.restart.request(lambda:True)
+    m.open()
+    m.open()
+    assert t.button.call_count==1 and t.button.call_args.args[1]=='关闭'
+    assert m.summary is w and not w.grab_set.called and not w.wait_window.called
+    assert w.lift.called and not a._local_dialog.called and m.restart.pending
+    a.runtime.office.desktop_in_use=False
+    t.button.call_args.args[2]()
+    assert w.destroy.called and not a._local_dialog.called and m.summary is None
+    assert m.restart.pending
+    m.open()
+    assert not m.restart.pending and a._local_dialog.call_count==1
 
 
 @pytest.mark.parametrize('which',['revoke','disable','review','pause','temporary','stop','close','cancel','delayed'])

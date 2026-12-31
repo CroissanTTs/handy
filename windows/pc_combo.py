@@ -1,7 +1,9 @@
 """A small, user-authored action language shared with the phone. No executable code."""
 from dataclasses import dataclass
+import json
 import re
 import threading
+import uuid
 
 from windows import pc_keymap as km
 from windows.office_input import validate_input
@@ -171,34 +173,147 @@ def compile_steps(source, *, mac=False, map_ctrl=True):
     return tuple(steps)
 
 
+def compile_target(source, receiver, map_ctrl=True):
+    steps = compile_steps(source, mac=receiver.platform == 'macos', map_ctrl=map_ctrl)
+    if km.legacy_mac(receiver):
+        for step in steps:
+            for event in step.events:
+                if event['type'] == 'key' and km.canonical(event['code']) in km.LEGACY_UNAVAILABLE:
+                    name = km.key_names('windows')[km.canonical(event['code'])]
+                    raise ValueError(f'当前 Mac 版本不支持 {name}，请更新 Mac 或更换按键')
+    return steps
+
+
+class Entries(dict):
+    """A snapshot for one keyboard. Only unnamed shortcuts use an opaque key."""
+    def __init__(self, platform, items=(), automatic=()):
+        super().__init__(items)
+        self.platform = platform
+        self.automatic = set(automatic)
+        self.saved_key = None
+
+    def copy(self):
+        return Entries(self.platform, self, self.automatic)
+
+    def label(self, key):
+        return '' if key in self.automatic else key
+
+    def shortcuts(self):
+        return [key for key, source in self.items() if single_key(source)]
+
+
 class Favorites:
     """Only deliberately saved recipes are persisted. Multi-window edits are checked."""
-    def __init__(self, data):
+    revision = 0
+
+    def __init__(self, data, platform='windows'):
+        if platform not in km.PLATFORMS:
+            raise ValueError('不支持的目标平台')
         self.path = data/'handy-actions.json'
+        self.platform = platform
 
     @staticmethod
     def check(label, macro):
         if not isinstance(label,str) or not 1 <= len(label.strip()) <= 40 or any(ord(c)<32 for c in label):
             raise ValueError('请填写不超过 40 个字的名称')
-        # Favorites are shared across targets. One mapping must validate the
-        # entire recipe. The editor and player still validate the active target.
+        # Shared recipes and legacy keys must validate as a whole under one
+        # mapping. The editor and player still validate the active target.
         try:
             compile_steps(macro)
         except _TargetKeyError:
             compile_steps(macro, mac=True)
 
+    def _read_all(self):
+        # No eager migration. A flat, shared book is the starting point for
+        # both keyboards until an explicit save commits a single atomic file.
+        if not self.path.exists():
+            return {p: Entries(p, PRESETS) for p in km.PLATFORMS}
+        if self.path.stat().st_size > 4*1024*1024:
+            raise ValueError('收藏文件异常')
+        data = read_map(self.path)
+        if isinstance(data.get('version', ''), str):
+            if len(data) > 48:
+                raise ValueError('收藏数量异常')
+            for key, value in data.items():
+                self.check(key, value)
+            return {p: Entries(p, data) for p in km.PLATFORMS}
+
+        shared = data.get('shared')
+        if (type(data.get('version')) is not int or data['version'] != 2 or
+                set(data) != {'version', 'shared', *km.PLATFORMS} or not isinstance(shared, dict)):
+            raise ValueError('收藏文件格式异常')
+        for key, source in shared.items():
+            self.check(key, source)
+            if single_key(source):
+                raise ValueError('组合记录异常')
+        books = {}
+        for platform in km.PLATFORMS:
+            rows = data[platform]
+            if not isinstance(rows, dict) or len(rows) > 48:
+                raise ValueError('收藏数量异常')
+            entries = books[platform] = Entries(platform)
+            if {key for key, value in rows.items() if value is None} != shared.keys():
+                raise ValueError('组合记录异常')
+            for key, source in rows.items():
+                if source is None:
+                    entries[key] = shared[key]
+                    continue
+                if isinstance(source, dict) and set(source) == {'auto'}:
+                    entries.automatic.add(key)
+                    source = source['auto']
+                self.check(key, source)
+                if not single_key(source):
+                    raise ValueError('快捷键记录异常')
+                entries[key] = source
+        return books
+
+    def _write_all(self, books):
+        # Share multi-step content once, preserving its slots in both lists.
+        shared = {}
+        data = {'version': 2, 'shared': shared}
+        for platform, entries in books.items():
+            if len(entries) > 48:
+                raise ValueError('最多保存 48 组操作')
+            rows = data[platform] = {}
+            for key, source in entries.items():
+                if not single_key(source):
+                    shared[key] = source
+                    rows[key] = None
+                else:
+                    rows[key] = {'auto': source} if key in entries.automatic else source
+        # Keep legacy readers working while both books can still be represented
+        # by one flat map. Never discard per-platform order or automatic flags.
+        left, right = (books[p] for p in km.PLATFORMS)
+        if not left.automatic and not right.automatic and list(left.items()) == list(right.items()):
+            data = dict(left)
+        if len(json.dumps(data, ensure_ascii=False).encode('utf-8')) > 4*1024*1024:
+            raise ValueError('收藏文件过大，未更改原有记录')
+        write_map(self.path, data)
+        Favorites.revision += 1
+        return books[self.platform]
+
     def read(self):
         with _LOCK:
-            if not self.path.exists():
-                return dict(PRESETS)
-            if self.path.stat().st_size > 4*1024*1024:
-                raise ValueError('收藏文件异常')
-            entries = read_map(self.path)
-            if len(entries)>48:
-                raise ValueError('收藏数量异常')
-            for key, value in entries.items():
-                self.check(key,value)
-            return entries
+            return self._read_all()[self.platform]
+
+    def reorder(self, previous, order):
+        """Move only buttons. Reject stale drafts without undoing unrelated edits."""
+        order = list(order)
+        with _LOCK:
+            books = self._read_all()
+            entries = books[self.platform]
+            keys = entries.shortcuts()
+            if (previous.platform != self.platform or keys != previous.shortcuts()
+                    or any(previous[k] != entries[k] for k in keys) or entries.automatic != previous.automatic):
+                raise ValueError('另一窗口已更改快捷键，请刷新后重试')
+            if len(order) != len(keys) or set(order) != set(keys):
+                raise ValueError('快捷键顺序无效')
+            if order == keys:
+                return entries
+            moves = dict(zip(keys, order))
+            reordered = (moves.get(k, k) for k in entries)
+            books[self.platform] = Entries(self.platform, ((k, entries[k]) for k in reordered), entries.automatic)
+            return self._write_all(books)
 
     def bind_shortcut(self, previous, original, name, argument):
         """Save one button in the existing book. No text, wait or script expansion."""
@@ -207,28 +322,46 @@ class Favorites:
         if original is not None and not single_key(previous.get(original, '')):
             raise ValueError('请从组合操作编辑多步内容')
         name = name.strip()
+        automatic = not name
+        if automatic:
+            name = original if original in getattr(previous, 'automatic', ()) else uuid.uuid4().hex
         if name != original and name in previous:
             raise ValueError('已有同名快捷操作，请更换名称')
-        return self.change(previous, name, '按键 ' + argument.strip(), original=original)
+        result = self.change(previous, name, '按键 ' + argument.strip(), original=original, automatic=automatic)
+        result.saved_key = name
+        return result
 
-    def change(self, previous, name, macro, *, original=None):
+    def change(self, previous, name, macro, *, original=None, automatic=False):
         name = name.strip()
         with _LOCK:
-            entries = self.read()
-            if (entries.get(name) != previous.get(name) or
+            books = self._read_all()
+            entries = books[self.platform]
+            other = books['macos' if self.platform == 'windows' else 'windows']
+            if (getattr(previous, 'platform', self.platform) != self.platform or
+                    entries.get(name) != previous.get(name) or
                     (original is not None and entries.get(original) != previous.get(original))):
                 raise ValueError('另一窗口已更改这个组合，请刷新收藏后重试')
+            if macro is not None:
+                self.check(name, macro)
+            old = original if original is not None else name
+            shared = old in entries and not single_key(entries[old])
+            if shared and (macro is None or old != name or single_key(macro)):
+                other.pop(old, None)
+            entries.automatic.discard(old)
             if macro is None:
                 entries.pop(name,None)
             else:
-                self.check(name,macro)
                 if original is not None and original != name:
-                    entries = {name if k == original else k: v for k, v in entries.items()}
+                    renamed = ((name if k == original else k, v) for k, v in entries.items())
+                    entries = books[self.platform] = Entries(self.platform, renamed, entries.automatic)
                 entries[name] = macro
-                if len(entries)>48:
-                    raise ValueError('最多保存 48 组操作')
-            write_map(self.path,entries)
-            return entries
+                if not single_key(macro):
+                    if name in other and not (shared and name == old):
+                        raise ValueError('另一个平台已有同名快捷键，请更换名称')
+                    other[name] = macro
+                elif automatic:
+                    entries.automatic.add(name)
+            return self._write_all(books)
 
 
 class Player:

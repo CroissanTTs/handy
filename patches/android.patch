@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..539397c44a432995317de3c789fd5f9017cbf818 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..c446583235623d8cdc7b8d062d279c9dad02aab8 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,47 @@
@@ -58,8 +58,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..539397c44a432995317de3c789fd5f90
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.15.0-rc.39"
-+        versionCode = 78
++        versionName "0.15.0-rc.40"
++        versionCode = 79
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -3975,10 +3975,10 @@ index 0000000000000000000000000000000000000000..e1c5da3f541fddfcba6be4595d18fd6e
 +}
 diff --git a/app/src/main/java/com/limelight/control/ComboEditor.java b/app/src/main/java/com/limelight/control/ComboEditor.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..63bd2568a678b0be335b25332f22fd484f7b99fd
+index 0000000000000000000000000000000000000000..0bc4ff7f786bde4d59f0915441a96c3881926152
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/ComboEditor.java
-@@ -0,0 +1,717 @@
+@@ -0,0 +1,744 @@
 +package com.limelight.control;
 +
 +import com.limelight.ui.HandyUi;
@@ -4079,6 +4079,11 @@ index 0000000000000000000000000000000000000000..63bd2568a678b0be335b25332f22fd48
 +        }
 +        value=field("");form.addView(value);
 +        keyboard=new ShortcutKeyboard(activity,macPeer,value,single);board.addView(keyboard);
++        value.addTextChangedListener(new TextWatcher() {
++            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
++            public void onTextChanged(CharSequence s,int start,int before,int count){}
++            public void afterTextChanged(Editable s){updateNameHint();}
++        });
 +        tools=column();fields.addView(tools);
 +        tools.setVisibility(single?GONE:VISIBLE);
 +        HorizontalScrollView choices=new HorizontalScrollView(activity);
@@ -4109,6 +4114,27 @@ index 0000000000000000000000000000000000000000..63bd2568a678b0be335b25332f22fd48
 +    }
 +    private void hideManualField() {
 +        if(keyboard!=null)keyboard.finishManualEntry();
++    }
++    /** A suggestion is never inserted into the name field, even after a failed save. */
++    private void updateNameHint() {
++        String keys=value.getText().toString().trim();
++        if(!single) {
++            int count=draft.steps().size();
++            if(!"key".equals(command)||count>1){name.setHint("按钮名称");return;}
++            if(count==1&&editing<0) {
++                Macro.Step only=draft.steps().get(0);
++                if(!keys.isEmpty()||!"key".equals(only.command)){name.setHint("按钮名称");return;}
++                keys=only.value;
++            }
++        }
++        try {
++            if(!keys.isEmpty()) {
++                ShortcutKeys.validate(keys,macPeer);
++                name.setHint("自动命名 · "+ShortcutKeys.name(keys,macPeer));
++                return;
++            }
++        } catch(IllegalArgumentException incomplete) { /* The picker shows the validation error. */ }
++        name.setHint(single?"名称（选填）":"按钮名称（选填）");
 +    }
 +    private void finishName() {
 +        fields.requestFocus();
@@ -4179,7 +4205,6 @@ index 0000000000000000000000000000000000000000..63bd2568a678b0be335b25332f22fd48
 +        }
 +        boolean key="key".equals(type);
 +        discard.setVisibility(key&&editing<0?GONE:VISIBLE);
-+        name.setHint(single?"名称（选填）":key&&draft.steps().size()<=1?"按钮名称（选填）":"按钮名称");
 +        keyboard.show(key);
 +        value.setError(null);value.setInputType("wait".equals(type)?InputType.TYPE_CLASS_NUMBER:InputType.TYPE_CLASS_TEXT);
 +        value.setHint("wait".equals(type)?"等待毫秒数":"text".equals(type)?"要输入的一行文字":
@@ -4247,7 +4272,6 @@ index 0000000000000000000000000000000000000000..63bd2568a678b0be335b25332f22fd48
 +            if(chord.isEmpty()){showError("请先点选按键");return null;}
 +            try {
 +                ShortcutKeys.validate(chord,macPeer);
-+                if(label().isEmpty())name.setText(ShortcutKeys.label(chord,macPeer));
 +            } catch(IllegalArgumentException invalid){showError(invalid.getMessage());return null;}
 +            if(label().length()>40) {
 +                name.setError("按钮名称须为 1–40 个字符");name.requestFocus();return null;
@@ -4256,10 +4280,8 @@ index 0000000000000000000000000000000000000000..63bd2568a678b0be335b25332f22fd48
 +        }
 +        if((editing>=0||value.length()>0)&&!commit())return null;
 +        if(draft.steps().isEmpty()) {showError("请先点选按键或添加步骤");return null;}
-+        if(label().isEmpty()&&draft.steps().size()==1&&"key".equals(draft.steps().get(0).command)) {
-+            name.setText(ShortcutKeys.label(draft.steps().get(0).value,macPeer));
-+        }
-+        if(label().isEmpty()||label().length()>40) {
++        boolean singleKey=draft.steps().size()==1&&"key".equals(draft.steps().get(0).command);
++        if((label().isEmpty()&&!singleKey)||label().length()>40) {
 +            name.setError("按钮名称须为 1–40 个字符");name.requestFocus();return null;
 +        }
 +        try {
@@ -4518,12 +4540,11 @@ index 0000000000000000000000000000000000000000..63bd2568a678b0be335b25332f22fd48
 +    boolean pending(){return !originalName.contentEquals(name.getText())||!originalSource.contentEquals(source.getText());}
 +    private String label(){return name.getText().toString().trim();}
 +    private static boolean shortcut(JSONObject item) {
-+        Macro macro=Macro.parse(item.optString("macro"));
-+        return macro.steps.size()==1&&"key".equals(macro.steps.get(0).command);
++        return ComboLibrary.chord(Macro.parse(item.optString("macro")))!=null;
 +    }
 +    private int index(String label) {
 +        if(items!=null)for(int i=0;i<items.length();i++)
-+            if(items.optJSONObject(i).optString("label").equals(label))return i;
++            if(ComboLibrary.title(items.optJSONObject(i),mac).equals(label))return i;
 +        return -1;
 +    }
 +    private void message(String value,boolean error) {
@@ -4614,7 +4635,16 @@ index 0000000000000000000000000000000000000000..63bd2568a678b0be335b25332f22fd48
 +        try {
 +            if(!items.toString().equals(ComboLibrary.read(getContext(),mac).toString()))
 +                throw new IllegalArgumentException("组合已在别处更新，请重新打开后编辑");
++            JSONObject item=null;
++            if(!erase) {
++                if(label.length()>40)throw new IllegalArgumentException("名称须为 1–40 个字符");
++                checked();
++                item=ComboLibrary.entry(label,source.getText().toString(),mac);
++                label=ComboLibrary.title(item,mac);
++            }
 +            int id=index(label);
++            if(id>=0&&item!=null&&item.optBoolean("autoName"))
++                throw new IllegalArgumentException("已有同名按钮，请换个名称");
 +            if(id>=0&&shortcut(items.optJSONObject(id)))
 +                throw new IllegalArgumentException("已有同名快捷键，请换个名称");
 +            JSONArray copy=new JSONArray(items.toString());
@@ -4623,9 +4653,6 @@ index 0000000000000000000000000000000000000000..63bd2568a678b0be335b25332f22fd48
 +                if(id<0)return;
 +                copy.remove(id);
 +            } else {
-+                if(label.isEmpty()||label.length()>40)throw new IllegalArgumentException("名称须为 1–40 个字符");
-+                checked();
-+                JSONObject item=new JSONObject().put("label",label).put("macro",source.getText().toString());
 +                chord=shortcut(item);
 +                if(id<0)copy.put(item);else copy.put(id,item);
 +            }
@@ -4698,10 +4725,10 @@ index 0000000000000000000000000000000000000000..63bd2568a678b0be335b25332f22fd48
 +}
 diff --git a/app/src/main/java/com/limelight/control/ComboLibrary.java b/app/src/main/java/com/limelight/control/ComboLibrary.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..b88b98adad13b4a77f81f7c4913d30fa195c4dd0
+index 0000000000000000000000000000000000000000..0ca0c13a6e684a0e8d8163a5da4fc5b6a9a25113
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/ComboLibrary.java
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,61 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -4721,16 +4748,44 @@ index 0000000000000000000000000000000000000000..b88b98adad13b4a77f81f7c4913d30fa
 +        context.getSharedPreferences(store(mac),Context.MODE_PRIVATE).edit()
 +                .putString("layout_v1",actions.toString()).apply();
 +    }
++    static String chord(Macro macro) {
++        return macro.steps.size()==1&&"key".equals(macro.steps.get(0).command)
++                ?macro.steps.get(0).value:null;
++    }
++    // Older readers require a nonempty label. Store the rendered fallback too, but
++    // never infer ownership from its spelling: a user may actually have typed it.
++    static JSONObject entry(String name,String source,boolean mac) throws JSONException {
++        String label=name.trim();
++        JSONObject item=new JSONObject();
++        if(label.isEmpty()) {
++            String keys=chord(Macro.parse(source));
++            if(keys==null)throw new IllegalArgumentException("请输入组合名称");
++            label=ShortcutKeys.name(keys,mac);
++            item.put("autoName",true);
++        }
++        return item.put("label",label).put("macro",source);
++    }
++    static String enteredName(JSONObject item) {
++        if(item==null||item.optBoolean("autoName"))return "";
++        String name=item.optString("label");
++        return name.trim().isEmpty()?"":name;
++    }
++    static String title(JSONObject item,boolean mac) {
++        String name=enteredName(item);
++        if(!name.isEmpty())return name;
++        return ShortcutKeys.name(chord(Macro.parse(item.optString("macro"))),mac);
++    }
 +    static JSONArray parse(String raw) throws JSONException {
 +        if (raw.length()>262144) throw new IllegalArgumentException("JSON 过长");
 +        JSONArray array=new JSONArray(raw);
 +        if (array.length()>48) throw new IllegalArgumentException("最多 48 个按钮");
 +        for (int i=0;i<array.length();i++) {
 +            JSONObject action=array.getJSONObject(i);
-+            String label=action.getString("label");
-+            if (label.trim().isEmpty() || label.length()>40)
++            String label=action.optString("label");
++            Macro macro=Macro.parse(action.getString("macro"));
++            if ((action.has("label")&&!(action.opt("label") instanceof String)) || label.length()>40 ||
++                    (enteredName(action).isEmpty()&&chord(macro)==null))
 +                throw new IllegalArgumentException("按钮名称须为 1–40 个字符");
-+            Macro.parse(action.getString("macro"));
 +        }
 +        return array;
 +    }
@@ -5510,10 +5565,10 @@ index 0000000000000000000000000000000000000000..8f651477e45c5e66b922cc706abfc325
 +}
 diff --git a/app/src/main/java/com/limelight/control/ControlPanel.java b/app/src/main/java/com/limelight/control/ControlPanel.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..6588089bc82e66390a1dacc608df742cb89c57db
+index 0000000000000000000000000000000000000000..5d6c4deeb5145eb1efbbcff9649d955d1a9b63f3
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/ControlPanel.java
-@@ -0,0 +1,1440 @@
+@@ -0,0 +1,1449 @@
 +package com.limelight.control;
 +
 +import com.limelight.ui.HandyUi;
@@ -5821,7 +5876,14 @@ index 0000000000000000000000000000000000000000..6588089bc82e66390a1dacc608df742c
 +        String[] common=commonKeys();
 +        for(int i=0;i<common.length;i++)key(i<3?combos:moreCombos,common[i]);
 +        if(portraitKeys!=null)refreshPortraitLabels();
-+        try {actions=ComboLibrary.read(activity,macPeer);}
++        loadFavorites(true);
++    }
++    private void loadFavorites(boolean force) {
++        try {
++            JSONArray latest=ComboLibrary.read(activity,macPeer);
++            if(!force&&latest.toString().equals(actions.toString()))return;
++            actions=latest;
++        }
 +        catch (Exception e) { actions = new JSONArray(); toast("面板配置无效，请点“编辑配置”修复"); }
 +        rebuildCustom();
 +    }
@@ -6395,6 +6457,7 @@ index 0000000000000000000000000000000000000000..6588089bc82e66390a1dacc608df742c
 +    }
 +    public void resume() {
 +        boolean wasPaused=paused;paused=false;
++        if(wasPaused&&!closed)loadFavorites(false);
 +        if(wasPaused)editorListener.changed(dialog!=null);
 +        onHostFocus();
 +    }
@@ -6870,7 +6933,8 @@ index 0000000000000000000000000000000000000000..6588089bc82e66390a1dacc608df742c
 +        if(actions.length()==0)MobileIcons.leading(add(customRow,"新建快捷键",()->edit(-1),false),"plus",15);
 +        for (int i = 0; i < actions.length(); i++) {
 +            final int index = i; JSONObject item = actions.optJSONObject(i); if (item == null) continue;
-+            Button b = add(customRow, item.optString("label"), () -> {
++            String title=ComboLibrary.title(item,macPeer);
++            Button b = add(customRow, title, () -> {
 +                if(usable()&&dialog==null&&activity.hasWindowFocus()&&actions.optJSONObject(index)==item) {
 +                    try {
 +                        Macro macro=Macro.parse(item.optString("macro"));
@@ -6882,8 +6946,8 @@ index 0000000000000000000000000000000000000000..6588089bc82e66390a1dacc608df742c
 +                refreshModifiers();
 +            }, true);
 +            // A real user action named 保存 is still a saved action.
-+            dock.favorite(item.optString("label"),item.optString("macro"),b::performClick);
-+            b.setContentDescription("执行 "+item.optString("label")+"，长按编辑");
++            dock.favorite(title,item.optString("macro"),b::performClick);
++            b.setContentDescription("执行 "+title+"，长按编辑");
 +            b.setOnLongClickListener(v -> { edit(index); return true; });
 +        }
 +    }
@@ -6895,7 +6959,7 @@ index 0000000000000000000000000000000000000000..6588089bc82e66390a1dacc608df742c
 +        ui.pad(list,12,4);
 +        for(int i=-1;i<actions.length();i++) {
 +            int index=i;
-+            String label=i<0?"新建快捷键":actions.optJSONObject(i).optString("label");
++            String label=i<0?"新建快捷键":ComboLibrary.title(actions.optJSONObject(i),macPeer);
 +            Button item=ui.button(label,HandyUi.QUIET,()->{
 +                if(dialog==null||!usable())return;
 +                afterDismiss=()->edit(index);
@@ -6913,7 +6977,7 @@ index 0000000000000000000000000000000000000000..6588089bc82e66390a1dacc608df742c
 +    private void edit(int index) {
 +        cancel();
 +        JSONObject old=index<0?null:actions.optJSONObject(index);
-+        ComboEditor editor=new ComboEditor(activity,old==null?"":old.optString("label"),old==null?"":old.optString("macro"),macPeer);
++        ComboEditor editor=new ComboEditor(activity,ComboLibrary.enteredName(old),old==null?"":old.optString("macro"),macPeer);
 +        if(index>=0) {
 +            LinearLayout operations=new LinearLayout(activity);
 +            operations.addView(button("左移",()->move(index,-1)));
@@ -6931,7 +6995,7 @@ index 0000000000000000000000000000000000000000..6588089bc82e66390a1dacc608df742c
 +        own.setOnShowListener(ignored->own.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
 +            String source=editor.source();if(source==null)return;
 +            try {
-+                JSONObject item=new JSONObject().put("label",editor.label()).put("macro",source);
++                JSONObject item=ComboLibrary.entry(editor.label(),source,macPeer);
 +                JSONArray candidate=new JSONArray(actions.toString());
 +                if(index<0)candidate.put(item);else candidate.put(index,item);
 +                actions=parseActions(candidate.toString());save();own.dismiss();
@@ -22099,10 +22163,10 @@ index 0000000000000000000000000000000000000000..90c0e5a18f0cd6fefffee32f3cb60983
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeActivity.java b/app/src/main/java/com/limelight/control/OfficeActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..c7f4cd4f125ddb47021b68716280bf3c11308426
+index 0000000000000000000000000000000000000000..906e674f8be017f5f17c6dd599d43a03485893ae
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeActivity.java
-@@ -0,0 +1,2831 @@
+@@ -0,0 +1,2853 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -22296,7 +22360,8 @@ index 0000000000000000000000000000000000000000..c7f4cd4f125ddb47021b68716280bf3c
 +    @Override protected void onSaveInstanceState(Bundle out) {
 +        out.putInt(ORIENTATION_KEY,sessionOrientation);
 +        out.putInt(MANUAL_RETRY,manualRetry||session!=null&&session.connection.remoteEnded()?1:0);
-+        out.putInt(END_NOTICE,interruption==null?0:interruption.ordinal()+1);
++        DesktopNotice notice=pendingInterruption(session);
++        out.putInt(END_NOTICE,notice==null?0:notice.ordinal()+1);
 +        super.onSaveInstanceState(out);
 +    }
 +
@@ -22875,6 +22940,7 @@ index 0000000000000000000000000000000000000000..c7f4cd4f125ddb47021b68716280bf3c
 +        videoLayer.clearFrame();
 +        if(video!=null)video.pause();
 +        desktop.setContentVisible(false);
++        if(current.connection.isMacPeer())desktop.retireSource();
 +        current.videoShowing=current.previewShowing=current.regionalShowing=current.pixelReset=false;
 +        current.lastStreamInfo=null;
 +    }
@@ -22917,7 +22983,11 @@ index 0000000000000000000000000000000000000000..c7f4cd4f125ddb47021b68716280bf3c
 +    private void rememberPicture(Session current) {
 +        if(current==null||current.connection.isWindowsLogin()||current.awaitingPicture||!current.firstRendered||!current.display||
 +                purpose!=Purpose.DISPLAY||controllerOnly||temporaryRoute||isFinishing())return;
-+        current.still=OfficeStill.capture(pin,pcClient,displayOnly,desktop,video,current.videoShowing,current.regionalShowing);
++        // Mac can change to a protected source without changing geometry or
++        // advertising login-v1. Keep the viewport only, never a pixel copy.
++        current.still=current.connection.isMacPeer()
++                ? OfficeStill.viewportOnly(pin,pcClient,displayOnly,desktop)
++                : OfficeStill.capture(pin,pcClient,displayOnly,desktop,video,current.videoShowing,current.regionalShowing);
 +    }
 +    private String transitionTitle() {
 +        return recovery.recovering()?"正在重新连接 · "+recovery.attempts()+"/"+OfficeRecovery.DELAYS_MS.length:"正在恢复桌面";
@@ -23883,6 +23953,15 @@ index 0000000000000000000000000000000000000000..c7f4cd4f125ddb47021b68716280bf3c
 +        if (!temporaryRoute && !current.connection.isWindowsLogin() && current.names==null)
 +            current.names=DeviceNames.connected(current.context,current.host,current.pin,current.pcClient);
 +    }
++    private static boolean requiresVerification(DesktopNotice notice) {
++        return notice==DesktopNotice.IDENTITY||notice==DesktopNotice.PERMISSION;
++    }
++    private DesktopNotice pendingInterruption(Session current) {
++        // The reader records the reason before posting failure(). Pause can retire
++        // that callback, and Android may save state before either event runs.
++        DesktopNotice reason=current==null?null:current.exitReason;
++        return !temporaryRoute&&requiresVerification(reason)?reason:interruption;
++    }
 +    private void showInterruption(DesktopNotice notice) {
 +        manualRetry=true;
 +        interruption=notice;
@@ -23906,9 +23985,10 @@ index 0000000000000000000000000000000000000000..c7f4cd4f125ddb47021b68716280bf3c
 +        boolean connected=chrome!=null&&chrome.getVisibility()==View.VISIBLE;
 +        boolean ended=current.connection.remoteEnded();
 +        boolean recovering=recovery.recovering();
-+        if(!ended&&recoverTransport(current,stage,code))return;
-+        boolean terminal=ended||recovering||connected||current.firstRendered;
 +        DesktopNotice notice=DesktopNotice.cause(stage,code,ended,current.connection.transportInterrupted(),recovering);
++        boolean verify=requiresVerification(notice);
++        if(!ended&&!verify&&recoverTransport(current,stage,code))return;
++        boolean terminal=ended||recovering||connected||current.firstRendered||verify&&!temporaryRoute;
 +        forgetTransition();
 +        DesktopRelease offer=!connected&&code==-3&&!temporaryRoute&&!displayOnly&&!controllerOnly&&pcClient!=null?
 +                current.connection.takeDesktopRelease():null;
@@ -24086,7 +24166,9 @@ index 0000000000000000000000000000000000000000..c7f4cd4f125ddb47021b68716280bf3c
 +                },this,SystemClock.uptimeMillis()+OfficeSessions.BACKGROUND_MS);
 +            } else {
 +                if(recovery.recovering())manualRetry=true;
++                Session closing=session;
 +                forgetTransition();releaseSession();
++                interruption=pendingInterruption(closing);
 +            }
 +            if(temporaryRoute&&!isFinishing())finish();
 +        }
@@ -24339,6 +24421,10 @@ index 0000000000000000000000000000000000000000..c7f4cd4f125ddb47021b68716280bf3c
 +                activity.applyPointerMode();
 +                activity.applyScrollMode(activity.scrollMode());
 +                if(pcClient!=null&&!connection.isWindowsLogin()) {
++                    if(connection.isMacPeer()&&still!=null&&still.image!=null) {
++                        still=null;
++                        activity.connectionScreen.clearStill();
++                    }
 +                    if(!activity.controllerOnly&&!displayOnly&&temporary==null) {
 +                        PictureSettings.viewport(context,pin,connection.hasDesktopSizes());
 +                        if(!connection.canUseInput()&&awaitingPicture) {
@@ -29737,10 +29823,10 @@ index 0000000000000000000000000000000000000000..679e770f351f5075f1fb61e0b20686e7
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeStill.java b/app/src/main/java/com/limelight/control/OfficeStill.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..34d268b5ff8f8d792c71e1e347a81c57839a8a16
+index 0000000000000000000000000000000000000000..f9f0e6deec7804ab06d56ac58ce5b9179db9509f
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeStill.java
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,83 @@
 +package com.limelight.control;
 +
 +import android.graphics.Bitmap;
@@ -29769,6 +29855,15 @@ index 0000000000000000000000000000000000000000..34d268b5ff8f8d792c71e1e347a81c57
 +    }
 +    boolean matches(X509Certificate pin,String id,boolean viewing) {
 +        return pin!=null&&pin.equals(certificate)&&Objects.equals(client,id)&&displayOnly==viewing;
++    }
++    /** Keep the local zoom without touching the desktop compositor or the video surface. */
++    static OfficeStill viewportOnly(X509Certificate pin,String client,boolean viewing,OfficeDesktopView desktop) {
++        if(pin==null||desktop==null)return null;
++        try {
++            return new OfficeStill(pin,client,viewing,desktop.retainedCrop(),null);
++        } catch(RuntimeException|OutOfMemoryError unavailable) {
++            return null;
++        }
 +    }
 +    static OfficeStill capture(X509Certificate pin,String client,boolean viewing,OfficeDesktopView desktop,
 +                               OfficeVideoSurface video,boolean videoShowing,boolean regional) {
@@ -35631,10 +35726,10 @@ index 0000000000000000000000000000000000000000..322ed12b4fff60a067c5bd2928d568c9
 +}
 diff --git a/app/src/main/java/com/limelight/control/ShortcutKeys.java b/app/src/main/java/com/limelight/control/ShortcutKeys.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..1f426276e9def3bd140f0d56a1f7f57c7ea913b8
+index 0000000000000000000000000000000000000000..9494354c3c4747b2f673510808ee392d8c192e63
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/ShortcutKeys.java
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,154 @@
 +package com.limelight.control;
 +
 +import java.util.ArrayList;
@@ -35743,27 +35838,32 @@ index 0000000000000000000000000000000000000000..1f426276e9def3bd140f0d56a1f7f57c
 +        }
 +    }
 +
-+    static String label(String chord,boolean mac) {
-+        return describe(chord,mac,false);
-+    }
++    private enum Style { CAP, POSITION, NAME }
++    static String label(String chord,boolean mac) {return describe(chord,mac,Style.CAP);}
++    /** The editor identifies both sides, including the default left modifiers. */
++    static String summary(String chord,boolean mac) {return describe(chord,mac,Style.POSITION);}
++    /** The saved button follows the target keyboard, independent of Android's layout. */
++    static String name(String chord,boolean mac) {return describe(chord,mac,Style.NAME);}
 +
-+    /** The editor identifies both sides. Existing saved names and compact deck caps stay unchanged. */
-+    static String summary(String chord,boolean mac) {
-+        return describe(chord,mac,true);
-+    }
-+
-+    private static String describe(String chord,boolean mac,boolean positions) {
++    private static String describe(String chord,boolean mac,Style style) {
 +        if(chord.trim().isEmpty())return "";
 +        int[] codes=PanelInput.combo(chord);
 +        String[] names=chord.trim().toUpperCase(Locale.ROOT).split("\\+");
 +        StringBuilder result=new StringBuilder();
 +        for(int i=0;i<codes.length;i++) {
-+            if(i>0)result.append(" + ");
++            if(i>0)result.append(style==Style.NAME?"+":" + ");
 +            int code=codes[i];
-+            if(code==92||code==161||code==163||code==165)result.append("右 ");
-+            else if(positions&&PanelInput.modifier(code)!=0)result.append("左 ");
++            if(code==92||code==161||code==163||code==165)result.append(style==Style.NAME?"右":"右 ");
++            else if(style==Style.POSITION&&PanelInput.modifier(code)!=0)result.append("左 ");
 +            if(names[i].startsWith("NUM")&&!"NUMLOCK".equals(names[i]))result.append("数字键盘 ");
-+            result.append(positions?position(code,names[i],mac):cap(names[i],mac));
++            if(style==Style.NAME&&mac&&PanelInput.modifier(code)!=0) {
++                result.append(switch(PanelInput.modifier(code)) {
++                    case 1 -> "⇧";
++                    case 2 -> "⌃";
++                    case 4 -> "⌥";
++                    default -> "⌘";
++                });
++            } else result.append(style==Style.CAP?cap(names[i],mac):position(code,names[i],mac));
 +        }
 +        return result.toString();
 +    }
@@ -35786,15 +35886,16 @@ index 0000000000000000000000000000000000000000..1f426276e9def3bd140f0d56a1f7f57c
 +}
 diff --git a/app/src/main/java/com/limelight/control/ShortcutList.java b/app/src/main/java/com/limelight/control/ShortcutList.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..ff2ea196b758712f965314257f25798d021f6431
+index 0000000000000000000000000000000000000000..1a5014fdd98f1bdcafe4fdbbbb114e250d36c314
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/ShortcutList.java
-@@ -0,0 +1,446 @@
+@@ -0,0 +1,641 @@
 +package com.limelight.control;
 +
 +import android.app.AlertDialog;
 +import android.content.Context;
-+import android.graphics.Typeface;
++import android.graphics.Canvas;
++import android.graphics.Paint;
 +import android.view.Gravity;
 +import android.view.MotionEvent;
 +import android.view.View;
@@ -35804,6 +35905,7 @@ index 0000000000000000000000000000000000000000..ff2ea196b758712f965314257f25798d
 +import android.widget.FrameLayout;
 +import android.widget.ImageView;
 +import android.widget.LinearLayout;
++import android.widget.ScrollView;
 +import android.widget.TextView;
 +import android.widget.Toast;
 +
@@ -35812,6 +35914,9 @@ index 0000000000000000000000000000000000000000..ff2ea196b758712f965314257f25798d
 +import org.json.JSONArray;
 +import org.json.JSONException;
 +import org.json.JSONObject;
++
++import java.util.ArrayList;
++import java.util.List;
 +
 +import static com.limelight.ui.HandyUi.*;
 +
@@ -35832,6 +35937,7 @@ index 0000000000000000000000000000000000000000..ff2ea196b758712f965314257f25798d
 +    private LinearLayout actionTabs;
 +    private Button actionBack;
 +    private AlertDialog confirmation;
++    private Order order;
 +    private String warning;
 +
 +    ShortcutList(Context context,boolean mac,Runnable saved) {
@@ -35848,6 +35954,7 @@ index 0000000000000000000000000000000000000000..ff2ea196b758712f965314257f25798d
 +        this.actions=actions;
 +        selected=mac?1:0;
 +        setOrientation(VERTICAL);
++        setMotionEventSplittingEnabled(false);
 +        setBackgroundColor(ui.base);
 +        load();
 +    }
@@ -35874,7 +35981,7 @@ index 0000000000000000000000000000000000000000..ff2ea196b758712f965314257f25798d
 +    }
 +    private void notice(String text){Toast.makeText(getContext(),text,Toast.LENGTH_SHORT).show();}
 +    private void saveAll() {
-+        if(editor!=null||confirmation!=null)return;
++        if(editor!=null||confirmation!=null||order==null||order.active())return;
 +        try {
 +            for(int i=0;i<2;i++)if(changed(i)) {
 +                if(!original[i].equals(ComboLibrary.read(getContext(),i==1).toString()))
@@ -35889,14 +35996,15 @@ index 0000000000000000000000000000000000000000..ff2ea196b758712f965314257f25798d
 +            undo=null;warning=null;
 +            render();
 +            saved.run();
-+        } catch(JSONException|IllegalArgumentException e) {
-+            warning=e instanceof JSONException?"无法验证快捷操作，请重新打开后编辑":e.getMessage();
++        } catch(JSONException|IllegalArgumentException|ClassCastException e) {
++            warning=e instanceof IllegalArgumentException?e.getMessage():"无法验证快捷操作，请重新打开后编辑";
 +            render();
 +        }
 +    }
 +
 +    /** System back leaves the composer first, just like its leading button. */
 +    void requestClose() {
++        if(order!=null&&order.active()){order.reset();return;}
 +        if(shortcuts!=null){shortcuts.requestClose();return;}
 +        if(confirmation!=null||cancelItem())return;
 +        if(!pending()){cancel.run();return;}
@@ -35918,6 +36026,7 @@ index 0000000000000000000000000000000000000000..ff2ea196b758712f965314257f25798d
 +        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(ui.red);
 +    }
 +    @Override protected void onDetachedFromWindow() {
++        if(order!=null)order.reset();
 +        if(confirmation!=null){confirmation.dismiss();confirmation=null;}
 +        super.onDetachedFromWindow();
 +    }
@@ -35945,9 +36054,6 @@ index 0000000000000000000000000000000000000000..ff2ea196b758712f965314257f25798d
 +        v.setScaleType(ImageView.ScaleType.CENTER);
 +        v.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
 +        return v;
-+    }
-+    private static boolean single(Macro m) {
-+        return m.steps.size()==1&&"key".equals(m.steps.get(0).command);
 +    }
 +    private void leaveRecipe(Runnable next) {
 +        if(recipes!=null&&recipes.pending())confirm("放弃未保存的修改？","继续编辑","放弃修改",next);
@@ -35986,6 +36092,7 @@ index 0000000000000000000000000000000000000000..ff2ea196b758712f965314257f25798d
 +        super.onMeasure(widthSpec,heightSpec);
 +    }
 +    private void render() {
++        if(order!=null){order.reset();order=null;}
 +        if(recipes!=null)recipes.dispose();
 +        removeAllViews();
 +        JSONArray items=draft[selected];
@@ -36039,18 +36146,13 @@ index 0000000000000000000000000000000000000000..ff2ea196b758712f965314257f25798d
 +        addView(tabs,tabSize);
 +        addView(ui.line());
 +        LinearLayout list=ui.column();
++        ScrollView scroll=ui.scroll(list);
 +        if(items!=null) {
-+            for(int i=0;i<items.length();i++) {
-+                JSONObject entry=items.optJSONObject(i);
-+                Macro m=Macro.parse(entry.optString("macro"));
-+                // Keep original indices, including hidden items of the other type.
-+                if(!single(m))continue;
-+                String mapping=ShortcutKeys.summary(m.steps.get(0).value,selected==1);
-+                appendRow(list,i,entry.optString("label"),mapping);
-+            }
++            order=new Order(items,scroll);
++            order.populate(list);
 +            if(list.getChildCount()==0)emptyList(list);
 +        }
-+        addView(ui.scroll(list),ui.rest());
++        addView(scroll,ui.rest());
 +        addView(ui.line());
 +        LinearLayout footer=ui.column();
 +        ui.pad(footer,20,ui.height()<400?6:14);
@@ -36092,37 +36194,45 @@ index 0000000000000000000000000000000000000000..ff2ea196b758712f965314257f25798d
 +        hint.setGravity(Gravity.CENTER);
 +        list.addView(hint,ui.box(FILL,WRAP));
 +    }
-+    private void appendRow(LinearLayout list,int index,String label,String mapping) {
++    private View appendRow(LinearLayout list,int index,String label,String mapping,View grip) {
 +        FrameLayout cell=new FrameLayout(getContext());
 +        ImageView trash=picture("trash",19,ui.red);
 +        trash.setBackgroundColor(ui.base);
 +        cell.addView(trash,new FrameLayout.LayoutParams(ui.dp(58),FILL,Gravity.RIGHT));
 +        LinearLayout row=ui.row();
 +        row.setBackground(ui.touch(ui.panel,0,0));
-+        ui.pad(row,18,12);
++        row.setPaddingRelative(ui.dp(16),ui.dp(12),ui.dp(grip==null?18:6),ui.dp(12));
 +        ImageView symbol=picture("command",18,ui.accent);
 +        symbol.setBackground(ui.shape(ui.tint,10,0));
 +        row.addView(symbol,ui.box(38,38));
-+        ui.gap(row,12);
++        ui.gap(row,10);
 +        LinearLayout description=ui.column();
-+        description.addView(ui.single(label,16,ui.ink,true),ui.box(FILL,WRAP));
-+        ui.gap(description,5);
-+        TextView key=ui.label(mapping,15,ui.muted,false);
-+        key.setTypeface(Typeface.MONOSPACE);
-+        description.addView(key,ui.box(FILL,WRAP));
++        TextView title=ui.label(label,16,ui.ink,true);
++        if(android.os.Build.VERSION.SDK_INT>=23)title.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_BALANCED);
++        description.addView(title,ui.box(FILL,WRAP));
++        boolean showKeys=!label.replace(" + ","+").equals(mapping);
++        if(showKeys) {
++            ui.gap(description,4);
++            description.addView(ui.label(mapping,14,ui.muted,false),ui.box(FILL,WRAP));
++        }
 +        row.addView(description,ui.weight(1,WRAP));
-+        ui.gap(row,8);
++        ui.gap(row,6);
 +        row.addView(picture("chevron.right",14,ui.muted),ui.box(14,14));
++        if(grip!=null)row.addView(grip,ui.box(48,48));
 +        row.setMinimumHeight(ui.dp(70));
-+        ui.click(row,label+"，"+mapping,()->edit(index));
++        Order owner=order;
++        ui.click(row,showKeys?label+"，"+mapping:label,()->{
++            if(order==owner&&!owner.active())edit(index);
++        });
 +        row.setOnTouchListener(new DeleteSwipe(index));
 +        cell.addView(row,new FrameLayout.LayoutParams(FILL,WRAP));
-+        list.addView(cell,ui.box(FILL,WRAP));
 +        View line=ui.line();
-+        LinearLayout.LayoutParams lineSize=(LinearLayout.LayoutParams)line.getLayoutParams();
-+        lineSize.setMarginStart(ui.dp(68));
++        FrameLayout.LayoutParams lineSize=new FrameLayout.LayoutParams(FILL,line.getLayoutParams().height,Gravity.BOTTOM);
++        lineSize.setMarginStart(ui.dp(64));
 +        lineSize.setMarginEnd(ui.dp(20));
-+        list.addView(line);
++        cell.addView(line,lineSize);
++        list.addView(cell,ui.box(FILL,WRAP));
++        return cell;
 +    }
 +    private void remove(int index) {
 +        undo=draft[selected].optJSONObject(index);
@@ -36130,6 +36240,188 @@ index 0000000000000000000000000000000000000000..ff2ea196b758712f965314257f25798d
 +        undoIndex=index;
 +        draft[selected].remove(index);
 +        finishItem();
++    }
++
++    /** Only visible, single-chord slots participate. A drag previews translations
++     * without changing the draft or detaching the view that owns the pointer. */
++    private final class Order implements View.OnTouchListener {
++        final JSONArray items;
++        final ScrollView scroll;
++        final List<Integer> slots=new ArrayList<>();
++        final List<View> rows=new ArrayList<>();
++        final int slop=ViewConfiguration.get(getContext()).getScaledTouchSlop();
++        int from=-1,to,startScroll;
++        float x,y,offset,pointer;
++        boolean dragging;
++        View handle;
++        final Runnable advance=this::scrollEdge;
++
++        Order(JSONArray items,ScrollView scroll) {
++            this.items=items;
++            this.scroll=scroll;
++        }
++        void populate(LinearLayout list) {
++            List<String> mappings=new ArrayList<>();
++            for(int i=0;i<items.length();i++) {
++                String chord=ComboLibrary.chord(Macro.parse(items.optJSONObject(i).optString("macro")));
++                if(chord!=null) {
++                    slots.add(i);
++                    mappings.add(ShortcutKeys.name(chord,selected==1));
++                }
++            }
++            if(slots.size()>1) {
++                TextView tip=ui.label("拖动手柄排序，点按可上移或下移",13,ui.muted,false);
++                ui.pad(tip,16,10);
++                list.addView(tip,ui.box(FILL,WRAP));
++            }
++            for(int i=0;i<slots.size();i++) {
++                int index=slots.get(i);
++                JSONObject item=items.optJSONObject(index);
++                String title=ComboLibrary.title(item,selected==1);
++                View grip=slots.size()>1?grip(i,title):null;
++                rows.add(appendRow(list,index,title,mappings.get(i),grip));
++            }
++        }
++        private View grip(int position,String title) {
++            View grip=new View(getContext()) {
++                final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
++                @Override protected void onDraw(Canvas canvas) {
++                    paint.setColor(isPressed()?ui.accent:ui.muted);
++                    paint.setStrokeCap(Paint.Cap.ROUND);
++                    paint.setStrokeWidth(ui.dp(2));
++                    float cx=getWidth()/2f,cy=getHeight()/2f;
++                    for(int i=-1;i<=1;i++) {
++                        float y=cy+i*ui.dp(5);
++                        canvas.drawLine(cx-ui.dp(9),y,cx+ui.dp(9),y,paint);
++                    }
++                }
++            };
++            grip.setBackground(ui.touch(0,12,0));
++            grip.setTag(position);
++            ui.click(grip,"拖动排序，"+title+"，点按可上移或下移",()->choices(position));
++            grip.setOnTouchListener(this);
++            return grip;
++        }
++        private void choices(int position) {
++            if(order!=this||confirmation!=null||active())return;
++            AlertDialog dialog=ui.dialog().setTitle("调整快捷键顺序")
++                    .setNeutralButton("上移",(d,id)->{if(confirmation==d)move(position,position-1);})
++                    .setPositiveButton("下移",(d,id)->{if(confirmation==d)move(position,position+1);})
++                    .setNegativeButton("取消",null).create();
++            confirmation=dialog;
++            dialog.setOnDismissListener(d->{if(confirmation==d)confirmation=null;});
++            HandyMotion.dialog(dialog);
++            dialog.show();
++            ui.styleDialog(dialog);
++            Button up=dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
++            Button down=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
++            up.setEnabled(position>0);
++            down.setEnabled(position+1<slots.size());
++            if(!up.isEnabled())up.setAlpha(.4f);
++            if(!down.isEnabled())down.setAlpha(.4f);
++        }
++        private void move(int start,int end) {
++            if(order!=this||items!=draft[selected]||start==end||end<0||end>=slots.size())return;
++            List<JSONObject> visible=new ArrayList<>();
++            for(int index:slots)visible.add(items.optJSONObject(index));
++            visible.add(end,visible.remove(start));
++            JSONArray reordered=new JSONArray();
++            for(int i=0,j=0;i<items.length();i++)
++                reordered.put(j<slots.size()&&slots.get(j)==i?visible.get(j++):items.optJSONObject(i));
++            draft[selected]=reordered;
++            int previous=scroll.getScrollY();
++            render();
++            order.reveal(end,previous);
++        }
++        private void reveal(int position,int previous) {
++            scroll.addOnLayoutChangeListener(new OnLayoutChangeListener() {
++                public void onLayoutChange(View v,int l,int t,int r,int b,int ol,int ot,int or,int ob) {
++                    scroll.removeOnLayoutChangeListener(this);
++                    View row=rows.get(position);
++                    scroll.scrollTo(0,Math.min(row.getTop(),Math.max(previous,row.getBottom()-scroll.getHeight())));
++                    row.announceForAccessibility("已移到第 "+(position+1)+" 项");
++                }
++            });
++        }
++        boolean active(){return handle!=null;}
++        void reset() {
++            if(!active())return;
++            scroll.removeCallbacks(advance);
++            handle.setPressed(false);
++            if(handle.getParent()!=null)handle.getParent().requestDisallowInterceptTouchEvent(false);
++            for(View row:rows)row.setTranslationY(0);
++            rows.get(from).setTranslationZ(0);
++            handle=null;
++            dragging=false;
++        }
++        @Override public boolean onTouch(View view,MotionEvent event) {
++            if(order!=this||confirmation!=null)return true;
++            float dx=event.getRawX()-x,dy=event.getRawY()-y;
++            switch(event.getActionMasked()) {
++                case MotionEvent.ACTION_DOWN:
++                    if(active()){reset();return true;}
++                    handle=view;
++                    from=to=(int)view.getTag();
++                    x=event.getRawX();y=event.getRawY();
++                    startScroll=scroll.getScrollY();
++                    offset=rows.get(from).getTop()+view.getTop()+event.getY()-startScroll;
++                    view.setPressed(true);
++                    view.getParent().requestDisallowInterceptTouchEvent(true);
++                    return true;
++                case MotionEvent.ACTION_MOVE:
++                case MotionEvent.ACTION_UP:
++                    if(view!=handle)return true;
++                    if(!dragging&&Math.abs(dx)>slop&&Math.abs(dx)>Math.abs(dy)) {reset();return true;}
++                    if(!dragging&&Math.abs(dy)>slop) {
++                        dragging=true;
++                        rows.get(from).setTranslationZ(ui.dp(6));
++                    }
++                    if(dragging) {
++                        pointer=offset+dy;
++                        preview();
++                        scroll.removeCallbacks(advance);
++                        if(event.getActionMasked()==MotionEvent.ACTION_MOVE)scroll.postOnAnimation(advance);
++                    }
++                    if(event.getActionMasked()==MotionEvent.ACTION_UP) {
++                        boolean tap=!dragging;
++                        reset();
++                        if(tap)view.performClick();
++                        else move(from,to);
++                    }
++                    return true;
++                default:reset();return true;
++            }
++        }
++        private void preview() {
++            View source=rows.get(from);
++            float dy=pointer-offset+scroll.getScrollY()-startScroll;
++            dy=Math.max(rows.get(0).getTop()-source.getTop(),
++                    Math.min(dy,rows.get(rows.size()-1).getBottom()-source.getBottom()));
++            to=from;
++            // A wrapped title can make the source taller than both neighbours.
++            if(dy<0)while(to>0&&source.getTop()+dy<midpoint(to-1))to--;
++            else while(to+1<rows.size()&&source.getBottom()+dy>midpoint(to+1))to++;
++            for(int i=0;i<rows.size();i++) {
++                float shift=i==from?dy:i>=to&&i<from?source.getHeight():
++                        i<=to&&i>from?-source.getHeight():0;
++                rows.get(i).setTranslationY(shift);
++            }
++        }
++        private float midpoint(int index) {
++            View row=rows.get(index);
++            return (row.getTop()+row.getBottom())/2f;
++        }
++        private void scrollEdge() {
++            if(!dragging||order!=this)return;
++            int edge=Math.min(ui.dp(48),scroll.getHeight()/3);
++            int delta=pointer<edge?-ui.dp(8):pointer>scroll.getHeight()-edge?ui.dp(8):0;
++            if(delta==0)return;
++            int before=scroll.getScrollY();
++            scroll.scrollBy(0,delta);
++            if(before==scroll.getScrollY())return;
++            preview();
++            scroll.postOnAnimation(advance);
++        }
 +    }
 +    private void undo() {
 +        if(undo==null)return;
@@ -36153,12 +36445,13 @@ index 0000000000000000000000000000000000000000..ff2ea196b758712f965314257f25798d
 +    }
 +    private void edit(int index) {
 +        JSONArray items=draft[selected];
-+        if(items==null||editor!=null||confirmation!=null)return;
++        if(items==null||editor!=null||confirmation!=null||order==null||order.active())return;
 +        if(index<0&&items.length()>=48){notice("每组最多 48 个快捷键和快捷操作");return;}
 +        JSONObject item=items.optJSONObject(index);
-+        ComboEditor current=new ComboEditor(getContext(),item==null?"":item.optString("label"),
++        ComboEditor current=new ComboEditor(getContext(),ComboLibrary.enteredName(item),
 +                item==null?"":item.optString("macro"),selected==1,true);
 +        editor=current;
++        order=null;
 +        removeAllViews();
 +        Button back=headerButton("",this::cancelItem);
 +        MobileIcons.icon(back,"chevron.left","返回",19);
@@ -36168,15 +36461,15 @@ index 0000000000000000000000000000000000000000..ff2ea196b758712f965314257f25798d
 +            String source=current.source();
 +            if(source==null)return;
 +            try {
-+                String label=current.label();
-+                if(item==null||!label.equals(item.optString("label"))) {
-+                    for(int i=0;i<items.length();i++)if(i!=index&&label.equals(items.optJSONObject(i).optString("label"))) {
++                JSONObject value=ComboLibrary.entry(current.label(),source,selected==1);
++                String label=ComboLibrary.title(value,selected==1);
++                if(item==null||!label.equals(ComboLibrary.title(item,selected==1))) {
++                    for(int i=0;i<items.length();i++)if(i!=index&&label.equals(ComboLibrary.title(items.optJSONObject(i),selected==1))) {
 +                        current.showError("已有同名按钮，请换个名称");
 +                        return;
 +                    }
 +                }
 +                JSONArray next=new JSONArray(items.toString());
-+                JSONObject value=new JSONObject().put("label",label).put("macro",source);
 +                if(index<0)next.put(value);else next.put(index,value);
 +                draft[selected]=ComboLibrary.parse(next.toString());
 +                undo=null;
@@ -36202,12 +36495,14 @@ index 0000000000000000000000000000000000000000..ff2ea196b758712f965314257f25798d
 +    }
 +    private final class DeleteSwipe implements View.OnTouchListener {
 +        final int index,slop;
++        final Order owner=order;
 +        float x,y;
 +        boolean sliding,blocked;
 +        DeleteSwipe(int index) {
 +            this.index=index;slop=ViewConfiguration.get(getContext()).getScaledTouchSlop();
 +        }
 +        public boolean onTouch(View v,MotionEvent event) {
++            if(order!=owner||owner.active()||confirmation!=null)return true;
 +            switch(event.getActionMasked()) {
 +                case MotionEvent.ACTION_DOWN:
 +                    x=event.getRawX();y=event.getRawY();sliding=blocked=false;

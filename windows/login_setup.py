@@ -230,12 +230,15 @@ class Enrollment:
         if previous[0] == self.login.UNAVAILABLE or self.login.snapshot() != previous:
             raise SetupError('登录启动项不可用或有变动，请重新核对。')
         auto = self.network.auto_receive()
+        failure = '未能启用。请检查本机配对文件与 NTFS 只读权限。'
         try:
             self.files.enable(cfg)
             if not auto:
+                failure = '未能启用。请检查常规共享的自动接收设置。'
                 self.network.set_auto_receive(True)
+            failure = '未能启用。请检查 Windows 启动应用中的 Handy 登录启动项。'
             if previous[0] != self.login.REGISTERED and not self.login.update(previous, True):
-                raise SetupError('无法登记登录启动，请检查 Windows 启动应用。')
+                raise SetupError(failure)
             return
         except (SetupError,NetworkError,OSError,ValueError,RuntimeError):
             try:
@@ -243,7 +246,7 @@ class Enrollment:
             finally:
                 if not auto:
                     self.network.set_auto_receive(False)
-        raise SetupError('启用失败。请检查本机配对文件、登录启动项和 NTFS 权限。')
+        raise SetupError(failure)
 
     def disable(self):
         # Withdraw our own marker even when another user has replaced the registration.

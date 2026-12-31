@@ -73,6 +73,15 @@ class Binding:
                 and paired(peer.data, self.address, self.fingerprint, self.public_id))
 
 
+def preview_allowed(receiver):
+    """Only a known ordinary Windows source can be shown outside the live surface.
+
+    Current Mac desktops can replace a normal picture with a system lock window
+    without any distinct privacy signal. Never infer status from the pixels.
+    """
+    return getattr(receiver, 'platform', None) == 'windows' and not getattr(receiver, 'login', False)
+
+
 @dataclass(frozen=True, repr=False)
 class Still:
     """One completed, previously presented canvas. The decoder uses copy-on-write."""
@@ -82,7 +91,8 @@ class Still:
     @classmethod
     def remember(cls, viewer):
         image = viewer._last_presented
-        if not isinstance(image, Image.Image) or viewer.temporary or getattr(viewer, 'login', False) or under_pressure():
+        if (not isinstance(image, Image.Image) or viewer.temporary or getattr(viewer, 'login', False)
+                or not preview_allowed(viewer.desktop.receiver) or under_pressure()):
             return None
         binding = viewer._binding
         if (binding is None or binding.address != viewer.address
@@ -99,7 +109,7 @@ class Still:
         return cls(binding, image)
 
     def matches(self, peer, receiver):
-        return not getattr(receiver, 'login', False) and self.binding.matches(peer, receiver)
+        return preview_allowed(receiver) and self.binding.matches(peer, receiver)
 
 
 def opening_text(hub, job):

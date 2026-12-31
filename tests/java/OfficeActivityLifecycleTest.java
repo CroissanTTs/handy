@@ -668,13 +668,121 @@ public final class OfficeActivityLifecycleTest {
             final class OfficeStill {
                 X509Certificate pin;String client;boolean view;
                 final DesktopViewport crop=new DesktopViewport();
-                final Object image=new Object();
-                static OfficeStill capture(X509Certificate pin,String client,boolean view,OfficeDesktopView desktop,OfficeVideoSurface video,boolean playing,boolean regional) {
+                Object image;
+                static OfficeStill viewportOnly(X509Certificate pin,String client,boolean view,OfficeDesktopView desktop) {
                     if(pin==null)return null;
                     OfficeStill frame=new OfficeStill();frame.pin=pin;frame.client=client;frame.view=view;return frame;
                 }
+                static OfficeStill capture(X509Certificate pin,String client,boolean view,OfficeDesktopView desktop,OfficeVideoSurface video,boolean playing,boolean regional) {
+                    if(pin==null)return null;
+                    OfficeStill frame=viewportOnly(pin,client,view,desktop);frame.image=new Object();return frame;
+                }
                 boolean matches(X509Certificate other,String id,boolean displayOnly){
                     return pin.equals(other)&&java.util.Objects.equals(client,id)&&view==displayOnly;
+                }
+            }
+            """);
+        sources.put("com/limelight/control/EarlyReturnAssertions.java","""
+            package com.limelight.control;
+            import android.os.Bundle;
+            import android.os.Handler;
+            import android.view.View;
+            import java.security.cert.X509Certificate;
+            import static com.limelight.control.ActivityAssertions.*;
+            final class EarlyReturnAssertions {
+                static OfficeActivity page(X509Certificate pin,Bundle saved,boolean guest)throws Exception {
+                    OfficeActivity app=new OfficeActivity();
+                    if(guest)app.intent.putExtra(PcIdentity.EXTRA_TEMPORARY,"ticket");
+                    else app.intent.putExtra(OfficeActivity.EXTRA_HOST,"fixture.invalid")
+                            .putExtra(OfficeActivity.EXTRA_SERVER_CERT,pin.getEncoded())
+                            .putExtra(PcIdentity.EXTRA_CLIENT,"a".repeat(64));
+                    app.onCreate(saved);
+                    // The test certificate is a token, not a DER-encoded identity.
+                    if(!guest){set(app,"pin",pin);set(app,"initialError",null);}
+                    app.onResume();app.onWindowFocusChanged(true);
+                    return app;
+                }
+                static void prepare(OfficeActivity.Session s)throws Exception {
+                    s.onCapabilities(true);s.onReady(800,400);s.onState(800,400,true,false,"disabled");
+                    s.onInputReady();Handler.drain();
+                    reader(()->s.onFrame(new OfficeFrame(1,true,true)));Handler.drain();
+                }
+                static void blocked(OfficeActivity app,DesktopNotice reason,String label)throws Exception {
+                    ConnectionScreen error=(ConnectionScreen)get(app,"connectionScreen");
+                    error.retry.run();Handler.advance(21000);
+                    check(get(app,"session")==null&&get(app,"interruption")==reason&&
+                            android.app.AlertDialog.positive==null&&DesktopAlerts.detail.contains(
+                            reason==DesktopNotice.IDENTITY?"身份":"权限")&&!DesktopAlerts.detail.contains("private fixture"),label);
+                }
+                static void run(X509Certificate pin)throws Exception {
+                    boolean timers=Handler.timers;
+                    Handler.timers=true;
+                    try {
+                        for(boolean ready:new boolean[]{false,true})
+                        for(String path:new String[]{"overlay","home","cancel","guest","identity","unauthorized","revoked",
+                                "input","queued identity","queued revocation"}) {
+                            String label=(ready?"before first draw: ":"before ready: ")+path;
+                            PcIdentity.Temporary visit=path.equals("guest")?new PcIdentity.Temporary(pin):null;
+                            OfficeActivity app=page(pin,null,visit!=null);
+                            OfficeActivity.Session s=(OfficeActivity.Session)get(app,"session");
+                            OfficeConnection link=s.connection;link.pauseCapable=true;
+                            ConnectionScreen screen=(ConnectionScreen)get(app,"connectionScreen");
+                            s.onSecuring();Handler.drain();
+                            if(ready)prepare(s);
+                            OfficeDesktopView canvas=(OfficeDesktopView)get(app,"desktop");
+                            Runnable late=ready?canvas.completions.get(0):s::onSecuring;
+                            check(!s.firstRendered&&!s.controlsEnabled&&link.acks.isEmpty()&&screen.getVisibility()==View.VISIBLE
+                                    &&screen.phase.equals(ready?"正在等待首帧":"正在验证电脑身份"),label);
+                            app.onWindowFocusChanged(false);Handler.advance(800);
+                            if(path.equals("overlay")) {
+                                app.onWindowFocusChanged(true);
+                                check(get(app,"session")==s&&!link.closed&&link.pauseRequests.isEmpty()&&
+                                        !s.controlsEnabled&&link.inputs.isEmpty()&&link.acks.isEmpty(),label);
+                                if(!ready)prepare(s);
+                                canvas.paint();Handler.drain();
+                                check(s.controlsEnabled&&link.presented==1&&screen.getVisibility()==View.GONE,label);
+                            } else {
+                                int code=switch(path) {
+                                    case "identity","queued identity" -> -1;
+                                    case "unauthorized" -> -2;
+                                    case "revoked","queued revocation" -> -4;
+                                    case "input" -> -6;
+                                    default -> 0;
+                                };
+                                Bundle saved=new Bundle();
+                                if(path.equals("cancel"))app.onBackPressed();
+                                if(code!=0) {
+                                    s.onError(code==-1?"identity":code==-6?"input":"auth",code,"private fixture text");
+                                    if(!path.startsWith("queued"))Handler.drain();
+                                    app.onSaveInstanceState(saved);
+                                }
+                                app.onPause();app.onStop();Handler.advance(120001);
+                                check(get(app,"session")==null&&s.closed&&link.closed&&link.pauseRequests.isEmpty()&&
+                                        s.still==null&&screen.image==null&&link.inputs.isEmpty(),label);
+                                app.onResume();app.onWindowFocusChanged(true);late.run();Handler.drain();
+                                check(link.acks.isEmpty()&&link.inputs.isEmpty()&&!s.firstRendered,label+" late callback");
+                                if(path.equals("home")) {
+                                    OfficeActivity.Session next=(OfficeActivity.Session)get(app,"session");
+                                    check(next!=null&&next!=s&&next.pin.equals(pin)&&s.pcClient.equals(next.pcClient)&&
+                                            !next.connection.manualDesktop&&!next.controlsEnabled&&!next.firstRendered,label);
+                                    prepare(next);check(!next.controlsEnabled&&next.connection.acks.isEmpty(),label);
+                                    ((OfficeDesktopView)get(app,"desktop")).paint();Handler.drain();
+                                    check(next.controlsEnabled&&next.connection.presented==1,label);
+                                } else {
+                                    check(get(app,"session")==null&&(visit==null||visit.closed),label+" automatic retry");
+                                    if(code!=0) {
+                                        DesktopNotice reason=code==-1?DesktopNotice.IDENTITY:DesktopNotice.PERMISSION;
+                                        blocked(app,reason,label);
+                                        OfficeActivity restored=page(pin,saved,false);
+                                        blocked(restored,reason,label+" after recreation");
+                                        restored.onDestroy();
+                                    }
+                                }
+                            }
+                            app.onDestroy();Handler.drain();
+                        }
+                    } finally {Handler.timers=timers;}
+                    System.out.println("EarlyReturnAssertions passed: 2 desktop opening stages x 10 focus, return and cancellation paths");
                 }
             }
             """);
@@ -1955,6 +2063,7 @@ public final class OfficeActivityLifecycleTest {
                     call(cs,"close");
                     check(get(s,"video")==null,"closed weak listener must not retain an Activity through its video view");
                     check(((java.util.concurrent.Semaphore)get(s,"slots")).availablePermits()==2,"every media permit must be released exactly once");
+                    EarlyReturnAssertions.run(pin);
                 }
             }
             """));
