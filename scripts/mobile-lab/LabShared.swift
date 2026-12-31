@@ -107,12 +107,17 @@ final class LabVideoClicks {
         return true
     }
 
-    func next(from start: Double, input: (PCInput) -> Void) async throws {
+    static func waitForSlot(_ index: Int, from start: Double) async throws {
         // Absolute times walk through the capture phases, independent of callbacks.
-        let target = start + 2.1 + Double(sent.count) * 0.393
+        let target = start + 2.1 + Double(index) * 0.393
         let delay = target - labClock()
         if delay > 0 { try await Task.sleep(nanoseconds: UInt64((delay * 1e9).rounded(.up))) }
-        guard pending, labClock() - target < 0.1 else { throw LabError.invalid }
+        guard labClock() - target < 0.1 else { throw LabError.invalid }
+    }
+
+    func next(from start: Double, input: (PCInput) -> Void) async throws {
+        try await Self.waitForSlot(sent.count, from: start)
+        guard pending else { throw LabError.invalid }
         let button = sent.count.isMultiple(of: 2) ? 1 : 3
         sent.append(labClock())
         input(.click(32, 32, button, true))

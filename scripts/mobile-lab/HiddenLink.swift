@@ -263,9 +263,10 @@ final class HiddenLink {
 
     // Observe the application's real publisher, including coalescing on the
     // main actor. A hidden app has no refresh clock or presentation samples.
-    private func video(_ remote: Remote, folder: URL, leaf: String, size: CGSize, clicksFor layout: String?) async throws {
+    private func video(_ remote: Remote, folder: URL, leaf: String, size: CGSize,
+                       layout: String, clickEcho: Bool) async throws {
         var times = [Double](), ids = [UInt32](), terminal = [UInt32]()
-        let clicks = try layout == nil ? nil : LabVideoClicks()
+        let clicks = try clickEcho ? LabVideoClicks() : nil
         let cycleKeyboard = ProcessInfo.processInfo.environment["LAB_CYCLE_KEYBOARD"] == "1"
         var footprints = [UInt64](), transitions = [Double]()
         var invalid = false
@@ -289,7 +290,7 @@ final class HiddenLink {
         let start = times[0]
         try await wait("first input") { labClock() - start >= 0.25 }
         remote.input(.text("Handy 端侧合成校验"))
-        if let clicks {
+        if clicks != nil || cycleKeyboard {
             step = "video refresh preference"
             guard remote.refreshLimit == .automatic else { throw LabError.invalid }
             try await wait("video touch target", 1) {
@@ -299,20 +300,25 @@ final class HiddenLink {
             let docks: [KeyboardDock] = [.computer, .bar, .collapsed, .bar, .hidden]
             try await wait("video warmup") { labClock() - start >= 1.7 }
             footprints.append(try footprint())
-            while clicks.pending {
-                step = "video marker at click \(clicks.sent.count)"
+            for event in 0..<40 {
+                step = "video marker at change \(event)"
                 guard !invalid else { throw LabError.invalid }
                 step = "video input grant"
-                let index = clicks.sent.count % docks.count
+                let index = event % docks.count
                 if cycleKeyboard {
                     step = "keyboard change \(transitions.count)"
                     transitions.append(labClock())
                     try cycle(remote, target: docks[index])
                 }
                 guard remote.desktopPointerEnabled else { throw LabError.invalid }
-                let route = remote.typingWithPointer ? remote.typingPointer : remote.routedInput
                 step = "video scheduling"
-                try await clicks.next(from: start, input: route)
+                if let clicks {
+                    let route = remote.typingWithPointer ? remote.typingPointer : remote.routedInput
+                    try await clicks.next(from: start, input: route)
+                } else {
+                    // The reviewed Windows fixture has no click markers.
+                    try await LabVideoClicks.waitForSlot(event, from: start)
+                }
                 guard !cycleKeyboard || remote.keyboardDock == docks[index] else { throw LabError.invalid }
                 if index == docks.count - 1 { footprints.append(try footprint()) }
             }
@@ -323,7 +329,7 @@ final class HiddenLink {
               let metrics = remote.metrics
         else { throw LabError.invalid }
         let snapshot = DecodeProbe.shared.snapshot()
-        if let clicks, let layout {
+        if let clicks {
             try output(["hidden_mobile": layout, "viewport_pt": [Int(size.width), Int(size.height)],
                         "times": times, "sequences": ids, "split": true, "refresh_limit": remote.refreshLimit.rawValue,
                         "controller_decode": snapshot.decoded.map { [$0[1], $0[0], $0[2]] },
@@ -334,11 +340,20 @@ final class HiddenLink {
             return
         }
         guard let status = metrics.hostVideo?.labStatus else { throw LabError.invalid }
-        try output(["device": "pad", "hidden_pad": true, "dictionary": true, "split": true,
-                    "accepted": times, "sequences": ids, "terminal": terminal, "decode": snapshot.decoded,
-                    "received": snapshot.received, "viewport_pt": [Int(size.width), Int(size.height)],
-                    "coalesced": metrics.presentation.coalesced, "fallback": metrics.videoFallback,
-                    "host_status": status], to: folder.appendingPathComponent("mobile.json"))
+        var report: [String: Any] = [
+            "device": layout, "hidden_pad": layout == "pad", "hidden_phone": layout == "phone",
+            "dictionary": true, "split": true,
+            "accepted": times, "sequences": ids, "terminal": terminal, "decode": snapshot.decoded,
+            "received": snapshot.received, "viewport_pt": [Int(size.width), Int(size.height)],
+            "coalesced": metrics.presentation.coalesced, "fallback": metrics.videoFallback,
+            "host_status": status
+        ]
+        if cycleKeyboard {
+            report["keyboard_at"] = transitions
+            report["keyboard_transitions"] = transitions.count
+            report["footprint_bytes"] = footprints
+        }
+        try output(report, to: folder.appendingPathComponent("mobile.json"))
     }
     #endif
 
@@ -368,7 +383,8 @@ final class HiddenLink {
             return client
         }
         if env["LAB_CYCLE_KEYBOARD"] == "1" {
-            guard env["LAB_CLICK_ECHO"] == "1", env["LAB_WINDOWS"] == "0" else { throw LabError.invalid }
+            guard (env["LAB_CLICK_ECHO"] == "1" && env["LAB_WINDOWS"] == "0") ||
+                  (env["LAB_MARK_STOP"] == "1" && env["LAB_WINDOWS"] == "1") else { throw LabError.invalid }
             prefs.set(true, forKey: MobileInputPreferences.keyboardTouch)
         }
         let remote = model()
@@ -398,12 +414,12 @@ final class HiddenLink {
               MemoryStore.saved == nil else { throw LabError.invalid }
         #if HANDY_HIDDEN_VIDEO
         if env["LAB_WINDOWS"] == "0", env["LAB_CLICK_ECHO"] == "1", env["LAB_MARK_STOP"] == nil {
-            return try await video(remote, folder: folder, leaf: leaf, size: landscape, clicksFor: name)
+            return try await video(remote, folder: folder, leaf: leaf, size: landscape, layout: name, clickEcho: true)
         }
-        guard name == "pad", env["LAB_WINDOWS"] == "1", env["LAB_MARK_STOP"] == "1" else {
+        guard env["LAB_WINDOWS"] == "1", env["LAB_MARK_STOP"] == "1" else {
             throw LabError.invalid
         }
-        return try await video(remote, folder: folder, leaf: leaf, size: landscape, clicksFor: nil)
+        return try await video(remote, folder: folder, leaf: leaf, size: landscape, layout: name, clickEcho: false)
         #else
         if env["LAB_WINDOWS"] == "1", env["LAB_DEFAULT_SCOPE"] == "1" {
             remote.sceneChanged(.active)

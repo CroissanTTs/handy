@@ -76,7 +76,7 @@ REVIEWED_HOSTS = {
     35: (REVIEWED_015_RC35, "clipboard, Swift tab switching, motion and prepared video"),
     37: (REVIEWED_015_RC37, "Mac shortcuts, clipboard, Swift tab switching, motion and prepared video"),
     38: (REVIEWED_015_RC38, "ordinary desktop only: Swift tabs, hidden mobile link and paste"),
-    40: (REVIEWED_015_RC40, "ordinary desktop, mobile link, paste and synthetic page changes"),
+    40: (REVIEWED_015_RC40, "ordinary desktop, mobile link, paste, synthetic page changes and hidden mobile video"),
 }
 REVIEWED_015_DISPLAY_PHASE = "cfbee367b9953d2fc1c2904776246363d657d993"
 ROOT = Path(__file__).resolve().parents[1]
@@ -258,8 +258,13 @@ def main():
                         help="use the 16-frame ping-pong source from Windows video_path_probe")
     parser.add_argument("--trial-rolling-refresh", action="store_true",
                         help="compare RC 35 strip refresh on the Mac sink or hidden tablet, test copy only")
-    parser.add_argument("--hidden-pad", action="store_true",
-                        help="measure prepared RC 34/35/37 video callbacks in the hidden Catalyst tablet client")
+    hidden = parser.add_mutually_exclusive_group()
+    hidden.add_argument("--hidden-pad", dest="hidden", action="store_const", const="pad",
+                        help="measure prepared RC 34/35/37/40 video callbacks in a hidden Catalyst tablet")
+    hidden.add_argument("--hidden-phone", dest="hidden", action="store_const", const="phone",
+                        help="measure prepared RC 40 video callbacks in a hidden Catalyst phone")
+    parser.add_argument("--cycle-keyboard", action="store_true",
+                        help="exercise the Windows keyboard and shortcut bar during RC 40 hidden playback")
     parser.add_argument("--preview-clipboard-sync", action="store_true",
                         help="use only the reviewed RC 32 private copy with the proposed A-067 text extension")
     parser.add_argument("--clipboard-menu-fix", action="store_true",
@@ -273,12 +278,17 @@ def main():
     film = args.rc15_video or args.rc15_video_mobile
     # Prepared video exercises the Windows sender. The motion sessions below
     # test the opposite direction, where the reviewed versions share the video path.
-    prepared_sender = (host_rc in (34, 35, 37) and film and film[1] == "auto" and args.prepared_motion
+    hidden40 = (host_rc == 40 and args.hidden is not None and args.rc15_video_mobile is not None
+                and not args.source_cadence and not args.trial_rolling_refresh)
+    if args.cycle_keyboard and not hidden40:
+        parser.error("--cycle-keyboard requires RC 40 hidden mobile video")
+    prepared_sender = ((host_rc in (34, 35, 37) or hidden40) and film and film[1] == "auto" and args.prepared_motion
                        and not args.sessions_only and not args.pc_names and args.pc_phase is None)
-    if args.hidden_pad and not (prepared_sender and args.rc15_video_mobile):
-        parser.error("--hidden-pad requires RC 34/35/37 --rc15-video-mobile LAB auto --prepared-motion")
+    if args.hidden and not (prepared_sender and args.rc15_video_mobile and (args.hidden == "pad" or hidden40)):
+        parser.error("hidden video requires RC 34/35/37 (tablet) or RC 40 (tablet or phone) "
+                     "--rc15-video-mobile LAB auto --prepared-motion")
     if args.trial_rolling_refresh and not (prepared_sender and host_rc == 35
-                                           and (args.rc15_video or args.hidden_pad)):
+                                           and (args.rc15_video or args.hidden == "pad")):
         parser.error("--trial-rolling-refresh needs RC 35 prepared automatic video and a local sink")
     viewer = host_rc in (33, 35, 37) and args.rc15 and args.sessions_only in ("motion", "onset", "video")
     switch_tabs = host_rc in (35, 37, 38, 40) and args.rc15 and args.sessions_only == "swift"
@@ -292,7 +302,7 @@ def main():
     if host_rc >= 33 and not (mobile_paste or ordinary_link or (args.rc15 and product_clipboard)
                               or viewer or prepared_sender or switch_tabs or shortcut_keys or page_shift):
         parser.error(f"--rc15-{host_rc} requires a reviewed desktop session, --rc15-link --paste-only "
-                     "or RC 34/35/37 prepared automatic video")
+                     "or RC 34/35/37 or hidden RC 40 prepared automatic video")
     if args.preview_clipboard_sync and not (args.rc15 and host_rc == 32 and args.sessions_only == "clipboard"):
         parser.error("--preview-clipboard-sync requires --rc15 --rc15-32 --sessions-only clipboard")
     if args.clipboard_menu_fix and not (args.rc15 and host_rc in (32, 33, 34, 35, 37) and args.sessions_only == "clipboard"
@@ -624,8 +634,8 @@ def main():
                     measure_video(Path(film[0]), film[1], reviewed, test_office_server.service,
                                   mobile=bool(args.rc15_video_mobile), prepared=args.prepared_motion,
                                   weak=args.weak_link, require_status=telemetry or args.pc_phase is not None,
-                                  stop_motion=bool(prepared_sender), hidden_pad=args.hidden_pad,
-                                  rolling_trial=args.trial_rolling_refresh,
+                                  stop_motion=bool(prepared_sender), hidden=args.hidden,
+                                  rolling_trial=args.trial_rolling_refresh, cycle_keyboard=args.cycle_keyboard,
                                   phase=args.pc_phase, names=args.pc_names,
                                   codec=office_video.H264Encoder if args.source_cadence else None)
                     return 0

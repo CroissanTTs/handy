@@ -1353,15 +1353,35 @@ class Measurements(unittest.TestCase):
             return pc_video_window('auto', units, ts, client, lane, lane,
                                    [[t+.020, 22] for t in ts], 2)
         result = measure(app)
-        hidden = dict(app, hidden_pad=True)
+        hidden = dict(app, hidden_pad=True, viewport_pt=[1210, 777])
         with self.assertRaises(ValueError):
             measure(hidden)
         del hidden['layers']
         transport = measure(hidden)
         self.assertEqual(transport['measurement'], 'windows-pc-catalyst-hidden')
         self.assertEqual(transport['capture_callback_ms'], [16, 16])
+        self.assertEqual(transport['max_callback_gap_ms'], 100)
+        self.assertEqual(transport['callback_stalls_40ms'], 160)
+        self.assertNotIn('keyboard', transport)
+        shifted = dict(hidden, accepted=[t+(.058 if i == 50 else .012) for i, t in enumerate(ts)])
+        self.assertEqual(measure(shifted)['max_callback_gap_ms'], 146)
+        self.assertEqual(measure(shifted)['max_decode_gap_ms'], 100)
+        self.assertEqual(measure(shifted)['max_gap_ms'], 100)
+        cycling = dict(hidden, keyboard_transitions=40, keyboard_at=[51.7+i*.393 for i in range(40)],
+                       footprint_bytes=[10*1048576]*9)
+        self.assertEqual(measure(cycling)['keyboard']['transitions']['open']['over_40ms'], 8)
+        self.assertEqual(measure(cycling)['keyboard']['sampled_mib'], [10]*9)
+        for change in (dict(keyboard_transitions=0), dict(footprint_bytes=[]), dict(keyboard_at=[])):
+            with self.assertRaises(ValueError):
+                measure(dict(cycling, **change))
         self.assertNotIn('layer', transport)
         self.assertNotIn('presentation_layer', transport)
+        phone = dict(hidden, device='phone', hidden_pad=False, hidden_phone=True, viewport_pt=[750, 382])
+        for change in (dict(hidden_pad=True), dict(device='pad'), dict(viewport_pt=[1210, 777]),
+                       dict(viewport_pt=[382, 750]), dict(layers=[]), dict(presentation_layers=[])):
+            with self.assertRaises(ValueError):
+                measure(dict(phone, **change))
+        self.assertEqual(measure(phone), dict(transport, device='phone', viewport_pt=[750, 382]))
         self.assertEqual(result['accepted_s'], 10)
         self.assertEqual(result['decoded_s'], 10)
         self.assertEqual(result['received_s'], 10)

@@ -716,6 +716,19 @@ nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" full60 --controller-refresh a
 
 在隐藏手机或平板命令末尾加 `--cycle-keyboard`，对照不带此参数的同布局。测试只在隔离的偏好设置中允许键盘和指针同时使用。依次切到自带电脑键盘、快捷栏、折叠、展开、关闭，共 8 轮。每步都从当前路由提交点击。每次切换后的 200 毫秒内取相交回调间隔的最大值，按动作列出八次的中位、最大和超过 40 毫秒的次数。首次展开在 1.7 秒左右，早于视频稳定窗口。记录加载前和每轮关闭后的本进程内存占用，共九点。包含 UIKit 和解码器缓存，无法据此认定内存泄漏。性能模式关闭了专为几何验证添加的测量视图，常规界面检查继续使用它们。
 
+## Apple 100 与 Windows RC 40 的手机和平板视频
+
+复用上节的 `hidden-pad` 应用与独立目录。两条命令串行执行，再逐条附加 `--weak-link`。仅运行经核对的 RC 40 普通桌面，使用临时配对和合成图像、输入，不调用登录或重启处理。
+
+```sh
+nice -n 19 "$py" -IB scripts/check-apple-windows.py --rc15-video-mobile "$folder" auto --rc15-40 --prepared-motion --hidden-pad
+nice -n 19 "$py" -IB scripts/check-apple-windows.py --rc15-video-mobile "$folder" auto --rc15-40 --prepared-motion --hidden-phone
+```
+
+平板窗口为 1210 × 777 点，手机为 750 × 382 点。Catalyst 隐藏窗口只改变大小不会自动切换系统报告的机型。仅在手机视频测试中指定 iPhone 类型，Windows 必须实际收到对应类型。报告核对窗口、设备、输入授权、视频状态与末帧标记，拒收带实显样本的隐藏窗口记录。正常网络为 4 毫秒往返与 10 Mbps 下行，弱网为 180 毫秒往返与 1.8 Mbps 下行。编解码限单工作线程。只在相同条件内比较回调和流量，不能推断实机显示帧率或触控延迟。
+
+每组可另加 `--cycle-keyboard`。沿用上节的 8 轮、40 次状态变更和内存采样，Windows 使用默认 86 键，保留合成文字验证，不发送点击。比较 `max_gap_ms`（发送）、`max_receive_gap_ms`（收齐）、`max_decode_gap_ms`（解码完成）、`max_callback_gap_ms`（界面回调）和 `gap_pairs`（同一对帧在哪个阶段已出现间隔）。窗口边缘的间隔按窗口边界截断。各阶段最大值不一定来自同一对帧，不能相减计算阶段耗时。
+
 ## Apple 99 前后台、连接与输入
 
 按顺序单独运行，每轮结束后再开始下一轮。[恢复计时说明](../../docs/collaboration/handy-99.md)区分收到新画面、允许输入和真实显示。短暂失焦的测量只含本地回调。持续失焦、回前台和切回标签分别检查暂停、画面和输入。Windows 的默认测试在输入标记前插入 120 毫秒等待，单独的 `--return-timing` 取消人为等待，仍检查完整授权。

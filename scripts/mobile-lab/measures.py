@@ -357,11 +357,22 @@ def pc_video_window(strategy, units, captures, client, down, up, feedback, peak,
                    capture_receive_ms=stats(1000*(t-starts[n]) for t, n in complete),
                    coalesced=client.get('coalesced'), fallback=client.get('fallback'),
                    viewport_pt=client.get('viewport_pt'))
-        if client.get('hidden_pad') is True:
-            if client['device'] != 'pad' or 'layers' in client or 'presentation_layers' in client:
-                raise ValueError('a hidden tablet cannot report screen samples')
+        if client.get('hidden_pad') is True or client.get('hidden_phone') is True:
+            is_pad = client['device'] == 'pad'
+            if (client.get('hidden_pad', False) is not is_pad
+                    or client.get('hidden_phone', False) is not (client['device'] == 'phone')
+                    or client.get('viewport_pt') != ([1210, 777] if is_pad else [750, 382])
+                    or 'layers' in client or 'presentation_layers' in client):
+                raise ValueError('a hidden client needs its matching viewport and no screen samples')
+            callback_edges = [lo, *(t for t in times if lo <= t < hi), hi]
+            callback_gaps = [1000*(b-a) for a, b in zip(callback_edges, callback_edges[1:])]
             row.update(measurement='windows-pc-catalyst-hidden',
+                       max_callback_gap_ms=round(max(callback_gaps), 2),
+                       callback_stalls_40ms=sum(gap > 40 for gap in callback_gaps),
                        capture_callback_ms=stats(1000*(t-starts[n]) for n, t in zip(ids, times) if lo <= t < hi))
+            if {'keyboard_at', 'keyboard_transitions', 'footprint_bytes'} & client.keys():
+                row['keyboard'] = keyboard_samples(client, True)
+                row['keyboard']['transitions'] = keyboard_windows(client.get('keyboard_at'), times)
             return row
         row.update(startup_pair=startup_pair(client, starts, picture_packets, lo),
                    layer=layer_window(times, ids, client['layers'], lo, hi, starts=starts))

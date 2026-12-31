@@ -414,7 +414,8 @@ def temporary_peer(path, service):
     receiver = endpoint[0]
     try:
         if (receiver.host != '127.0.0.1' or not receiver.pc_split or receiver.fps != 60
-                or receiver.mobile_clipboard is not None):
+                or receiver.mobile_clipboard is not None or getattr(receiver, 'login_only', False) is not False
+                or getattr(receiver, 'restart', None) is not None):
             raise ValueError('Expected only a synthetic PC service')
         receiver.display_factory = receiver.readonly_display_factory = lambda _: Display()
         yield endpoint
@@ -440,7 +441,7 @@ async def match_pair(endpoint, client, nonce, proof, *, access=None):
 
 
 async def synthetic_trial(root, service, source, *, strategy=None, device=None, view=False, weak=False,
-                          phase=None, names=False, hidden_pad=False):
+                          phase=None, names=False, hidden=None, cycle_keyboard=False):
     receiver, _, _, captures, _, _, work = service
     if names and (not device or phase is not None or strategy != 'auto' or receiver.host != '127.0.0.1'
                   or os.environ.get('HANDY_DEVICE_NAMES_FIXTURE') != '1'):
@@ -482,13 +483,13 @@ async def synthetic_trial(root, service, source, *, strategy=None, device=None, 
                 trace.phase_result = phase_counts(trial, phase, trace.refresh_hints)
             return trace, data, link
         binary, folder, result = root/'clock-sink', work, 'sink.json'
-        if hidden_pad:
+        if hidden:
             binary = root/'HandyLayoutCheck.app/Contents/MacOS/HandyLayoutCheck'
             if (binary.resolve() != binary or not binary.is_file() or binary.stat().st_uid != os.getuid()
                     or (root/'device').exists()):
                 raise ValueError('build the hidden Catalyst client in an idle lab')
             folder, result = work/nonce, 'mobile.json'
-            env.update(LAB_CASE='pad', LAB_RUN=str(work))
+            env.update(LAB_CASE=hidden, LAB_RUN=str(work), LAB_CYCLE_KEYBOARD=str(int(cycle_keyboard)))
         client = await asyncio.create_subprocess_exec(binary, env=env, stderr=asyncio.subprocess.DEVNULL)
         try:
             await match_pair(service, client, nonce, folder/'proof')
@@ -536,12 +537,15 @@ async def trial_with_screen(service, link, device, env, strategy):
 
 
 def measure_video(folder, strategy, revision, service, *, mobile=False, prepared=False, weak=False, stop_motion=False,
-                  require_status=False, phase=None, names=False, codec=None, hidden_pad=False, rolling_trial=False):
+                  require_status=False, phase=None, names=False, codec=None, hidden=None, rolling_trial=False,
+                  cycle_keyboard=False):
     """One requested strategy per invocation. Never start or share another simulator."""
     from run import active_peer
     root = check_output_dir(folder)
-    if hidden_pad and not (mobile and prepared and stop_motion and strategy == 'auto' and phase is None
-                           and not names):
+    if cycle_keyboard and not hidden:
+        raise ValueError('keyboard trials require a hidden client')
+    if hidden is not None and not (hidden in ('pad', 'phone') and mobile and prepared and stop_motion
+                                   and strategy == 'auto' and phase is None and not names):
         raise ValueError('hidden playback requires only the prepared mobile motion trial')
     if phase is not None and (not mobile or not prepared or strategy not in ('auto', 'view')):
         raise ValueError('display phase trials need prepared automatic mobile PC video')
@@ -555,8 +559,8 @@ def measure_video(folder, strategy, revision, service, *, mobile=False, prepared
         raise ValueError('invalid video strategy')
     with (ROOT/'.tmp/mobile-lab.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if hidden_pad:
-            device, kind = None, 'pad'
+        if hidden:
+            device, kind = None, hidden
         elif mobile:
             device, kind = active_peer(root)
         else:
@@ -566,18 +570,19 @@ def measure_video(folder, strategy, revision, service, *, mobile=False, prepared
                     or sink.stat().st_uid != os.getuid()):
                 raise ValueError('build the Mac sink in an idle lab')
         source = Film(root, prepared=prepared, stop_motion=stop_motion)
-        with tempfile.TemporaryDirectory(dir=root, prefix='case-' if hidden_pad else 'pc-video-') as tmp:
+        with tempfile.TemporaryDirectory(dir=root, prefix='case-' if hidden else 'pc-video-') as tmp:
             with (temporary_peer(Path(tmp), service) as endpoint,
                   (observe_encoder(source, codec) if codec is not None else nullcontext()) as calls):
                 trace, data, link = asyncio.run(synthetic_trial(root, endpoint, source,
                                                                 strategy=strategy, device=device, view=view,
                                                                 weak=weak, phase=phase, names=names,
-                                                                hidden_pad=hidden_pad))
+                                                                hidden=hidden, cycle_keyboard=cycle_keyboard))
             _, _, _, captures, inputs, _, _ = endpoint
             events = [v for target in inputs for v in target.events]
             hint = {'pad': 'ipad', 'phone': 'iphone', 'mac-decoder': 'pro'}[kind]
             if (captures != [source] or not source.closed or data.get('device', 'mac-decoder') != kind
-                    or data.get('hidden_pad', False) is not hidden_pad):
+                    or data.get('hidden_pad', False) is not (hidden == 'pad')
+                    or data.get('hidden_phone', False) is not (hidden == 'phone')):
                 raise ValueError('invalid synthetic PC device or source')
             expected_auth = ['adaptive-v4'] if view else ['adaptive-v4', 'input-v1']
             if names:
@@ -592,6 +597,8 @@ def measure_video(folder, strategy, revision, service, *, mobile=False, prepared
                 raise ValueError('unexpected first PC configuration or ALPN')
             row = pc_video_window(strategy, trace.units, source.captures, data, link.down.delivered,
                                   link.up.delivered, trace.feedback, trace.peak, fragments=trace.packets)
+            if cycle_keyboard != ('keyboard' in row):
+                raise ValueError('wrong keyboard trial')
             if stop_motion:
                 row['motion'] = pc_motion_delivery(trace.units, data, source.stop, source.resume, trace.receipts)
             if names:

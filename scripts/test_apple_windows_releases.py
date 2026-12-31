@@ -91,6 +91,18 @@ def test_prepared_sender_uses_the_requested_windows_host(monkeypatch, rc, client
         assert select(monkeypatch, args + ['--hidden-pad']) == runner[f'REVIEWED_015_RC{rc}']
 
 
+@pytest.mark.parametrize('endpoint', ['--hidden-pad', '--hidden-phone'])
+@pytest.mark.parametrize('network', [[], ['--weak-link']])
+def test_rc40_video_uses_only_reviewed_hidden_mobile_endpoints(monkeypatch, endpoint, network):
+    args = ['--rc15-video-mobile', 'LAB', 'auto', '--rc15-40', '--prepared-motion', endpoint, *network]
+    assert select(monkeypatch, args) == '7e2e6fa25ec5d787ecaed3f36a1add7b2236fa29'
+    assert select(monkeypatch, args + ['--cycle-keyboard']) == runner['REVIEWED_015_RC40']
+    for extra in (['--source-cadence'], ['--pc-phase', 'on'], ['--trial-rolling-refresh'],
+                  ['--pc-names'], ['--paste-only'], ['--sessions-only', 'swift']):
+        with pytest.raises(SystemExit):
+            select(monkeypatch, args + extra)
+
+
 @pytest.mark.parametrize('mobile', [False, True])
 def test_rolling_refresh_is_opt_in_and_only_for_prepared_rc35_peers(monkeypatch, mobile):
     flags = ['--rc15-video-mobile'] if mobile else ['--rc15-video']
@@ -287,6 +299,15 @@ def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, rc, sour
     ['--rc15', '--rc15-40', '--sessions-only', 'repeat'],
     ['--rc15', '--rc15-38', '--sessions-only', 'scroll'],
     ['--rc15-video-mobile', 'LAB', 'auto', '--rc15-40', '--prepared-motion'],
+    ['--rc15-video-mobile', 'LAB', 'auto', '--rc15-40', '--prepared-motion', '--hidden-phone', '--hidden-pad'],
+    ['--rc15-video-mobile', 'LAB', 'auto', '--rc15-38', '--prepared-motion', '--hidden-phone'],
+    ['--rc15-video-mobile', 'LAB', 'auto', '--rc15-37', '--prepared-motion', '--hidden-phone'],
+    ['--rc15-video-mobile', 'LAB', 'view', '--rc15-40', '--prepared-motion', '--hidden-pad'],
+    ['--rc15-video-mobile', 'LAB', 'auto', '--rc15-40', '--hidden-phone'],
+    ['--rc15-video', 'LAB', 'auto', '--rc15-40', '--prepared-motion', '--hidden-phone'],
+    ['--rc15-video-mobile', 'LAB', 'auto', '--rc15-37', '--prepared-motion', '--hidden-pad', '--cycle-keyboard'],
+    ['--rc15-link', '--rc15-40', '--low-load-interop', '--cycle-keyboard'],
+    ['--rc15-video-mobile', 'LAB', 'auto', '--rc15-40', '--prepared-motion', '--cycle-keyboard'],
     ['--rc15', '--rc15-31', '--rc15-32'],
     ['--rc15-link', '--rc15-31', '--paste-only', '--paste-input'],
     ['--rc15-link', '--rc15-32', '--paste-input'],

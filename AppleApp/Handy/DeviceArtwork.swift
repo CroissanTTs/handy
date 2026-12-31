@@ -13,6 +13,12 @@ enum LocalArtwork {
         #if os(macOS)
         return .localMac
         #else
+        #if targetEnvironment(macCatalyst) && HANDY_LINK_CHECK && HANDY_HIDDEN_VIDEO
+        // Catalyst's hidden window keeps the host idiom at either test size.
+        // Exercise the phone handshake too, and verify it at the loopback peer.
+        let lab = ProcessInfo.processInfo.environment
+        if lab["LAB_WINDOWS"] == "1", lab["LAB_CASE"] == "phone" { return .iphone }
+        #endif
         switch UIDevice.current.userInterfaceIdiom {
         case .pad: return .ipad
         case .phone: return .iphone
