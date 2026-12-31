@@ -534,6 +534,14 @@ class Measurements(unittest.TestCase):
 
         row = check()
         self.assertEqual((row['pixels_s'], row['decoded_s'], row['accepted_s']), (2, 2, 1))
+        self.assertEqual(row['opening_callbacks'], [
+            dict(sequence=1, kind='V', packet_bytes=110, since_first_capture_ms=21.0, decode_ms=1.5),
+            dict(sequence=2, kind='H', packet_bytes=110, since_first_capture_ms=1521.0, decode_ms=1.5)])
+        # With a skipped callback do not report the second decoded packet as displayed.
+        thinner = dict(client, sequences=[1, 3, 5, 7], times=[times[n-1]+.016 for n in (1, 3, 5, 7)])
+        fewer = check(dict(host, receipts=[item for item in host['receipts'] if item[0] != 2]), thinner)
+        self.assertEqual(fewer['opening_callbacks'][1]['sequence'], 3)
+        self.assertEqual(fewer['opening_callbacks'][1]['since_first_capture_ms'], 2021.0)
         self.assertEqual((row['coalesced'], row['peak_down_kB_s']), (2, .3))
         self.assertEqual(row['decode_ms'], [1.5, 1.5])
         self.assertNotIn('avc', row)  # Historical sink, no separate measurements.

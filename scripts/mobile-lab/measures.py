@@ -745,7 +745,13 @@ def controller_window(limit, host, client, down, up, begin=2, end=18, *, scene='
         for stage in ('capture', 'write', 'decode', 'callback'):
             worst[stage] = round(worst[stage], 2)
     first, startup_gap, session_peak = startup_window(starts[1], accepted, lo, down)
+    # A superseded decode must not stand in for a callback. Time both
+    # arrivals from the same first capture, outside the steady-state window.
+    opening = [dict(sequence=n, kind=packets[n-1][2], packet_bytes=packets[n-1][1],
+                    since_first_capture_ms=round(1000 * (callbacks[n] - starts[1]), 2),
+                    decode_ms=round(durations[n], 2)) for n in ids[:2]]
     row.update(scene=scene, refresh_limit=limit, source_hz=60, fps_limit=60,
+               opening_callbacks=opening,
                decoded_s=round(len(subset) / (end - begin), 3),
                coalesced=sum(n not in callbacks for n in subset),
                decode_ms=ms(durations[n] for n in subset),

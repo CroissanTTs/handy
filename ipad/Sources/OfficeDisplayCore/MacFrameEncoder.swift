@@ -1323,7 +1323,7 @@ actor MacFrameEncoder {
         return data as Data
     }
 
-    private func preview(_ bitmap: Bitmap) throws -> (jpeg: Data, softened: Bool) {
+    private func preview(_ bitmap: Bitmap, openingDocument: Bool = false) throws -> (jpeg: Data, softened: Bool) {
         guard let image = try bitmap.independentCanvas().makeImage() else { throw PCDecoder.Failure.image }
         // One second of media, including the wire header. Allow 64,000 bytes for
         // the lowest rate and a size-dependent floor for large native canvases.
@@ -1336,9 +1336,9 @@ actor MacFrameEncoder {
         // The first replacement document blocks input until it arrives. On a
         // slow link use the existing progressive encoder once, with the same
         // quantization and native geometry. Keep subsequent edits on the fast path.
-        let compactDocument = progressiveResume && previous == nil && strategy != .video &&
+        let compactDocument = openingDocument || (progressiveResume && previous == nil && strategy != .video &&
             rateKbps >= 2048 && (1280 * 720...1920 * 1200).contains(w * h) &&
-            bitmap.hasFineStrokes(includingSparseText: true)
+            bitmap.hasFineStrokes(includingSparseText: true))
         progressiveResume = false
         let normal: Data
         do {
@@ -1836,10 +1836,18 @@ actor MacFrameEncoder {
            strategy != .office, min(w, h) >= 64, (1280 * 720...1920 * 1080).contains(w * h) {
             if strategy == .video {
                 startAVC = true
-            } else if !bitmap.hasFineStrokes() {
-                let candidate = try preview(bitmap)
-                initial = candidate
-                startAVC = candidate.jpeg.count + 24 >= rateKbps * 125 / 5
+            } else {
+                // Debit the actual opening JPEG. Keep dense text out of
+                // AVC, and compare sparse text against the same byte limit
+                // as other candidate previews. Reuse the chosen preview.
+                let dense = bitmap.hasFineStrokes()
+                let compact = strategy == .auto && rateKbps == 4096 &&
+                    (dense || bitmap.hasFineStrokes(includingSparseText: true))
+                if !dense || compact {
+                    let candidate = try preview(bitmap, openingDocument: compact)
+                    initial = candidate
+                    startAVC = !dense && candidate.jpeg.count + 24 >= rateKbps * 125 / 5
+                }
             }
         }
         var videoFailed = false

@@ -48,6 +48,18 @@ final class MacFrameEncoderTests: XCTestCase {
         let legacy = try await encode(sender(510, modern: false), 12, picture)
         let compact = sender(510)
         let slow = try await encode(compact, 12, picture)
+        // Only a fresh auto desktop with negotiated smooth dictionary
+        // updates should compact the opening document on a fast link.
+        let opening = try await encode(sender(nil), 1, picture)
+        let office = try await encode(MacFrameEncoder(dictionary: true, cadence: .smooth), 1, picture)
+        let standard = try await encode(MacFrameEncoder(strategy: .auto, dictionary: true), 1, picture)
+        let low = try await encode(MacFrameEncoder(rateKbps: 2048, strategy: .auto, dictionary: true,
+                                                   cadence: .smooth), 1, picture)
+        XCTAssertEqual(opening.wire.dropFirst(11), slow.wire.dropFirst(11))
+        XCTAssertEqual(office.wire.dropFirst(11), regular.wire.dropFirst(11))
+        XCTAssertEqual(standard.wire, office.wire)
+        XCTAssertEqual(low.wire, office.wire)
+        XCTAssertFalse(opening.softened)
         let decoder = PCDecoder(dictionary: true)
         let before = try decode(regular, PCDecoder(dictionary: true), .visual, 12)
         let after = try decode(slow, decoder, .visual, 12)
@@ -101,8 +113,13 @@ final class MacFrameEncoderTests: XCTestCase {
         let first = try await encode(normal, 7, before)
         let reduced = try await encode(slow, 7, before)
         XCTAssertLessThan(reduced.wire.count, first.wire.count)
+        let opening = MacFrameEncoder(strategy: .auto, dictionary: true, cadence: .smooth)
+        let compact = try await encode(opening, 1, before)
+        XCTAssertEqual(compact.wire.dropFirst(11), reduced.wire.dropFirst(11))
+        let following = try await encode(opening, 2, changed)
         let resized = try await encode(normal, 8, changed)
         let next = try await encode(slow, 8, changed)
+        XCTAssertEqual(following.wire.dropFirst(11), resized.wire.dropFirst(11))
         XCTAssertEqual(next.wire, resized.wire)
     }
 
