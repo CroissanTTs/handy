@@ -65,6 +65,45 @@ final class PCDisplayPauseTests: XCTestCase {
         }
     }
 
+    func testUnnegotiatedResumeOfferKeepsTheOriginalPauseAndInputOrder() throws {
+        // A-074 is a draft. Advertising it must not opt a current client in.
+        for extra in [[], ["display-resume-fence-v1"]] {
+            let capabilities = [PCDisplayPause.capability, "input", "input-v1"] + extra
+            let features = try PCFeatures(platform: "windows", capabilities: capabilities, splitMode: .desktop)
+            XCTAssertTrue(features.canPauseDisplay && features.splitInput)
+            var input = PCInputResume(features)
+            var state = PCDisplayPause()
+            XCTAssertTrue(input.pause())
+            for paused in [true, false] {
+                let request = try XCTUnwrap(state.request(paused))
+                let data = try PCDisplayPause.packet(request).dropFirst(5)
+                let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+                XCTAssertEqual(Set(json.keys), ["type", "paused"])
+                XCTAssertEqual(json["type"] as? String, "display_pause")
+                XCTAssertEqual(json["paused"] as? Bool, paused)
+                try state.confirm(paused)
+            }
+            XCTAssertFalse(input.fence())
+            XCTAssertTrue(input.waiting)
+            // A cursor may retire the first picture before the host sees an ACK.
+            var presentation = PCPresentation()
+            try presentation.decoded(.max, at: 1)
+            try presentation.decoded(0, at: 1.01, includesPixels: false)
+            XCTAssertTrue(presentation.accept(0, at: 1.02))
+            XCTAssertFalse(presentation.accept(.max, at: 1.03))
+            XCTAssertEqual(presentation.stats.coalesced, 1)
+            XCTAssertEqual(presentation.stats.cursorOnly, 0)
+            XCTAssertTrue(input.presented())
+            XCTAssertTrue(input.waitingForFence)
+            XCTAssertTrue(input.fence())
+            XCTAssertFalse(input.waiting)
+            XCTAssertFalse(input.fence())
+        }
+        let alone = try PCFeatures(platform: "windows", capabilities: ["display-resume-fence-v1", "input", "input-v1"],
+                                   splitMode: .desktop)
+        XCTAssertFalse(alone.canPauseDisplay)
+    }
+
     func testOnlySplitWindowsInputWaitsForAPostPresentationFence() throws {
         let full = [PCDisplayPause.capability, "input", "input-v1"]
         for (platform, caps, mode) in [
