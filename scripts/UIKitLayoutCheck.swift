@@ -4139,8 +4139,22 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         let modifiers: [UInt16] = [56, 59, 58, 55]
         guard let key = buttons[0], let fifth = buttons[60] else { throw Failure(detail: "Missing keyboard action") }
         let frame = key.frame
+        guard let face = key.subviews.first(where: { $0.subviews.contains { $0 is UILabel } }) else {
+            throw Failure(detail: "Missing letter key face")
+        }
+        let original = face.subviews.count
         key.isHighlighted = true
+        guard face.subviews.count == original + 1, let press = face.subviews.last,
+              press.frame == face.bounds, press.alpha == 1, !press.isUserInteractionEnabled else {
+            throw Failure(detail: "A press should create one highlight on first use")
+        }
         key.isHighlighted = false
+        key.isHighlighted = true
+        guard face.subviews.count == original + 1, face.subviews.last === press, press.alpha == 1 else {
+            throw Failure(detail: "A second press rebuilt the key highlight")
+        }
+        key.isHighlighted = false
+        guard press.alpha == 0, key.frame == frame else { throw Failure(detail: "Stuck key highlight") }
         for code in modifiers { buttons[code]?.sendActions(for: .primaryActionTriggered) }
         flush()
         guard key.frame == frame, key.isEnabled, !fifth.isEnabled, sink.edits == [],
@@ -4205,6 +4219,19 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         try checkKeyAppearance()
         let standard = Set(PhysicalKeyEditor.groups.flatMap { $0.1 })
         guard standard.count == 104 else { throw Failure(detail: "Physical key inventory changed") }
+        let differing: Set<UInt16> = [54, 55, 58, 61, 71, 105, 107, 113, 114]
+        let difference = standard.filter {
+            PhysicalKeyEditor.name($0, windows: true) != PhysicalKeyEditor.name($0, windows: false)
+        }
+        guard difference == differing else { throw Failure(detail: "Inconsistent destination key labels") }
+        for windows in [false, true] {
+            let names = standard.map { PhysicalKeyEditor.name($0, windows: windows) }
+            guard Set(names).count == 104, names.allSatisfy({ !$0.hasPrefix("键 ") }),
+                  PhysicalKeyEditor.name(.max, windows: windows) == "键 65535",
+                  PhysicalKeyEditor.name(55, windows: windows) == (windows ? "左 Win" : "左 ⌘ Command"),
+                  PhysicalKeyEditor.name(54, windows: windows) == (windows ? "右 Win" : "右 ⌘ Command")
+            else { throw Failure(detail: "Physical key labels lost a position or side") }
+        }
         let variants = WindowsKeyboardSize.allCases.map { (false, $0, MacKeyboardRegion.mainland) } +
             MacKeyboardRegion.allCases.map { (true, WindowsKeyboardSize.tkl86, $0) }
         for (mac, windows, region) in variants {

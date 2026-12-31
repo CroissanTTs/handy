@@ -38,31 +38,42 @@ struct PhysicalKeyEditor: View {
         ("功能键", (112...123).compactMap(PCKeys.macKey) + [105, 107, 113])
     ]
 
-    static func name(_ key: UInt16, windows: Bool) -> String {
-        let modifiers: [UInt16: String] = [
+    // Shared by keycaps, VoiceOver, shortcut rows and the mapping menus.
+    // Build the common labels once, keeping target-dependent names separate.
+    private static let commonNames: [UInt16: String] = {
+        var labels: [UInt16: String] = [
             59: "左 Ctrl", 62: "右 Ctrl", 56: "左 Shift", 60: "右 Shift",
-            58: windows ? "左 Alt" : "左 ⌥ Option", 61: windows ? "右 Alt" : "右 ⌥ Option",
-            55: windows ? "左 Win" : "左 ⌘ Command", 54: windows ? "右 Win" : "右 ⌘ Command"
-        ]
-        if let name = modifiers[key] { return name }
-        let named: [UInt16: String] = [
             36: "Enter", 76: "数字键盘 Enter", 49: "空格", 48: "Tab", 51: "退格", 117: "Delete",
-            57: "Caps Lock", 71: windows ? "Num Lock" : "数字键盘 Clear",
+            57: "Caps Lock", 110: "菜单键",
             65: "数字键盘 .", 67: "数字键盘 *", 69: "数字键盘 +", 75: "数字键盘 /", 78: "数字键盘 -",
             82: "数字键盘 0", 83: "数字键盘 1", 84: "数字键盘 2", 85: "数字键盘 3", 86: "数字键盘 4",
             87: "数字键盘 5", 88: "数字键盘 6", 89: "数字键盘 7", 91: "数字键盘 8", 92: "数字键盘 9",
-            105: windows ? "Print Screen" : "F13", 107: windows ? "Scroll Lock" : "F14",
-            110: "菜单键", 113: windows ? "Pause" : "F15", 114: windows ? "Insert" : "Help",
             53: "Esc", 115: "Home", 119: "End", 116: "Page Up", 121: "Page Down",
             123: "←", 124: "→", 125: "↓", 126: "↑", 50: "`", 27: "-", 24: "=", 33: "[", 30: "]",
             42: "\\", 41: ";", 39: "'", 43: ",", 47: ".", 44: "/"
         ]
-        if let name = named[key] { return name }
-        if let vk = (112...123).first(where: { PCKeys.macKey($0) == key }) { return "F\(vk - 111)" }
-        if let vk = (48...90).first(where: { PCKeys.macKey($0) == key }), let scalar = UnicodeScalar(vk) {
-            return String(scalar)
+        for vk in 112...123 {
+            if let key = PCKeys.macKey(vk) { labels[key] = "F\(vk - 111)" }
         }
-        return "键 \(key)"
+        for vk in 48...90 {
+            if let key = PCKeys.macKey(vk), let scalar = UnicodeScalar(vk) { labels[key] = String(scalar) }
+        }
+        return labels
+    }()
+
+    static func name(_ key: UInt16, windows: Bool) -> String {
+        switch key {
+        case 58: return windows ? "左 Alt" : "左 ⌥ Option"
+        case 61: return windows ? "右 Alt" : "右 ⌥ Option"
+        case 55: return windows ? "左 Win" : "左 ⌘ Command"
+        case 54: return windows ? "右 Win" : "右 ⌘ Command"
+        case 71: return windows ? "Num Lock" : "数字键盘 Clear"
+        case 105: return windows ? "Print Screen" : "F13"
+        case 107: return windows ? "Scroll Lock" : "F14"
+        case 113: return windows ? "Pause" : "F15"
+        case 114: return windows ? "Insert" : "Help"
+        default: return commonNames[key] ?? "键 \(key)"
+        }
     }
 
     private var additional: [UInt16] {

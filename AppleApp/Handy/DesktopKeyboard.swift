@@ -496,13 +496,12 @@ private final class KeyButton: UIButton {
     let code: UInt16
     let supported: Bool
     private let face = UIView()
-    private let highlight = UIView()
+    private var highlight: UIView?
     private lazy var foot = CALayer()
     private lazy var shade = CALayer()
     private let depth: CGFloat
     private let normal, selection: (UIColor, UIColor)
-    private let main = UILabel()
-    private var top, guide: UILabel?
+    private var main, top, guide: UILabel?
     private var symbol: UIImageView?
     private let alignment: Alignment
 
@@ -555,7 +554,9 @@ private final class KeyButton: UIButton {
             face.addSubview(image)
             symbol = image
         } else {
-            label(main, legend.main, type.fontSize, mac ? .regular : .medium)
+            let item = UILabel()
+            label(item, legend.main, type.fontSize, mac ? .regular : .medium)
+            main = item
         }
         if let upper = legend.upper {
             let item = UILabel()
@@ -567,11 +568,7 @@ private final class KeyButton: UIButton {
             label(item, hint, 11, .medium)
             guide = item
         }
-        highlight.layer.cornerCurve = .continuous
-        highlight.layer.cornerRadius = radius
-        face.addSubview(highlight)
         applyPalette()
-        applyPress()
     }
 
     required init?(coder: NSCoder) { nil }
@@ -585,11 +582,11 @@ private final class KeyButton: UIButton {
             foot.frame = rect.offsetBy(dx: 0, dy: depth)
             shade.frame = foot.bounds
         }
-        highlight.frame = face.bounds
+        highlight?.frame = face.bounds
         let box = face.bounds.insetBy(dx: alignment == .center ? 4 : 7, dy: 2)
         let hint = guide?.intrinsicContentSize ?? .zero
         let upper = top?.intrinsicContentSize ?? .zero
-        let lower = symbol?.intrinsicContentSize ?? main.intrinsicContentSize
+        let lower = symbol?.intrinsicContentSize ?? main?.intrinsicContentSize ?? .zero
         let reserve = guide == nil ? 0 : hint.width + 2
         let width = min(max(upper.width, lower.width).rounded(.up), max(0, box.width - reserve))
         let x = alignment == .leading ? box.minX : alignment == .trailing ? box.maxX - width - reserve :
@@ -597,7 +594,7 @@ private final class KeyButton: UIButton {
         let y = box.midY - (upper.height + lower.height) / 2
         top?.frame = CGRect(x: x, y: y, width: width, height: upper.height)
         let line = CGRect(x: x, y: y + upper.height, width: width, height: lower.height)
-        if let symbol { symbol.frame = line } else { main.frame = line }
+        if let symbol { symbol.frame = line } else { main?.frame = line }
         guide?.frame = CGRect(x: x + width + 2, y: box.maxY - hint.height - 2, width: hint.width, height: hint.height)
     }
 
@@ -619,6 +616,18 @@ private final class KeyButton: UIButton {
     override var isHighlighted: Bool {
         didSet {
             guard isHighlighted != oldValue else { return }
+            // A keyboard has up to 104 positions. Only allocate feedback for
+            // the keys actually used, before starting the first animation.
+            if isHighlighted, highlight == nil {
+                let overlay = UIView(frame: face.bounds)
+                overlay.isUserInteractionEnabled = false
+                overlay.layer.cornerCurve = face.layer.cornerCurve
+                overlay.layer.cornerRadius = face.layer.cornerRadius
+                overlay.backgroundColor = (isSelected ? selection : normal).1.withAlphaComponent(0.19)
+                overlay.alpha = 0
+                face.addSubview(overlay)
+                highlight = overlay
+            }
             guard depth > 0 else { applyPress(); return }
             UIView.animate(withDuration: isHighlighted ? 0.045 : 0.095, delay: 0,
                            options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
@@ -628,17 +637,17 @@ private final class KeyButton: UIButton {
     }
 
     private func applyPress() {
-        highlight.alpha = isHighlighted ? 1 : 0
+        highlight?.alpha = isHighlighted ? 1 : 0
         face.transform = CGAffineTransform(translationX: 0, y: isHighlighted ? depth : 0)
     }
 
     private func applyPalette() {
         let (fill, ink) = isSelected ? selection : normal
         face.layer.borderColor = ink.withAlphaComponent(0.13).cgColor
-        highlight.backgroundColor = ink.withAlphaComponent(0.19)
+        highlight?.backgroundColor = ink.withAlphaComponent(0.19)
         face.backgroundColor = fill
         if depth > 0 { foot.backgroundColor = fill.cgColor }
-        main.textColor = ink
+        main?.textColor = ink
         top?.textColor = ink
         guide?.textColor = ink
         symbol?.tintColor = ink
