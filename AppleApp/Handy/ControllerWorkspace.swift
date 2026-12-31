@@ -273,7 +273,8 @@ final class ControllerWorkspace: ObservableObject {
     // With no visible desktop, just the current tab needs a return picture.
     // Keep all sockets, authority and per-tab viewports independent.
     private func trimParkedPictures() {
-        guard current.remote.pausedPicture != nil else { return }
+        // An active Mac may keep only a viewport. Do not let the previously
+        // parked Windows page become its substitute when the app backgrounds.
         for tab in tabs where tab.id != current.id { tab.remote.discardPicture() }
     }
 

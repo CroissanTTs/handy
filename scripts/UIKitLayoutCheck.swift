@@ -1665,7 +1665,10 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             desk.sceneChanged(.background)
             desk.sceneChanged(.inactive)
             desk.sceneChanged(.active)
-            guard peer.pausedPicture?.image === image, peer.pausedPicture?.zoom == zoom, !peer.canInput,
+            let expectedPreview = platform == "windows"
+                ? peer.pausedPicture?.image === image && peer.pausedPicture?.zoom == zoom
+                : peer.pausedPicture == nil
+            guard expectedPreview, peer.frame == nil, !peer.canInput,
                   peer.keyboardDock == .hidden, peer.keyboardEditorID == nil else {
                 throw Failure(detail: "Stale frame enabled control or left a sheet active")
             }
@@ -1734,7 +1737,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             }
             peer.fixtureEvent(.displayPending)
             desk.sceneChanged(.active)
-            guard !peer.isParked, !peer.canInput, peer.pausedPicture?.zoom == zoom else {
+            guard !peer.isParked, !peer.canInput, peer.frame == nil,
+                  (platform == "windows" ? peer.pausedPicture?.zoom == zoom : peer.pausedPicture == nil) else {
                 throw Failure(detail: "Input before foreground picture")
             }
             peer.fixtureEvent(.frame(frame))
@@ -1873,7 +1877,10 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         for n in 0..<12 {
             desk.select(desk.tabs[n % 4].id)
             try offer(desk.current.remote)
-            guard images.filter({ $0.image != nil }).count == 2 else {
+            // Only the live surface and a previous ordinary Windows
+            // desktop can keep image references. Odd tabs are Mac sources.
+            let expected = n.isMultiple(of: 2) ? 1 : 2
+            guard images.filter({ $0.image != nil }).count == expected else {
                 throw Failure(detail: "Old desktop images accumulated or last picture missing")
             }
         }
@@ -1881,12 +1888,19 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         desk.sceneChanged(.background)
         let resident = images.filter { $0.image != nil }
         print("Four tabs, twelve switches, parked images \(resident.count), pixel storage \(resident.reduce(0) { $0 + $1.bytes })")
-        guard resident.count == 1, active.pausedPicture?.image === images.last?.image,
+        guard resident.isEmpty, active.pausedPicture == nil,
               desk.tabs.allSatisfy({ $0.remote.busy && $0.remote.isParked && !$0.remote.canInput }) else {
-            throw Failure(detail: "App background kept unnecessary desktops or lost the last image")
+            throw Failure(detail: "Backgrounded Mac kept a desktop or lost the session")
         }
         desk.sceneChanged(.active)
         try offer(active)
+        desk.select(desk.tabs[0].id)
+        try offer(desk.current.remote)
+        desk.sceneChanged(.background)
+        guard images.filter({ $0.image != nil }).count == 1,
+              desk.current.remote.pausedPicture?.image === images.last?.image else {
+            throw Failure(detail: "Ordinary Windows desktop lost its background preview")
+        }
         desk.closeAll()
         guard images.allSatisfy({ $0.image == nil }) else { throw Failure(detail: "Closed tab retained pixels") }
     }
@@ -1968,6 +1982,53 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         let frame = PCFrame(sequence: 1, image: cg, x: 32, y: 40, visible: true)
         let caps = ["input", "input-v1", "reconfigure", "display-mode", "viewport"]
         let windows = try PCFeatures(platform: "windows", capabilities: caps, splitMode: .desktop)
+        // No private pixels. All events below come from the fixture. A Mac
+        // source switch can publish the same size and no new platform hint.
+        for platform in ["macos", "other", nil] as [String?] {
+            let zoom = DesktopZoom(scale: 1.45, center: CGPoint(x: 0.4, y: 0.45))
+            let viewer = Remote(store: PictureStore.self, preferences: defaults)
+            let stub = LayoutInput()
+            viewer.attachPairedFixture(stub, host: host, pin: pin)
+            let announced = try PCFeatures(platform: platform, capabilities: ["input"])
+            viewer.fixtureEvent(.features(announced))
+            viewer.fixtureEvent(.frame(frame))
+            guard viewer.ready, viewer.frame?.image === cg else { throw Failure(detail: "No desktop frame") }
+            viewer.zoomFromTouch(zoom, generation: viewer.inputGeneration)
+            viewer.sceneChanged(.background)
+            viewer.fixtureEvent(.displayPending)
+            viewer.sceneChanged(.active)
+            let held = viewer.pausedPicture != nil
+            guard !viewer.canInput, viewer.frame == nil else { throw Failure(detail: "Stale live surface") }
+            viewer.fixtureEvent(.frame(PCFrame(sequence: 2, image: cg, x: 0, y: 0, visible: false)))
+            guard viewer.ready, viewer.desktopZoom == zoom, viewer.pausedPicture == nil else {
+                throw Failure(detail: "Same-size source lost viewport or retained previous still")
+            }
+            viewer.fixtureEvent(.reconnecting(attempt: 1, limit: 3, reason: "fixture"))
+            let recovery = viewer.pausedPicture != nil
+            guard !viewer.canInput, viewer.frame == nil else { throw Failure(detail: "Unexpected live input") }
+            guard !held, !recovery else {
+                throw Failure(detail: "Retained unclassified source during pause or recovery")
+            }
+            viewer.fixtureEvent(.features(announced))
+            viewer.fixtureEvent(.frame(frame))
+            viewer.fixtureEvent(.restored(.init(interruptions: 1, attempts: 1, elapsedMS: 125)))
+            guard viewer.pausedPicture == nil, viewer.desktopZoom == zoom else {
+                throw Failure(detail: "Lost same-size viewport on reconnect")
+            }
+            viewer.disconnect()
+            guard viewer.pausedPicture == nil else { throw Failure(detail: "Stale after disconnect") }
+        }
+        let replaced = Remote(store: PictureStore.self, preferences: defaults)
+        let mock = LayoutInput()
+        replaced.attachPairedFixture(mock, host: host, pin: pin)
+        replaced.fixtureEvent(.features(windows))
+        replaced.fixtureEvent(.frame(frame))
+        replaced.fixtureEvent(.reconnecting(attempt: 1, limit: 3, reason: "fixture"))
+        guard replaced.pausedPicture != nil else { throw Failure(detail: "Ordinary Windows preview missing") }
+        replaced.fixtureEvent(.features(try PCFeatures(platform: "macos", capabilities: ["input"])))
+        guard replaced.pausedPicture == nil else { throw Failure(detail: "Previous platform preview survived") }
+        print("Mac and unknown sources kept viewport without pause or retry stills")
+        replaced.disconnect()
         peer.attachPairedFixture(sink, host: host, pin: pin)
         peer.fixtureEvent(.features(windows))
         peer.fixtureEvent(.waitingForInput(true))

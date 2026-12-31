@@ -110,6 +110,21 @@ final class PCSessionTests: XCTestCase {
         XCTAssertThrowsError(try PCFeatures(platform: "windows", capabilities: ["input", "input-v1"], splitMode: .text))
     }
 
+    func testOnlyOrdinaryWindowsDesktopsMayRetainAPreview() throws {
+        for split: PCMode? in [nil, .desktop, .view] {
+            for caps: [String]? in [nil, [], ["input", "display-pause-v1"]] {
+                let mac = try PCFeatures(platform: "macos", capabilities: caps, splitMode: split)
+                let pc = try PCFeatures(platform: "windows", capabilities: caps, splitMode: split)
+                XCTAssertFalse(mac.allowsDesktopPreview)
+                XCTAssertTrue(pc.allowsDesktopPreview)
+            }
+        }
+        for platform: String? in [nil, "", "unknown", "Windows"] {
+            let legacy = try PCFeatures(platform: platform, capabilities: ["input"], deviceKind: .pc)
+            XCTAssertFalse(legacy.allowsDesktopPreview)
+        }
+    }
+
     func testLoginOnlyReadyCannotBecomeOrdinaryDesktop() throws {
         for split: PCMode? in [nil, .desktop, .view] {
             let regular = ["input", "input-v1", "display-pause-v1"]

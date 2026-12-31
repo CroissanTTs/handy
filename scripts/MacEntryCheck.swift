@@ -2590,6 +2590,27 @@ struct MacEntryCheck {
             throw Failure("Mac retained picture or profile after disconnect")
         }
         print("Mac controller: last frame, resume, resize and local priority passed")
+        for platform: String? in ["macos", "unknown", nil] {
+            let desktop = Remote(preferences: defaults), connection = WorkspaceLink()
+            desktop.controllerWindow = window
+            desktop.attachPairedFixture(connection, host: "192.0.2.42", pin: pin)
+            desktop.fixtureEvent(.features(try PCFeatures(platform: platform, capabilities: ["input"])))
+            desktop.fixtureEvent(.frame(frame))
+            guard desktop.ready, desktop.frame?.image === image else { throw Failure("No live surface") }
+            desktop.windowActivity(false)
+            desktop.fixtureEvent(.displayPending)
+            desktop.windowActivity(true)
+            guard desktop.pausedPicture == nil, desktop.frame == nil, !desktop.canInput else {
+                throw Failure("Mac retained a still of an unclassified source")
+            }
+            desktop.fixtureEvent(.frame(frame))
+            desktop.fixtureEvent(.reconnecting(attempt: 1, limit: 3, reason: "fixture"))
+            guard desktop.pausedPicture == nil, desktop.frame == nil, !desktop.canInput else {
+                throw Failure("Reconnection restored a still of an unclassified source")
+            }
+            desktop.disconnect()
+        }
+        print("Mac and unknown sources kept no pause or retry stills")
     }
 
     private static func checkSavedShortcuts() throws {
@@ -2672,6 +2693,30 @@ struct MacEntryCheck {
               SavedShortcut(target: .windows, keys: [62, 9]).title != paste.title,
               SavedShortcut(target: .windows, keys: [83]).title != SavedShortcut(target: .windows, keys: [18]).title
         else { throw Failure("Automatic shortcut titles") }
+        // Match the physical key order in the Android and Windows examples.
+        // A literal Control remains distinct from Command on a Mac.
+        let cases: [(SavedShortcut.Target, [UInt16], String)] = [
+            (.windows, [62, 60, 61, 54, 1], "右Ctrl+右Shift+右Alt+右Win+S"),
+            (.windows, [59, 62, 40], "Ctrl+右Ctrl+K"),
+            (.windows, [56, 59, 1], "Shift+Ctrl+S"),
+            (.windows, [58, 123], "Alt+←"),
+            (.windows, [76], "数字键盘 Enter"),
+            (.mac, [55, 49], "⌘+空格"),
+            (.mac, [55, 1], "⌘+S"),
+            (.mac, [59, 1], "Ctrl+S"),
+            (.mac, [60, 59, 61, 54, 9], "右Shift+Ctrl+右⌥+右⌘+V")
+        ]
+        for (target, keys, title) in cases {
+            var item = SavedShortcut(target: target, keys: keys)
+            let events = item.events(mac: target == .mac)
+            guard item.title == title, item.menuTitle == title, let events else {
+                throw Failure("Incorrect target shortcut name or invalid keys")
+            }
+            item.name = "自定义"
+            guard item.title == item.name, item.events(mac: target == .mac) == events else {
+                throw Failure("A name changed the keys sent to the host")
+            }
+        }
         let win = [copy, named, paste]
         var batch = try ShortcutEdits(data)
         try batch.move(fromOffsets: IndexSet(integer: 0), toOffset: 3, visible: win)

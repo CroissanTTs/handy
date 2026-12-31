@@ -54,6 +54,9 @@ public struct PCFeatures {
     struct UnsupportedLogin: Error {}
 
     public let macOS, input, files: Bool
+    /// Mac desktops can change to a protected source with identical dimensions.
+    /// The current protocol cannot authorize an app-owned still for that source.
+    public let allowsDesktopPreview: Bool
     public let legacyMacKeyboard: Bool
     public let regionalMacKeyboard: Bool
     /// A v4 display may be view-only and therefore have no input TLS stream.
@@ -90,6 +93,7 @@ public struct PCFeatures {
         // files or retained pictures. Stop before ready ACK or input binding.
         guard capabilities?.contains("login-v1") != true else { throw UnsupportedLogin() }
         macOS = platform == "macos"
+        allowsDesktopPreview = platform == "windows"
         canPauseDisplay = (macOS || platform == "windows") && capabilities?.contains(PCDisplayPause.capability) == true
         hostKind = PCDeviceKind.host(platform: platform, hint: deviceKind)
         negotiatedDeviceHints = hints

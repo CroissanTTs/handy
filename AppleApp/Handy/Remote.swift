@@ -519,7 +519,8 @@ final class Remote: ObservableObject {
     @Published private(set) var pausedPicture: PausedPicture?
 
     private func retainPicture() {
-        guard pausedPicture == nil, let frame, ready, busy,
+        guard features?.allowsDesktopPreview == true,
+              pausedPicture == nil, let frame, ready, busy,
               savesBinding, activePin != nil, mode.displays, target == address,
               fileTarget == nil, certificateChange == nil else { return }
         pausedPicture = PausedPicture(image: frame.image, zoom: desktopZoom)
@@ -1665,6 +1666,8 @@ final class Remote: ObservableObject {
                 #endif
             }
         case .features(let value):
+            // A new grant can arrive while an ordinary Windows still is visible.
+            if !value.allowsDesktopPreview { discardPicture() }
             #if os(iOS)
             if features?.clipboard != value.clipboard || features?.macOS != value.macOS ||
                 features?.input != value.input {
