@@ -39,6 +39,9 @@
 
 ## 本轮复核
 
+- [W-078 的 Apple 100 独立移植与复测](apple-unattended-100.md)已通过 Mac、通用移动设备和模拟器构建，保留为评审补丁。
+- Android RC 39 控制 Mac 的 JVM 样例覆盖四次粘贴、主机菜单复制和同文重复制。Apple 手机与平板隐藏窗口分别控制 RC 40 的普通合成桌面，覆盖电脑内 Ctrl+C 再 Ctrl+V、暂停后恢复、两次确认和一次拒绝。没有使用机主剪贴板。
+- Android RC 39 的 `OfficeActivity.mayRetain` 要求普通桌面已显示首帧。[Apple 的连接](../../ipad/Sources/OfficeDisplayCore/PCConnection.swift)也处理了尚在等待主机批准和首帧的阶段。A-078 单列这两个时点，分别验证保留或明确提示重新连接。两端都不能延长已过期的批准或自动批准首次配对。
 - Windows RC 40 普通控制端代码在 Mac 上通过回环连接 Swift 合成接收端。两项通过。临时和长期身份分开，锁屏接入保持 16 秒，两轮恢复只批准一次，无旧输入。保护画面仍为 Mac 桌面，未协商 Windows 登录或重启。
 - Android RC 39 的 Java 传输代码在 JVM 上通过五次画面来源、暂停、恢复、输入和确认检查。另以只看和控制两种授权各确认 9 帧、8 次换源、7 张保护图、2 次桌面恢复，无旧操作。
 - Mac 接收端用模拟系统状态核对 10 个场景，含拒绝、超时、缺少窗口、仅唤醒、只看、允许操作和锁屏期间保留会话。另核对延迟拒绝和系统请求串行处理。没有访问机主的屏幕、输入、剪贴板或真实配对。
@@ -53,5 +56,7 @@ nice -n 19 .venv/apple/bin/python -IB scripts/check-handy-mobile-controls.py --a
 nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-40 --sessions-only lock
 nice -n 19 python3 -IB scripts/check-android-mac-lock.py --provider "$HANDY_BCPROV" --rc39
 nice -n 19 python3 -IB scripts/check-android-mac-lock.py --provider "$HANDY_BCPROV" --rc39 --covers
+nice -n 19 python3 -IB scripts/check-android-mac-lock.py --provider "$HANDY_BCPROV" --rc39 --clipboard
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15-link --rc15-40 --paste-only --paste-input
 nice -n 19 bash scripts/check-mac-entry.sh --login
 ```
