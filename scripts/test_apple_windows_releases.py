@@ -81,6 +81,13 @@ def test_login_guard_uses_only_the_reviewed_rc40_loopback(monkeypatch):
         '7e2e6fa25ec5d787ecaed3f36a1add7b2236fa29')
 
 
+@pytest.mark.parametrize('mode', ['keys', 'lock', 'login-guard', 'swift'])
+def test_apple101_pins_the_reviewed_rc41_endpoints(monkeypatch, mode):
+    assert select(monkeypatch, ['--rc15', '--rc15-41', '--sessions-only', mode],
+                  inherited={'HANDY_PC_RC37_KEYS': '1'}) == '103f8d186344376b3f4258682cb0a59c3c24bb1a'
+    assert (os.environ.get('HANDY_PC_RC37_KEYS') == '1') == (mode == 'keys')
+
+
 @pytest.mark.parametrize('rc', [32, 33, 34, 35, 37, 38, 40])
 @pytest.mark.parametrize('flags', [[], ['--paste-input']])
 def test_isolated_paste_selects_reviewed_source(monkeypatch, rc, flags):
@@ -313,6 +320,12 @@ def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, rc, sour
     ['--rc15-link', '--rc15-40', '--sessions-only', 'login-guard'],
     ['--rc15', '--rc15-40', '--sessions-only', 'keys'],
     ['--rc15', '--rc15-40', '--sessions-only', 'repeat'],
+    ['--rc15', '--rc15-41'],
+    ['--rc15', '--rc15-41', '--sessions-only', 'windows'],
+    ['--rc15', '--rc15-41', '--sessions-only', 'login-guard', '--input-only'],
+    ['--rc15', '--rc15-41', '--sessions-only', 'scroll'],
+    ['--rc15-link', '--rc15-41', '--low-load-interop'],
+    ['--rc15-link', '--rc15-41', '--paste-only'],
     ['--rc15', '--rc15-38', '--sessions-only', 'scroll'],
     ['--rc15-video-mobile', 'LAB', 'auto', '--rc15-40', '--prepared-motion'],
     ['--rc15-video-mobile', 'LAB', 'auto', '--rc15-40', '--prepared-motion', '--hidden-phone', '--hidden-pad'],

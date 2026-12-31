@@ -55,6 +55,7 @@ REVIEWED_015_RC35 = "e7193f5177af67b210ca00050ad8438272b1f190"
 REVIEWED_015_RC37 = "25462bc78f71d5b7926fbdcc079a0fbdde70a277"
 REVIEWED_015_RC38 = "8b882c861baacb807a3a0d91f9fdf4a2b4fae6fb"
 REVIEWED_015_RC40 = "7e2e6fa25ec5d787ecaed3f36a1add7b2236fa29"
+REVIEWED_015_RC41 = "103f8d186344376b3f4258682cb0a59c3c24bb1a"
 REVIEWED_MENU_FIX = "71364838631e0af13cfa1a422ba46152e693df16"
 # Only explicitly reviewed pins can be selected, even if new RCs appear remotely.
 REVIEWED_HOSTS = {
@@ -77,6 +78,7 @@ REVIEWED_HOSTS = {
     37: (REVIEWED_015_RC37, "Mac shortcuts, clipboard, Swift tab switching, motion and prepared video"),
     38: (REVIEWED_015_RC38, "ordinary desktop only: Swift tabs, hidden mobile link and paste"),
     40: (REVIEWED_015_RC40, "ordinary desktop, protected Mac viewer, mobile link, paste, synthetic page changes and hidden mobile video"),
+    41: (REVIEWED_015_RC41, "ordinary Swift tabs, shortcuts, protected Mac viewer or synthetic login refusal"),
 }
 REVIEWED_015_DISPLAY_PHASE = "cfbee367b9953d2fc1c2904776246363d657d993"
 ROOT = Path(__file__).resolve().parents[1]
@@ -225,7 +227,7 @@ def main():
                            help="W-031, fixed experimental peer and prepared mobile video only")
     parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "login-guard", "caret", "handoff", "presence", "clipboard", "selected", "motion", "onset", "video", "scroll", "repeat", "keys", "both"), const="both",
                         help="test isolated TLS desktops, clipboard, motion, keys, scroll or capture. "
-                             "login-guard checks the ordinary Apple client against a synthetic RC 40 login offer")
+                             "login-guard checks the ordinary Apple client against a synthetic RC 40/41 login offer")
     parser.add_argument("--display-clock", action="store_true",
                         help="publish synthetic video surfaces at 60 Hz independently of desktop sampling")
     parser.add_argument("--source-age-ms", type=int, choices=(3, 8, 13),
@@ -274,6 +276,8 @@ def main():
                         help="measure a single PyAV import during the release onset idle interval")
     args = parser.parse_args()
     host_rc = args.host_rc or 0
+    if host_rc == 41 and not (args.rc15 and args.sessions_only in ("keys", "lock", "login-guard", "swift")):
+        parser.error("--rc15-41 requires --rc15 --sessions-only keys, lock, login-guard or swift")
     product_clipboard = host_rc in (33, 34, 35, 37) and args.sessions_only == "clipboard"
     mobile_paste = args.rc15_link and args.paste_only and not args.sessions_only
     film = args.rc15_video or args.rc15_video_mobile
@@ -292,20 +296,20 @@ def main():
                                            and (args.rc15_video or args.hidden == "pad")):
         parser.error("--trial-rolling-refresh needs RC 35 prepared automatic video and a local sink")
     viewer = host_rc in (33, 35, 37) and args.rc15 and args.sessions_only in ("motion", "onset", "video")
-    switch_tabs = host_rc in (35, 37, 38, 40) and args.rc15 and args.sessions_only == "swift"
+    switch_tabs = host_rc in (35, 37, 38, 40, 41) and args.rc15 and args.sessions_only == "swift"
     ordinary_link = host_rc in (38, 40) and args.rc15_link and args.low_load_interop
     page_shift = host_rc == 40 and args.rc15 and args.sessions_only == "scroll"
-    # RC 40 is only the viewer here. The Swift host is an in-memory test
+    # Windows is only the viewer here. The Swift host is an in-memory test
     # with a loopback listener, no system login and no restart capability.
-    protected_mac = host_rc == 40 and args.rc15 and args.sessions_only == "lock"
+    protected_mac = host_rc in (40, 41) and args.rc15 and args.sessions_only == "lock"
     login_guard = args.sessions_only == "login-guard"
-    if login_guard and not (host_rc == 40 and args.rc15):
-        parser.error("--sessions-only login-guard requires --rc15 --rc15-40")
+    if login_guard and not (host_rc in (40, 41) and args.rc15):
+        parser.error("--sessions-only login-guard requires --rc15 with --rc15-40 or --rc15-41")
     if args.return_timing and (not ordinary_link or args.paste_only):
         parser.error("--return-timing requires RC 38/40 --rc15-link --low-load-interop without --paste-only")
     shortcut_keys = args.sessions_only == "keys"
-    if shortcut_keys and not (host_rc == 37 and args.rc15):
-        parser.error("--sessions-only keys requires --rc15 --rc15-37")
+    if shortcut_keys and not (host_rc in (37, 41) and args.rc15):
+        parser.error("--sessions-only keys requires --rc15 with --rc15-37 or --rc15-41")
     if host_rc >= 33 and not (mobile_paste or ordinary_link or (args.rc15 and product_clipboard)
                               or viewer or prepared_sender or switch_tabs or shortcut_keys or page_shift or protected_mac
                               or login_guard):
@@ -580,11 +584,11 @@ def main():
         from windows import office_server
 
         modules = [pc_synthetic_host, test_office_server, test_office_session_v3, office_server]
-        if reviewed in (REVIEWED_015_RC38, REVIEWED_015_RC40):
+        if reviewed in (REVIEWED_015_RC38, REVIEWED_015_RC40, REVIEWED_015_RC41):
             from windows import unattended
             modules.append(unattended)
             if office_server.OfficeReceiver.login_only is not False or office_server.OfficeReceiver.restart is not None:
-                raise RuntimeError("RC 38/40 tests require the ordinary synthetic desktop with no restart handler")
+                raise RuntimeError("RC 38/40/41 tests require the ordinary synthetic desktop with no restart handler")
         if local_files:
             from windows import file_permissions, file_grants, file_transfer
             modules.extend([file_permissions, file_grants, file_transfer])
@@ -736,6 +740,17 @@ def main():
                             "scripts/test_apple_loopback.py::test_mac_scroll_replay"]
             elif shortcut_keys:
                 sessions = ["scripts/test_apple_keyboard.py"]
+                if reviewed == REVIEWED_015_RC41:
+                    # Headless cases only, with fresh temporary books. Exclude
+                    # the native settings window and its real event loop.
+                    suite = peer / "tests/test_pc_shortcut_order.py"
+                    sessions.extend(f"{suite}::{case}" for case in (
+                        "test_titles_follow_target_and_wire_order",
+                        "test_auto_title_is_not_identity_or_user_text",
+                        "test_legacy_read_cancel_noop_failed_and_successful_migration",
+                        "test_reorder_rejects_stale_or_malformed_input_preserves_other_edits",
+                        "test_invalid_data_never_overwritten",
+                    ))
             elif args.sessions_only in ("swift", "windows"):
                 sessions += ["-k", f"test_{args.sessions_only}_switches"]
             elif login_guard:

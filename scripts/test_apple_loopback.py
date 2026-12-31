@@ -833,7 +833,7 @@ def rotated_loopback_context(folder):
 
 
 @pytest.mark.skipif(os.environ.get("HANDY_PC_LOGIN_GUARD_FIXTURE") != "1",
-                    reason="Use the isolated RC 40 login-guard fixture")
+                    reason="Use the isolated RC 40/41 login-guard fixture")
 @pytest.mark.parametrize("version", ["v3", "v4"])
 @pytest.mark.parametrize("phase", ["opening", "recovery"])
 def test_swift_login_boundary(service, monkeypatch, version, phase):
