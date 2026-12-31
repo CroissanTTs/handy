@@ -124,12 +124,59 @@ private enum ScrollReplay {
         else { throw Failure.mismatch(0, "retained") }
     }
 
+    private struct PageStep: Decodable {
+        let packets: [Data]
+        let pixels: String?
+    }
+
+    /// Feed the original Windows encoder fragments to the production decoder.
+    /// Each segment starts with a preview and a verified complete document.
+    private static func verifyPages(_ steps: [PageStep]) throws {
+        guard steps.count == 92, steps.dropFirst().allSatisfy({ $0.pixels != nil }),
+              let base = steps[1].pixels,
+              let final = steps.last?.pixels, final != base else { throw Failure.invalid }
+        let decoder = PCDecoder(dictionary: true)
+        var initial: CGImage?, previous: (CGImage, String)?
+        for (index, step) in steps.enumerated() {
+            try autoreleasepool {
+                guard ProcessInfo.processInfo.thermalState.rawValue < 2 else { throw Failure.thermal }
+                var frame: PCFrame?
+                for packet in step.packets {
+                    guard frame == nil, let byte = packet.first, let kind = OfficeWire.Kind(rawValue: byte),
+                          kind != .json, packet.count > 1, packet.count - 1 <= OfficeWire.mediaLimit
+                    else { throw Failure.invalid }
+                    frame = try decoder.decode(kind, packet.dropFirst())
+                }
+                guard let frame, Int(frame.sequence) == index + 1, frame.includesPixels,
+                      (frame.image.width, frame.image.height) == (1920, 1080)
+                else { throw Failure.mismatch(index, "incomplete page") }
+                if let (image, pixels) = previous, try digest(image, size: [1920, 1080]) != pixels {
+                    throw Failure.mismatch(index - 1, "mutated page")
+                }
+                if let pixels = step.pixels {
+                    guard try digest(frame.image, size: [1920, 1080]) == pixels else {
+                        throw Failure.mismatch(index, "document pixels")
+                    }
+                    previous = (frame.image, pixels)
+                    if index == 1 { initial = frame.image }
+                } else { previous = nil }
+            }
+        }
+        guard let initial, try digest(initial, size: [1920, 1080]) == base else {
+            throw Failure.mismatch(1, "retained document")
+        }
+    }
+
     static func main() {
         do {
             let args = CommandLine.arguments
-            guard args.count == 2 || (args.count == 3 && args[2] == "--repeat") else { throw Failure.invalid }
+            guard args.count == 2 || (args.count == 3 && ["--repeat", "--pages"].contains(args[2]))
+            else { throw Failure.invalid }
             let input = try Data(contentsOf: URL(fileURLWithPath: args[1]))
-            if args.count == 3 { try verifyRepeated(JSONDecoder().decode(Repeated.self, from: input)) }
+            if args.count == 3 && args[2] == "--pages" {
+                try verifyPages(JSONDecoder().decode([PageStep].self, from: input))
+            }
+            else if args.count == 3 { try verifyRepeated(JSONDecoder().decode(Repeated.self, from: input)) }
             else { try verify(JSONDecoder().decode(Fixture.self, from: input)) }
         } catch {
             fputs("Desktop replay failed: \(error)\n", stderr)

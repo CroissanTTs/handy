@@ -706,9 +706,14 @@ nice -n 19 .venv/apple/bin/python -IB scripts/check-mobile-layout.py --sessions-
 nice -n 19 .venv/apple/bin/python -IB scripts/check-mobile-layout.py --motion-only
 nice -n 19 .venv/apple/bin/python -IB scripts/check-mobile-layout.py --link
 nice -n 19 .venv/apple/bin/python -IB scripts/check-mobile-layout.py --link --suspend-only
-nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15-link --rc15-38 --low-load-interop
-nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15-link --rc15-38 --low-load-interop --return-timing
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15-link --rc15-40 --low-load-interop
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15-link --rc15-40 --low-load-interop --return-timing
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15-link --rc15-40 --paste-only --paste-input
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-40 --sessions-only swift
+nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc15-40 --sessions-only scroll
 ```
+
+Windows RC 40 固定为 `7e2e6fa`。仅使用临时目录中的普通合成桌面，编解码单工作线程，不调用系统登录或重启处理。前四条 Windows 命令也可单独换用 `--rc15-38` 校验旧版。最后一条只用于 RC 40 的七组翻页。每组从预览和校正图开始，再回放 90 帧，每次滚动 8 像素。每帧必须保持无损图块，Apple 解码后的 RGB 必须与原图一致。另检查上一帧和最初校正图的内容。时钟和确认均为合成值，不测实际帧率。
 
 `--suspend-only` 只暂停这次创建的隐藏 Catalyst 客户端。等到它保留画面、放开输入并进入后台后，用进程信号分别模拟手机挂起 5 秒、平板挂起 17 秒。测试主机、回环转发与正常的 15 秒闲置期限保持运行。前者要求复用两条现有流，后者要求恰好重开一对画面与输入流。两种都要求只配对一次、暂停期间采样为零，旧手势不生效。输出的 `suspended` 分别记录返回回调、第一张新图和恢复输入距回前台的毫秒数。进程暂停无法模拟移动系统的全部行为。
 

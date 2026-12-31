@@ -56,16 +56,22 @@ def test_isolated_session_selects_correct_peer(monkeypatch, rc, mode):
     assert (os.environ.get('HANDY_PC_RC37_KEYS') == '1') == (mode == 'keys')
 
 
+@pytest.mark.parametrize('rc', [38, 40])
 @pytest.mark.parametrize('args', [
     ['--rc15-link', '--low-load-interop'],
     ['--rc15-link', '--low-load-interop', '--return-timing'],
     ['--rc15', '--sessions-only', 'swift'],
 ])
-def test_rc38_ordinary_resume_selects_only_the_reviewed_peer(monkeypatch, args):
-    assert select(monkeypatch, args + ['--rc15-38']) == runner['REVIEWED_015_RC38']
+def test_ordinary_resume_selects_only_the_reviewed_peer(monkeypatch, args, rc):
+    assert select(monkeypatch, args + [f'--rc15-{rc}']) == runner[f'REVIEWED_015_RC{rc}']
 
 
-@pytest.mark.parametrize('rc', [32, 33, 34, 35, 37, 38])
+def test_page_shift_uses_the_exact_reviewed_rc40_encoder(monkeypatch):
+    assert select(monkeypatch, ['--rc15', '--rc15-40', '--sessions-only', 'scroll']) == (
+        '7e2e6fa25ec5d787ecaed3f36a1add7b2236fa29')
+
+
+@pytest.mark.parametrize('rc', [32, 33, 34, 35, 37, 38, 40])
 @pytest.mark.parametrize('flags', [[], ['--paste-input']])
 def test_isolated_paste_selects_reviewed_source(monkeypatch, rc, flags):
     args = ['--rc15-link', f'--rc15-{rc}', '--paste-only', *flags]
@@ -269,6 +275,18 @@ def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, rc, sour
     ['--rc15', '--rc15-38', '--sessions-only', 'windows'],
     ['--rc15', '--rc15-38', '--sessions-only', 'keys'],
     ['--rc15-video-mobile', 'LAB', 'auto', '--rc15-38', '--prepared-motion'],
+    ['--rc15-link', '--rc15-39', '--low-load-interop'],
+    ['--rc15', '--rc15-40'],
+    ['--rc15', '--rc15-40', '--low-load-interop'],
+    ['--rc15-link', '--rc15-40'],
+    ['--rc15-link', '--rc15-40', '--low-load-interop', '--return-timing', '--paste-only'],
+    ['--rc15', '--rc15-40', '--sessions-only', 'swift', '--return-timing'],
+    ['--rc15', '--rc15-40', '--sessions-only', 'windows'],
+    ['--rc15', '--rc15-40', '--sessions-only', 'lock'],
+    ['--rc15', '--rc15-40', '--sessions-only', 'keys'],
+    ['--rc15', '--rc15-40', '--sessions-only', 'repeat'],
+    ['--rc15', '--rc15-38', '--sessions-only', 'scroll'],
+    ['--rc15-video-mobile', 'LAB', 'auto', '--rc15-40', '--prepared-motion'],
     ['--rc15', '--rc15-31', '--rc15-32'],
     ['--rc15-link', '--rc15-31', '--paste-only', '--paste-input'],
     ['--rc15-link', '--rc15-32', '--paste-input'],

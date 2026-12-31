@@ -1,5 +1,6 @@
 """Replay the reviewed Windows desktop packets with the actual Apple desktop decoder."""
 import base64
+from contextlib import closing
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -31,6 +32,63 @@ def initial_tiles(image, delta):
 
 def encode(blob):
     return base64.b64encode(blob).decode('ascii')
+
+
+def verify_page_shifts(peer):
+    """Match RC 40's seven generated page jumps. No GUI, real capture or OS input."""
+    from PIL import Image, ImageDraw
+    from windows import office_adaptive, office_delta, office_video
+    for module in (office_adaptive, office_delta, office_video):
+        if peer not in Path(module.__file__).resolve().parents:
+            raise ValueError('Expected the pinned RC 40 encoder')
+    # Same scene as tests/pc_performance_smoke.py, without its Tk viewer.
+    page = Image.new('RGB', (1920, 2160), '#121d30')
+    draw = ImageDraw.Draw(page)
+    for row in range(96):
+        draw.text((80, 24 * row), f'{row:03d}   ' + 'Handy   Adaptive desktop    0123456789    ' * 5,
+                  fill=('#e0e6f1' if row % 2 else '#8ad1cf'))
+    base = page.crop((0, 0, 1920, 1080))
+    binary, fixture = peer / 'replay', peer / 'page.json'
+    subprocess.run([*compiler('macosx', 'macos14.0'), *sorted(CORE.glob('*.swift')),
+                    LAB/'ScrollReplay.swift', '-o', binary], check=True)
+    for offset in (168, 528, 808, 1040, 360, 712, 32):
+        policy = office_adaptive.AdaptivePolicy(pc_cadence=True)
+        steps = []
+        with closing(office_adaptive.AdaptiveEncoder(policy=policy, enable_video=True)) as codec:
+            codec.pc_cadence = codec.pc_tiles = codec.dict_tiles = True
+            codec.configure_strategy('auto', 4096)
+
+            def frame(image, now):
+                packets = codec.encode(image, (0, 0, False), now=now)
+                if not packets or any(kind not in (b'V', b'F', b'H') for kind, body in packets):
+                    raise ValueError('Missing page packets')
+                kind = packets[-1][0]
+                size = sum(len(body) + 5 for _, body in packets)
+                policy.sent(codec.sequence, size, now=now, preview=kind == b'V', video=kind == b'H')
+                policy.drained(size, .001)
+                if not policy.ack(codec.sequence, now=now+.004):
+                    raise ValueError('Missing synthetic page acknowledgment')
+                pixels = None if codec.lossy else sha256(image.tobytes()).hexdigest()
+                steps.append(dict(packets=[encode(tag + body) for tag, body in packets], pixels=pixels))
+                return kind, size
+
+            if frame(base, 0)[0] != b'V':
+                raise ValueError('Missing page preview')
+            if frame(base, .5)[0] != b'F' or codec.lossy:
+                raise ValueError('Expected an exact base before jumping')
+            motion_bytes = 0
+            for i in range(90):
+                top = (offset + i * 8) % 1080
+                image = page.crop((0, top, 1920, 1080 + top))
+                kind, size = frame(image, 4 + i / 60)
+                if kind != b'F' or codec.lossy:
+                    raise ValueError(f'Expected lossless tiles at offset {offset}, step {i}')
+                motion_bytes += size
+        fixture.write_text(json.dumps(steps))
+        subprocess.run([binary, fixture, '--pages'], check=True, timeout=60)
+        print(f'RC 40 page {offset}: {motion_bytes} bytes, 0 video, 90/90 exact, '
+              'final and retained RGB verified', flush=True)
+    return 0
 
 
 def verify_repeat(peer):
