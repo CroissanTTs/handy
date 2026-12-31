@@ -510,6 +510,23 @@ final class HiddenLink {
         guard !reopened.isParked, reopened.recovery == nil, reopened.code == nil,
               reopened.desktopZoom == savedView,
               !pauses || reopened.frame?.sequence != previousFrame else { throw LabError.invalid }
+        if !windows && env["LAB_PARK_TEST"] == "1" {
+            let stale = reopened.routedInput, before = reopened.inputGeneration
+            workspace.sceneChanged(.inactive)
+            workspace.sceneChanged(.background)
+            try await Task.sleep(nanoseconds: 450_000_000)
+            guard pauses, reopened.isParked, reopened.frame == nil, !reopened.canInput,
+                  reopened.pausedPicture?.zoom == savedView else { throw LabError.invalid }
+            try Data().write(to: folder.appendingPathComponent("leave"), options: .atomic)
+            try await wait("suspended", 48) {
+                FileManager.default.fileExists(atPath: folder.appendingPathComponent("continued").path)
+            }
+            workspace.sceneChanged(.inactive)
+            try await measureReturn("suspended", to: reopened) { workspace.sceneChanged(.active) }
+            guard reopened.inputGeneration != before, !reopened.isParked, reopened.code == nil,
+                  reopened.pausedPicture == nil, reopened.desktopZoom == savedView else { throw LabError.invalid }
+            stale(.text("stale after suspension"))
+        }
         reopened.zoomFromTouch(DesktopZoom(), generation: reopened.inputGeneration)
         try await marker(1, in: another)
         try await click(1, reopened, in: another)

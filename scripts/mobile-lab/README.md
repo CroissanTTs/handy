@@ -705,9 +705,14 @@ nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc
 nice -n 19 .venv/apple/bin/python -IB scripts/check-mobile-layout.py --sessions-only
 nice -n 19 .venv/apple/bin/python -IB scripts/check-mobile-layout.py --motion-only
 nice -n 19 .venv/apple/bin/python -IB scripts/check-mobile-layout.py --link
+nice -n 19 .venv/apple/bin/python -IB scripts/check-mobile-layout.py --link --suspend-only
 nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15-link --rc15-38 --low-load-interop
 nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15-link --rc15-38 --low-load-interop --return-timing
 ```
+
+`--suspend-only` 只暂停这次创建的隐藏 Catalyst 客户端。等到它保留画面、放开输入并进入后台后，用进程信号分别模拟手机挂起 5 秒、平板挂起 17 秒。测试主机、回环转发与正常的 15 秒闲置期限保持运行。前者要求复用两条现有流，后者要求恰好重开一对画面与输入流。两种都要求只配对一次、暂停期间采样为零，旧手势不生效。输出的 `suspended` 分别记录返回回调、第一张新图和恢复输入距回前台的毫秒数。进程暂停无法模拟移动系统的全部行为。
+
+要单独检验原生场景通知，在前文已经建好并安装实验包的专用模拟器上，将 `phone link` 或 `pad link` 加上 `--app-return`。该选项用系统设置覆盖实验应用，收到真实后台回调后等待 15 秒，再打开同一应用，不操作设置。只允许同一台专用模拟器和原进程继续运行。输出 `app_return`，含离开时长、收到新图、开放输入和模型图层显示的毫秒数。这一项专测原连接可用的路径，若系统已挂起进程且连接超时，不能记作原连接通过。后续主动断网重连另算。原生验证会启动模拟器中的其他进程，负载高时不运行。
 
 Android RC 39 使用 Windows 分支 `8b882c8` 中的 20 个传输与输入类，只有 `OfficeConnection` 相对 RC 38 有改动。仅连接 Mac 合成接收端。使用本机 JDK 21、FFmpeg 和下文锁定摘要的依赖。把 `$provider` 指向本机已准备的 jar。无需启动 Android 模拟器、系统登录服务或重启操作。
 

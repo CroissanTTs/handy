@@ -3,6 +3,7 @@ import asyncio
 import fcntl
 import os
 from pathlib import Path
+import signal
 import tempfile
 from uuid import uuid4
 
@@ -15,15 +16,16 @@ SIZES = {'phone': [[402, 778], [750, 382]], 'pad': [[834, 1153], [1210, 777]]}
 RETURNS = ('approval', 'opening', 'overlay', 'foreground', 'tab')
 
 
-def return_times(client):
+def return_times(client, *, suspended=0):
     def valid(n):
         return type(n) is int and 0 <= n <= 21_000_000
 
     samples, focus = client.get('returnUS'), client.get('focusUS')
-    if not valid(focus) or type(samples) is not dict or set(samples) != set(RETURNS):
+    keys = RETURNS + (('suspended',) if suspended else ())
+    if not valid(focus) or type(samples) is not dict or set(samples) != set(keys):
         raise ValueError('missing desktop return samples')
     rows = []
-    for key in RETURNS:
+    for key in keys:
         row = samples[key]
         if (type(row) is not list or len(row) != 3 or not all(map(valid, row))
                 or row[2] < max(row[:2])):
@@ -32,16 +34,20 @@ def return_times(client):
     return f'Return ms (synchronous/frame/input) focus={focus / 1000:.2f} ' + ' '.join(rows)
 
 
-def check_evidence(shape, host, client, transports, platform='macos'):
-    timings = return_times(client)
-    # Pair once, then a display/input pair for each of three sessions.
-    counts = dict(reviews=1, pairs=1, streams=3, texts=3, clicks=3, incorrect=0)
+def check_evidence(shape, host, client, transports, platform='macos', *, suspended=0):
+    if suspended not in (0, 5, 17) or (suspended and platform != 'macos'):
+        raise ValueError('unsupported suspension case')
+    timings = return_times(client, suspended=suspended)
+    # Pair once. Only the expired session needs another display/input pair.
+    expired = int(suspended == 17)
+    counts = dict(reviews=1, pairs=1, streams=3+expired, texts=3, clicks=3, incorrect=0)
     if platform == 'macos':
         count = host.get('pauses')
-        if (type(count) is not int or count not in (3, 4) or host.get('resumes') != count
+        expected = (4, 5) if suspended else (3, 4)
+        if (type(count) is not int or count not in expected or host.get('resumes') != count-expired
                 or host.get('paused_samples') != 0 or client.get('displayPause') is not True):
             raise ValueError('missing pause or capture continued while parked')
-    if (shape not in SIZES or transports != 7 or not host.get('ack')
+    if (shape not in SIZES or transports != 1+2*counts['streams'] or not host.get('ack')
             or any(host.get(k) != v for k, v in counts.items())
             or platform not in ('macos', 'windows') or client.get('platform') != platform
             or client.get('runtime') != 'hidden-catalyst' or client.get('case') != shape
@@ -63,7 +69,21 @@ async def finish(process):
         await process.wait()
 
 
-async def measure(folder, binary, case, shape, rtt, kbps, *, paste=False, bound=False, sentence=False, join=False):
+async def suspend_client(client, marker, seconds):
+    """Freeze our own disposable child only. Keep its host and loopback bridge running."""
+    if client.returncode is not None or seconds not in (5, 17):
+        raise RuntimeError('missing private test client or invalid suspension')
+    client.send_signal(signal.SIGSTOP)
+    try:
+        await asyncio.sleep(seconds)
+    finally:
+        if client.returncode is None:
+            client.send_signal(signal.SIGCONT)
+    marker.touch()
+
+
+async def measure(folder, binary, case, shape, rtt, kbps, *, paste=False, bound=False, sentence=False,
+                  join=False, suspended=0):
     nonce = str(uuid4())
     client = None
     lab = dict(os.environ, LAB_PASTE_BOUND=str(int(bound)), LAB_PASTE_JOIN=str(int(join)),
@@ -72,16 +92,26 @@ async def measure(folder, binary, case, shape, rtt, kbps, *, paste=False, bound=
                                                 *(['--paste'] if paste else []), env=lab)
     try:
         listener = await rendezvous(host, case)
-        async with Bridge(listener['port'], rtt, kbps) as bridge:
+        async with Bridge(listener['port'], rtt, kbps, suspension=suspended == 17) as bridge:
             env = dict(lab, LAB_NONCE=nonce, LAB_LEAF=listener['leaf'], LAB_PORT=str(bridge.local),
+                       LAB_PARK_TEST=str(int(bool(suspended))),
                        LAB_CASE=shape, LAB_RUN=str(case), LAB_WINDOWS='0', LAB_PASTE=str(int(paste)))
             client = await asyncio.create_subprocess_exec(binary, env=env)
+
+            async def park():
+                if len(bridge.writers) != 4:
+                    raise RuntimeError('expected a live desktop and input stream before suspension')
+                await suspend_client(client, case/nonce/'continued', suspended)
+
             # The same nonce proof and the same two-stream interruption as the simulator.
-            pending = asyncio.create_task(collect(host, case, case/nonce, bridge, 'link', paste=paste))
+            pending = asyncio.create_task(collect(host, case, case/nonce, bridge, 'link', paste=paste,
+                                                   switch_app=park if suspended else None))
             try:
-                if await asyncio.wait_for(client.wait(), timeout=55):
-                    raise RuntimeError('hidden client stopped')
-                payload = await pending
+                async def wait_for_client():
+                    if await client.wait():
+                        raise RuntimeError('hidden client stopped')
+
+                _, payload = await asyncio.wait_for(asyncio.gather(wait_for_client(), pending), timeout=55)
             finally:
                 pending.cancel()
                 await asyncio.gather(pending, return_exceptions=True)
@@ -110,10 +140,10 @@ async def measure(folder, binary, case, shape, rtt, kbps, *, paste=False, bound=
                              f'changed counters {different}')
         print(f'Hidden {shape} / Mac: resumed, {mirrored} automatic writes, joined={join}, 2 confirmed pastes, 1 rejected, exactly 2 Command+V chords', flush=True)
         return
-    print(check_evidence(shape, host, payload, bridge.count), flush=True)
+    print(check_evidence(shape, host, payload, bridge.count, suspended=suspended), flush=True)
     print('Full preview packet sizes (bytes)', [size for _, size, kind in host['packets'] if kind == 'V'], flush=True)
     print(f'Hidden Catalyst {shape} layout {rtt} ms / {kbps} kbps passed, '
-          f'one approval, three sessions, three clicks, three texts, no extra input, '
+          f'one approval, {host["streams"]} sessions, three clicks, three texts, no extra input, '
           f'{host["pauses"]} display pauses, zero samples while paused', flush=True)
 
 
@@ -138,7 +168,7 @@ def cases(paste_only):
                     yield rtt, kbps, 'pad', bound, True, join
 
 
-def run_suite(binary, *, paste_only=False):
+def run_suite(binary, *, paste_only=False, suspend_only=False):
     from field_source import native_assets
     tmp = ROOT/'.tmp'
     tmp.mkdir(exist_ok=True)
@@ -150,6 +180,11 @@ def run_suite(binary, *, paste_only=False):
             folder = check_output_dir(directory)
             native_assets(folder)
             mac(folder)
+            if suspend_only:
+                for shape, seconds in [('phone', 5), ('pad', 17)]:
+                    with tempfile.TemporaryDirectory(dir=folder, prefix='case-') as case:
+                        asyncio.run(measure(folder, binary, Path(case), shape, 4, 10000, suspended=seconds))
+                return
             for rtt, kbps, shape, bound, sentence, join in cases(paste_only):
                 with tempfile.TemporaryDirectory(dir=folder, prefix='case-') as case:
                     asyncio.run(measure(folder, binary, Path(case), shape, rtt, kbps,

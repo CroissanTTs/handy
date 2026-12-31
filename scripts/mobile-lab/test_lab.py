@@ -5,6 +5,81 @@ from measures import LinkClock, percentile, report, validate, packet_window, liv
 
 
 class Measurements(unittest.TestCase):
+    def test_app_switch_is_bound_to_the_same_simulator_and_process(self):
+        import asyncio
+        from pathlib import Path
+        import tempfile
+        from unittest.mock import AsyncMock, Mock, patch
+        from run import BUNDLE, return_from_simulator_app
+
+        def launched(message):
+            return Mock(returncode=0, communicate=AsyncMock(return_value=(message.encode(), None)))
+
+        original = BUNDLE + ': 123'
+        with tempfile.TemporaryDirectory() as tmp, patch('run.active_peer') as peer, \
+                patch('run.asyncio.create_subprocess_exec') as spawn, patch('run.asyncio.sleep'):
+            folder = Path(tmp)
+            (folder/'away').touch()
+            def exercise():
+                asyncio.run(return_from_simulator_app(folder, 'private', folder, original))
+
+            peer.return_value = ('other',)
+            with self.assertRaisesRegex(RuntimeError, 'Simulator changed'):
+                exercise()
+            spawn.assert_not_called()
+            peer.side_effect = [('private',), ('other',)]
+            spawn.side_effect = [launched('settings')]
+            with self.assertRaisesRegex(RuntimeError, 'Simulator changed'):
+                exercise()
+            self.assertEqual(spawn.call_count, 1)
+            peer.side_effect = None
+            peer.return_value = ('private',)
+            spawn.side_effect = [launched('settings'), launched(BUNDLE + ': 124')]
+            with self.assertRaisesRegex(RuntimeError, 'relaunched'):
+                exercise()
+            spawn.side_effect = [launched('settings'), launched(original)]
+            exercise()
+            self.assertEqual([c.args[3:] for c in spawn.call_args_list[-2:]],
+                             [('private', 'com.apple.Preferences'), ('private', BUNDLE)])
+
+    def test_cancelled_suspension_resumes_only_its_own_test_child(self):
+        import asyncio
+        import signal
+        from unittest.mock import Mock, call, patch
+        from hidden import suspend_client
+        client = Mock(returncode=None)
+        marker = Mock()
+        with patch('hidden.asyncio.sleep', side_effect=asyncio.CancelledError):
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(suspend_client(client, marker, 17))
+        self.assertEqual(client.send_signal.call_args_list, [call(signal.SIGSTOP), call(signal.SIGCONT)])
+        marker.touch.assert_not_called()
+        client.reset_mock()
+        client.returncode = 0
+        with self.assertRaises(RuntimeError):
+            asyncio.run(suspend_client(client, marker, 5))
+        client.send_signal.assert_not_called()
+
+    def test_simulator_return_needs_a_new_picture_and_a_single_media_pause(self):
+        from run import app_return_report, run
+        host = dict(pauses=1, resumes=1, paused_samples=0)
+        app = dict(app_return=[10, 25.2, 25.32], accepted=[9, 25.3, 27],
+                   sequences=[8, 9, 1], layers=[[25.24, 8], [25.33, 9], [27.01, 1]])
+        self.assertEqual(app_return_report(host, app), dict(away_ms=15200, picture_ms=100,
+                                                            input_ms=120, layer_ms=130))
+        for change in [dict(pauses=0), dict(pauses=2), dict(resumes=0), dict(paused_samples=1)]:
+            with self.assertRaises(ValueError):
+                app_return_report(dict(host, **change), app)
+        for change in [dict(app_return=[10, 10.2, 10.3]), dict(app_return=[10, 25.2, 25.25]),
+                       dict(app_return=[10, float('nan'), 26]), dict(accepted=[9, 14, 25.3]),
+                       dict(sequences=[8, 8, 1]), dict(layers=[[25.32, 8], [27.01, 1]]),
+                       dict(layers=[[25.21, 9]]), dict(layers=[])]:
+            with self.assertRaises(ValueError):
+                app_return_report(host, dict(app, **change))
+        for case in ('new', 'window', 'dispose', 'full60'):
+            with self.assertRaises(ValueError):
+                run(None, 'phone', case, app_return=True)
+
     def test_synthetic_periodic_idr_is_independent_of_wire_reset_and_header_bytes(self):
         from measures import synthetic_idr
         # A reset starts a new canvas. Later IDRs may reuse that same canvas.
@@ -1351,6 +1426,18 @@ class Measurements(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_evidence('phone', host, dict(client, displayPause=False), 7)
         check_evidence('phone', host, client, 7)
+        parked = dict(client, returnUS=dict(client['returnUS'], suspended=[130, 900, 1100]))
+        live = dict(host, pauses=4, resumes=4)
+        cold = dict(live, streams=4, resumes=3)
+        self.assertIn('suspended=', check_evidence('phone', live, parked, 7, suspended=5))
+        self.assertIn('suspended=', check_evidence('phone', cold, parked, 9, suspended=17))
+        for report, sample, links, seconds in [
+                (live, client, 7, 5), (live, parked, 7, 17), (cold, parked, 7, 17),
+                (cold, parked, 9, 5), (cold, parked, 9, 18), (cold, parked, 9, 0),
+                (dict(cold, resumes=4), parked, 9, 17), (dict(cold, pairs=2), parked, 9, 17),
+                (dict(cold, paused_samples=1), parked, 9, 17), (live, parked, 7, 0)]:
+            with self.assertRaises(ValueError):
+                check_evidence('phone', report, sample, links, suspended=seconds)
         with self.assertRaises(ValueError):
             check_evidence('phone', host, dict(client, background=False), 7)
         check_evidence('phone', host, dict(client, platform='windows'), 7, platform='windows')

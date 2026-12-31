@@ -52,7 +52,7 @@ async def coupled(*directions):
 
 
 class Bridge:
-    def __init__(self, port, rtt, kbps):
+    def __init__(self, port, rtt, kbps, *, suspension=False):
         if not 1024 < port < 65536:
             raise ValueError('invalid local test port')
         self.port = port
@@ -62,6 +62,9 @@ class Bridge:
         self.tasks = set()
         self.writers = set()
         self.count = 0
+        # The suspension case can reopen one final display/input pair after
+        # the idle peer has released its previous session.
+        self.connection_limit = 9 if suspension else 8
         self.failed = False
 
     async def __aenter__(self):
@@ -83,7 +86,7 @@ class Bridge:
 
     async def pair(self, client, out):
         self.count += 1
-        if self.count > 8:
+        if self.count > self.connection_limit:
             out.close()
             self.failed = True
             return

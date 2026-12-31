@@ -139,6 +139,10 @@ private final class Probe: ObservableObject {
     var sequences: [UInt32] = []
     private let checkStop = ProcessInfo.processInfo.environment["LAB_MARK_STOP"] == "1"
     private var terminal: [UInt32] = []
+    private let checkAppReturn = ProcessInfo.processInfo.environment["LAB_APP_RETURN"] == "1"
+    private var leaving = false
+    private var awayAt: Double?
+    private var activeAt: Double?
     var clickSent: [Double] = []
     var arrivals: [Double] = []
     var verified: [Double] = []
@@ -211,6 +215,43 @@ private final class Probe: ObservableObject {
             guard labClock() < end, !badFrame else { throw LabError.invalid }
             try await Task.sleep(nanoseconds: ms*1_000_000)
         }
+    }
+
+    func activity(_ phase: ScenePhase) {
+        let started = labClock()
+        if leaving, phase == .active, awayAt != nil, activeAt == nil { activeAt = started }
+        remote.sceneChanged(phase)
+        if leaving, phase == .background, awayAt == nil {
+            guard remote.isParked, !remote.canInput, remote.frame == nil,
+                  let still = remote.pausedPicture, still.image === lastLinkImage,
+                  (try? Data().write(to: directory.appendingPathComponent("away"), options: .atomic)) != nil
+            else { badFrame = true; return }
+            awayAt = started
+        }
+    }
+
+    // Use actual simulator scene callbacks. The later transport interruption
+    // remains separate, so a quiet reconnect cannot pass as a live return.
+    private func checkReturn(zoom: DesktopZoom) async throws -> [Double] {
+        guard let layerSamples, remote.features?.canPauseDisplay == true,
+              let previous = remote.frame?.image else { throw LabError.invalid }
+        let old = remote.routedInput, generation = remote.inputGeneration
+        leaving = true
+        defer { leaving = false }
+        try Data().write(to: directory.appendingPathComponent("leave"), options: .atomic)
+        try await wait("return to app", limit: 42, ms: 5) {
+            self.activeAt != nil && self.remote.canInput && self.remote.frame?.image !== previous
+        }
+        let input = labClock()
+        guard let awayAt, let activeAt, remote.inputGeneration != generation,
+              remote.pausedPicture == nil, remote.desktopZoom == zoom,
+              remote.frame != nil, !remote.needsResume, remote.recovery == nil,
+              let index = delivered.firstIndex(where: { $0 >= activeAt }) else { throw LabError.invalid }
+        old(.text("stale app gesture"))
+        try await wait("return layer", limit: 4) {
+            layerSamples.samples.contains { $0[0] >= self.delivered[index] && $0[1] == Double(self.sequences[index]) }
+        }
+        return [awayAt, activeAt, input]
     }
 
     func receive(_ frame: PCFrame) {
@@ -364,6 +405,7 @@ private final class Probe: ObservableObject {
                 let zoom = DesktopZoom(scale: 2, center: CGPoint(x: 0.43, y: 0.56))
                 remote.zoomFromTouch(zoom, generation: remote.inputGeneration)
                 guard remote.desktopZoom == zoom else { throw LabError.invalid }
+                if checkAppReturn { payload["app_return"] = try await checkReturn(zoom: zoom) }
                 let old = remote.inputGeneration
                 let previous = remote.routedInput
                 try Data().write(to: directory.appendingPathComponent("interrupt"), options: .atomic)
@@ -464,9 +506,9 @@ private struct MobileProbe: App {
     var body: some Scene {
         WindowGroup {
             ProbeView(probe: probe, remote: probe.remote)
-                .onChange(of: phase) { active in probe.remote.sceneActivity(active == .active) }
+                .onChange(of: phase) { active in probe.activity(active) }
                 .task {
-                    probe.remote.sceneActivity(phase == .active)
+                    probe.activity(phase)
                     await probe.run()
                 }
         }

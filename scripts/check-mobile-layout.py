@@ -26,10 +26,12 @@ def main():
     suite.add_argument("--names-only", action="store_true", help="relaunch with a synthetic paired device list")
     parser.add_argument("--home-samples", type=Path,
                         help="render synthetic home, tablet session, --zoom-only or --keys-only views under .tmp")
-    parser.add_argument("--paste-only", action="store_true", help="test mobile Paste to an in-memory Mac peer")
+    link_modes = parser.add_mutually_exclusive_group()
+    link_modes.add_argument("--paste-only", action="store_true", help="test mobile Paste to an in-memory Mac peer")
+    link_modes.add_argument("--suspend-only", action="store_true", help="pause the private client for 5 and 17 seconds")
     args = parser.parse_args()
-    if args.paste_only and not args.link:
-        parser.error("--paste-only requires --link")
+    if (args.paste_only or args.suspend_only) and not args.link:
+        parser.error("--paste-only and --suspend-only require --link")
     if args.link and (args.keyboard_headers_only or args.pointer_only or args.motion_only or args.sessions_only or args.zoom_only or args.home_only or args.tablet_only or args.keys_only
                       or args.names_only or args.appearance_only or args.home_samples):
         parser.error("run network and layout fixtures separately")
@@ -52,7 +54,7 @@ def main():
     with catalyst(link=args.link) as binary:
         if args.link:
             from hidden import run_suite
-            run_suite(binary, paste_only=args.paste_only)
+            run_suite(binary, paste_only=args.paste_only, suspend_only=args.suspend_only)
             return
         if args.keyboard_headers_only:
             for buttons in (["--ios15-layout"], []):

@@ -3,6 +3,7 @@ import argparse
 import asyncio
 import fcntl
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -101,7 +102,63 @@ async def rendezvous(host, folder):
     raise RuntimeError('listener startup timeout')
 
 
-async def collect(host, folder, mobile, bridge, scene, *, paste=False):
+async def return_from_simulator_app(path, device, mobile, launch):
+    """Switch only the private test simulator. Keep forwarding TLS during both launches."""
+    async def foreground(bundle):
+        if active_peer(path)[0] != device:
+            raise RuntimeError('Simulator changed during the run')
+        process = await asyncio.create_subprocess_exec('xcrun', 'simctl', 'launch', device, bundle,
+                                                       stdout=asyncio.subprocess.PIPE)
+        try:
+            output, _ = await asyncio.wait_for(process.communicate(), timeout=10)
+        except asyncio.TimeoutError:
+            if process.returncode is None:
+                process.kill()
+            await process.wait()
+            raise
+        if process.returncode:
+            raise RuntimeError('Simulator application switch failed')
+        return output.decode().strip()
+
+    # No interaction with Settings. It only covers the test window.
+    await foreground('com.apple.Preferences')
+    for _ in range(160):
+        if (mobile/'away').is_file():
+            break
+        await asyncio.sleep(.05)
+    else:
+        raise RuntimeError('Missing real background and retained-picture evidence')
+    await asyncio.sleep(15)
+    if not launch.startswith(BUNDLE + ': ') or not launch.split(': ')[-1].isdigit():
+        raise RuntimeError('Missing original simulator process')
+    if await foreground(BUNDLE) != launch:
+        raise RuntimeError('Application relaunched instead of resuming')
+
+
+def app_return_report(host, app):
+    """Reject stale pictures, another login or a quiet disconnect during a real scene change."""
+    if any(type(host.get(k)) is not int or host[k] != v for k, v in
+           [('pauses', 1), ('resumes', 1), ('paused_samples', 0)]):
+        raise ValueError('Expected exactly one display pause with zero samples')
+    times = app.get('app_return')
+    if not isinstance(times, list) or len(times) != 3 or not all(
+            type(t) in (int, float) and math.isfinite(t) for t in times):
+        raise ValueError('Missing simulator scene timing')
+    away, active, enabled = times
+    frames, sequences = app['accepted'], app['sequences']
+    i = next((n for n, at in enumerate(frames) if at >= active), None)
+    if (not i or len(frames) != len(sequences) or not 15 <= active-away <= 40
+            or not frames[i-1] <= away < active <= frames[i] <= enabled
+            or sequences[i-1] == sequences[i]):
+        raise ValueError('Did not receive a new image before enabling input')
+    layer = next((t for t, seq in app['layers'] if seq == sequences[i] and t >= frames[i]), None)
+    if layer is None or not math.isfinite(layer) or not active <= layer <= enabled+4:
+        raise ValueError('First returning picture was not observed on the view layer')
+    return dict(away_ms=round(1000*(active-away), 2), picture_ms=round(1000*(frames[i]-active), 2),
+                input_ms=round(1000*(enabled-active), 2), layer_ms=round(1000*(layer-active), 2))
+
+
+async def collect(host, folder, mobile, bridge, scene, *, paste=False, switch_app=None):
     checked = dropped = False
     until = monotonic()+CASES[scene][0]+55
     while monotonic() < until and host.returncode is None:
@@ -112,6 +169,9 @@ async def collect(host, folder, mobile, bridge, scene, *, paste=False):
             (folder/'writing').write_bytes(proof)
             (folder/'writing').rename(folder/'proof')
             checked = True
+        if switch_app is not None and (mobile/'leave').is_file():
+            await switch_app()
+            switch_app = None
         if scene == 'link' and not dropped and (mobile/'interrupt').is_file():
             if len(bridge.writers) != 4:
                 raise RuntimeError('expected two live TLS streams')
@@ -122,7 +182,7 @@ async def collect(host, folder, mobile, bridge, scene, *, paste=False):
             if 'error' in values:
                 raise RuntimeError(f"app stopped at {values['error']}, "
                                    f"{values['received']} accepted, {values['echo_count']} matches")
-            if not checked or dropped != (scene == 'link' and not paste) or bridge.failed:
+            if not checked or dropped != (scene == 'link' and not paste) or bridge.failed or switch_app is not None:
                 raise RuntimeError('incomplete pair or reconnect evidence')
             return values
         await asyncio.sleep(.04 if not checked or scene == 'link' else .15)
@@ -246,7 +306,7 @@ def prepared_raster(height, app):
 
 
 async def measure(path, directory, kind, scene, device, *, binary, layers=False, prepared=False,
-                  prepared_height=1080, drop_one=False, limit=None):
+                  prepared_height=1080, drop_one=False, limit=None, app_return=False):
     nonce = str(uuid4())
     container = Path(sim('get_app_container', device, BUNDLE, 'data'))
     if not container.is_absolute() or device not in container.parts or not container.is_dir():
@@ -272,9 +332,11 @@ async def measure(path, directory, kind, scene, device, *, binary, layers=False,
                    'SIMCTL_CHILD_LAB_LAYERS': '1' if layers else '0',
                    'SIMCTL_CHILD_LAB_DURATION': str(seconds), 'SIMCTL_CHILD_LAB_PORT': str(link.local),
                    'SIMCTL_CHILD_LAB_LEAF': listener['leaf']}
-            sim('launch', '--terminate-running-process', device, BUNDLE, env=env)
+            env['SIMCTL_CHILD_LAB_APP_RETURN'] = '1' if app_return else '0'
+            launch = sim('launch', '--terminate-running-process', device, BUNDLE, env=env)
             launched = True
-            app = await collect(host, directory, tmp, link, scene)
+            swap = (lambda: return_from_simulator_app(path, device, tmp, launch)) if app_return else None
+            app = await collect(host, directory, tmp, link, scene, switch_app=swap)
     finally:
         (directory/'end').touch()
         try:
@@ -290,6 +352,8 @@ async def measure(path, directory, kind, scene, device, *, binary, layers=False,
         raise ValueError('simulator sampling mode does not match this run')
     report = load(directory/'host.json')
     source = prepared_source(scene, prepared, report.get('source_rgb_sha256'))
+    if app_return:
+        source['app_return'] = app_return_report(report, app)
     if limit is not None:
         if type(app.get('refresh_limit')) is not int or app['refresh_limit'] != limit:
             raise ValueError('simulator did not load the saved controller preference')
@@ -302,7 +366,9 @@ async def measure(path, directory, kind, scene, device, *, binary, layers=False,
 
 
 def run(path, kind, action, *, layers=False, host_folder=None, prepared=False, prepared_height=1080,
-        drop_one=False, refresh=None):
+        drop_one=False, refresh=None, app_return=False):
+    if app_return and action != 'link':
+        raise ValueError('Only the dedicated link test can switch simulator applications')
     limit = controller_limit(action, refresh, drop_one)
     if drop_one and (action != 'full60' or prepared):
         raise ValueError('A single encoder skip requires the regular full60 source')
@@ -335,8 +401,8 @@ def run(path, kind, action, *, layers=False, host_folder=None, prepared=False, p
     with tempfile.TemporaryDirectory(dir=path, prefix='run-') as tmp:
         directory = Path(tmp)
         result = asyncio.run(measure(path, directory, kind, action, device, binary=binary,
-                                     layers=layers, prepared=prepared, prepared_height=prepared_height,
-                                     drop_one=drop_one, limit=limit))
+                                     layers=layers or app_return, prepared=prepared, prepared_height=prepared_height,
+                                     drop_one=drop_one, limit=limit, app_return=app_return))
     if host_folder is not None:
         result['alternate_host'] = True
     line = json.dumps(result, ensure_ascii=False)
@@ -352,6 +418,7 @@ if __name__ == '__main__':
     parser.add_argument('kind', choices=DEVICES)
     parser.add_argument('action', choices=['new', 'boot', 'install', *CASES, 'dispose'])
     parser.add_argument('--layers', action='store_true', help='sample layer image identity on a 60 Hz source')
+    parser.add_argument('--app-return', action='store_true', help='switch away for 15 seconds before link interruption')
     parser.add_argument('--controller-refresh', choices=('auto', '30', '60'),
                         help='exercise a per-computer preference on full60, scroll60 or drag60')
     parser.add_argument('--drop-one', action='store_true', help='skip the second full60 encoder tick once')
@@ -364,4 +431,4 @@ if __name__ == '__main__':
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         run(check_output_dir(args.path), args.kind, args.action, layers=args.layers,
             host_folder=args.host_folder, prepared=args.prepared_motion, prepared_height=args.prepared_height,
-            drop_one=args.drop_one, refresh=args.controller_refresh)
+            drop_one=args.drop_one, refresh=args.controller_refresh, app_return=args.app_return)
