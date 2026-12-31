@@ -643,13 +643,71 @@ def _callback_budget(work, starts, decoded, durations, callbacks, shown):
                                       for k, v in zip(keys, zip(*stages), strict=True)})
 
 
-def controller_window(limit, host, client, down, up, begin=2, end=18, *, scene='full60'):
+def keyboard_windows(actions, frames):
+    """Maximum interval overlapping the first 200 ms of each desktop tool change."""
+    if (not isinstance(actions, list) or len(actions) != 40 or len(frames) < 2
+            or any(type(t) not in (int, float) or not math.isfinite(t) for t in actions)
+            or actions[0] <= frames[0] or actions[-1] + .2 >= frames[-1]
+            or any(b - a <= .2 for a, b in zip(actions, actions[1:]))):
+        raise ValueError('overlapping or incomplete keyboard transition times')
+    longest = [max(1000*(b-a) for a, b in zip(frames, frames[1:]) if a < t+.2 and b > t)
+               for t in actions]
+    result = {}
+    for i, key in enumerate(('open', 'bar', 'collapse', 'expand', 'close')):
+        spans = longest[i::5]
+        result[key] = dict(median_ms=percentile(spans, .5), peak_ms=percentile(spans, 1),
+                           over_40ms=sum(t > 40 for t in spans))
+    return result
+
+
+def keyboard_samples(client, cycling):
+    transitions = client.get('keyboard_transitions')
+    samples = client.get('footprint_bytes')
+    if (type(transitions) is not int or transitions != (40 if cycling else 0)
+            or not isinstance(samples, list) or len(samples) != 9
+            or any(type(n) is not int or n <= 0 for n in samples)):
+        raise ValueError('incomplete keyboard or footprint evidence')
+    return dict(cycles=transitions // 5, sampled_mib=[round(n / 1048576, 2) for n in samples])
+
+
+def video_clicks(sent, applied, markers, starts, callbacks, packets, lo, hi):
+    """Match every click to the first decoded picture carrying its unique ordinal."""
+    if (not all(isinstance(v, list) and len(v) == 40 for v in (sent, applied))
+            or not isinstance(markers, list) or len(markers) != len(callbacks) or not markers or markers[0] != 0):
+        raise ValueError('missing video click evidence')
+    for stamps in sent, applied:
+        if (any(type(t) not in (int, float) or not math.isfinite(t) or not lo <= t < hi for t in stamps)
+                or any(a >= b for a, b in zip(stamps, stamps[1:]))):
+            raise ValueError('invalid click clock')
+    previous = 0
+    rows = []
+    for (n, received), ordinal in zip(callbacks.items(), markers, strict=True):
+        if type(ordinal) is not int or ordinal not in (previous, previous + 1) or ordinal > 40:
+            raise ValueError('video click marker jumped or went backwards')
+        if ordinal == previous:
+            continue
+        t, actual, capture = sent[previous], applied[previous], starts[n]
+        if packets[n-1][2] != 'H' or not t <= actual <= capture <= received < hi:
+            raise ValueError('unmatched video response')
+        rows.append([1000*(b-a) for a, b in ((t, actual), (actual, capture), (capture, received), (t, received))])
+        previous = ordinal
+    if previous != 40:
+        raise ValueError('missing video click responses')
+    fields = ('submit_to_host_ms', 'host_to_capture_ms', 'capture_to_callback_ms', 'submit_to_callback_ms')
+    result = {key: [percentile(values, p) for p in (.5, .95, 1)]
+              for key, values in zip(fields, zip(*rows), strict=True)}
+    return dict(result, clicks=len(rows), at_least_30ms=sum(row[-1] >= 30 - 1e-6 for row in rows))
+
+
+def controller_window(limit, host, client, down, up, begin=2, end=18, *, scene='full60', click_echo=False):
     """Synthetic motion through PCConnection. An acceptance is a main-actor callback."""
     if (scene not in MOTION or type(limit) is not int or limit not in (0, 30, 60)
             or type(client.get('refresh_limit')) is not int or client['refresh_limit'] != limit
             or client['split'] is not True or host['fps_limit'] != 60 or host['source_hz'] != 60
             or any(host[k] != 1 for k in ('pairs', 'reviews', 'texts', 'streams'))
-            or any(host[k] for k in ('incorrect', 'clicks', 'fallback', 'pauses', 'video_skips'))
+            or any(host[k] for k in ('incorrect', 'fallback', 'pauses', 'video_skips'))
+            or host['clicks'] != (40 if click_echo else 0)
+            or click_echo and scene != 'full60'
             or end - begin < 1):
         raise ValueError('unverified controller session')
     packets, accepted = host['packets'], client['times']
@@ -701,6 +759,9 @@ def controller_window(limit, host, client, down, up, begin=2, end=18, *, scene='
     shown = [n for n, t in callbacks.items() if lo <= t < hi]
     if not shown or any(n not in receipts for n in shown):
         raise ValueError('missing controller acceptance or acknowledgement')
+    if click_echo:
+        row['video_clicks'] = video_clicks(client.get('click_sent'), host.get('click_applied'),
+                                          client.get('click_markers'), starts, callbacks, packets, lo, hi)
     subset = [n for n, t in decoded.items() if lo <= t < hi]
     durations = {n: ms for n, _, ms in client['controller_decode']}
     if not subset or any(type(ms) not in (int, float) or not math.isfinite(ms) or ms < 0

@@ -125,6 +125,7 @@ private struct ClockSink {
         var times = [Double](), sequences = [UInt32]()
         var sentText = false, split = false, failed = false, finished = false
         var usage = [[UInt64]]()
+        let clicks = try ProcessInfo.processInfo.environment["LAB_CLICK_ECHO"] == "1" ? LabVideoClicks() : nil
         guard !WindowSink.eager || limit == .thirty else { throw LabError.invalid }
         let spec = ProcessInfo.processInfo.environment["LAB_CAPTURE"]
         let size = (spec ?? "1920x1080").split(separator: "x").compactMap { Int($0) }
@@ -144,6 +145,7 @@ private struct ClockSink {
                       frame.includesPixels else { failed = true; return }
                 times.append(time)
                 sequences.append(frame.sequence)
+                if let clicks, !clicks.record(frame.image) { failed = true; return }
                 let elapsed = time - times[0]
                 if usage.count < 2, elapsed >= (usage.isEmpty ? 2 : 18) {
                     let cost = controllerUsage()
@@ -164,13 +166,21 @@ private struct ClockSink {
         let start = labClock()
         client.start()
         while !finished && !failed && labClock() - start < 34 {
-            try await Task.sleep(nanoseconds: 50_000_000)
+            if let clicks, let first = times.first, clicks.pending {
+                try await clicks.next(from: first) { client.input($0) }
+            } else {
+                try await Task.sleep(nanoseconds: 50_000_000)
+            }
         }
         guard finished, !failed, sentText, split else { throw LabError.invalid }
         let samples = WindowSink.controllerSamples()
         var data: [String: Any] = ["times": times, "sequences": sequences, "split": split,
                                    "refresh_limit": limit.rawValue, "controller_decode": samples.all,
                                    "video_stages": samples.video, "eager_rgb": WindowSink.eager, "usage": usage]
+        if let clicks {
+            data["click_sent"] = clicks.sent
+            data["click_markers"] = clicks.markers
+        }
         if spec != nil {
             data["capture"] = size
             data["in_place"] = WindowSink.inPlace

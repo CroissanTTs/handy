@@ -234,10 +234,40 @@ final class HiddenLink {
     }
 
     #if HANDY_HIDDEN_VIDEO
+    // Only this disposable process. These samples include UIKit caches and
+    // cannot be interpreted as the memory profile of a physical device.
+    private func footprint() throws -> UInt64 {
+        var info = task_vm_info_data_t()
+        var size = mach_msg_type_number_t(MemoryLayout.size(ofValue: info) / MemoryLayout<integer_t>.stride)
+        let capacity = Int(size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: capacity) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &size)
+            }
+        }
+        guard result == KERN_SUCCESS, info.phys_footprint > 0 else { throw LabError.invalid }
+        return info.phys_footprint
+    }
+
+    private func cycle(_ remote: Remote, target: KeyboardDock) throws {
+        if target == .hidden {
+            remote.releaseInputs()
+        } else {
+            if target == .computer, !remote.beginDirectTyping(generation: remote.inputGeneration) {
+                throw LabError.invalid
+            }
+            guard remote.setKeyboardDock(target, generation: remote.inputGeneration) else { throw LabError.invalid }
+        }
+        guard remote.keyboardDock == target, remote.desktopPointerEnabled else { throw LabError.invalid }
+    }
+
     // Observe the application's real publisher, including coalescing on the
     // main actor. A hidden app has no refresh clock or presentation samples.
-    private func video(_ remote: Remote, folder: URL, leaf: String, size: CGSize) async throws {
+    private func video(_ remote: Remote, folder: URL, leaf: String, size: CGSize, clicksFor layout: String?) async throws {
         var times = [Double](), ids = [UInt32](), terminal = [UInt32]()
+        let clicks = try layout == nil ? nil : LabVideoClicks()
+        let cycleKeyboard = ProcessInfo.processInfo.environment["LAB_CYCLE_KEYBOARD"] == "1"
+        var footprints = [UInt64](), transitions = [Double]()
         var invalid = false
         let subscription = remote.displayFrames.updates.compactMap { $0 }.sink { frame in
             guard frame.includesPixels else { return }
@@ -245,24 +275,65 @@ final class HiddenLink {
             if frame.image.width != 1920 || frame.image.height != 1080 { invalid = true }
             times.append(now)
             ids.append(frame.sequence)
-            if now - times[0] >= 17, labStopMarker(frame.image) { terminal.append(frame.sequence) }
+            if let clicks {
+                if !clicks.record(frame.image) { invalid = true }
+            } else if now - times[0] >= 17, labStopMarker(frame.image) { terminal.append(frame.sequence) }
         }
         defer { subscription.cancel() }
         remote.sceneChanged(.active)
         try await wait("video base", 12) { remote.canInput && !times.isEmpty }
-        guard MemoryStore.saved == leaf, remote.features?.macOS == false,
+        guard MemoryStore.saved == leaf, remote.features?.macOS == (clicks != nil),
               remote.features?.splitDesktop == true, remote.features?.splitInput == true,
               remote.features?.dictionaryTiles == true else { throw LabError.invalid }
         let root = try show(remote, size: size)
         let start = times[0]
         try await wait("first input") { labClock() - start >= 0.25 }
         remote.input(.text("Handy 端侧合成校验"))
-        try await wait("playback", 22) { labClock() - start >= 19.5 }
+        if let clicks {
+            step = "video refresh preference"
+            guard remote.refreshLimit == .automatic else { throw LabError.invalid }
+            try await wait("video touch target", 1) {
+                root.layoutIfNeeded()
+                return UIKitLayoutCheck.sampleCorner(in: root, floating: true) != nil
+            }
+            let docks: [KeyboardDock] = [.computer, .bar, .collapsed, .bar, .hidden]
+            try await wait("video warmup") { labClock() - start >= 1.7 }
+            footprints.append(try footprint())
+            while clicks.pending {
+                step = "video marker at click \(clicks.sent.count)"
+                guard !invalid else { throw LabError.invalid }
+                step = "video input grant"
+                let index = clicks.sent.count % docks.count
+                if cycleKeyboard {
+                    step = "keyboard change \(transitions.count)"
+                    transitions.append(labClock())
+                    try cycle(remote, target: docks[index])
+                }
+                guard remote.desktopPointerEnabled else { throw LabError.invalid }
+                let route = remote.typingWithPointer ? remote.typingPointer : remote.routedInput
+                step = "video scheduling"
+                try await clicks.next(from: start, input: route)
+                guard !cycleKeyboard || remote.keyboardDock == docks[index] else { throw LabError.invalid }
+                if index == docks.count - 1 { footprints.append(try footprint()) }
+            }
+        }
+        try await wait("playback", 22) { labClock() - start >= (clicks == nil ? 19.5 : 18.5) }
         guard !invalid, remote.ready, remote.canInput, remote.recovery == nil,
               root.window === window, window?.isHidden == true, window?.isKeyWindow == false,
-              let metrics = remote.metrics, let status = metrics.hostVideo?.labStatus
+              let metrics = remote.metrics
         else { throw LabError.invalid }
         let snapshot = DecodeProbe.shared.snapshot()
+        if let clicks, let layout {
+            try output(["hidden_mobile": layout, "viewport_pt": [Int(size.width), Int(size.height)],
+                        "times": times, "sequences": ids, "split": true, "refresh_limit": remote.refreshLimit.rawValue,
+                        "controller_decode": snapshot.decoded.map { [$0[1], $0[0], $0[2]] },
+                        "click_sent": clicks.sent, "click_markers": clicks.markers,
+                        "keyboard_transitions": transitions.count, "keyboard_at": transitions,
+                        "footprint_bytes": footprints,
+                        "fallback": metrics.videoFallback], to: folder.appendingPathComponent("mobile.json"))
+            return
+        }
+        guard let status = metrics.hostVideo?.labStatus else { throw LabError.invalid }
         try output(["device": "pad", "hidden_pad": true, "dictionary": true, "split": true,
                     "accepted": times, "sequences": ids, "terminal": terminal, "decode": snapshot.decoded,
                     "received": snapshot.received, "viewport_pt": [Int(size.width), Int(size.height)],
@@ -296,6 +367,10 @@ final class HiddenLink {
             client.sceneActivity(true)
             return client
         }
+        if env["LAB_CYCLE_KEYBOARD"] == "1" {
+            guard env["LAB_CLICK_ECHO"] == "1", env["LAB_WINDOWS"] == "0" else { throw LabError.invalid }
+            prefs.set(true, forKey: MobileInputPreferences.keyboardTouch)
+        }
         let remote = model()
         var revision = 10
         if env["LAB_PASTE"] == "1" {
@@ -322,10 +397,13 @@ final class HiddenLink {
         guard remote.busy, !remote.ready, remote.pending == leaf, remote.code == code,
               MemoryStore.saved == nil else { throw LabError.invalid }
         #if HANDY_HIDDEN_VIDEO
+        if env["LAB_WINDOWS"] == "0", env["LAB_CLICK_ECHO"] == "1", env["LAB_MARK_STOP"] == nil {
+            return try await video(remote, folder: folder, leaf: leaf, size: landscape, clicksFor: name)
+        }
         guard name == "pad", env["LAB_WINDOWS"] == "1", env["LAB_MARK_STOP"] == "1" else {
             throw LabError.invalid
         }
-        return try await video(remote, folder: folder, leaf: leaf, size: landscape)
+        return try await video(remote, folder: folder, leaf: leaf, size: landscape, clicksFor: nil)
         #else
         if env["LAB_WINDOWS"] == "1", env["LAB_DEFAULT_SCOPE"] == "1" {
             remote.sceneChanged(.active)

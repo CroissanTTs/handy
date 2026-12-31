@@ -1563,7 +1563,11 @@ struct MobileWidgetFrames: PreferenceKey {
 
 extension View {
     @ViewBuilder func measuredForLayoutCheck(_ id: String) -> some View {
-        #if HANDY_ENTRY_CHECK && targetEnvironment(macCatalyst)
+        #if HANDY_HIDDEN_VIDEO
+        // The layout suite installs one UIView per key. Keep those geometry
+        // probes out of the separate frame-time and process-memory runs.
+        self
+        #elseif HANDY_ENTRY_CHECK && targetEnvironment(macCatalyst)
         background(MobileLayoutMarker(name: id))
         #elseif HANDY_ENTRY_CHECK && os(macOS)
         background {

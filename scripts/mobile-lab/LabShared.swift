@@ -82,3 +82,56 @@ func proof(_ code: String, nonce: String) -> Data {
 func output(_ value: [String: Any], to url: URL) throws {
     try JSONSerialization.data(withJSONObject: value).write(to: url, options: .atomic)
 }
+
+#if os(macOS) || (targetEnvironment(macCatalyst) && HANDY_HIDDEN_VIDEO)
+/// One unambiguous click per marker. Use the same clock and decoded pixels
+/// for the windowless Mac controller and both hidden mobile layouts.
+@MainActor
+final class LabVideoClicks {
+    private let context: CGContext
+    private(set) var sent = [Double]()
+    private(set) var markers = [Int]()
+    var pending: Bool { sent.count < 40 }
+
+    init() throws {
+        guard let gray = CGContext(data: nil, width: 4, height: 2, bitsPerComponent: 8, bytesPerRow: 0,
+                                   space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+        else { throw LabError.invalid }
+        context = gray
+        context.interpolationQuality = .none
+    }
+
+    func record(_ image: CGImage) -> Bool {
+        guard let ordinal = readClick(image) else { return false }
+        markers.append(ordinal)
+        return true
+    }
+
+    func next(from start: Double, input: (PCInput) -> Void) async throws {
+        // Absolute times walk through the capture phases, independent of callbacks.
+        let target = start + 2.1 + Double(sent.count) * 0.393
+        let delay = target - labClock()
+        if delay > 0 { try await Task.sleep(nanoseconds: UInt64((delay * 1e9).rounded(.up))) }
+        guard pending, labClock() - target < 0.1 else { throw LabError.invalid }
+        let button = sent.count.isMultiple(of: 2) ? 1 : 3
+        sent.append(labClock())
+        input(.click(32, 32, button, true))
+        input(.click(32, 32, button, false))
+    }
+
+    // Read only the decoded synthetic frame. An ambiguous cell invalidates
+    // the measurement instead of silently treating a later image as the first.
+    private func readClick(_ image: CGImage) -> Int? {
+        guard let tile = image.cropping(to: CGRect(x: 0, y: 0, width: 64, height: 64)),
+              let bytes = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        context.draw(tile, in: CGRect(x: 0, y: 0, width: 4, height: 2))
+        var value = 0
+        for index in 0..<8 {
+            let level = bytes[index / 4 * context.bytesPerRow + index % 4]
+            if level > 180 { value |= 1 << index }
+            else if level >= 75 { return nil }
+        }
+        return (128...168).contains(value) ? value - 128 : nil
+    }
+}
+#endif

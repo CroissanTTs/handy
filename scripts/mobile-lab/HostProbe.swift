@@ -198,6 +198,7 @@ private final class HostProbe {
             if !down {
                 clicks += 1
                 clickApplied.append(labClock())
+                if pictures.videoClick != nil { pictures.videoClick = clicks }
                 pictures.marker = button == 1 ? 0xffff0000 : 0xff00ff00
             }
         default: incorrect += 1
@@ -281,6 +282,7 @@ enum MobileLabHost {
     @MainActor static func main() async throws {
         let args = CommandLine.arguments
         let dropOne = args.count == 5 && args[2] == "full60" && args[4] == "--drop-one"
+        let clickEcho = args.count == 5 && args[2] == "full60" && args[4] == "--click-echo"
         let paste = args.count == 5 && args[2] == "link" && args[4] == "--paste"
         #if HANDY_SMOOTH_LAB
         let copying = args.count == 5 && ["full60", "drag60", "scroll60"].contains(args[2]) && LabVideo.copyVideo
@@ -288,7 +290,8 @@ enum MobileLabHost {
         #else
         let copying = false, capture = false
         #endif
-        guard args.count == 4 || dropOne || paste || copying || capture || ((5...6).contains(args.count) && args[4] == "--prepared-motion"),
+        let prepared = (5...6).contains(args.count) && args[4] == "--prepared-motion"
+        guard args.count == 4 || dropOne || paste || copying || capture || clickEcho || prepared,
               UUID(uuidString: args[3]) != nil else { throw LabError.invalid }
         let dir = URL(fileURLWithPath: args[1], isDirectory: true)
         let host = try HostProbe(dir, args[2], args[3])
@@ -299,7 +302,8 @@ enum MobileLabHost {
             host.series = try CaptureSeries(host.pictures, width: w, height: h, policy: args[7])
         }
         #endif
-        if args.count >= 5 && !dropOne && !paste && !copying && !capture {
+        if clickEcho { host.pictures.videoClick = 0 }
+        if prepared {
             try host.pictures.prepareMotion(height: args.count == 6 ? Int(args[5]) ?? 0 : 1080)
         }
         try host.start(paste: paste)

@@ -69,6 +69,8 @@ final class Pictures {
     let sourceHz: Int
     private let color = CGColorSpace(name: CGColorSpace.sRGB)!
     var marker: UInt32 = 0xff0000ff
+    // Only the opt-in full-screen input fixture paints a sequence marker.
+    var videoClick: Int?
     private var stillImage: CGImage?
     private var prepared = [CGImage]()
     private(set) var preparedDigest: String?
@@ -205,6 +207,18 @@ final class Pictures {
         }
         if scene == "echo" || scene == "echo60" || scene == "link" {
             for y in 0..<64 { (pixels + y*1920).update(repeating: marker, count: 64) }
+        }
+        if let videoClick {
+            guard scene == "full60", (0...40).contains(videoClick) else { throw LabError.invalid }
+            // Six bits of ordinal plus fixed black and white reference cells.
+            for cell in 0..<8 {
+                let white = (videoClick | 128) & (1 << cell) != 0
+                let top = (cell / 4) * 32
+                for y in top..<(top + 32) {
+                    (pixels + y * 1920 + (cell % 4) * 16).update(repeating: white ? 0xffffffff : 0xff000000,
+                                                                count: 16)
+                }
+            }
         }
         guard let image = context.makeImage() else { throw LabError.invalid }
         return image

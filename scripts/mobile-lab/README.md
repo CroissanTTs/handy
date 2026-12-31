@@ -697,6 +697,25 @@ nice -n 19 .venv/apple/bin/python -IB scripts/check-apple-windows.py --rc15 --rc
 
 比较 Mac 发送上限时，另将 `--synthetic-surface opaque` 分别改为 `--synthetic-surface opaque-900`、`--synthetic-surface opaque-720`。依次对应 1920 × 1080、1600 × 900、1280 × 720。测试保持完整合成图案和相同的运动时间线，接收端按尺寸复核输入标记。只在取得的缓冲上比较，未测系统采集缩放的时间或实际面板。记录性能核周期占比，避免把调度变化当成单纯的缩放收益。
 
+## Apple 99 全屏视频中的点击
+
+在前文准备了 `assets` 的独立临时目录内，依次单独执行。不要启动模拟器。历史名称 `hidden-pad` 会同时生成用于两种隐藏窗口大小的同一个应用。每次只运行一种布局。
+
+```sh
+nice -n 19 "$py" -B "$lab/build.py" trial60 "$folder"
+nice -n 19 "$py" -B "$lab/build.py" sink "$folder"
+nice -n 19 "$py" -B "$lab/build.py" hidden-pad "$folder"
+nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" full60 --controller-refresh auto --click-echo
+nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" full60 --controller-refresh auto --click-echo --hidden-mobile pad
+nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" full60 --controller-refresh auto --click-echo --hidden-mobile phone
+```
+
+- 三个方向使用同一合成主机、1080p 全屏视频、4 毫秒往返和 10 Mbps 下行。控制端每隔 393 毫秒交替点击左右键，计时与帧到达独立。发送 40 次，主机在松键时改变左上角 64 × 64 区域中的六位编号，另有黑白参照。输入只送到新建的回环连接，主机没有系统键鼠权限需求。
+- `video_clicks` 各组数字依次为中位、P95、最大毫秒数。计时起点是提交点击，终点是携带正确编号的画面首次到达应用的主线程回调。中间另记主机处理、这张图的采集和交付。回调被合并时，使用真正到达的那一帧。分段百分位不要相加。缺号、重排、跨时段、无法解析的画面和未确认的帧不能算成功。
+- `--hidden-mobile` 仅用自动档。进入真实的移动桌面视图、核对触控落点并使用当前输入通道，计时覆盖从提交开始的处理。没有设备触摸采样、系统窗口合成和实显时钟。Mac 无窗口控制端也可把自动档改为 `30` 或 `60`。读数仅代表各自客户端。不要混合计算多个布局的分位数。
+
+在隐藏手机或平板命令末尾加 `--cycle-keyboard`，对照不带此参数的同布局。测试只在隔离的偏好设置中允许键盘和指针同时使用。依次切到自带电脑键盘、快捷栏、折叠、展开、关闭，共 8 轮。每步都从当前路由提交点击。每次切换后的 200 毫秒内取相交回调间隔的最大值，按动作列出八次的中位、最大和超过 40 毫秒的次数。首次展开在 1.7 秒左右，早于视频稳定窗口。记录加载前和每轮关闭后的本进程内存占用，共九点。包含 UIKit 和解码器缓存，无法据此认定内存泄漏。性能模式关闭了专为几何验证添加的测量视图，常规界面检查继续使用它们。
+
 ## Apple 99 前后台、连接与输入
 
 按顺序单独运行，每轮结束后再开始下一轮。[恢复计时说明](../../docs/collaboration/handy-99.md)区分收到新画面、允许输入和真实显示。短暂失焦的测量只含本地回调。持续失焦、回前台和切回标签分别检查暂停、画面和输入。Windows 的默认测试在输入标记前插入 120 毫秒等待，单独的 `--return-timing` 取消人为等待，仍检查完整授权。

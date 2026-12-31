@@ -513,6 +513,85 @@ class Measurements(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_capture(a, b, size, policy)
 
+    def test_hidden_video_layout_rejects_unmatched_or_unsafe_runs(self):
+        import asyncio
+        from clock_loop import measure, mobile_video_receipt
+        for layout, view in (('phone', [750, 382]), ('pad', [1210, 777])):
+            data = dict(hidden_mobile=layout, viewport_pt=view, refresh_limit=0, fallback=False)
+            self.assertEqual(mobile_video_receipt(layout, data), view)
+            for change in (dict(hidden_mobile='desktop'), dict(viewport_pt=view[::-1]), dict(fallback=True),
+                           dict(refresh_limit=30), dict(refresh_limit=False), dict(fallback=None)):
+                with self.assertRaises(ValueError):
+                    mobile_video_receipt(layout, dict(data, **change))
+
+        for options in [dict(hidden_mobile='phone'), dict(click_echo=True, hidden_mobile='pad', refresh='60'),
+                        dict(cycle_keyboard=True, click_echo=True, refresh='auto'),
+                        dict(click_echo=True, hidden_mobile='tablet', refresh='auto'),
+                        dict(click_echo=True, refresh='60', capture='1280x720'),
+                        dict(click_echo=True, refresh='auto', copy_video=True), dict(click_echo=True),
+                        dict(click_echo=True, refresh='auto', scene='drag60')]:
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, 'Click echo|hidden'):
+                asyncio.run(measure(None, None, **dict({'scene': 'full60'}, **options)))
+
+    def test_keyboard_gaps_are_classified_by_the_transition_that_started_the_interval(self):
+        from measures import keyboard_windows
+        actions = [1 + i*.393 for i in range(40)]
+        frames = [i*.01 for i in range(1800) if not 0.99 < i*.01 < 1.06]
+        result = keyboard_windows(actions, frames)
+        self.assertEqual(result['open']['peak_ms'], 70)
+        self.assertEqual(result['open']['over_40ms'], 1)
+        for step in ('bar', 'collapse', 'expand', 'close'):
+            self.assertEqual(result[step]['peak_ms'], 10)
+        for missing in (actions[:-1], list(reversed(actions)), [0, *actions[1:]], [*actions[:-1], 18],
+                        [float('nan'), *actions[1:]], [1.3, *actions[1:]]):
+            with self.assertRaises(ValueError):
+                keyboard_windows(missing, frames)
+
+    def test_hidden_keyboard_counts_all_rounds_and_checks_memory_before_comparing(self):
+        from measures import keyboard_samples
+        sample = dict(keyboard_transitions=40, footprint_bytes=[(38+i)*1048576 for i in range(9)])
+        result = keyboard_samples(sample, True)
+        self.assertEqual(result['sampled_mib'], [38, 39, 40, 41, 42, 43, 44, 45, 46])
+        self.assertEqual(result['cycles'], 8)
+        self.assertEqual(keyboard_samples(dict(sample, keyboard_transitions=0), False)['cycles'], 0)
+        for change in (dict(keyboard_transitions=39), dict(keyboard_transitions=False),
+                       dict(footprint_bytes=[1] * 8), dict(footprint_bytes=[0] * 9),
+                       dict(footprint_bytes=[True] * 9), dict(footprint_bytes=None)):
+            with self.assertRaises(ValueError):
+                keyboard_samples(dict(sample, **change), True)
+
+    def test_video_clicks_match_the_first_correct_decoded_frame(self):
+        from measures import video_clicks
+        sent = [12.2 + i * .393 for i in range(40)]
+        applied = [t + .003 for t in sent]
+        arrivals = [11., *(v for t in sent for v in (t + .010, t + .039)), 28.1]
+        frames = dict(enumerate(arrivals, 1))
+        captures = {n: t - .022 for n, t in frames.items()}
+        marks = [0, *(v for i in range(40) for v in (i, i + 1)), 40]
+        packets = [[t - .015, 100, 'H'] for t in arrivals]
+
+        def check(send=sent, release=applied, codes=marks, starts=captures, media=packets):
+            return video_clicks(send, release, codes, starts, frames, media, 12., 28.)
+
+        result = check()
+        self.assertEqual(result['clicks'], 40)
+        self.assertEqual(result['submit_to_host_ms'], [3., 3., 3.])
+        self.assertEqual(result['host_to_capture_ms'], [14., 14., 14.])
+        self.assertEqual(result['submit_to_callback_ms'], [39., 39., 39.])
+        self.assertEqual(result['at_least_30ms'], 40)
+        for bad in [dict(send=None), dict(send=sent[:-1]), dict(release=applied[1:]),
+                    dict(send=[11.9, *sent[1:]]), dict(send=[True, *sent[1:]]),
+                    dict(release=[float('nan'), *applied[1:]]),
+                    dict(release=[sent[0] - .001, *applied[1:]]),
+                    dict(starts={**captures, 3: sent[0] + .002}),
+                    dict(media=[*packets[:2], [12.21, 100, 'V'], *packets[3:]]),
+                    dict(codes=marks[:-1]), dict(codes=[1, *marks[1:]]),
+                    dict(codes=[0, 0, True, *marks[3:]]), dict(codes=[0, 1, *marks[2:]]),
+                    dict(codes=[0, 0, 2, *marks[3:]]), dict(codes=[*marks[:-1], 39]),
+                    dict(codes=[*marks[:-2], 39, 39])]:
+            with self.subTest(bad=list(bad)), self.assertRaises(ValueError):
+                check(**bad)
+
     def test_controller_callback_rates_skip_only_coalesced_frames(self):
         from measures import controller_window
         times = [10, 11.5, 12, 12.5, 13, 13.6, 14]
