@@ -50,6 +50,20 @@ struct ComputerKeyboardLayout {
     let width: CGFloat
     let contentHeight: CGFloat
 
+    init(previewWidth: CGFloat) {
+        let positions: [UInt16] = [56, 0, 8, 9, 36]
+        let regular = min(84, max(44, previewWidth / 5))
+        let wide = min(132, max(44, (previewWidth - 3 * regular) / 2))
+        var x = max(0, (previewWidth - 2 * wide - 3 * regular) / 2)
+        width = previewWidth
+        contentHeight = 52
+        keys = positions.map { code in
+            let cap = code == 56 || code == 36 ? wide : regular
+            defer { x += cap }
+            return Key(id: code, frame: CGRect(x: x, y: 0, width: cap, height: 52))
+        }
+    }
+
     init(mac: Bool, extended: Bool, available: CGFloat,
          windows: WindowsKeyboardSize = .tkl86, region: MacKeyboardRegion = .mainland) {
         let full = !mac && windows == .full104

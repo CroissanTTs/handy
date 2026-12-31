@@ -1,6 +1,7 @@
 #if os(iOS)
 import OfficeDisplayCore
 import SwiftUI
+import UIKit
 
 /// The same hit target and baseline are used on both sides of a fold.
 struct KeyboardBarHandle: View {
@@ -270,18 +271,12 @@ struct DesktopComputerKeyboard: View {
             GeometryReader { area in
                 let layout = ComputerKeyboardLayout(mac: mac, extended: onExtra, available: area.size.width,
                                                     windows: options.windows, region: options.region)
-                ScrollView([.horizontal, .vertical], showsIndicators: true) {
-                    ZStack(alignment: .topLeading) {
-                        ForEach(layout.keys) { slot in
-                            key(slot.id, size: slot.frame.size, colors: paint, legends: legends)
-                                .position(x: slot.frame.midX, y: slot.frame.midY)
-                        }
-                    }
-                    .frame(width: layout.width, height: layout.contentHeight, alignment: .topLeading)
-                    .padding(.bottom, 8)
-                }
-                .modifier(HandyReveal()).id([mac, onExtra])
-                .background(paint.surface)
+                KeyboardSurface(layout: layout, mac: mac, regional: regional, legacy: legacy, legends: legends,
+                                finish: options.finish(mac: mac), travel: options.travel,
+                                modifiers: keys.modifiers, activate: tap)
+                    .frame(width: area.size.width, height: area.size.height)
+                    .modifier(HandyReveal()).id([mac, onExtra])
+                    .background(paint.surface)
             }
         }
         .onChange(of: mac) { _ in resetKeys() }
@@ -357,31 +352,11 @@ struct DesktopComputerKeyboard: View {
         .padding(.horizontal, 12).frame(height: 44)
     }
 
-    private func key(_ position: UInt16, size: CGSize, colors: KeyColors, legends: KeyboardLegends) -> some View {
-        let selected = keys.modifiers.contains(position)
-        let extra = PCKeys.regionalCode(position) != nil
-        let supported = extra ? mac && regional :
-            (!legacy || SavedShortcut(target: target, keys: [position]).available(legacyMac: true))
-        let modifier = PCKeyLayout.modifiers.contains(position)
-        let off = !supported || (modifier && keys.modifiers.count >= 4 && !selected)
-        let legend = mac ? legends.key(position) : KeyboardLegends.windows(position)
-        let name = extra ? legend.main : PhysicalKeyEditor.name(position, windows: !mac)
-        return Button {
-            if extra {
-                remote.sendRegionalKey(position, modifiers: keys.takeModifiers(), generation: generation)
-            } else if let chord = keys.tap(position) { send(chord) }
-        } label: {
-            KeycapText(legend: legend, position: position, mac: mac)
-        }
-        .buttonStyle(KeycapPress(colors: colors, mac: mac, position: position, selected: selected,
-                                 travel: options.travel))
-        .frame(width: size.width, height: size.height)
-        .accessibilityLabel(Text(verbatim: name))
-        .accessibilityHint(!supported ? "当前被控端不支持此键" : "")
-        .accessibilityIdentifier("computer.key.\(position)")
-        .measuredForLayoutCheck("computerKey.\(position)")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .disabled(off).opacity(off ? 0.36 : 1)
+    private func tap(_ position: UInt16) {
+        guard remote.inputGeneration == generation, remote.keyboardDock == .computer else { return }
+        if PCKeys.regionalCode(position) != nil {
+            remote.sendRegionalKey(position, modifiers: keys.takeModifiers(), generation: generation)
+        } else if let chord = keys.tap(position) { send(chord) }
     }
 
     private func send(_ positions: [UInt16]) {
@@ -390,77 +365,274 @@ struct DesktopComputerKeyboard: View {
     }
 }
 
-/// Only the inner key moves. The hit area, scroller and desktop never change.
-struct KeycapPress: ButtonStyle {
-    let colors: KeyColors
+/// The keyboard is one SwiftUI node. A stable native button at each physical
+/// position keeps its hit target and accessibility while video is playing.
+struct KeyboardSurface: UIViewRepresentable {
+    let layout: ComputerKeyboardLayout
     let mac: Bool
-    let position: UInt16
-    let selected, travel: Bool
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private static let accents: Set<UInt16> = Set(PCKeyLayout.modifiers + [
-        48, 51, 57, 110, 114, 115, 116, 117, 119, 121, 123, 124, 125, 126, 71, 75, 67, 78, 69, 76
-    ])
+    var regional = true
+    var legacy = false
+    let legends: KeyboardLegends
+    let finish: KeyboardFinish
+    let travel: Bool
+    let modifiers: [UInt16]
+    var preview = false
+    let activate: (UInt16) -> Void
 
-    func makeBody(configuration: Configuration) -> some View {
-        let palette = HandyPalette(scheme: scheme)
-        let shape = RoundedRectangle(cornerRadius: mac ? 6 : 4, style: .continuous)
-        let depth = KeyTravel.depth(mac: mac, enabled: travel, reduceMotion: reduceMotion)
-        let pressed = configuration.isPressed
-        let base = colors.paint(position, modifiers: Self.accents.contains(position))
-        let fill = selected ? palette.accent : base.0
-        let ink = selected ? palette.onAccent : base.1
-        return configuration.label
-            .foregroundStyle(ink)
-            .padding(.horizontal, 4).padding(.vertical, 2)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(fill, in: shape)
-            .overlay(shape.fill(ink.opacity(pressed ? 0.19 : 0)))
-            .overlay(shape.strokeBorder(ink.opacity(0.13), lineWidth: 0.6))
-            .offset(y: pressed ? depth : 0)
-            .background {
-                if depth > 0 {
-                    shape.fill(fill).overlay(shape.fill(.black.opacity(mac ? 0.35 : 0.28)))
-                        .offset(y: depth)
+    func makeUIView(context: Context) -> Scroller {
+        let view = Scroller()
+        view.contentInsetAdjustmentBehavior = .never
+        view.delaysContentTouches = false
+        view.canCancelContentTouches = true
+        view.isScrollEnabled = !preview
+        return view
+    }
+
+    func updateUIView(_ view: Scroller, context: Context) {
+        let style = KeyStyle(mac: mac, regional: regional, legacy: legacy, legends: legends,
+                             finish: finish, scheme: context.environment.colorScheme,
+                             depth: KeyTravel.depth(mac: mac, enabled: travel,
+                                                    reduceMotion: context.environment.accessibilityReduceMotion))
+        view.update(self, style: style)
+    }
+
+    static func dismantleUIView(_ view: Scroller, coordinator: ()) { view.reset() }
+
+    final class Scroller: UIScrollView {
+        private var previous: KeyStyle?
+        private var keys = [KeyButton]()
+        private var onKey: ((UInt16) -> Void)?
+
+        // A swipe that begins over a key must still scroll the keyboard.
+        override func touchesShouldCancel(in view: UIView) -> Bool {
+            view is KeyButton || super.touchesShouldCancel(in: view)
+        }
+
+        fileprivate func reset() {
+            onKey = nil
+            for key in keys {
+                key.cancelTracking(with: nil)
+                key.removeTarget(self, action: #selector(tapped), for: .primaryActionTriggered)
+                key.removeFromSuperview()
+            }
+            keys.removeAll()
+            previous = nil
+        }
+
+        fileprivate func update(_ grid: KeyboardSurface, style: KeyStyle) {
+            let slots = grid.layout.keys
+            if style != previous || !keys.elementsEqual(slots, by: { $0.code == $1.id }) {
+                reset()
+                previous = style
+                let colors = style.finish.colors(style.scheme)
+                let palette = HandyPalette(scheme: style.scheme)
+                let selection = (UIColor(palette.accent), UIColor(palette.onAccent))
+                for slot in slots {
+                    let key = KeyButton(slot.id, style: style, colors: colors, selection: selection,
+                                        preview: grid.preview)
+                    key.addTarget(self, action: #selector(tapped), for: .primaryActionTriggered)
+                    keys.append(key)
+                    addSubview(key)
                 }
             }
-            .animation(depth > 0 ? .easeOut(duration: pressed ? 0.045 : 0.095) : nil, value: pressed)
-            .padding(.horizontal, 2).padding(.top, 2).padding(.bottom, 2 + depth)
-            .contentShape(Rectangle())
+            onKey = grid.activate
+            let size = CGSize(width: grid.layout.width, height: grid.layout.contentHeight + (grid.preview ? 0 : 8))
+            if contentSize != size { contentSize = size }
+            for (key, slot) in zip(keys, slots) {
+                if key.frame != slot.frame { key.frame = slot.frame }
+                let selected = grid.modifiers.contains(slot.id)
+                let allowed = key.supported && (selected || grid.modifiers.count < 4 ||
+                                                !PCKeyLayout.modifiers.contains(slot.id))
+                if key.isSelected != selected { key.isSelected = selected }
+                if key.isEnabled != allowed {
+                    key.isEnabled = allowed
+                    key.alpha = allowed ? 1 : 0.36
+                }
+            }
+        }
+
+        @objc private func tapped(_ sender: KeyButton) {
+            guard sender.isEnabled, sender.superview === self else { return }
+            onKey?(sender.code)
+        }
     }
 }
 
-struct KeycapText: View {
+private struct KeyStyle: Equatable {
+    let mac, regional, legacy: Bool
+    let legends: KeyboardLegends
+    let finish: KeyboardFinish
+    let scheme: ColorScheme
+    let depth: CGFloat
+
+    func supports(_ code: UInt16) -> Bool {
+        if PCKeys.regionalCode(code) != nil { return mac && regional }
+        return !legacy || SavedShortcut(target: mac ? .mac : .windows, keys: [code]).available(legacyMac: true)
+    }
+}
+
+private final class KeyButton: UIButton {
+    private static let accents: Set<UInt16> = Set(PCKeyLayout.modifiers + [
+        48, 51, 57, 110, 114, 115, 116, 117, 119, 121, 123, 124, 125, 126, 71, 75, 67, 78, 69, 76
+    ])
+    let code: UInt16
+    let supported: Bool
+    private let face = UIView()
+    private let highlight = UIView()
+    private lazy var foot = CALayer()
+    private lazy var shade = CALayer()
+    private let depth: CGFloat
+    private let normal, selection: (UIColor, UIColor)
+    private let main = UILabel()
+    private var top, guide: UILabel?
+    private var symbol: UIImageView?
+    private let alignment: Alignment
+
+    init(_ code: UInt16, style: KeyStyle, colors: KeyColors,
+         selection: (UIColor, UIColor), preview: Bool) {
+        self.code = code
+        supported = style.supports(code)
+        depth = style.depth
+        let mac = style.mac
+        let legend = mac ? style.legends.key(code) : KeyboardLegends.windows(code)
+        let type = KeyTypography(legend: legend, position: code, mac: mac)
+        alignment = type.alignment
+        let paint = colors.paint(code, modifiers: Self.accents.contains(code))
+        normal = (UIColor(paint.0), UIColor(paint.1))
+        self.selection = selection
+        super.init(frame: .zero)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        accessibilityLabel = PCKeys.regionalCode(code) == nil ? PhysicalKeyEditor.name(code, windows: !mac) : legend.main
+        accessibilityIdentifier = (preview ? "keyboard.sample." : "computer.key.") + String(code)
+        accessibilityHint = supported ? nil : "当前被控端不支持此键"
+        let radius: CGFloat = mac ? 6 : 4
+        if depth > 0 {
+            foot.cornerRadius = radius
+            foot.cornerCurve = .continuous
+            shade.cornerRadius = radius
+            shade.cornerCurve = .continuous
+            shade.backgroundColor = UIColor.black.withAlphaComponent(mac ? 0.35 : 0.28).cgColor
+            foot.addSublayer(shade)
+            layer.addSublayer(foot)
+        }
+        face.isUserInteractionEnabled = false
+        face.layer.cornerRadius = radius
+        face.layer.cornerCurve = .continuous
+        face.layer.borderWidth = 0.6
+        addSubview(face)
+
+        func label(_ item: UILabel, _ text: String, _ size: CGFloat, _ weight: UIFont.Weight) {
+            item.font = .systemFont(ofSize: size, weight: weight)
+            item.textAlignment = .center
+            item.text = text
+            item.adjustsFontSizeToFitWidth = true
+            item.minimumScaleFactor = 0.62
+            face.addSubview(item)
+        }
+        if let name = legend.symbol {
+            let image = UIImageView(image: UIImage(systemName: name, withConfiguration:
+                UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)))
+            image.contentMode = .scaleAspectFit
+            face.addSubview(image)
+            symbol = image
+        } else {
+            label(main, legend.main, type.fontSize, mac ? .regular : .medium)
+        }
+        if let upper = legend.upper {
+            let item = UILabel()
+            label(item, upper, mac && PCKeyLayout.modifiers.contains(code) ? 15 : 12, .medium)
+            top = item
+        }
+        if let hint = legend.guide {
+            let item = UILabel()
+            label(item, hint, 11, .medium)
+            guide = item
+        }
+        highlight.layer.cornerCurve = .continuous
+        highlight.layer.cornerRadius = radius
+        face.addSubview(highlight)
+        applyPalette()
+        applyPress()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let rect = CGRect(x: 2, y: 2, width: bounds.width - 4, height: bounds.height - 4 - depth)
+        face.bounds = CGRect(origin: .zero, size: rect.size)
+        face.center = CGPoint(x: rect.midX, y: rect.midY)
+        if depth > 0 {
+            foot.frame = rect.offsetBy(dx: 0, dy: depth)
+            shade.frame = foot.bounds
+        }
+        highlight.frame = face.bounds
+        let box = face.bounds.insetBy(dx: alignment == .center ? 4 : 7, dy: 2)
+        let hint = guide?.intrinsicContentSize ?? .zero
+        let upper = top?.intrinsicContentSize ?? .zero
+        let lower = symbol?.intrinsicContentSize ?? main.intrinsicContentSize
+        let reserve = guide == nil ? 0 : hint.width + 2
+        let width = min(max(upper.width, lower.width).rounded(.up), max(0, box.width - reserve))
+        let x = alignment == .leading ? box.minX : alignment == .trailing ? box.maxX - width - reserve :
+            box.midX - (width + reserve) / 2
+        let y = box.midY - (upper.height + lower.height) / 2
+        top?.frame = CGRect(x: x, y: y, width: width, height: upper.height)
+        let line = CGRect(x: x, y: y + upper.height, width: width, height: lower.height)
+        if let symbol { symbol.frame = line } else { main.frame = line }
+        guide?.frame = CGRect(x: x + width + 2, y: box.maxY - hint.height - 2, width: hint.width, height: hint.height)
+    }
+
+    override var isSelected: Bool {
+        didSet {
+            if isSelected { accessibilityTraits.insert(.selected) }
+            else { accessibilityTraits.remove(.selected) }
+            applyPalette()
+        }
+    }
+
+    override var isEnabled: Bool {
+        didSet {
+            if isEnabled { accessibilityTraits.remove(.notEnabled) }
+            else { accessibilityTraits.insert(.notEnabled) }
+        }
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            guard isHighlighted != oldValue else { return }
+            guard depth > 0 else { applyPress(); return }
+            UIView.animate(withDuration: isHighlighted ? 0.045 : 0.095, delay: 0,
+                           options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+                self.applyPress()
+            }
+        }
+    }
+
+    private func applyPress() {
+        highlight.alpha = isHighlighted ? 1 : 0
+        face.transform = CGAffineTransform(translationX: 0, y: isHighlighted ? depth : 0)
+    }
+
+    private func applyPalette() {
+        let (fill, ink) = isSelected ? selection : normal
+        face.layer.borderColor = ink.withAlphaComponent(0.13).cgColor
+        highlight.backgroundColor = ink.withAlphaComponent(0.19)
+        face.backgroundColor = fill
+        if depth > 0 { foot.backgroundColor = fill.cgColor }
+        main.textColor = ink
+        top?.textColor = ink
+        guide?.textColor = ink
+        symbol?.tintColor = ink
+    }
+}
+
+private struct KeyTypography {
     let legend: KeyLegend
     let position: UInt16
     let mac: Bool
 
-    var body: some View {
-        HStack(spacing: 2) {
-            VStack(spacing: 0) {
-                if let upper = legend.upper {
-                    Text(verbatim: upper)
-                        .font(.system(size: mac && PCKeyLayout.modifiers.contains(position) ? 15 : 12, weight: .medium))
-                }
-                if let symbol = legend.symbol {
-                    Image(systemName: symbol).renderingMode(.template)
-                        .font(.system(size: 16, weight: .medium))
-                        .accessibilityLabel(Text(verbatim: legend.main))
-                } else {
-                    Text(verbatim: legend.main).font(.system(size: fontSize, weight: mac ? .regular : .medium))
-                }
-            }
-            if let guide = legend.guide {
-                Text(verbatim: guide).font(.system(size: 11, weight: .medium))
-                    .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 2)
-            }
-        }
-        .lineLimit(1).minimumScaleFactor(0.62)
-        .frame(maxWidth: .infinity, alignment: alignment)
-        .padding(.horizontal, alignment == .center ? 0 : 3)
-    }
-
-    private var fontSize: CGFloat {
+    var fontSize: CGFloat {
         if legend.main.count > 1 {
             if legend.main.count > 5 || (legend.upper != nil && mac) { return 11 }
             return 13
@@ -468,7 +640,7 @@ struct KeycapText: View {
         return legend.upper == nil ? 18 : 15
     }
 
-    private var alignment: Alignment {
+    var alignment: Alignment {
         if !mac && legend.upper != nil { return .leading }
         switch position {
         case 48, 57, 56: return .leading

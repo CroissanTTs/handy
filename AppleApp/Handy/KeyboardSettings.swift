@@ -72,7 +72,6 @@ struct KeyboardSettings: View {
     private var preview: some View {
         let colors = finish.colors(scheme)
         let legends = options.legends
-        let positions: [UInt16] = [56, 0, 8, 9, 36]
         return VStack(spacing: 12) {
             KeyboardSegments(choices: [false, true], selection: $mac) { $0 ? "Mac" : "Windows" }
             .accessibilityIdentifier("keyboard.platform")
@@ -84,20 +83,13 @@ struct KeyboardSettings: View {
                     Text("试按").font(.caption)
                 }
                 .foregroundStyle(colors.onPlate).padding(.horizontal, 6)
-                HStack(spacing: 0) {
-                    ForEach(positions, id: \.self) { id in
-                        Button {
-                            previewShift = id == 56 && !previewShift
-                        } label: {
-                            KeycapText(legend: mac ? legends.key(id) : KeyboardLegends.windows(id),
-                                       position: id, mac: mac)
-                        }
-                        .buttonStyle(KeycapPress(colors: colors, mac: mac, position: id,
-                                                 selected: id == 56 && previewShift, travel: options.travel))
-                        .accessibilityLabel(Text(PhysicalKeyEditor.name(id, windows: !mac)))
-                        .accessibilityAddTraits(id == 56 && previewShift ? .isSelected : [])
-                        .frame(minWidth: 44, maxWidth: id == 56 || id == 36 ? 132 : 84, minHeight: 52)
+                GeometryReader { area in
+                    KeyboardSurface(layout: ComputerKeyboardLayout(previewWidth: area.size.width),
+                                    mac: mac, legends: legends, finish: finish, travel: options.travel,
+                                    modifiers: previewShift ? [56] : [], preview: true) { code in
+                        previewShift = code == 56 && !previewShift
                     }
+                    .frame(width: area.size.width, height: area.size.height)
                 }
                 .frame(height: 52)
             }

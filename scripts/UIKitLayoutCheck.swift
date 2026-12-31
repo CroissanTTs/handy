@@ -3650,6 +3650,19 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
     }
 
+    private static func keyButtons(in root: UIView, prefix: String = "computer.key.") -> [UInt16: UIButton] {
+        var result: [UInt16: UIButton] = [:]
+        func visit(_ view: UIView) {
+            if let button = view as? UIButton, let name = button.accessibilityIdentifier, name.hasPrefix(prefix),
+               let code = UInt16(name.dropFirst(prefix.count)) {
+                result[code] = button
+            }
+            view.subviews.forEach(visit)
+        }
+        visit(root)
+        return result
+    }
+
     private static func checkKeyboardSettings() throws {
         let suite = "HandyKeyboardSettings." + UUID().uuidString
         guard let prefs = UserDefaults(suiteName: suite) else { throw Failure(detail: "No keyboard settings domain") }
@@ -3687,6 +3700,17 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                   travel.height >= 44, positions.values.allSatisfy({ $0.minX >= -0.5 && $0.maxX < size.width + 0.5 })
             else { throw Failure(detail: "Virtual keyboard settings clipped or missing at \(w) \(positions)") }
             try saveSample("keyboard-settings-\(mac ? "mac" : "pc")", size: size, root: root, container: window)
+            let samples = keyButtons(in: root, prefix: "keyboard.sample.")
+            guard samples.count == 5, let shift = samples[56], let letter = samples[0],
+                  samples.values.allSatisfy({ demo.contains($0.convert($0.bounds, to: root)) &&
+                                               $0.bounds.width >= 44 && $0.bounds.height >= 44 }),
+                  keyButtons(in: root).isEmpty else { throw Failure(detail: "Preview key bounds or isolation") }
+            shift.sendActions(for: .primaryActionTriggered)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.03))
+            guard shift.isSelected else { throw Failure(detail: "Preview did not select Shift") }
+            letter.sendActions(for: .primaryActionTriggered)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.03))
+            guard !shift.isSelected else { throw Failure(detail: "Preview did not clear Shift") }
         }
         print("Virtual keyboard settings preview, layout and press switch passed at four sizes")
     }
@@ -3887,11 +3911,14 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 let compact = !mac && windows == .compact72
                 let bounds = CGRect(x: 0, y: 0, width: CGFloat(width), height: compact ? 272 : 316)
                 let window = UIWindow(frame: bounds)
+                guard remote.beginDirectTyping(generation: remote.inputGeneration),
+                      remote.setKeyboardDock(.computer, generation: remote.inputGeneration) else {
+                    throw Failure(detail: "Cannot activate fixture keyboard")
+                }
                 let board = DesktopComputerKeyboard(remote: remote, generation: remote.inputGeneration, extended: extended)
                     .defaultAppStorage(prefs)
                     .environment(\.colorScheme, dark ? .dark : .light)
                     .environment(\.locale, Locale(identifier: "zh-Hans"))
-                    .frame(width: bounds.width, height: bounds.height)
                     .ignoresSafeArea()
                 let host = UIHostingController(rootView: board)
                 window.rootViewController = host
@@ -3903,16 +3930,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 root.layoutIfNeeded()
                 RunLoop.current.run(until: Date().addingTimeInterval(0.08))
                 root.layoutIfNeeded()
-                var frames: [UInt16: CGRect] = [:]
-                func visit(_ view: UIView) {
-                    let prefix = "fixture.computerKey."
-                    if let name = view.accessibilityIdentifier, name.hasPrefix(prefix),
-                       let code = UInt16(name.dropFirst(prefix.count)) {
-                        frames[code] = view.convert(view.bounds, to: root)
-                    }
-                    view.subviews.forEach(visit)
-                }
-                visit(root)
+                let buttons = keyButtons(in: root)
+                let frames = buttons.mapValues { $0.convert($0.bounds, to: root) }
                 let layout = ComputerKeyboardLayout(mac: mac, extended: extended, available: bounds.width,
                                                     windows: windows, region: region)
                 let pages = controlFrames("computer.", in: root)
@@ -3931,6 +3950,24 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 }
                 for slot in layout.keys {
                     let box = slot.frame.offsetBy(dx: 0, dy: 44)
+                    guard let button = buttons[slot.id], button.isEnabled,
+                          let scroll = button.superview as? UIScrollView else {
+                        throw Failure(detail: "No enabled keyboard control for \(os) \(slot.id)")
+                    }
+                    guard button.isAccessibilityElement, button.accessibilityLabel?.isEmpty == false,
+                          button.accessibilityTraits.contains(.button) else {
+                        throw Failure(detail: "Keyboard accessibility \(os) \(slot.id) element \(button.isAccessibilityElement) label \(button.accessibilityLabel?.isEmpty == false) button \(button.accessibilityTraits.contains(.button))")
+                    }
+                    guard scroll.canCancelContentTouches, scroll.touchesShouldCancel(in: button),
+                          abs(scroll.contentSize.width - layout.width) < 0.5 else {
+                        throw Failure(detail: "Keyboard scroll \(os) \(slot.id) width \(scroll.contentSize.width), expected \(layout.width)")
+                    }
+                    if bounds.contains(box) {
+                        let point = CGPoint(x: box.midX, y: box.midY)
+                        guard root.hitTest(point, with: nil) === button else {
+                            throw Failure(detail: "Key \(slot.id) has an obstructed hit target")
+                        }
+                    }
                     guard let frame = frames[slot.id], frame.width >= 43.5, frame.height >= 43.5,
                           abs(frame.midX - box.midX) < 1, abs(frame.midY - box.midY) < 1,
                           abs(frame.width - box.width) < 1, abs(frame.height - box.height) < 1 else {
@@ -3941,10 +3978,84 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 let suffix = alternate ? "-" + (mac ? region.rawValue : String(windows.rawValue)) : ""
                 try saveSample("keys-\(os)-\(extended ? "pad" : "main")\(suffix)",
                                size: bounds.size, root: root, container: window)
+                guard sink.edits == [] else { throw Failure(detail: "Displaying a keyboard sent an event") }
+                if !extended {
+                    try checkKeyActions(buttons, mac: mac, root: root, sink: sink)
+                    if width == 390 { try checkKeyRotation(in: window, root: root, buttons: buttons) }
+                }
+                remote.releaseInputs()
+                buttons[0]?.sendActions(for: .primaryActionTriggered)
+                guard sink.edits == [] else { throw Failure(detail: "Stale key sent input after dismissal") }
             }
         }
-        guard sink.edits == [] else { throw Failure(detail: "Displaying a keyboard sent an event") }
-        print("Mac and PC keyboards rendered in 19 hidden mobile views with controller preferences and no input")
+        print("Mac and PC keyboards, native targets, rotation, scrolling, accessibility, modifiers and stale actions passed in 19 hidden views")
+    }
+
+    private static func checkKeyRotation(in window: UIWindow, root: UIView, buttons: [UInt16: UIButton]) throws {
+        guard let letter = buttons[0], let scroller = letter.superview as? UIScrollView,
+              let farKey = buttons.values.max(by: { $0.frame.maxX < $1.frame.maxX }) else {
+            throw Failure(detail: "No scrollable keyboard")
+        }
+        let original = root.bounds
+        func resize(_ rect: CGRect) {
+            window.frame = rect
+            root.frame = rect
+            root.layoutIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.055))
+            root.layoutIfNeeded()
+        }
+        func hittable(_ button: UIButton) -> Bool {
+            let box = button.convert(button.bounds, to: root)
+            return root.bounds.contains(box) && root.hitTest(CGPoint(x: box.midX, y: box.midY), with: nil) === button
+        }
+        guard !hittable(farKey), hittable(letter) else { throw Failure(detail: "Unexpected compact keyboard") }
+        scroller.setContentOffset(CGPoint(x: scroller.contentSize.width - scroller.bounds.width, y: 0), animated: false)
+        guard hittable(farKey), !hittable(letter) else { throw Failure(detail: "Cannot scroll to last key") }
+        // The A row ends at 220 pt. Leave it visible while the bottom row
+        // still requires vertical scrolling on a short landscape display.
+        resize(CGRect(x: 0, y: 0, width: 1080, height: 230))
+        guard keyButtons(in: root)[0] === letter, hittable(letter), abs(scroller.contentOffset.x) < 0.5,
+              scroller.contentSize.height > scroller.bounds.height else {
+            throw Failure(detail: "Keyboard widening at \(root.bounds) scroller \(scroller.bounds) content \(scroller.contentSize) same key \(keyButtons(in: root)[0] === letter) hittable \(hittable(letter))")
+        }
+        scroller.setContentOffset(CGPoint(x: 0, y: scroller.contentSize.height - scroller.bounds.height), animated: false)
+        guard let space = buttons[49], hittable(space) else { throw Failure(detail: "Cannot scroll to bottom row") }
+        resize(original)
+        guard hittable(letter), abs(scroller.contentOffset.y) < 0.5 else {
+            throw Failure(detail: "Keyboard offset survived restoration of full height")
+        }
+    }
+
+    private static func checkKeyActions(_ buttons: [UInt16: UIButton], mac: Bool,
+                                        root: UIView, sink: LayoutInput) throws {
+        func flush() {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.025))
+            root.layoutIfNeeded()
+        }
+        let modifiers: [UInt16] = [56, 59, 58, 55]
+        guard let key = buttons[0], let fifth = buttons[60] else { throw Failure(detail: "Missing keyboard action") }
+        let frame = key.frame
+        key.isHighlighted = true
+        key.isHighlighted = false
+        for code in modifiers { buttons[code]?.sendActions(for: .primaryActionTriggered) }
+        flush()
+        guard key.frame == frame, key.isEnabled, !fifth.isEnabled, sink.edits == [],
+              fifth.accessibilityTraits.contains(.notEnabled),
+              modifiers.allSatisfy({ buttons[$0]?.isSelected == true && buttons[$0]?.isEnabled == true &&
+                                    buttons[$0]?.accessibilityTraits.contains(.selected) == true }) else {
+            throw Failure(detail: "Modifier selection or fixed key geometry failed")
+        }
+        fifth.sendActions(for: .primaryActionTriggered)
+        key.sendActions(for: .primaryActionTriggered)
+        flush()
+        let wanted = SavedShortcut(target: mac ? .mac : .windows, keys: modifiers + [0])
+        guard let events = wanted.events(mac: mac), !events.isEmpty, sink.edits == events, fifth.isEnabled,
+              !fifth.accessibilityTraits.contains(.notEnabled),
+              modifiers.allSatisfy({ buttons[$0]?.isSelected == false &&
+                                    buttons[$0]?.accessibilityTraits.contains(.selected) == false }) else {
+            throw Failure(detail: "Native press lost or repeated a modifier, key or release")
+        }
+        sink.edits = []
     }
 
     private static func checkKeyAppearance() throws {
