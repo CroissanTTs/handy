@@ -463,6 +463,19 @@ final class HiddenLink {
               !reopened.isParked, reopened.recovery == nil else { throw LabError.invalid }
         let pauses = reopened.features?.canPauseDisplay == true
         guard windows || pauses else { throw LabError.invalid }
+        let longRoute = reopened.routedInput
+        let lastActive = reopened.frame?.sequence
+        workspace.sceneChanged(.inactive)
+        if pauses {
+            try await wait("extended overlay", 4) { reopened.isParked }
+            try await Task.sleep(nanoseconds: 320_000_000)
+            guard reopened.frame == nil, reopened.pausedPicture?.zoom == savedView,
+                  !reopened.canInput else { throw LabError.invalid }
+        }
+        try await measureReturn("overlay", to: reopened) { workspace.sceneChanged(.active) }
+        longRoute(.text("stale after long interruption"))
+        guard reopened.pausedPicture == nil, reopened.desktopZoom == savedView,
+              reopened.recovery == nil, !pauses || reopened.frame?.sequence != lastActive else { throw LabError.invalid }
         let parkedRoute = reopened.routedInput
         let last = reopened.frame?.sequence
         workspace.sceneChanged(.inactive)

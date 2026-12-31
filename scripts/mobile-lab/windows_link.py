@@ -182,8 +182,8 @@ def measure(binary, case, service, source, shape, rtt, kbps, *, fence_delay):
             raise ValueError('Windows did not negotiate display pause')
         pauses = len(trace.intervals)
         # Reopening in the background may reach the host before activation.
-        if pauses not in (2, 3):
-            raise ValueError('Missing background/tab pause or unexpected extra interruption')
+        if pauses not in (3, 4):
+            raise ValueError('Missing overlay, background or tab pause or unexpected extra interruption')
         trace.check_return(pauses)
     if (auth != ['pair'] + ['adaptive-v4', 'input-v1']*3 or set(acks) != {1, 2, 3}
             or settings != [['display', 'auto', 4096, 'dict-v1']]*3

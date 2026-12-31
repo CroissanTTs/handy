@@ -12,7 +12,7 @@ from run import collect, load, rendezvous
 
 
 SIZES = {'phone': [[402, 778], [750, 382]], 'pad': [[834, 1153], [1210, 777]]}
-RETURNS = ('approval', 'opening', 'foreground', 'tab')
+RETURNS = ('approval', 'opening', 'overlay', 'foreground', 'tab')
 
 
 def return_times(client):
@@ -38,7 +38,7 @@ def check_evidence(shape, host, client, transports, platform='macos'):
     counts = dict(reviews=1, pairs=1, streams=3, texts=3, clicks=3, incorrect=0)
     if platform == 'macos':
         count = host.get('pauses')
-        if (type(count) is not int or count < 1 or host.get('resumes') != count
+        if (type(count) is not int or count not in (3, 4) or host.get('resumes') != count
                 or host.get('paused_samples') != 0 or client.get('displayPause') is not True):
             raise ValueError('missing pause or capture continued while parked')
     if (shape not in SIZES or transports != 7 or not host.get('ack')
@@ -111,6 +111,7 @@ async def measure(folder, binary, case, shape, rtt, kbps, *, paste=False, bound=
         print(f'Hidden {shape} / Mac: resumed, {mirrored} automatic writes, joined={join}, 2 confirmed pastes, 1 rejected, exactly 2 Command+V chords', flush=True)
         return
     print(check_evidence(shape, host, payload, bridge.count), flush=True)
+    print('Full preview packet sizes (bytes)', [size for _, size, kind in host['packets'] if kind == 'V'], flush=True)
     print(f'Hidden Catalyst {shape} layout {rtt} ms / {kbps} kbps passed, '
           f'one approval, three sessions, three clicks, three texts, no extra input, '
           f'{host["pauses"]} display pauses, zero samples while paused', flush=True)
