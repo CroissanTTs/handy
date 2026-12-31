@@ -39,30 +39,42 @@ def _colorref(color):
     return int.from_bytes(bytes.fromhex(str(color)[1:]), 'little')
 
 
+def _wrapper(window, ancestor):
+    client = window.winfo_id()
+    if not isinstance(client, int) or not client:
+        return None
+    frame = ancestor(client, _GA_ROOT)
+    return frame if frame != client else None  # Tk can create the wrapper later, at Map.
+
+
+def _preview(attribute, frame, enabled):
+    # FALSE lets DWM compose its usual thumbnail and Peek from the window itself.
+    for key in (_DWMWA_FORCE_ICONIC_REPRESENTATION, _DWMWA_DISALLOW_PEEK):
+        attribute(frame, key, c.byref(c.c_uint32(int(enabled))), 4)
+
+
 def private_preview(window, enabled=True):
-    """Use the application icon instead of a desktop or approval code in DWM previews."""
+    """Choose between an icon for sensitive content and the native Windows preview."""
     window._handy_private_preview = enabled
     try:
         ancestor, attribute, _ = _functions()
-        client = window.winfo_id()
-        frame = ancestor(client, _GA_ROOT)
-        if not frame or frame == client:
-            return
-        for key in (_DWMWA_FORCE_ICONIC_REPRESENTATION, _DWMWA_DISALLOW_PEEK):
-            attribute(frame, key, c.byref(c.c_uint32(int(enabled))), 4)
+        frame = _wrapper(window, ancestor)
+        if frame:
+            _preview(attribute, frame, enabled)
     except (AttributeError, OSError, tk.TclError):
         pass  # Tk still removes all pixels from a hidden canvas.
 
 
 def native_bar(window):
-    if getattr(window, '_handy_private_preview', False) is True:
-        private_preview(window)  # Tk can recreate the wrapper at Map or a fullscreen change.
     try:
         ancestor, attribute, parameters = _functions()
-        client = window.winfo_id()
-        frame = ancestor(client, _GA_ROOT)
-        if not frame or frame == client:
-            return  # Tk can create the native wrapper later, at Map.
+        frame = _wrapper(window, ancestor)
+        if not frame:
+            return
+        # Restore either explicit choice on a new HWND. Leave other dialogs alone.
+        private = getattr(window, '_handy_private_preview', None)
+        if isinstance(private, bool):
+            _preview(attribute, frame, private)
         settings = _HighContrast(c.sizeof(_HighContrast))
         if not parameters(_SPI_GETHIGHCONTRAST, settings.cbSize, c.byref(settings), 0):
             return

@@ -2,9 +2,11 @@
 
 用手机操作电脑，在平板上看桌面，或在另一台电脑上切换多个已连接的桌面。Handy 直接连接双方设备，局域网内无需注册账号或搭建中转服务器。已有虚拟局域网也可使用，链路是否经过中继由该网络决定。
 
-**Windows 0.15.0-rc.38 · Android 0.15.0-rc.39**　Windows 主程序为 `Handy.exe`。新电脑通过安全码首次常规配对时，预选画面、键鼠、文件和剪贴板。文件默认可读写本机账户有权访问的磁盘，允许上传新文件。请先核对设备和范围，按需改为只读、仅传输目录或关闭。升级本身不扩大已有设备的权限。
+**Windows 0.15.0-rc.39 · Android 0.15.0-rc.39**　Windows 主程序为 `Handy.exe`。新电脑通过安全码首次常规配对时，预选画面、键鼠、文件和剪贴板。文件默认可读写本机账户有权访问的磁盘，允许上传新文件。请先核对设备和范围，按需改为只读、仅传输目录或关闭。升级本身不扩大已有设备的权限。
 
-**[重启后再次连接 Windows](docs/release-0.15.0-rc.38.md)**　候选功能，默认关闭。在被控端「共享本机 → 无人值守」配置仅限回环的 TightVNC 本机服务和 Handy 登录组件。长期配对且有控制权限的设备可以请求重启。Windows 开机后从同一设备重新连接，在真实登录画面用键鼠操作。需要你本人输入 Windows 密码或 PIN。上线前请先在电脑旁验证。Apple 98 侧提供 [Swift 补丁和 Mac 验证清单](docs/collaboration/apple-unattended-98.md)。
+**[重启后再次连接 Windows](docs/release-0.15.0-rc.39.md)**　候选功能，默认关闭。开始常规共享后，打开「共享本机 → 无人值守」，阅读授权范围后点「启用无人值守」。新装时一次管理员确认即可安装仅限回环的内置控制台和 Handy 登录服务。已有 TightVNC 不会被覆盖。长期配对且有控制权限的设备可以请求重启。Windows 开机后从同一设备重新连接，在真实登录画面用键鼠操作。需要你本人输入 Windows 密码或 PIN。上线前请先在电脑旁验证。Apple 98 侧提供 [Swift 补丁和 Mac 验证清单](docs/collaboration/apple-unattended-98.md)。
+
+**[Windows 窗口与性能](docs/collaboration/windows-rc39-performance.md)**　普通桌面支持系统 Alt+Tab 预览。登录与配对期间保留图标保护。Windows 端减少重复图块与缩放计算，暂停后释放不再使用的画布。
 
 **[用 Win 键操作 Mac](docs/release-0.15.0-rc.37.md)**　Windows 控制 Mac 时，快速按 Win 加逗号、字母和数字会保留组合顺序。可用 `Win + ,` 或「键盘 → Mac 快捷键 → 当前应用设置」打开访达等应用的设置。
 
@@ -48,7 +50,7 @@
 
 **手机与平板**　Android 从「我的电脑」选择设备，进入桌面、控制器或文件。设置中可分别编辑快捷键和多步操作，进入[画质与流量](docs/release-android-0.15.0-rc.22.md)设置下次连接的画面。iPhone 与 iPad 的最低部署目标为 15.0。Apple 端的独立开发进度见 [Apple 协作状态](https://github.com/CroissanTTs/handy/blob/codex/apple/docs/collaboration/apple-status.json)。[工作台与手势](docs/release-0.15.0-rc.2.md) · [iPad 直连 Windows](docs/ipad-handoff.md)
 
-[Windows RC 38](docs/release-0.15.0-rc.38.md) · [Android RC 39](docs/release-android-0.15.0-rc.39.md) · [移动端控件核对](docs/collaboration/windows-apple-android-rc39.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
+[Windows RC 39](docs/release-0.15.0-rc.39.md) · [Android RC 39](docs/release-android-0.15.0-rc.39.md) · [移动端控件核对](docs/collaboration/windows-apple-android-rc39.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
 
 在 0.12 的 1080p 合成代码页中，固定光标，图标每秒变化 30 次，Windows 到 Android 模拟器的加密下行由 **55.98 降至 24.51 kB/s**。另一次混合测试中，小窗和全屏视频每秒确认 29.89 和 29.67 次，媒体流量约为 407 和 427 kB/s。这些是[特定负载下的实测值](docs/performance-012.md)，实际用量取决于内容、链路和设备。
 
@@ -200,7 +202,7 @@ $python = ".\.venv\Scripts\python.exe"
 .\scripts\package.ps1 -Python $python -WindowsOnly
 ```
 
-Windows 只生成 `dist\Handy-Windows-0.15.0-rc.38.zip` 及其解压目录。需要 Windows 离线语音时，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再为打包命令增加 `-Voice`。旧脚本 `package-handy-pc.py` 也会构建同一份 Windows 包，已有同版本产物时会停止，避免覆盖。
+构建脚本会校验或下载内置控制台原件及对应 GPL 源码。已准备好缓存时可离线构建。Windows 只生成 `dist\Handy-Windows-0.15.0-rc.39.zip` 及其解压目录。需要 Windows 离线语音时，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再为打包命令增加 `-Voice`。旧脚本 `package-handy-pc.py` 也会构建同一份 Windows 包，已有同版本产物时会停止，避免覆盖。
 
 </details>
 

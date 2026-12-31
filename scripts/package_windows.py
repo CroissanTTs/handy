@@ -19,9 +19,11 @@ if __name__ == '__main__':
 
 from windows import EXECUTABLE, PRODUCT_NAME, voice_engine
 from windows.host_core import safe_extract, verify_digest
+from scripts import prepare_console as console
 
-BUILD = '0.15.0-rc.38'
+BUILD = '0.15.0-rc.39'
 ANDROID_BUILD = '0.15.0-rc.39'
+CONSOLE_DIST = console.FILES
 MODELS = ('base-encoder.int8.onnx', 'base-decoder.int8.onnx', 'base-tokens.txt')
 LIBRARIES = ('onnxruntime.dll', 'sherpa-onnx-c-api.dll')
 NOTICES = ('sherpa-onnx-LICENSE.txt', 'Whisper-LICENSE.txt',
@@ -290,19 +292,49 @@ def sign_in_manifest(folder):
     return ''.join(files)
 
 
-def session_helper(root, scratch, folder):
+def console_file(root, name):
+    if name not in CONSOLE_DIST:
+        raise ValueError('Unknown console input')
+    path = checked_file(root, console.CACHE+'/'+name)
+    if path.stat().st_size>4*1024*1024 or digest(path)!=CONSOLE_DIST[name]:
+        raise ValueError('Unexpected console input '+name)
+    return path
+
+
+def copy_console_source(root, stage):
+    # Only the unmodified MSI goes in the helper. Its matching GPL source travels with every ZIP.
+    destination = stage/'third_party'/'TightVNC'
+    source = destination/console.SRC
+    copy(console_file(root, console.SRC), source)
+    if digest(source)!=CONSOLE_DIST[console.SRC]:
+        raise ValueError('Console source changed during packaging')
+    with zipfile.ZipFile(source) as archive:
+        (destination/'COPYING.txt').write_bytes(archive.read('tightvnc-2.8.91-gpl/wix-installer/LICENSE.txt'))
+    (destination/'README.txt').write_text(
+        'TightVNC Server 2.8.91 x64 · GPL version 2 · GlavSoft LLC\n'
+        'HandySession.exe includes the original, unmodified Windows Installer package.\n'
+        'The complete corresponding upstream source and license are in this directory.\n'
+        'This separately installed service communicates over loopback only.\n'+
+        ''.join(sha+'  '+console.BASE+name+'\n' for name,sha in CONSOLE_DIST.items()),encoding='utf8')
+
+
+def session_helper(root, scratch, folder, *, bundle=False):
     compiler = network_compiler()
     manifest = scratch/'signin.txt'
     output = scratch/'HandySession.exe'
     if manifest.exists() or output.exists():
         raise FileExistsError('Use a new sign-in build directory')
     manifest.write_text(sign_in_manifest(folder), encoding='utf8', newline='\n')
+    resources = []
+    if bundle:
+        resources = ['/define:BUNDLED_CONSOLE','/resource:'+str(console_file(root, console.MSI))+',Console.msi']
     libraries = ['/reference:' + str(compiler.parent/name) for name in
                  ('System.dll','System.Core.dll','System.ServiceProcess.dll','System.Security.dll',
                   'System.Windows.Forms.dll','System.Drawing.dll')]
     subprocess.run([compiler,'/nologo','/noconfig','/codepage:65001','/optimize+','/target:winexe',
                     '/platform:x64','/out:'+str(output),'/resource:'+str(manifest)+',Payload',*libraries,
-                    checked_file(root,'windows/HandySession.cs')], check=True, cwd=scratch, creationflags=NO_WINDOW)
+                    *resources,checked_file(root,'windows/HandySession.cs'),
+                    checked_file(root,'windows/HandyConsole.cs')], check=True, cwd=scratch, creationflags=NO_WINDOW)
     return regular(output)
 
 
@@ -314,9 +346,10 @@ def sign_in_helper(root, scratch):
                     '--specpath',str(scratch),'--workpath',str(scratch/'broker-work'),
                     '--hidden-import','win32timezone',*extra,'windows/login_service.py'],
                    cwd=root, check=True, creationflags=NO_WINDOW)
-    setup = session_helper(root, scratch, folder)
+    setup = session_helper(root, scratch, folder, bundle=True)
     for path in (folder/'HandySignIn.exe', setup):
         subprocess.run([path,'--synthetic-check'], check=True, cwd=scratch, timeout=50, creationflags=NO_WINDOW)
+    subprocess.run([setup,'--check-console-plan'], check=True, cwd=scratch, timeout=18, creationflags=NO_WINDOW)
     (scratch/'handy_signin_stamp.py').write_text('SHA256 = '+repr(digest(setup))+'\n',encoding='ascii')
     return ['--hidden-import','handy_signin_stamp',
             '--add-data',str(setup)+';SignIn','--add-data',str(folder)+';SignIn/HandySignIn']
@@ -460,6 +493,8 @@ def package(*, version=BUILD, windows_only=True, voice=False,
         stage.mkdir()
         if voice:
             copy_voice(ROOT, stage)
+        console_file(ROOT, console.MSI)
+        copy_console_source(ROOT, stage)
         copy_sources(ROOT, stage, version, windows_only)
         copy_licenses(stage)
         copy_sunshine(ROOT, stage, scratch/'extract')

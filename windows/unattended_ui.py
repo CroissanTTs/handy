@@ -19,6 +19,7 @@ class Controller:
         self.clock = clock
         self.next_check = 0
         self.ready = self.closed = False
+        self.epoch = 0
         self.timer = self.countdown = None
         self.restart = app.runtime.restart = Restart(self._available,execute,clock=clock)
 
@@ -99,6 +100,7 @@ class Controller:
         self.seconds.configure(text=f'Windows 将在 {value} 秒后重启')
 
     def pause(self):
+        self.epoch += 1
         self.restart.cancel()
         self.dismiss()
         self.ready = False
@@ -111,6 +113,7 @@ class Controller:
         return True
 
     def close(self):
+        self.epoch += 1
         self.closed = True
         self.ready = False
         self.restart.cancel()
@@ -131,7 +134,7 @@ class Controller:
 def _guide(parent, theme, installer):
     t,u=theme,theme.u
     box=tk.Toplevel(parent,bg=v.BASE)
-    box.title('Handy · 本机控制台')
+    box.title('Handy · 已有服务与手动安装')
     box.transient(parent)
     def dismiss():
         box.destroy()
@@ -140,16 +143,16 @@ def _guide(parent, theme, installer):
     box.bind('<Escape>',lambda _:dismiss())
     box.grab_set()
     for title,body in (
-            ('1    从官网获取 TightVNC 2.8.91 x64',
-             '下载后点「选择安装包」。已安装服务可直接核对以下设置。\n'
-             '保留服务模式，取消防火墙例外和模拟 Ctrl+Alt+Del。'),
-            ('2    仅允许本机访问',
+            ('首次使用只需返回并点「启用无人值守」',
+             '这里仅用于已有服务或手动配置。若需手动安装，请选官方 2.8.91 x64。\n'
+             '保留服务模式，不添加防火墙例外，不开启模拟 Ctrl+Alt+Del。'),
+            ('仅允许本机访问',
              '在 Access Control 勾选允许回环和仅回环。主端口保留 5900。\n'
              '关闭网页访问、文件传输和额外端口。保留本机和远程键鼠。'),
-            ('3    分别设置连接密钥和管理密钥',
+            ('分别设置连接密钥和管理密钥',
              '两项认证都要开启。连接密钥用 8 位可见英文字符、数字或符号。\n'
              '两项密钥应不同。不要复用 Windows 密码。'),
-            ('4    启动并检查',
+            ('启动并检查',
              '将服务设为自动启动。确认正在运行后，返回点「重新检查」。\n'
              '安装 Handy 服务时只填连接密钥。'),
             ('通过 Tailscale 连接',
@@ -173,8 +176,8 @@ def _guide(parent, theme, installer):
             return
         dismiss()
         installer(Path(name))
-    t.button(actions,'返回',dismiss,'Ghost.TButton').pack(side='right')
-    t.button(actions,'选择安装包',choose,'Accent.TButton').pack(side='right',padx=u(6))
+    t.button(actions,'返回',dismiss,'Accent.TButton').pack(side='right')
+    t.button(actions,'选择安装包',choose,'Ghost.TButton').pack(side='right',padx=u(6))
 
 
 class Settings:
@@ -192,7 +195,8 @@ class Settings:
         t.label(heading,'重启后连接 Windows',21,v.INK,v.BASE,True).pack(side='left')
         self.reload=t.button(heading,'重新检查',self.inspect,'Ghost.TButton')
         self.reload.pack(side='right')
-        t.label(w,'只有长期授权且可控制本机的设备可以请求重启、查看登录画面。\n登录时仍需你本人输入 Windows 密码或 PIN。',
+        t.label(w,'已获得「显示与控制」权限的长期配对设备均可重启本机、查看首次登录画面。'
+                '包括今后授权的设备。仍需你输入 Windows 密码或 PIN。',
                 14,v.TEXT,v.BASE,wraplength=u(535)).pack(anchor='w',padx=u(22),pady=(0,u(12)))
 
         def row(title, label, action):
@@ -201,13 +205,15 @@ class Settings:
             button=t.button(body,label,action,'Ghost.TButton')
             button.pack(side='right',padx=u(14),pady=u(10))
             t.label(body,title,15,v.INK,v.PANEL,True).pack(anchor='w',padx=u(14),pady=(u(12),u(4)))
-            desc=t.label(body,'',13,v.TEXT,v.PANEL,wraplength=u(391))
+            desc=t.label(body,'',13,v.TEXT,v.PANEL,wraplength=u(363))
             desc.pack(anchor='w',padx=u(14),pady=(0,u(12)))
             return desc,button
 
-        self.local,self.guide=row('01   本机控制台','配置说明',lambda:_guide(w,t,self.provider))
-        self.service,self.setup=row('02   Handy 登录组件','安装组件',self.configure)
-        self.scope,self.switch=row('03   远程重启与登录','启用',self.toggle)
+        self.local,self.guide=row('本机组件','高级设置',lambda:_guide(w,t,self.provider))
+        self.service,self.setup=row('启动与授权','移除组件',self.configure)
+        self.setup_pack=self.setup.pack_info()
+        self.setup_pack['before']=self.setup.master.winfo_children()[1]
+        self.scope,self.switch=row('无人值守','启用无人值守',self.toggle)
         self.note=t.label(w,'',13,v.TEXT,v.BASE,wraplength=u(535))
         self.note.pack(anchor='w',padx=u(22),pady=(u(10),u(4)))
         self.done=t.button(w,'完成',self.close)
@@ -218,47 +224,79 @@ class Settings:
         if not self.busy:
             self.top.destroy()
 
+    def _normal(self):
+        app=self.app
+        office=app.runtime.office
+        return bool(office is not None and office.listening and app.runtime.temporary is None
+                    and not (app.closing or app.closed or getattr(app,'working',False)
+                             or getattr(self.manager,'closed',False)))
+
     def inspect(self, message=''):
+        if getattr(self,'busy',False):
+            return
         self.manager.refresh()
         self.cfg=None
+        self.external=False
         self.enabled=os.path.lexists(self.owner.data/system.MARK)
-        ok=known=False
-        try:
-            setup.local_console()
-            self.local.configure(text='已检测到本机回环端口。安装时将核对服务配置。')
-            ok=True
-        except setup.SetupError as error:
-            self.local.configure(text=str(error))
+        normal=self._normal()
+        ok=ready=known=False
         try:
             self.cfg=self.owner.record()
             known=True
-            desc=('已安装  ·  '+self.cfg.version if self.cfg else '未安装。需要本机管理员确认。')
         except setup.SetupError as error:
-            desc=str(error)
-        self.service.configure(text=desc)
-        self.setup.configure(text='移除组件' if self.cfg else '安装组件')
-        office=self.app.runtime.office
-        normal=office is not None and office.listening and self.app.runtime.temporary is None
-        can_install=known and ((ok and normal) if not self.cfg else self.cfg.version==system.INSTALL)
-        self.setup.state(['!disabled' if can_install else 'disabled'])
-        try:
-            self.owner.check()
-            ready=normal
-            self.local.configure(text='TightVNC 服务在运行，已确认仅限本机访问。')
-            if self.manager.ready:
-                info='已启用，暂停将撤回登录访问。'
-            elif self.enabled:
-                info='启用记录未通过检查。请先暂停，再重新启用。'
-            else:
-                info='已就绪，启用后登录时将自动打开 Handy。'
-        except setup.SetupError as error:
-            info=str(error)
-            ready=False
-        self.scope.configure(text=info if normal else '请先在常规共享中开始接收。')
-        self.switch.configure(text='暂停' if self.enabled else '启用',
+            local=str(error)
+        if known:
+            try:
+                self.owner.check()
+                ok=ready=True
+                local='TightVNC 仅供本机访问，登录服务已验证。'
+                info='已就绪。启用后登录时将自动打开 Handy。'
+            except setup.SetupError as error:
+                info=str(error)
+                local='已安装登录组件，请检查本机服务。'
+                if not self.cfg:
+                    try:
+                        self.external=setup.provider_present()
+                        if self.external:
+                            local='已有 TightVNC，保留原配置。启用时需验证已有连接密钥。'
+                            setup.local_console()
+                        else:
+                            local='安装内置 TightVNC 和两项 Handy 服务。仅向局域网和 Tailscale 开放 Handy 登录连接，VNC 限本机使用。'
+                        ok=True
+                        info=('启用时请核对已有服务及管理员提示。' if self.external
+                              else '点击后只需确认 Windows 管理员提示。')
+                    except (setup.SetupError,OSError,ValueError) as exc:
+                        info=str(exc) if isinstance(exc,setup.SetupError) else '无法核对已有服务，请检查高级设置。'
+        else:
+            info='安装记录无法确认。'
+        startup='登录后自动启动 Handy 并接收连接。服务可只读本机的 Handy 证书、密钥和授权记录。'
+        if self.cfg:
+            startup='版本 '+self.cfg.version+'  ·  '+startup
+            if not self.setup.winfo_manager():
+                self.setup.pack(**self.setup_pack)
+            self.setup.state(['!disabled' if self.cfg.version==system.INSTALL else 'disabled'])
+        else:
+            self.setup.pack_forget()
+        if known and ok:
+            state=self.owner.login.snapshot()[0]
+            if state == self.owner.login.UNAVAILABLE:
+                ok=False
+                info='启动项不可用，请检查 Windows 启动应用。'
+            if state == self.owner.login.OTHER_BUILD:
+                startup='将把 Handy 登录启动切换至本版本并自动接收。服务只读主机身份和授权。'
+        if self.enabled:
+            info=('已启用。暂停将撤回登录访问。' if ready and self.manager.ready
+                  else '启用记录未通过检查。请先暂停，再重新启用。')
+        elif not normal or self.owner.network.paused():
+            ok=False
+            info='请先在常规共享中开始接收。'
+        self.local.configure(text=local)
+        self.service.configure(text=startup)
+        self.scope.configure(text=info)
+        self.switch.configure(text='暂停' if self.enabled else ('启用' if ready else '启用无人值守'),
                               style='Outline.TButton' if self.enabled else 'Accent.TButton')
-        self.switch.state(['!disabled' if self.enabled or ready else 'disabled'])
-        self.note.configure(text=message or '使用 Tailscale 时需在本机启用无人值守运行。\n开机登录前不提供文件、剪贴板和语音。')
+        self.switch.state(['!disabled' if self.enabled or ok else 'disabled'])
+        self.note.configure(text=message or '首次登录前仅开放画面和键鼠。远程连接需让 Tailscale 在登录前运行。')
 
     def toggle(self):
         if self.busy:
@@ -268,20 +306,37 @@ class Settings:
                 self.owner.disable()
                 self.inspect('已关闭登录访问与远程重启。登录启动项和常规共享设置保留。')
                 return
-            previous=self.owner.login.snapshot()
-            msg=('当前和以后所有长期配对且有控制权限的设备，均可请求重启并在开机后访问真实登录界面。'
-                 '请先在「设备与权限」撤回不再信任的设备。\n\n'
-                 '同时启用当前版本的登录启动和自动接收。允许服务只读主机证书、密钥和授权记录。'
-                 '登录成功后会断开，请重新连接桌面。')
-            if previous[0]==self.owner.login.OTHER_BUILD:
-                msg+='\n\n将替换另一位置的 Handy 启动项。'
-            if not messagebox.askyesno('允许无人值守访问？',msg,parent=self.top,default='no'):
-                return
-            handler=self.app.runtime.office
-            if not handler or not handler.listening or self.app.runtime.temporary is not None:
+            if not self._normal() or self.owner.network.paused():
                 raise setup.SetupError('请先开始常规共享。')
-            self.owner.enable(previous)
-            self.inspect('已启用。请确认 Windows 启动应用已允许 Handy，并在设备旁先做一次重启验证。')
+            office=self.app.runtime.office
+            previous=self.owner.login.snapshot()
+            if previous[0]==self.owner.login.UNAVAILABLE:
+                raise setup.SetupError('登录启动不可用，请检查启动项。')
+            if self.owner.record()!=self.cfg or os.path.lexists(self.owner.data/system.MARK):
+                raise setup.SetupError('安装记录有变动。请重新核对。')
+            epoch=self.manager.epoch
+            pin=setup.fingerprint(self.owner.data)
+            def complete():
+                try:
+                    if (not self._normal() or self.app.runtime.office is not office
+                            or self.manager.epoch!=epoch or self.owner.network.paused()
+                            or self.owner.login.snapshot()!=previous
+                            or setup.fingerprint(self.owner.data)!=pin
+                            or os.path.lexists(self.owner.data/system.MARK)):
+                        raise setup.SetupError('本机状态已改变，未启用无人值守。请核对后再试。')
+                    self.owner.enable(previous)
+                    self.inspect('已启用。首次试用请在电脑旁验证，登录后重新连接桌面。')
+                except setup.SetupError as error:
+                    self.inspect(str(error))
+                except (OSError,RuntimeError,ValueError):
+                    self.inspect('未能启用，请检查本机身份与启动项。')
+            if self.cfg:
+                complete()
+            else:
+                if setup.provider_present()!=self.external:
+                    raise setup.SetupError('本机组件有变动，请重新检查。')
+                action='install' if self.external else 'integrate'
+                self._launch(lambda:setup.invoke(self.owner.data,action,expected_pin=pin),complete)
         except setup.SetupError as error:
             self.inspect(str(error))
         except (OSError,RuntimeError,ValueError):
@@ -291,11 +346,10 @@ class Settings:
         self._launch(lambda:setup.provider_wizard(path))
 
     def configure(self):
-        if self.busy:
+        if self.busy or not self.cfg:
             return
-        action='uninstall' if self.cfg else 'install'
         try:
-            if self.cfg and self.enabled:
+            if self.enabled:
                 if not messagebox.askyesno('先暂停无人值守？','暂停后将请求管理员确认移除。即使取消移除，登录访问也会保持关闭。',
                                           parent=self.top,default='no'):
                     return
@@ -303,16 +357,17 @@ class Settings:
         except setup.SetupError as error:
             self.inspect(str(error))
             return
-        self._launch(lambda:setup.invoke(self.owner.data,action))
+        self._launch(lambda:setup.invoke(self.owner.data,'uninstall'),
+                     lambda:self.inspect('已移除 Handy 登录组件和专用规则。已有配对保留。'))
 
-    def _launch(self, work):
+    def _launch(self, work, success=None):
         if self.busy:
             return
         self.busy=True
         buttons=(self.guide,self.reload,self.setup,self.switch,self.done)
         for button in buttons:
             button.state(['disabled'])
-        self.note.configure(text='请在本机核对 Windows 管理员提示和安装窗口。')
+        self.note.configure(text='请确认本机管理员提示。正在核验组件，完成前不会开放登录访问。')
         result=queue.SimpleQueue()
 
         def worker():
@@ -330,9 +385,16 @@ class Settings:
                 self.top.after(150,finish)
                 return
             self.busy=False
+            if self.app.closing or self.app.closed or self.manager.closed:
+                return
             for button in buttons:
                 button.state(['!disabled'])
-            self.inspect(status)
+            if status is True and success is not None:
+                success()
+            elif status is False:
+                self.inspect('本次操作已取消。')
+            else:
+                self.inspect(status if isinstance(status,str) else '未能确认安装结果，请重新检查。')
 
         threading.Thread(target=worker,daemon=True).start()
         self.top.after(150,finish)

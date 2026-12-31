@@ -139,6 +139,14 @@ class H264Encoder:
                 return self._encode(frame)
         return self.encode(image.resize((self.width, self.height), Image.Resampling.BILINEAR))
 
+    def encode_repeat(self, image):
+        """Owner proved the last full-size source is identical, only its pointer moved."""
+        if self._rgb is None or (self._rgb.width, self._rgb.height) != (self.coded_width, self.coded_height):
+            return self.encode(image)
+        if self.codec is None or image.size != (self.width, self.height):
+            raise ValueError('Expected the active video raster')
+        return self._encode(self.converter.reformat(self._rgb, format='yuv420p', threads=self.workers))
+
     def _load_rgb(self, image):
         if self._rgb is None or (self._rgb.width, self._rgb.height) != image.size:
             self._rgb = av.VideoFrame(*image.size, format='rgb24')
@@ -163,6 +171,11 @@ class H264Encoder:
         if not unit.startswith((b'\x00\x00\x00\x01', b'\x00\x00\x01')):
             raise RuntimeError('Encoder did not produce Annex B')
         return self._headers + unit if self.index == 1 else unit
+
+    def release_scratch(self):
+        # Only an RGB staging plane. This is never a YUV reference or a
+        # visible surface. _load_rgb fully repopulates it before encoding.
+        self._rgb = None
 
     def close(self):
         # No pending pictures with zerolatency. Dropping the owning reference

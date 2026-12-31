@@ -1,5 +1,5 @@
 """Lossless LRO1 tile encoder; no screen, input, or network side effects."""
-from collections import Counter, OrderedDict
+from collections import OrderedDict
 from functools import cached_property
 import hashlib
 import io
@@ -89,9 +89,9 @@ def _same_rgb(old, new, source, dest_y):
             0 <= dest_y <= old.height - height):
         return False
     # Compare every byte. A difference in RGBX padding may cause a fallback,
-    # never a false match. Read no more than 128 KiB at a time per image.
+    # never a false match. Keep both rolling buffers within 128 KiB.
     stride = (r - x) * 4
-    rows = max(1, 131072 // stride)
+    rows = max(1, 65536 // stride)
     try:
         a = Image.core.raw_encoder('RGB', 'RGBX', 0, 1)
         b = Image.core.raw_encoder('RGB', 'RGBX', 0, 1)
@@ -201,7 +201,8 @@ class FrameChange:
             return False
         # The PC wire path always chooses the longest sampled run. A
         # verified shift alone could pick a different move on repeating rows.
-        if require_vote and TileEncoder._scroll_candidate(old, new, (x, top, right, bottom)) != hint:
+        if (require_vote and
+                TileEncoder._scroll_candidate(old, new, (x, top, right, bottom), proven_step=step) != hint):
             return False
         # Exact COPY covers the overlap. The tile writer only asks about
         # the newly exposed rows, but other callers can still request the
@@ -385,40 +386,62 @@ class TileEncoder:
         self.stats = {'frames': 0, 'bytes': 0, 'pngs': 0, 'references': 0, 'copies': 0}
 
     @staticmethod
-    def _scroll_candidate(old, new, box):
+    def _scroll_candidate(old, new, box, *, proven_step=0):
         """Find the longest matching run in the sampled rows. This is not proof."""
         left, top, right, bottom = box
         w, h = right - left, bottom - top
         width = min(w, _SCROLL_SAMPLE_WIDTH)
         stride = width * 3
-        a, b = (im.resize((width, h), Image.Resampling.NEAREST, box=box).tobytes()
-                for im in (old, new))
-        ar = [a[i:i + stride] for i in range(0, len(a), stride)]
-        br = [b[i:i + stride] for i in range(0, len(b), stride)]
+
+        def sample(image, start, end):
+            area = left, start, right, end
+            raw = image.resize((width, end-start), Image.Resampling.NEAREST, box=area).tobytes()
+            return [raw[i:i + stride] for i in range(0, len(raw), stride)]
+
+        ar = sample(old, top, bottom)
+        # Only _repeated_scroll passes a step, after comparing every RGB
+        # pixel of the overlap. Nearest-neighbour sampling changes width
+        # alone, so the sampled rows are also identical. Keep all votes,
+        # including ambiguous or repeating rows, in their original order.
+        if proven_step > 0:
+            br = ar[proven_step:] + sample(new, bottom-proven_step, bottom)
+        elif proven_step < 0:
+            br = sample(new, top, top-proven_step) + ar[:proven_step]
+        else:
+            br = sample(new, top, bottom)
         # Small animations and text updates do not justify searching static
         # background rows for an otherwise redundant copy.
         if sum(old_row != new_row for old_row, new_row in zip(ar, br)) < 64:
             return None
         positions = {}
         for y, row in enumerate(ar):
-            positions.setdefault(hash(row), []).append(y)
-        offsets = Counter()
+            positions.setdefault(row, []).append(y)
+        # A bounded histogram avoids repeated counter lookups for adjacent
+        # identical scanlines. Negative indices occupy the upper half.
+        offsets = [0] * 1025
+        order = []
         # Blank rows are too ambiguous to vote for an offset. They are still
         # included when checking the length of a matching run.
         for y in range(0, h, 2):
-            matches = positions.get(hash(br[y]), ())
+            matches = positions.get(br[y], ())
             if len(matches) > 64:
                 continue
             for sy in matches:
-                if 0 < abs(sy - y) <= 512:
-                    offsets[sy - y] += 1
+                step = sy - y
+                if step and -512 <= step <= 512:
+                    if not offsets[step]:
+                        order.append(step)
+                    offsets[step] += 1
         best = (0, 0, 0)
-        for delta, _ in offsets.most_common(6):
+        for delta in sorted(order, key=offsets.__getitem__, reverse=True)[:6]:
             # Only a strictly longer run can replace the current candidate.
             if h - abs(delta) <= best[2]:
                 continue
-            start, run = max(0, -delta), 0
-            for y in range(start, min(h, h - delta)):
+            start, end, run = max(0, -delta), min(h, h - delta), 0
+            if delta == proven_step or ar[start+delta:end+delta] == br[start:end]:
+                best = start+delta, start, end-start
+                continue
+            for y in range(start, end):
                 if ar[y + delta] == br[y]:
                     run += 1
                     if run > best[2]:

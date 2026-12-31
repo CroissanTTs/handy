@@ -201,6 +201,8 @@ class Viewer:
     _binding = _last_presented = _still = _recovery = None
     _next_preview_check = 0
     _preview_revision = None
+    _live_preview = False
+    _preview_redraw = None
     _windowed = ''
     _maximized = False
     _restart_prompt = _restart_pending = None
@@ -514,7 +516,25 @@ class Viewer:
                 else:
                     self.set_foreground(True)
 
+    def _set_preview(self, live=False, *, remap=False):
+        """Only a confirmed, current desktop can appear in Alt+Tab. Focus controls input separately."""
+        live = bool(live and self.foreground and not self._minimized and self.frame
+                    and self._preview_redraw != self._epoch
+                    and not self.frame_wait and self._recovery is None and not self.desktop.waiting_for_frame
+                    and self._surface_revision == self.desktop.surface_revision
+                    and getattr(self, 'job', None) is not None and not self.login and not self.temporary
+                    and self.current())
+        if remap or self._live_preview != live:
+            self._live_preview = live
+            window_caption.private_preview(self.window, not live)
+
+    def _after_recovery_redraw(self, epoch):
+        if not self.closed and self._preview_redraw == epoch == self._epoch:
+            self._preview_redraw = None
+            self._set_preview(True)
+
     def _show_recovery(self):
+        self._set_preview()
         self.hide_focus_tip()
         self._recovery = pc_recovery.resuming(self, self._still)
         self._next_preview_check = time.monotonic() + 1
@@ -534,6 +554,10 @@ class Viewer:
         self._still = None
         if self._recovery is not None:
             self._hide_recovery()
+            # The ACK confirms the frame behind the curtain. Tk still needs
+            # to repaint the pixels uncovered when the curtain was destroyed.
+            self._preview_redraw = self._epoch
+            self.window.after_idle(self._after_recovery_redraw, self._epoch)
             if self.diagnostics.get():
                 self.show_metrics()
             if self.immersive:
@@ -576,6 +600,7 @@ class Viewer:
             return
         self.foreground = active
         if not active:
+            self._set_preview()
             self.ime_anchor = None
             self._epoch += 1
             self.lost_focus()
@@ -801,7 +826,7 @@ class Viewer:
         self.full = immersive or not self.full
         self.window.attributes('-fullscreen', self.full)
         self.window.update_idletasks()
-        window_caption.private_preview(self.window)
+        self._set_preview(self._live_preview, remap=True)
         self.install_native()
         self.full_button.config(text='退出全屏' if self.full else '全屏')
         self.canvas.focus_set()
@@ -986,6 +1011,8 @@ class Viewer:
     def wait_for_display(self):
         revision = self.desktop.surface_revision
         replaced = revision != self._surface_revision
+        if replaced or self.desktop.waiting_for_frame:
+            self._set_preview()
         if replaced:
             # Retire all references to the old Mac surface, including the
             # optional switch preview. A lock transition can be the same size.
@@ -1582,6 +1609,7 @@ class Viewer:
                 self.frame_wait = self.desktop.waiting_for_frame
                 self.focused()
                 self.cursor()
+            self._set_preview(self.frame is not None and self.frame[0] == sequence)
 
     def poll(self):
         if self.closed:
@@ -1615,11 +1643,14 @@ class Viewer:
         if not self.foreground:
             self.timer = self.window.after(150, self.poll)
             return
+        if self._live_preview and not self.current():
+            self._set_preview()
         if self.frame_wait and not self.desktop.waiting_for_frame and self.frame:
             self.frame_wait = False
             self.apply_saved_resolution()
             self.focused()
             self.cursor()
+            self._set_preview(True)  # A split-input fence can clear after the frame ACK.
         self.wait_for_display()
         self.poll_sync()
         self.dispatch_win_shortcuts()
@@ -1693,6 +1724,7 @@ class Viewer:
         if self.closed:
             return
         self.closed = True
+        self._set_preview()
         self._restart_pending = None
         if self._restart_prompt is not None:
             self._restart_prompt.cancel()

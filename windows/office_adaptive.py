@@ -1007,7 +1007,8 @@ class AdaptiveEncoder:
             self.motion_since = self.last_large = None
 
     def close(self):
-        self._close_video()
+        # A disconnected session no longer needs a canvas or RGB dictionary.
+        self.request_reset()
 
     def request_reset(self):
         """Forget delivered pixels after a display/config transition, not sequence."""
@@ -1212,7 +1213,14 @@ class AdaptiveEncoder:
                 self.video_parameter_time = now
                 if starting and pc_ramp and fps == 30 and bitrate == 2_000_000:
                     self.policy.set_pc_startup(True)
-            unit = self.video_encoder.encode_compact(image) if scaled else self.video_encoder.encode(image)
+            if scaled:
+                unit = self.video_encoder.encode_compact(image)
+            elif not changed and not reset and self.previous is image and is_frozen(image):
+                # A tile packet can retire a viewer's AVC predictor. Preserve
+                # the continuous stream but skip re-packing the same RGB plane.
+                unit = self.video_encoder.encode_repeat(image)
+            else:
+                unit = self.video_encoder.encode(image)
             if provisional and len(unit) + header.size + 5 > DEFAULT_BURST_BYTES:
                 # No sequence, reference or bitmap has been published. Retry
                 # from a fresh keyframe only after ordinary admission resumes.
@@ -1274,7 +1282,8 @@ class AdaptiveEncoder:
         if self.strategy is not None:
             return self._encode_strategy(image, cursor, now, last_scroll, last_motion)
         cursor = TileEncoder.validate(image, cursor)
-        image = image.convert('RGB')
+        if image.mode != 'RGB':
+            image = image.convert('RGB')
         now = time.perf_counter() if now is None else now
         resized = self.previous is None or self.previous.size != image.size
         if resized:
@@ -1283,8 +1292,9 @@ class AdaptiveEncoder:
             self.image_cost_ewma = self.image_rate_ewma = 0.0
             self.image_cost_time = None
             self.image_cost_samples = 0
-        difference = None if resized else ImageChops.difference(self.previous, image)
-        changed = resized or difference.getbbox() is not None
+        identical = self.previous is image and is_frozen(image)
+        difference = None if resized or identical else ImageChops.difference(self.previous, image)
+        changed = resized or (not identical and difference.getbbox() is not None)
         large = resized
         active_video = self.video_encoder is not None
         if changed and not resized:
@@ -1293,6 +1303,8 @@ class AdaptiveEncoder:
             fraction = sum(mask.histogram()[1:]) / (image.width * image.height)
             large = fraction >= .35 or (self.enable_video and fraction >= .10 and
                                         (active_video or self._costly_motion(now)))
+            del channels, mask
+        del difference
         if changed:
             self.last_change = now
         resized_video = resized and active_video
@@ -1323,7 +1335,7 @@ class AdaptiveEncoder:
             frames = self._h264(image, cursor, now)
             if frames:
                 self._record_image_cost(frames, now, changed and not resized)
-                self.previous = image.copy()
+                self.previous = snapshot(image)
                 self.cursor = cursor
                 return frames
         if not changed and cursor == self.cursor and not stable_reset:
@@ -1357,7 +1369,7 @@ class AdaptiveEncoder:
             frames = [(b'F', body) for body in self.tiles.encode(image, cursor)]
             self.sequence = self.tiles.sequence
             self.lossy = False
-        self.previous = image.copy()
+        self.previous = snapshot(image) if self.lossy else self.tiles.previous
         self.cursor = cursor
         reset_pixels = any(kind == b'F' and body[1] & 1 for kind, body in frames)
         self._record_image_cost(frames, now, changed and not resized and not reset_pixels)
@@ -1867,6 +1879,8 @@ class AdaptiveEncoder:
                     active_video or scrolling or (changed and cooled and (severe or sustained)))
         if use_video:
             if not changed and cursor == self.cursor:
+                if now - self.last_change >= 1.:
+                    self.video_encoder.release_scratch()
                 return []
             frames = self._h264(image, cursor, now, self._motion_window(image, change), changed=changed)
             if frames:

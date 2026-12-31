@@ -618,7 +618,7 @@ class Hub:
     busy_offer = busy_dialog = None
     _owner_job = _offer_timer = _owner_confirmed = None
     _visible_notice = _notice_dialog = _pending_notice = None
-    _connecting = None
+    _connecting = _opening_preview = None
 
     @cached_property
     def viewers(self):
@@ -769,7 +769,22 @@ class Hub:
         if self._connecting is not None:
             screen, self._connecting = self._connecting, None
             screen.close()
-            window_caption.private_preview(self.window, False)
+        elif self._opening_preview is not None and not self.closed:
+            # File and renewal requests can show the code without a desktop curtain.
+            self.note.set('')
+            if self.embedded and self.mode == 'files' and self.home.files.requested_from == 'files':
+                self.home.files.detail.config(text='')
+        if self.closed or self._opening_preview is None:
+            return
+        token = self._opening_preview
+
+        def restore():
+            # Let Tk redraw the cleared picker. A newer request owns its own protection.
+            if not self.closed and self._opening_preview is token:
+                self._opening_preview = None
+                window_caption.private_preview(self.window, False)
+
+        self.window.after_idle(restore)
 
     def release_others(self, keep=None):
         for view in tuple(self.viewers.values()):
@@ -1550,8 +1565,12 @@ class Hub:
         self.job.resume = resume
         self.job.releasing = release is not None
         self.cancel_button.state(['!disabled'])
+        if isinstance(getattr(self, 'window', None), tk.Misc):
+            self._opening_preview = object()
         if desk is not None:
             self._connecting = pc_recovery.opening(self, self.job)
+        elif self._opening_preview is not None:
+            window_caption.private_preview(self.window)
 
     def file_visit(self, address, visit):
         """Only a live desktop or the file-only window can lend its authority."""

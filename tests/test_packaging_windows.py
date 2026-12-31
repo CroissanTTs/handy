@@ -332,10 +332,10 @@ def test_names_and_transport_compatibility():
     assert release.EXECUTABLE in intro
     assert release.product_name(release.BUILD, True)+'.zip' in intro
     assert release.android_filename(release.BUILD) in intro
-    assert release.BUILD == '0.15.0-rc.38'
+    assert release.BUILD == '0.15.0-rc.39'
     assert release.ANDROID_BUILD == '0.15.0-rc.39'
-    assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.38'
-    assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.38'
+    assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.39'
+    assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.39'
     with pytest.raises(TypeError):
         release.package(pc=True)
     for path in ('windows/start.cmd', 'windows/rtsp-10s-baseline.cmd', 'windows/rtsp-60s-test.cmd',

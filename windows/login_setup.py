@@ -17,7 +17,7 @@ class SetupError(Exception):
     """A safe display message. No paths, device names or credentials."""
 
 
-# GlavSoft.TightVNC 2.8.91 x64, Microsoft winget-pkgs. No redistributable is bundled.
+# The optional manual installer must match the official copy in the Windows distribution.
 PROVIDER_DIGEST = '1e62d0c6a61ea0cbe8427c1ed4a926e84c53b0da85bf97056bd2261a88ac8bf8'
 
 
@@ -97,7 +97,7 @@ def _owner():
 
 
 def fixed_arguments(action, user, pin):
-    if (action not in ('install', 'uninstall')
+    if (action not in ('integrate', 'install', 'uninstall')
             or not re.fullmatch(r'S-1-[0-9]{1,10}(-[0-9]{1,10}){1,15}', user)
             or not re.fullmatch(r'[a-f0-9]{64}', pin)):
         raise ValueError('Invalid enrollment arguments')
@@ -119,7 +119,7 @@ def verified_setup(folder, expected):
             if (set(sub.iterdir()) != {exe, sub/'HandySignIn'} or not network_access._regular(exe)):
                 raise NetworkError(17)
             stream = stack.enter_context(open(exe,'rb',opener=guarded_open))
-            if hashlib.sha256(stream.read(2**20)).hexdigest() != expected or stream.read(1):
+            if hashlib.sha256(stream.read(4*1024*1024)).hexdigest() != expected or stream.read(1):
                 raise NetworkError(17)
             yield exe
     except NetworkError:
@@ -128,26 +128,26 @@ def verified_setup(folder, expected):
         raise NetworkError(17) from exc
 
 
-def invoke(data, action):
-    """Only called from the local review window. The password never passes through this UI."""
+def invoke(data, action, *, expected_pin=None):
+    """The helper only installs. A separate, current local action must still grant access."""
     if not network_access.packaged():
         raise SetupError('请使用解压后的 Windows 完整版。')
     try:
         from handy_signin_stamp import SHA256
         # Removing a broken installation must be possible after rotating the host key.
-        pin = fingerprint(data) if action == 'install' else '0'*64
+        pin = '0'*64 if action == 'uninstall' else fingerprint(data)
+        if expected_pin is not None and expected_pin != pin:
+            raise ValueError('身份有变动')
         args = fixed_arguments(action, _owner(), pin)
         with verified_setup(Path(sys.executable).parent, SHA256) as exe:
             code = network_access._run_helper(exe, args, visible=True)
     except Exception:
         raise SetupError('无法核对登录组件或主机身份。请在本地磁盘解压完整安装包并启动常规共享。') from None
     if code in (1,16):
-        return '已取消。本机服务未更改。'
+        return False
     if code:
         raise SetupError('服务操作未完成。请按本机安装窗口的提示检查。')
-    if action == 'install':
-        return '登录组件已安装。核对下方的授权范围，再点「启用」。'
-    return '已移除 Handy 登录组件及专用规则。常规共享和 TightVNC 设置保留。'
+    return True
 
 
 def local_console():

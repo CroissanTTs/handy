@@ -7,7 +7,13 @@ import time
 
 def _gdi():
     from PIL import ImageGrab
-    return ImageGrab.grab(all_screens=False, include_layered_windows=True).convert('RGB')
+    # Like DXGI, this path owns a fresh image. A same-mode convert creates
+    # a full copy, and an unmarked source would be copied again by snapshot.
+    frame = ImageGrab.grab(all_screens=False, include_layered_windows=True)
+    if frame.mode != 'RGB':
+        frame = frame.convert('RGB')
+    frame._handy_frozen = True
+    return frame
 
 
 class _DesktopSource:
@@ -132,6 +138,9 @@ class OfficeCapture:
                 loop.call_soon_threadsafe(self._deliver, future, result, error)
             except RuntimeError:
                 pass  # Session's event loop has already stopped.
+            # The callback holds its own references until delivery. Do not
+            # retain the previous GDI surface while waiting for a new request.
+            future = result = error = None
 
     async def read(self):
         if self._closed.is_set():

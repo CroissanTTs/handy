@@ -20,8 +20,8 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 namespace Handy {
-internal static class Setup {
-    internal const string Version = "0.15.0-rc.38";
+internal static partial class Setup {
+    internal const string Version = "0.15.0-rc.39";
     internal const string Worker = "HandySignIn", Guard = "HandySession";
     internal const string Key = @"SOFTWARE\HandySignIn";
     const string Rule = "Handy Sign-in (private peers only)";
@@ -246,8 +246,7 @@ internal static class Setup {
         }
     }
 
-    static void Register(string pin,string user,int port,byte[] key) {
-        string id=Guid.NewGuid().ToString("N");
+    static string RegistrationTarget() {
         string data=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"LANRemote");
         if(!Regex.IsMatch(data,@"\A[a-zA-Z]:\\") || !Directory.Exists(data))
             throw new InvalidOperationException("请先由当前用户启动 Handy 常规共享。");
@@ -260,6 +259,12 @@ internal static class Setup {
                 if(s!=null) throw new InvalidOperationException("存在同名服务，未更改。");
             }
         NoLinks(Path.GetDirectoryName(Root));
+        return data;
+    }
+
+    static void Register(string pin,string user,int port,byte[] key,string providerTag) {
+        string id=Guid.NewGuid().ToString("N");
+        string data=RegistrationTarget();
         bool worker=false, guard=false, rule=false, registry=false;
         Directory.CreateDirectory(Root,Permissions(null));
         try {
@@ -282,6 +287,7 @@ internal static class Setup {
                 k.SetValue("Port",port);
                 k.SetValue("Fingerprint",pin);
                 k.SetValue("Installation",id);
+                if(providerTag!=null) k.SetValue("ManagedConsole",providerTag);
             }
             if(Provider()!=port) throw new InvalidOperationException("控制台配置有变动，请重新检查。");
             Probe(id);
@@ -304,11 +310,16 @@ internal static class Setup {
         }
     }
 
-    static void Uninstall(string user) {
+    static string RemovalTag(string user) {
         using(var k=Registry.LocalMachine.OpenSubKey(Key)) {
             if(k==null || !Object.Equals(user,k.GetValue("Owner")) || !Object.Equals(Version,k.GetValue("Version")))
                 throw new InvalidOperationException("请由安装者使用同版本的 Handy 移除组件。");
+            return k.GetValue("ManagedConsole") as string;
         }
+    }
+
+    static void Uninstall(string user,string tag) {
+        if(RemovalTag(user)!=tag) throw new InvalidOperationException("组件状态已变更，请重新检查。");
         CheckService(Guard,Host);
         CheckService(Worker,Broker);
         if(!File.Exists(Host) || Hash(Host)!=Hash(Self)) throw new InvalidOperationException("请使用原安装包移除本机服务。");
@@ -323,6 +334,10 @@ internal static class Setup {
             catch (IOException) { if(attempt>=8) throw; Thread.Sleep(250); }
         }
         Registry.LocalMachine.DeleteSubKey(Key,false);
+        if(!String.IsNullOrEmpty(tag) && OwnProvider(tag)) {
+            try { RemoveProvider(tag); }
+            catch { throw new InvalidOperationException("Handy 登录组件已移除。请在 Windows 已安装的应用中检查 TightVNC。"); }
+        }
     }
 
     static byte[] AskKey() {
@@ -335,7 +350,7 @@ internal static class Setup {
             box.FormBorderStyle=FormBorderStyle.FixedDialog;
             box.MaximizeBox=box.MinimizeBox=false;
             var title=new Label {Left=22,Top=18,Width=434,Height=34,Text="允许长期配对且能控制桌面的设备在登录前连接",Font=new Font(box.Font,FontStyle.Bold)};
-            var note=new Label {Left=22,Top=59,Width=434,Height=83,Text="安装开机状态检查和登录接收服务。仅本地子网和 Tailscale 可访问 Handy 的 TCP 47993。验证本机 TightVNC 连接后，仍需在 Handy 中启用。"};
+            var note=new Label {Left=22,Top=59,Width=434,Height=83,Text="已检测到独立安装的 TightVNC，不会更改其设置。验证通过后为当前账户启用登录接收，仅本地子网和 Tailscale 可访问 Handy 的 TCP 47993。"};
             var prompt=new Label {Left=22,Top=150,Width=434,Height=49,Text="填写本机 TightVNC 的 8 位专用连接密钥。\r\n不要输入 Windows 密码或 PIN。"};
             var input=new TextBox {Left=22,Top=200,Width=434,MaxLength=128,UseSystemPasswordChar=true};
             var ok=new Button {Text="验证并安装",Left=322,Top=248,Width=134,Height=34,Enabled=false,DialogResult=DialogResult.OK};
@@ -352,14 +367,23 @@ internal static class Setup {
 
     [STAThread]
     static int Main(string[] args) {
+        if(args.Length==1 && args[0]=="--check-console-plan") {
+            try {return CheckPlan()?0:4;} catch {return 3;}
+        }
         if(args.Length==1 && args[0]=="--synthetic-check") {
-            try { VerifyOrCopy(false);return SessionGuard.SelfCheck()?0:4; } catch {return 3;}
+            try {
+#if BUNDLED_CONSOLE
+                ReadBundle(null);
+#endif
+                VerifyOrCopy(false);
+                return SessionGuard.SelfCheck() && CheckPlan()?0:4;
+            } catch {return 3;}
         }
         if(args.Length==1 && args[0]=="--guard") {
             ServiceBase.Run(new SessionGuard());
             return 0;
         }
-        if(args.Length!=3 || (args[0]!="--install" && args[0]!="--uninstall") ||
+        if(args.Length!=3 || (args[0]!="--install" && args[0]!="--integrate" && args[0]!="--uninstall") ||
            !Regex.IsMatch(args[2],@"\A[a-f0-9]{64}\z")) return 2;
         Application.EnableVisualStyles();
         using(var mutex=new Mutex(false,@"Global\HandySignInSetup")) {
@@ -371,18 +395,30 @@ internal static class Setup {
                         throw new InvalidOperationException("请使用运行 Handy 的同一个 Windows 管理员账户。");
                 }
                 if(args[0]=="--uninstall") {
-                    if(MessageBox.Show("移除 Handy 的登录组件和对应的入站规则？本机的 TightVNC 和已有配对将保留。",
+                    string tag=RemovalTag(args[1]);
+                    bool managed=!String.IsNullOrEmpty(tag) && OwnProvider(tag);
+                    string extra=managed?"同时移除由 Handy 安装的 TightVNC，保留已有配对。":"保留其他来源的 TightVNC 和已有配对。";
+                    if(MessageBox.Show("移除 Handy 的登录组件和对应的入站规则？"+extra,
                       "Handy",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return 1;
-                    Uninstall(args[1]);
+                    Uninstall(args[1],tag);
+                } else if(args[0]=="--integrate") {
+                    RegistrationTarget();
+                    VerifyOrCopy(false);
+                    WithProvider(InstallNewProvider,delegate(string tag,byte[] key) {
+                        if(!OwnProvider(tag)) throw new InvalidOperationException(Incomplete);
+                        Register(args[2],args[1],5900,key,tag);
+                    },OwnProvider,RemoveProvider);
                 } else {
                     int port=Provider();
                     VerifyOrCopy(false);
                     byte[] key=AskKey();
                     if(key==null) return 1;
-                    try {Register(args[2],args[1],port,key);}
+                    try {Register(args[2],args[1],port,key,null);}
                     finally {Array.Clear(key,0,key.Length);}
                 }
                 return 0;
+            } catch(OperationCanceledException) {
+                return 1;
             } catch(Exception ex) {
                 string msg=ex is InvalidOperationException?ex.Message:"未能完成设置，请检查组件版本、Windows 服务与管理员权限。";
                 MessageBox.Show(msg,"Handy · 本机服务",MessageBoxButtons.OK,MessageBoxIcon.Warning);

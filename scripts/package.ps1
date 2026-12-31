@@ -1,7 +1,7 @@
 ﻿param(
     [string]$Python = 'python',
     [ValidatePattern('^\d+\.\d+(\.\d+)?(-rc\.\d+)?$')]
-    [string]$Version = '0.15.0-rc.38',
+    [string]$Version = '0.15.0-rc.39',
     [switch]$SkipBuildWindows,
     [switch]$BuildAndroid,
     [switch]$WindowsOnly,
@@ -24,6 +24,8 @@ try {
     if (Test-Path -LiteralPath '.cache\python\PyInstaller') {
         $env:PYTHONPATH = "$projectRoot\.cache\python;$projectRoot;$oldPythonPath"
     }
+    & $Python (Join-Path $PSScriptRoot 'prepare_console.py') --fetch
+    if ($LASTEXITCODE -ne 0) { throw 'Missing or unverified offline Windows console package.' }
     $packageArgs = @('--version', $Version)
     if ($Voice) { $packageArgs += '--voice' }
     if ($WindowsOnly) { $packageArgs += '--windows-only' }

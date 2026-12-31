@@ -50,13 +50,16 @@ def test_existing_marker_without_fresh_check_does_not_claim_ready(owner,monkeypa
     window=ui.Settings.__new__(ui.Settings)
     window.app=owner.app
     window.manager=owner.controller
-    window.owner=SimpleNamespace(data=owner.app.runtime.data,record=lambda:None,check=lambda:None)
+    login=SimpleNamespace(snapshot=lambda:(0,None),UNAVAILABLE=3,OTHER_BUILD=2)
+    window.owner=SimpleNamespace(data=owner.app.runtime.data,record=lambda:None,check=lambda:None,
+                                 login=login,network=SimpleNamespace(paused=lambda:False))
     monkeypatch.setattr(ui.setup,'local_console',lambda:5900)
     owner.saved=False
     for name in ('local','service','scope','setup','switch','note'):
         node=SimpleNamespace()
         node.configure=lambda node=node,**options:node.__dict__.update(options)
         node.state=lambda *args:None
+        node.pack_forget=lambda:None
         setattr(window,name,node)
     window.inspect()
     assert window.switch.text=='暂停' and '未通过' in window.scope.text

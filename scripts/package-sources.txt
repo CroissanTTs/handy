@@ -192,6 +192,8 @@ docs/release-0.15.0-rc.34.md
 docs/release-0.15.0-rc.35.md
 docs/release-0.15.0-rc.36.md
 docs/release-0.15.0-rc.37.md
+docs/release-0.15.0-rc.38.md
+docs/collaboration/windows-rc39-performance.md
 docs/release-android-0.15.0-rc.11.md
 docs/release-android-0.15.0-rc.22.md
 docs/release-android-0.15.0-rc.23.md
@@ -261,6 +263,9 @@ scripts/package-handy-pc.py
 scripts/package-sources.txt
 scripts/package.ps1
 scripts/package_windows.py
+scripts/benchmark_receive_memory.py
+scripts/benchmark_send_memory.py
+scripts/prepare_console.py
 scripts/prepare-voice.py
 scripts/prepare.py
 scripts/read-handy-check.ps1
@@ -634,11 +639,15 @@ tests/test_login_package.py
 tests/test_login_receiver.py
 tests/test_login_service.py
 tests/test_login_setup.py
+tests/test_integrated_console.py
+tests/test_pc_receive_efficiency.py
+tests/test_send_efficiency.py
 tests/test_login_system.py
 tests/test_pc_login_view.py
 tests/test_unattended.py
 tests/test_unattended_ui.py
 windows/HandySession.cs
+windows/HandyConsole.cs
 windows/login_console.py
 windows/login_receiver.py
 windows/login_service.py

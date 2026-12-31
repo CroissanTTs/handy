@@ -735,6 +735,10 @@ class _EncoderWorker:
                     # can overlap the first import on this encoder's own thread.
                     warm_video = False
                     self._warm_video()
+                # In particular, 'reset' drops the codec's canvas on pause.
+                # Do not hold a separate reference to a prior encode request
+                # (or its complete reply) on this thread until the next frame.
+                image = argument = future = result = error = None
         finally:
             if timer is not None:
                 timer.close()
@@ -2912,12 +2916,14 @@ class OfficeReceiver:
         pause = view.pause
         last_sent = time.monotonic()
         while not closing.is_set():
+            # A completed write no longer needs its pixels or packet bodies.
+            # A switch to controller-only mode may never read another frame.
+            image = cursor = frames = body = None
             if pause is not None and (pause.paused or pause.pending is not None):
                 # This task alone owns the capture, encoder and media stream.
                 # The acknowledgement therefore follows all earlier packets.
                 if view.interaction is not None:
                     view.interaction.reset()
-                image = cursor = frames = body = None
                 await self._display_pause(writer, lock, encoder, ready, view)
                 continue
             started = time.perf_counter()

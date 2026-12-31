@@ -2,6 +2,7 @@
 from collections import OrderedDict, deque
 from dataclasses import dataclass
 import io
+from math import gcd
 import queue
 import threading
 import time
@@ -62,7 +63,36 @@ def pixels(raw, fmt, size):
     with Image.open(io.BytesIO(raw), formats=[fmt]) as image:
         if image.size != size:
             raise PeerError('图像尺寸异常')
+        if image.mode == 'RGB':
+            # convert('RGB') would duplicate the entire RGB preview. Retain
+            # only the loaded pixels, without an ImageFile, file or metadata.
+            image.load()
+            try:
+                return Image.Image()._new(image.im)
+            except (AttributeError, TypeError, NotImplementedError):
+                pass
         return image.convert('RGB')
+
+
+_raw_decoder = getattr(Image.core, 'raw_decoder', None)
+
+
+def _paste_rgb(canvas, box, raw):
+    """Expand one validated, tightly packed RGB tile into an unpublished canvas."""
+    if _raw_decoder is not None:
+        try:
+            unpack = _raw_decoder('RGB', 'RGB', 0, 1)
+            unpack.setimage(canvas.im, box)
+        except (AttributeError, TypeError, NotImplementedError):
+            pass
+        else:
+            consumed, error = unpack.decode(raw)
+            if consumed >= 0 or error:
+                raise PeerError('压缩图块像素无效')
+            return
+    # Public Pillow fallback. The temporary tile never enters the cache.
+    left, top, right, bottom = box
+    canvas.paste(Image.frombytes('RGB', (right-left, bottom-top), raw), box)
 
 
 def _rgb_buffer(size):
@@ -111,6 +141,38 @@ def update_box(image, previous, size):
     if (x1-x0) * (y1-y0) * 3 > width * height:
         return None
     return x0, y0, x1, y1
+
+
+def _resample_span(lo, hi, source, dest):
+    """Use integer source boundaries with the full resize's sample centers."""
+    step = dest // gcd(source, dest)
+    # Exact binary ratios allow an integer offset. Otherwise keep the same
+    # origin so floating-point rounding is identical to a full resample.
+    start = 0 if step & (step-1) else lo // step * step
+    end = (hi + step - 1) // step * step
+    return start, end, start * source // dest, end * source // dest
+
+
+def _scaled_delta(image, previous, scaled, size, text_detail):
+    """Redraw a small edit over the exact previous preview, preserving that preview."""
+    if (scaled is None or scaled.size != size or previous is None or previous.size != image.size
+            or size[0] >= image.width or size[1] >= image.height):
+        return None
+    region = update_box(image, previous, size)
+    if region is None:
+        return None
+    left, right, x0, x1 = _resample_span(region[0], region[2], image.width, size[0])
+    top, bottom, y0, y1 = _resample_span(region[1], region[3], image.height, size[1])
+    width, height = right-left, bottom-top
+    if width * height * 3 > size[0] * size[1]:
+        return None
+    # Pass box to the filter instead of cropping: it needs adjacent source
+    # pixels on both sides. A queued UI paint can still be reading scaled.
+    method = Image.Resampling.HAMMING if text_detail else Image.Resampling.BILINEAR
+    patch = image.resize((width, height), method, box=(x0, y0, x1, y1))
+    result = scaled.copy()
+    result.paste(patch, (left, top))
+    return result
 
 
 class VideoError(Exception):
@@ -243,6 +305,10 @@ class Decoder:
         if self._dictionaries is not None:
             self._dictionaries.clear()
 
+    def trim_converters(self):
+        """Free rebuildable conversion scratch, never the predictor or current frame."""
+        self._rgb = self._scaled_rgb = None
+
     def _packed_tile(self, source, slot, payload, width, height):
         expected = width * height * 3
         if (self._dictionaries is None or not 1 <= source <= 257
@@ -264,10 +330,10 @@ class Decoder:
             raise PeerError('压缩图块解码失败') from exc
         if len(raw) != expected or not stream.eof or stream.unused_data or stream.unconsumed_tail:
             raise PeerError('压缩图块长度异常')
-        image = Image.frombytes('RGB', (width, height), raw)
         # The replaced slot may also have been the source for this packet.
+        # Keep the packed bytes once, with just dimensions in the tile map.
         self._dictionaries[slot] = raw
-        return image
+        return width, height
 
     def decode(self, kind, raw):
         self.video_stages = None
@@ -290,6 +356,7 @@ class Decoder:
             # the displayed pixels for patches, but retire the AVC predictor.
             if flags & 1 or self._restart_after_tiles:
                 self.video = None
+                self.trim_converters()
             if flags & 1:
                 self.canvas = Image.new('RGB', size)
                 if self._require_reset:
@@ -340,9 +407,14 @@ class Decoder:
                         self._dictionaries.pop(cid, None)
                 offset += length
                 tile = self.tiles.get(cid)
-                if tile is None or tile.size != (tw, th):
+                if isinstance(tile, tuple):
+                    if tile != (tw, th):
+                        raise PeerError('图像缓存不匹配')
+                    _paste_rgb(self.canvas, box, self._dictionaries[cid])
+                elif tile is None or tile.size != (tw, th):
                     raise PeerError('图像缓存不匹配')
-                self.canvas.paste(tile, box)
+                else:
+                    self.canvas.paste(tile, box)
                 if self._coverage is not None:
                     self._coverage.paste(1, box)
                 self._changed(box)
@@ -374,6 +446,7 @@ class Decoder:
             self._clear_tiles()
             if kind == b'V':
                 self.video = None
+                self.trim_converters()
                 self._native_frame = None
                 self.canvas = pixels(payload, 'JPEG', size)
             elif kind == b'H':
@@ -381,6 +454,7 @@ class Decoder:
                     self.canvas = self.h264(payload, w, h, flags & 1)
                 except Exception as exc:
                     self.video = None
+                    self.trim_converters()
                     raise VideoError() from exc
             else:
                 raise PeerError('未知的画面格式')
@@ -398,8 +472,7 @@ class Decoder:
             self.video.thread_count = 1
             self.video.thread_type = 'SLICE'
             self.video.options = {'err_detect': 'explode'}
-            self._rgb = av.video.reformatter.VideoReformatter()
-            self._scaled_rgb = av.video.reformatter.VideoReformatter()
+            self.trim_converters()
         if self.video is None:
             raise ValueError('Missing AVC reference')
         packet = av.Packet(raw)
@@ -411,6 +484,8 @@ class Decoder:
         if frame.width != w + w % 2 or frame.height != h + h % 2:
             raise ValueError()
         start = time.perf_counter_ns()
+        if self._rgb is None:
+            self._rgb = av.video.reformatter.VideoReformatter()
         plane = self._rgb.reformat(frame, format='rgb24', threads=2).planes[0]
         converted = time.perf_counter_ns() - start
         image = _rgb_canvas((w, h), plane)
@@ -427,6 +502,9 @@ class Decoder:
             # Preserve the video fast path. Do not run a second RGB pass
             # over every frame of a playing movie.
             try:
+                if self._scaled_rgb is None:
+                    import av
+                    self._scaled_rgb = av.video.reformatter.VideoReformatter()
                 scaled = self._scaled_rgb.reformat(frame, width=size[0], height=size[1],
                                                     format='rgb24', interpolation='BILINEAR', threads=2)
                 plane = scaled.planes[0]
@@ -1120,12 +1198,22 @@ class Desktop:
         decode = 0
         try:
             while not self.peer.cancelled.is_set():
-                item = packets.get()
+                # A blocking get must not pin a superseded canvas, dropped
+                # publication or compressed payload throughout an idle period.
+                item = value = frame = preview = source = scaled = stale = None
+                if decoder is not None and (decoder._rgb is not None or decoder._scaled_rgb is not None):
+                    try:
+                        item = packets.get(timeout=1.)
+                    except queue.Empty:
+                        decoder.trim_converters()
+                        continue  # Next read blocks without further idle polling.
+                else:
+                    item = packets.get()
                 if item is None:
                     return
                 wake.notify()
                 if item is RETIRE_DECODER:
-                    decoder = frame = value = preview = source = scaled = stale = None
+                    decoder = None
                     generation, decode = -1, 0
                     continue
                 kind, value, received, revision = item
@@ -1175,7 +1263,9 @@ class Desktop:
                     source, scaled = self.preview
                     if size != frame[1].size:
                         if source is not frame[1] or scaled.size != size:
-                            scaled = decoder.preview(size, text_detail=text_detail)
+                            scaled = _scaled_delta(frame[1], source, scaled, size, text_detail)
+                            if scaled is None:
+                                scaled = decoder.preview(size, text_detail=text_detail)
                         preview = frame[1], scaled
                 # Only replace completed snapshots. All reference frames and
                 # tile fragments reach the decoder, in order, before this point.
