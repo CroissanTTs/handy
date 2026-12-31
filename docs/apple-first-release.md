@@ -1,6 +1,20 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。100 的对照版本为 Windows 0.15 RC 40 和 Android 0.15 RC 39。按每台设备实际运行的构建号选记录页，旧版结果分别保存。见 [Apple 使用说明](apple-prototype.md#apple-100-的移动端键盘)和[跨端进度](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。101 默认对照 Windows 0.15 RC 41 和 Android 0.15 RC 40。100 默认对照 Windows 0.15 RC 40 和 Android 0.15 RC 39。按每台设备实际运行的构建号选记录页，旧版结果分别保存。见 [Apple 使用说明](apple-prototype.md#apple-101-的快捷键)和[跨端进度](collaboration/apple-status.json)。
+
+## Apple 101 实机检查
+
+[iPad 控制 Mac](collaboration/handy-device-check.html#apple101-pad-rc41a40) · [iPad 控制 Windows](collaboration/handy-device-check.html#apple101-padpc-rc41a40) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple101-phone-rc41a40) · [iPhone 控制 Windows](collaboration/handy-device-check.html#apple101-phonepc-rc41a40) · [Mac 控制 Windows](collaboration/handy-device-check.html#apple101-macpc-rc41a40)
+
+[Windows 控制 Mac](collaboration/handy-device-check.html#apple101-pcmac-rc41a40) · [Android 控制 Mac](collaboration/handy-device-check.html#apple101-androidmac-rc41a40) · [Android 控制 Windows](collaboration/handy-device-check.html#apple101-androidpc-rc41a40)
+
+分步更新时，按实际情况选[移动 101 与 Mac 100](collaboration/handy-device-check.html#apple101mac100-pad-rc41a40)或[移动 100 与 Mac 101](collaboration/handy-device-check.html#apple100mac101-pad-rc41a40)。快捷键检查只看控制端的版本。仍在使用 Windows RC 40 或 Android RC 39 时，在上方选择原有组合，或从[原组合入口](collaboration/handy-device-check.html#apple101-padpc-rc40a39)进入。
+
+[Windows 与 Android 回执](https://github.com/CroissanTTs/handy/blob/fb759270850eabbd0fdfdb92ef3a3ecbe117e1da/docs/collaboration/windows-apple-100-followup.md)已确认两端自动命名及排序。Windows 保存自动名称或为两个平台保存不同顺序后，旧版 Windows 无法读取这种收藏格式。需回退时先保留原配置。Apple 仍使用原来的收藏格式。下列页面用于实机复测，未填结果不表示已验收。
+
+1. 在两个目标系统里分别准备未命名、手写名称和右侧修饰键的例子。确认预览、列表、键盘功能栏或菜单名称一致。改键、清空名称、收起系统键盘后继续编辑。
+2. 同一组中上下拖动，轻点把手试逐项移动。切换平台、放弃整批、保存、退出并重开分别核对顺序。手机短横屏要同时看到两个可移动的条目。编辑时远端不得收到输入。
+3. 登录边界通过[隔离测试](collaboration/apple-unattended-100.md#101-普通控制端的保护)检查。无需重启实际电脑、输入登录信息或修改服务配置。
 
 ## Apple 100 实机检查
 
