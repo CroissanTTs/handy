@@ -586,6 +586,7 @@ final class Remote: ObservableObject {
 
     private func restorePresentation() {
         guard foreground, currentTarget, ready, !waitingForDisplay else { return }
+        if keyboardDock.localEditor { pendingDock = nil }
         if let dock = pendingDock, canInput {
             pendingDock = nil
             if keyboardDock == .hidden, mode == .desktop, savesBinding { keyboardDock = dock }
@@ -595,7 +596,7 @@ final class Remote: ObservableObject {
 
     func sceneChanged(_ phase: ScenePhase, directoryVisible: Bool = true) {
         let losingFocus = foreground && phase == .inactive
-        sceneActivity(phase == .active, directoryVisible: directoryVisible)
+        sceneActivity(phase == .active, directoryVisible: directoryVisible, systemOverlay: phase == .inactive)
         switch phase {
         case .background:
             cancelDelayedPause()
@@ -614,8 +615,9 @@ final class Remote: ObservableObject {
         }
     }
 
-    func sceneActivity(_ active: Bool, directoryVisible: Bool = true) {
+    func sceneActivity(_ active: Bool, directoryVisible: Bool = true, systemOverlay: Bool = false) {
         guard foreground != active else { return }
+        let keepEditor = systemOverlay && keyboardDock.localEditor && currentTarget && interactive
         if !active { rememberDock() }
         foreground = active
         if active {
@@ -630,7 +632,7 @@ final class Remote: ObservableObject {
             }
         } else {
             directoryNeedsRefresh = true
-            releaseForSuspension()
+            releaseForSuspension(keepingEditor: keepEditor)
         }
     }
     #endif
@@ -638,11 +640,14 @@ final class Remote: ObservableObject {
     // Losing focus, parking a tab and dropping its paused image can all
     // arrive together. Retire the same input route once. Transport pause,
     // permission changes and reconnects still have their own safeguards.
-    private func releaseForSuspension() {
+    private func releaseForSuspension(keepingEditor: Bool = false) {
         #if os(iOS)
         if !foreground || backgrounded {
+            // A local sheet can outlive one brief loss of focus. A real park,
+            // display reset or tab switch must still retire its presentation.
+            if !keepingEditor && keyboardDock.localEditor { keyboardDock = .hidden }
             guard retiredGeneration != inputGeneration else { return }
-            releaseInputs()
+            releaseInputs(keepingKeyboard: keepingEditor)
             retiredGeneration = inputGeneration
             return
         }
@@ -2513,7 +2518,18 @@ final class Remote: ObservableObject {
     // Clipboard grants can be withdrawn and restored without ending input.
     // Mirror writes do not change the grant or retire visible buttons.
     private(set) var keyboardGrantRevision: UInt = 0
-    @Published private(set) var keyboardDock = KeyboardDock.hidden
+    // A sheet may retain its original dismissal callback across a system
+    // overlay. Bind that callback to this presentation, never to input rights.
+    private(set) var keyboardEditorID: UUID?
+    @Published private(set) var keyboardDock = KeyboardDock.hidden {
+        didSet { keyboardEditorID = keyboardDock.localEditor ? inputGeneration : nil }
+    }
+
+    @discardableResult
+    func dismissKeyboardEditor(_ id: UUID?) -> Bool {
+        guard let id, id == keyboardEditorID, keyboardDock.localEditor else { return false }
+        return setKeyboardDock(keyboardDock == .editing ? .bar : .computer, generation: inputGeneration)
+    }
     private var restoreKeyboardBar = false
 
     /// Opening a local tool terminates any drag but does not dismiss the

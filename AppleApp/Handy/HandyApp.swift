@@ -1847,6 +1847,7 @@ struct Desktop: View {
         #if os(iOS)
         let generation = remote.inputGeneration
         let dock = remote.keyboardDock
+        let editor = remote.keyboardEditorID
         return GeometryReader { area in
             let compact = remote.features?.macOS == false && windowsSize == .compact72
             let computerHeight = dock.showsComputer ? DesktopComputerKeyboard.height(in: area.size, compact: compact) : 0
@@ -1886,20 +1887,20 @@ struct Desktop: View {
             }
         }
         .sheet(isPresented: Binding(get: { remote.keyboardDock == .appearance }, set: { open in
-            if !open { remote.setKeyboardDock(.computer, generation: generation) }
+            if !open { remote.dismissKeyboardEditor(editor) }
         })) {
             NavigationView {
                 KeyboardSettings(mac: remote.features?.macOS == true)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
-                            Button("完成") { remote.setKeyboardDock(.computer, generation: generation) }
+                            Button("完成") { remote.dismissKeyboardEditor(editor) }
                         }
                     }
             }
             .navigationViewStyle(.stack)
         }
         .shortcutButtonEditor(isPresented: Binding(get: { remote.keyboardDock == .editing }, set: { open in
-            if !open { remote.setKeyboardDock(.bar, generation: generation) }
+            if !open { remote.dismissKeyboardEditor(editor) }
         }), target: remote.features?.macOS == true ? .mac : .windows)
         #else
         desktop(stage: nil)

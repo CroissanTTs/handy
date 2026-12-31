@@ -1614,6 +1614,37 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 throw Failure(detail: "Transient overlay reset the desktop or accepted stale input")
             }
             let focus = (sink.releases, defaults.reads)
+            for (editor, parent) in [(KeyboardDock.editing, KeyboardDock.bar), (.appearance, .computer)] {
+                guard peer.setKeyboardDock(editor, generation: peer.inputGeneration) else {
+                    throw Failure(detail: "Cannot present local keyboard settings")
+                }
+                let previous = peer.inputGeneration, before = sink.releases, sheet = peer.keyboardEditorID
+                desk.sceneChanged(.inactive)
+                desk.sceneChanged(.inactive)
+                peer.routedInput(.button(1, true))
+                guard !peer.dismissKeyboardEditor(sheet),
+                      !peer.setKeyboardDock(parent, generation: peer.inputGeneration) else {
+                    throw Failure(detail: "Inactive editor accepted controls")
+                }
+                desk.sceneChanged(.active)
+                guard peer.keyboardDock == editor, !peer.desktopPointerEnabled, !peer.canInput,
+                      peer.inputGeneration != previous, sink.releases == before + 1,
+                      sink.edits?.isEmpty == true, sink.backgroundTransitions.isEmpty,
+                      !peer.setKeyboardDock(parent, generation: previous),
+                      peer.dismissKeyboardEditor(sheet), peer.keyboardDock == parent,
+                      peer.setKeyboardDock(editor, generation: peer.inputGeneration),
+                      !peer.dismissKeyboardEditor(sheet), peer.dismissKeyboardEditor(peer.keyboardEditorID) else {
+                    throw Failure(detail: "Brief system overlay dismissed keyboard editor or reused input")
+                }
+                if parent != .computer {
+                    guard peer.setKeyboardDock(.computer, generation: peer.inputGeneration) else {
+                        throw Failure(detail: "Lost on-screen keyboard")
+                    }
+                }
+            }
+            guard peer.setKeyboardDock(.appearance, generation: peer.inputGeneration) else {
+                throw Failure(detail: "Cannot present keyboard preferences before suspension")
+            }
             sink.releases = 0
             defaults.reads = 0
             desk.sceneChanged(.inactive)
@@ -1623,7 +1654,9 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             desk.sceneChanged(.inactive)
             desk.sceneChanged(.active)
             guard peer.pausedPicture?.image === image, peer.pausedPicture?.zoom == zoom, !peer.canInput,
-                  peer.keyboardDock == .hidden else { throw Failure(detail: "Stale frame enabled control") }
+                  peer.keyboardDock == .hidden, peer.keyboardEditorID == nil else {
+                throw Failure(detail: "Stale frame enabled control or left a sheet active")
+            }
             peer.fixtureEvent(.waitingForInput(true))
             peer.fixtureEvent(.frame(frame))
             guard !peer.canInput, peer.keyboardDock == .hidden else { throw Failure(detail: "Grant pending") }
@@ -1692,13 +1725,15 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             let added = "192.0.2.10"
             defaults.set([host, added], forKey: "devices")
             desk.showDevices()
-            guard desk.current.remote.devices == [host, added] else {
+            guard desk.current.remote.devices == [host, added],
+                  desk.current.remote.listedHosts == Set([host, added]) else {
                 throw Failure(detail: "Reused directory has stale devices")
             }
             desk.sceneChanged(.background)
             defaults.set([added], forKey: "devices")
             desk.sceneChanged(.active)
-            guard desk.current.remote.devices == [added], peer.isParked else {
+            guard desk.current.remote.devices == [added], desk.current.remote.listedHosts == [added],
+                  peer.isParked else {
                 throw Failure(detail: "Foreground missed a change or resumed a hidden desktop")
             }
         }
