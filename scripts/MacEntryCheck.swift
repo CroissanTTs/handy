@@ -2656,9 +2656,17 @@ struct MacEntryCheck {
         print("Offline chord choices, saved buttons, key-up order, target changes and focus checks passed")
     }
 
+    private final class DirectoryDefaults: UserDefaults {
+        var reads = 0
+        override func stringArray(forKey key: String) -> [String]? {
+            if key == "devices" { reads += 1 }
+            return super.stringArray(forKey: key)
+        }
+    }
+
     private static func checkWorkspace() throws {
         let suite = "HandyTabs." + UUID().uuidString
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = DirectoryDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(["one.invalid", "two.invalid"], forKey: "devices")
         defaults.set("one.invalid", forKey: "preferredHost")
@@ -2695,7 +2703,9 @@ struct MacEntryCheck {
         a.ready = true
         desk.synchronize(first)
         let generation = a.inputGeneration
+        defaults.reads = 0
         desk.newTab()
+        let openingReads = defaults.reads
         let b = desk.current.remote
         let second = desk.current.id
         guard first != second, desk.tabs.count == 1, a.isParked, a.inputGeneration != generation,
@@ -2719,7 +2729,16 @@ struct MacEntryCheck {
         desk.windowActivity(false)
         desk.panel = nil
         guard a.isParked, one.changes == [true, false, true] else { throw Failure("Restored a covered page") }
+        defaults.set(["one.invalid", "two.invalid", "other.invalid"], forKey: "devices")
+        defaults.reads = 0
         desk.windowActivity(true)
+        desk.windowActivity(true)
+        print("Directory reads on new tab \(openingReads), scene and key return \(defaults.reads)")
+        guard openingReads == 1, defaults.reads == 1, a.devices.last == "other.invalid",
+              a.listedHosts.contains("other.invalid"), a.selectedHost == "one.invalid" else {
+            throw Failure("New tab or duplicate scene and key notifications lost or repeated directory reads")
+        }
+        defaults.set(["one.invalid", "two.invalid"], forKey: "devices")
         desk.toggleFullScreen()
         guard w.fullScreenActions == 1, !a.isParked, one.changes.last == false else {
             throw Failure("Full screen did not reach the key window")

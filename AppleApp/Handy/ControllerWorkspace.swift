@@ -133,7 +133,7 @@ final class ControllerWorkspace: ObservableObject {
         }
         guard canSwitch, current.remote.busy else { return }
         synchronize(current.id)
-        activate(form())
+        activateForm()
     }
 
     func showFiles() {
@@ -195,7 +195,14 @@ final class ControllerWorkspace: ObservableObject {
         activate(page)
     }
 
-    private func activate(_ page: Page) {
+    private func activateForm() {
+        // A new form reads the latest directory in Remote.init. A form
+        // reused from settings or another tab can have missed changes.
+        let fresh = detachedForm == nil
+        activate(form(), freshDirectory: fresh)
+    }
+
+    private func activate(_ page: Page, freshDirectory: Bool = false) {
         guard page.id != current.id else { return }
         let old = current
         // Bound retained desktop pixels to the returning page and the page
@@ -215,7 +222,7 @@ final class ControllerWorkspace: ObservableObject {
         old.remote.controllerWindow = nil
         page.remote.controllerWindow = window
         page.remote.windowActivity(windowActive)
-        if !windowActive { page.remote.refreshSavedHosts() }
+        if !freshDirectory { page.remote.refreshSavedHosts() }
         #else
         old.remote.sceneActivity(false)
         page.remote.sceneChanged(phase)
@@ -229,8 +236,8 @@ final class ControllerWorkspace: ObservableObject {
         guard canSwitch, let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         let page = tabs.remove(at: index)
         if current.id == id {
-            let next = tabs.isEmpty ? form() : tabs[min(index, tabs.count - 1)]
-            activate(next)
+            if tabs.isEmpty { activateForm() }
+            else { activate(tabs[min(index, tabs.count - 1)]) }
         }
         subscriptions[id] = nil
         page.remote.disconnect()
@@ -292,9 +299,13 @@ final class ControllerWorkspace: ObservableObject {
     }
 
     func windowActivity(_ active: Bool) {
+        // SwiftUI scene activity and AppKit key notifications may describe
+        // the same focus change. Only the transition owns a directory read.
+        guard windowActive != active else { return }
         windowActive = active
         current.remote.windowActivity(active)
-        if !active { trimParkedPictures() }
+        if active { current.remote.refreshSavedHosts() }
+        else { trimParkedPictures() }
     }
     #endif
 }

@@ -471,7 +471,6 @@ final class Remote: ObservableObject {
     func windowActivity(_ active: Bool) {
         inactiveWindow = !active
         updateDisplayActivity()
-        if active { refreshSavedHosts() }
     }
 
     private var desktopTextEnabled: Bool {
