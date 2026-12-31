@@ -251,7 +251,10 @@ def android_comparison(pages, rc, html):
     check([(r['page'], r['row'], r['control']) for r in rows] ==
           [(k[0], k[1], v['label']) for k, v in old.items()], 'Android control order or label changed')
     states = Counter(r['state'] for r in rows)
-    check(all(r['evidence'].strip() for r in rows) and states == Counter(audit['summary']),
+    # The system Python on macOS can still be 3.9. Before 3.10, Counter
+    # equality treats an explicit zero (e.g. pending) as a different key.
+    totals = Counter({key: value for key, value in audit['summary'].items() if value != 0})
+    check(all(r['evidence'].strip() for r in rows) and states == totals,
           'Missing Android evidence or inconsistent totals')
     if rc >= 25:
         # RC 29 adds zoom controls. RC 30 adds the switcher, compact toolbar and session tabs.
