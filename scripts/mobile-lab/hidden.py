@@ -12,9 +12,28 @@ from run import collect, load, rendezvous
 
 
 SIZES = {'phone': [[402, 778], [750, 382]], 'pad': [[834, 1153], [1210, 777]]}
+RETURNS = ('approval', 'opening', 'foreground', 'tab')
+
+
+def return_times(client):
+    def valid(n):
+        return type(n) is int and 0 <= n <= 21_000_000
+
+    samples, focus = client.get('returnUS'), client.get('focusUS')
+    if not valid(focus) or type(samples) is not dict or set(samples) != set(RETURNS):
+        raise ValueError('missing desktop return samples')
+    rows = []
+    for key in RETURNS:
+        row = samples[key]
+        if (type(row) is not list or len(row) != 3 or not all(map(valid, row))
+                or row[2] < max(row[:2])):
+            raise ValueError('invalid desktop return ordering')
+        rows.append(key + '=' + '/'.join(f'{n / 1000:.2f}' for n in row))
+    return f'Return ms (synchronous/frame/input) focus={focus / 1000:.2f} ' + ' '.join(rows)
 
 
 def check_evidence(shape, host, client, transports, platform='macos'):
+    timings = return_times(client)
     # Pair once, then a display/input pair for each of three sessions.
     counts = dict(reviews=1, pairs=1, streams=3, texts=3, clicks=3, incorrect=0)
     if platform == 'macos':
@@ -30,6 +49,7 @@ def check_evidence(shape, host, client, transports, platform='macos'):
             or any(client.get(k) is not True for k in ('split', 'pinned', 'resumed', 'background'))
             or client.get('colors') != [2, 0, 0, 0, 1, 1, 0]):
         raise ValueError('incomplete synthetic pairing, recovery, input or color evidence')
+    return timings
 
 
 async def finish(process):
@@ -90,7 +110,7 @@ async def measure(folder, binary, case, shape, rtt, kbps, *, paste=False, bound=
                              f'changed counters {different}')
         print(f'Hidden {shape} / Mac: resumed, {mirrored} automatic writes, joined={join}, 2 confirmed pastes, 1 rejected, exactly 2 Command+V chords', flush=True)
         return
-    check_evidence(shape, host, payload, bridge.count)
+    print(check_evidence(shape, host, payload, bridge.count), flush=True)
     print(f'Hidden Catalyst {shape} layout {rtt} ms / {kbps} kbps passed, '
           f'one approval, three sessions, three clicks, three texts, no extra input, '
           f'{host["pauses"]} display pauses, zero samples while paused', flush=True)

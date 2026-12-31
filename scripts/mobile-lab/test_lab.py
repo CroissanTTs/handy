@@ -1337,6 +1337,14 @@ class Measurements(unittest.TestCase):
                       sizes=[[402, 778], [750, 382]], colors=[2, 0, 0, 0, 1, 1, 0])
         client['platform'] = 'macos'
         client['displayPause'] = True
+        client['returnUS'] = {key: [100, 1000, 1200] for key in ('approval', 'opening', 'foreground', 'tab')}
+        client['focusUS'] = 220
+        for changes in (dict(returnUS={}), dict(focusUS=True), dict(focusUS=-1),
+                        dict(returnUS=dict(client['returnUS'], tab=[100, 1200, 1000])),
+                        dict(returnUS=dict(client['returnUS'], opening=[100, 1000, -1])),
+                        dict(returnUS=dict(client['returnUS'], foreground=[100, 1000, False]))):
+            with self.assertRaises(ValueError):
+                check_evidence('phone', host, dict(client, **changes), 7)
         for changes in (dict(pauses=0, resumes=0), dict(resumes=1), dict(paused_samples=1)):
             with self.assertRaises(ValueError):
                 check_evidence('phone', dict(host, **changes), client, 7)

@@ -53,6 +53,7 @@ REVIEWED_015_RC33 = "900816fdde0c12744f075f17589cda57f5fb0265"
 REVIEWED_015_RC34 = "755333819fa8755ede3f0ba1e78c05866cf631b5"
 REVIEWED_015_RC35 = "e7193f5177af67b210ca00050ad8438272b1f190"
 REVIEWED_015_RC37 = "25462bc78f71d5b7926fbdcc079a0fbdde70a277"
+REVIEWED_015_RC38 = "8b882c861baacb807a3a0d91f9fdf4a2b4fae6fb"
 REVIEWED_MENU_FIX = "71364838631e0af13cfa1a422ba46152e693df16"
 # Only explicitly reviewed pins can be selected, even if new RCs appear remotely.
 REVIEWED_HOSTS = {
@@ -73,6 +74,7 @@ REVIEWED_HOSTS = {
     34: (REVIEWED_015_RC34, "desktop clipboard recovery, mobile paste, prepared video"),
     35: (REVIEWED_015_RC35, "clipboard, Swift tab switching, motion and prepared video"),
     37: (REVIEWED_015_RC37, "Mac shortcuts, clipboard, Swift tab switching, motion and prepared video"),
+    38: (REVIEWED_015_RC38, "ordinary desktop only: Swift tabs, hidden mobile link and paste"),
 }
 REVIEWED_015_DISPLAY_PHASE = "cfbee367b9953d2fc1c2904776246363d657d993"
 ROOT = Path(__file__).resolve().parents[1]
@@ -114,7 +116,7 @@ def mobile_peer(folder):
 def limit_interop_codecs(peer, reviewed):
     """Only the reviewed private functional fixture can use the one-worker codecs."""
     if reviewed != REVIEWED_MENU_FIX and not any(reviewed == sha for sha, _ in REVIEWED_HOSTS.values()):
-        raise ValueError("A single codec worker requires a reviewed RC 20–35 or 37 fixture")
+        raise ValueError("A single codec worker requires a reviewed RC 20–35, 37 or 38 fixture")
     for filename, old, new, expected in (
         ("office_video.py", "self.workers = 4 if width * height >= 1280 * 720 and (os.cpu_count() or 1) >= 8 else 2",
          "self.workers = 1", 1),
@@ -232,7 +234,9 @@ def main():
     parser.add_argument("--release-motion", action="store_true",
                         help="build the synthetic motion or video host with Swift release optimizations and one worker")
     parser.add_argument("--low-load-interop", action="store_true",
-                        help="extend RC 20–32 desktop or Catalyst checks with one video worker in the disposable copy")
+                        help="use one video worker in the private RC 20–32 desktop/mobile or RC 38 mobile fixture")
+    parser.add_argument("--return-timing", action="store_true",
+                        help="time RC 38 ordinary mobile resume without the artificial 120 ms input delay")
     parser.add_argument("--paste-only", action="store_true",
                         help="exercise native and mobile Paste against the in-memory 0.15 RC 19–35/37 receiver")
     parser.add_argument("--paste-input", action="store_true",
@@ -275,11 +279,15 @@ def main():
                                            and (args.rc15_video or args.hidden_pad)):
         parser.error("--trial-rolling-refresh needs RC 35 prepared automatic video and a local sink")
     viewer = host_rc in (33, 35, 37) and args.rc15 and args.sessions_only in ("motion", "onset", "video")
-    switch_tabs = host_rc in (35, 37) and args.rc15 and args.sessions_only == "swift"
+    switch_tabs = host_rc in (35, 37, 38) and args.rc15 and args.sessions_only == "swift"
+    ordinary_link = host_rc == 38 and args.rc15_link and args.low_load_interop
+    if args.return_timing and (not ordinary_link or args.paste_only):
+        parser.error("--return-timing requires --rc15-link --rc15-38 --low-load-interop without --paste-only")
     shortcut_keys = args.sessions_only == "keys"
     if shortcut_keys and not (host_rc == 37 and args.rc15):
         parser.error("--sessions-only keys requires --rc15 --rc15-37")
-    if host_rc >= 33 and not (mobile_paste or (args.rc15 and product_clipboard) or viewer or prepared_sender or switch_tabs or shortcut_keys):
+    if host_rc >= 33 and not (mobile_paste or ordinary_link or (args.rc15 and product_clipboard)
+                              or viewer or prepared_sender or switch_tabs or shortcut_keys):
         parser.error(f"--rc15-{host_rc} requires a reviewed desktop session, --rc15-link --paste-only "
                      "or RC 34/35/37 prepared automatic video")
     if args.preview_clipboard_sync and not (args.rc15 and host_rc == 32 and args.sessions_only == "clipboard"):
@@ -294,7 +302,7 @@ def main():
     handoff_peer = host_rc in REVIEWED_HOSTS
     if args.low_load_interop and (not (args.rc15 or args.rc15_link) or not handoff_peer
                                  or args.input_only or args.sessions_only):
-        parser.error("--low-load-interop requires full --rc15 or --rc15-link checks with --rc15-20 through --rc15-32")
+        parser.error("--low-load-interop requires RC 20–32 desktop/mobile or the ordinary RC 38 mobile link")
     full_keys = args.rc15_19 or handoff_peer
     caret_peer = args.rc15_17 or args.rc15_18 or full_keys
     pause_peer = args.rc15_12 or args.rc15_14 or args.rc15_15 or args.rc15_16 or caret_peer
@@ -333,9 +341,9 @@ def main():
     if args.sessions_only == "caret" and not caret_peer:
         parser.error("--sessions-only caret requires --rc15 and --rc15-17 through --rc15-32")
     if args.paste_only and not (args.rc15_link and full_keys):
-        parser.error("--paste-only requires --rc15-link and --rc15-19 through --rc15-35 or --rc15-37")
-    if args.paste_input and not (mobile_paste and host_rc in (32, 33, 34, 35, 37)):
-        parser.error("--paste-input requires --rc15-link --paste-only and RC 32 through RC 35 or RC 37")
+        parser.error("--paste-only requires --rc15-link and RC 19–35, 37 or 38")
+    if args.paste_input and not (mobile_paste and host_rc in (32, 33, 34, 35, 37, 38)):
+        parser.error("--paste-input requires --rc15-link --paste-only and RC 32–35, 37 or 38")
     if args.input_only and not args.rc15:
         parser.error("--input-only requires --rc15")
     if args.pc_phase is not None and (not args.rc15_video_mobile or not args.prepared_motion
@@ -545,6 +553,11 @@ def main():
         from windows import office_server
 
         modules = [pc_synthetic_host, test_office_server, test_office_session_v3, office_server]
+        if reviewed == REVIEWED_015_RC38:
+            from windows import unattended
+            modules.append(unattended)
+            if office_server.OfficeReceiver.login_only is not False or office_server.OfficeReceiver.restart is not None:
+                raise RuntimeError("RC 38 tests require the ordinary synthetic desktop with no restart handler")
         if local_files:
             from windows import file_permissions, file_grants, file_transfer
             modules.extend([file_permissions, file_grants, file_transfer])
@@ -592,8 +605,8 @@ def main():
                     from windows_link import run_suite
                     with catalyst(link=True) as binary:
                         run_suite(binary, test_office_server.service, paste_only=args.paste_only,
-                                  paste_input=args.paste_input)
-                        if args.low_load_interop and not args.paste_only:
+                                  paste_input=args.paste_input, return_timing=args.return_timing)
+                        if args.low_load_interop and not args.paste_only and not args.return_timing:
                             # Reuse the compiled client. Each run still has its own synthetic endpoints.
                             run_suite(binary, test_office_server.service, paste_only=True)
                     return 0

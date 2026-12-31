@@ -25,6 +25,7 @@ final class HiddenLink {
     private var window: UIWindow?
     private var colors: [Int] = []
     private var sizes: [[Int]] = []
+    private var returnUS: [String: [Int]] = [:]
     private(set) var step = "configuration"
 
     private func wait(_ label: String, _ seconds: Double = 4, _ predicate: () -> Bool) async throws {
@@ -34,6 +35,33 @@ final class HiddenLink {
             guard labClock() < until else { throw LabError.invalid }
             try await Task.sleep(nanoseconds: 30_000_000)
         }
+    }
+
+    /// Observe actual frame delivery and the current grant on the main queue.
+    /// The slower watchdog poll is not the measurement clock. These are
+    /// application timings, not the display's physical presentation time.
+    private func measureReturn(_ key: String, to remote: Remote, resume: () -> Void) async throws {
+        var start: Double = 0
+        var frame: Double?, interactive: Double?
+        func observe() {
+            if frame != nil, interactive == nil, remote.ready, remote.frame != nil, remote.canInput {
+                interactive = labClock()
+            }
+        }
+        let frames = remote.displayFrames.updates.dropFirst().sink { picture in
+            if frame == nil && picture != nil { frame = labClock() }
+        }
+        let changes = remote.objectWillChange.receive(on: DispatchQueue.main).sink { _ in observe() }
+        defer { frames.cancel(); changes.cancel() }
+        start = labClock()
+        // Legacy peers can leave a usable frame on screen during tab changes.
+        if remote.frame != nil { frame = start }
+        resume()
+        let sync = labClock()
+        observe()
+        try await wait(key, 20) { interactive != nil }
+        guard let frame, let interactive else { throw LabError.invalid }
+        returnUS[key] = [sync, frame, interactive].map { Int(($0 - start) * 1_000_000) }
     }
 
     private func show(_ remote: Remote, size: CGSize) throws -> UIView {
@@ -299,8 +327,8 @@ final class HiddenLink {
         }
         return try await video(remote, folder: folder, leaf: leaf, size: landscape)
         #else
-        remote.sceneChanged(.active)
         if env["LAB_WINDOWS"] == "1", env["LAB_DEFAULT_SCOPE"] == "1" {
+            remote.sceneChanged(.active)
             try await wait("Windows default desktop", 20) { remote.ready && remote.frame != nil }
             guard remote.mode == .desktop, remote.features?.input == false, !remote.canInput,
                   !remote.beginShortcuts(generation: remote.inputGeneration) else { throw LabError.invalid }
@@ -317,7 +345,7 @@ final class HiddenLink {
             try output(["readOnly": true], to: folder.appendingPathComponent("mobile.json"))
             return
         }
-        try await wait("first desktop", 20) { remote.ready && remote.frame != nil && remote.canInput }
+        try await measureReturn("approval", to: remote) { remote.sceneChanged(.active) }
         let windows = env["LAB_WINDOWS"] == "1"
         guard remote.features?.macOS == !windows, remote.features?.splitDesktop == true, remote.features?.splitInput == true,
               remote.features?.dictionaryTiles == true, MemoryStore.saved == leaf else { throw LabError.invalid }
@@ -414,8 +442,7 @@ final class HiddenLink {
         try await Task.sleep(nanoseconds: 300_000_000)
         guard reopened.busy, !reopened.ready, reopened.frame == nil,
               reopened.code == nil, reopened.pending == nil else { throw LabError.invalid }
-        reopened.sceneChanged(.active)
-        try await wait("saved identity", 15) { reopened.ready && reopened.frame != nil && reopened.canInput }
+        try await measureReturn("opening", to: reopened) { reopened.sceneChanged(.active) }
         guard reopened.code == nil, reopened.pending == nil, MemoryStore.saved == leaf,
               reopened.features?.macOS == !windows, reopened.features?.splitInput == true,
               reopened.features?.dictionaryTiles == true else { throw LabError.invalid }
@@ -423,10 +450,35 @@ final class HiddenLink {
         guard reopened.desktopZoom == savedView else { throw LabError.invalid }
         let workspace = ControllerWorkspace(initial: reopened)
         let savedTab = workspace.current.id
-        let previousRoute = reopened.routedInput
-        let grant = reopened.inputGeneration
+        let another = try show(reopened, size: landscape)
+        let focusRoute = reopened.routedInput
+        workspace.sceneChanged(.inactive)
+        workspace.sceneChanged(.inactive)
+        reopened.input(.text("blocked during transient interruption"))
+        let focusStart = labClock()
+        workspace.sceneChanged(.active)
+        let focusUS = Int((labClock() - focusStart) * 1_000_000)
+        focusRoute(.text("transient stale input"))
+        guard reopened.canInput, reopened.frame != nil, reopened.desktopZoom == savedView,
+              !reopened.isParked, reopened.recovery == nil else { throw LabError.invalid }
         let pauses = reopened.features?.canPauseDisplay == true
         guard windows || pauses else { throw LabError.invalid }
+        let parkedRoute = reopened.routedInput
+        let last = reopened.frame?.sequence
+        workspace.sceneChanged(.inactive)
+        workspace.sceneChanged(.background)
+        try await Task.sleep(nanoseconds: 320_000_000)
+        guard reopened.isParked, !reopened.canInput, reopened.busy,
+              !pauses || (reopened.frame == nil && reopened.pausedPicture?.zoom == savedView) else {
+            throw LabError.invalid
+        }
+        workspace.sceneChanged(.inactive)
+        try await measureReturn("foreground", to: reopened) { workspace.sceneChanged(.active) }
+        parkedRoute(.text("stale after foreground"))
+        guard !reopened.isParked, reopened.pausedPicture == nil, reopened.desktopZoom == savedView,
+              reopened.recovery == nil, !pauses || reopened.frame?.sequence != last else { throw LabError.invalid }
+        let previousRoute = reopened.routedInput
+        let grant = reopened.inputGeneration
         let previousFrame = reopened.frame?.sequence
         workspace.showDevices()
         guard workspace.current.id != savedTab, workspace.tabs.count == 1,
@@ -440,14 +492,12 @@ final class HiddenLink {
               !reopened.beginDirectTyping(generation: reopened.inputGeneration) else { throw LabError.invalid }
         workspace.sceneChanged(.active)
         guard reopened.isParked, !reopened.canInput else { throw LabError.invalid }
-        workspace.select(savedTab)
-        try await wait("resume saved tab", 12) { reopened.canInput && reopened.frame != nil }
+        try await measureReturn("tab", to: reopened) { workspace.select(savedTab) }
         previousRoute(.text("stale after return"))
         guard !reopened.isParked, reopened.recovery == nil, reopened.code == nil,
               reopened.desktopZoom == savedView,
               !pauses || reopened.frame?.sequence != previousFrame else { throw LabError.invalid }
         reopened.zoomFromTouch(DesktopZoom(), generation: reopened.inputGeneration)
-        let another = try show(reopened, size: landscape)
         try await marker(1, in: another)
         try await click(1, reopened, in: another)
         try await Task.sleep(nanoseconds: 170_000_000)
@@ -455,7 +505,8 @@ final class HiddenLink {
         reopened.disconnect()
         try output(["case": name, "runtime": "hidden-catalyst", "split": true,
                     "platform": windows ? "windows" : "macos", "pinned": true, "resumed": true,
-                    "background": true, "displayPause": pauses, "sizes": sizes, "colors": colors],
+                    "background": true, "displayPause": pauses, "sizes": sizes, "colors": colors,
+                    "returnUS": returnUS, "focusUS": focusUS],
                    to: folder.appendingPathComponent("mobile.json"))
         #endif
     }

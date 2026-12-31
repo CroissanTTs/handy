@@ -167,13 +167,13 @@ async def connect(binary, endpoint, shape, rtt, kbps, *, default_scope=False, pa
     return json.loads((mobile/'mobile.json').read_text()), bridge.count
 
 
-def measure(binary, case, service, source, shape, rtt, kbps):
+def measure(binary, case, service, source, shape, rtt, kbps, *, fence_delay):
     with temporary_peer(case, service) as endpoint:
         auth, settings, acks = observe(endpoint, source)
         trace = None
         if os.environ.get('HANDY_PC_RC12_FIXTURE') == '1':
             from scripts.apple_pause_trace import PauseTrace
-            trace = PauseTrace(endpoint[0], endpoint[3], delay=.12)
+            trace = PauseTrace(endpoint[0], endpoint[3], delay=fence_delay)
         payload, streams = asyncio.run(connect(binary, endpoint, shape, rtt, kbps))
     _, _, _, captures, inputs, _, _ = endpoint
     pauses = 0
@@ -182,8 +182,8 @@ def measure(binary, case, service, source, shape, rtt, kbps):
             raise ValueError('Windows did not negotiate display pause')
         pauses = len(trace.intervals)
         # Reopening in the background may reach the host before activation.
-        if pauses not in (1, 2):
-            raise ValueError('No tab pause or unexpected extra interruption')
+        if pauses not in (2, 3):
+            raise ValueError('Missing background/tab pause or unexpected extra interruption')
         trace.check_return(pauses)
     if (auth != ['pair'] + ['adaptive-v4', 'input-v1']*3 or set(acks) != {1, 2, 3}
             or settings != [['display', 'auto', 4096, 'dict-v1']]*3
@@ -194,10 +194,11 @@ def measure(binary, case, service, source, shape, rtt, kbps):
     host = dict(reviews=auth.count('pair'), pairs=auth.count('pair'), streams=len(settings), ack=acks,
                 texts=sum(e['type'] == 'text' for e in events),
                 clicks=sum(e['type'] == 'button' and not e['down'] for e in events), incorrect=0)
-    check_evidence(shape, host, payload, streams, platform='windows')
+    print(check_evidence(shape, host, payload, streams, platform='windows'), flush=True)
     print(f'Hidden Windows PC {shape} {rtt} ms / {kbps} kbps passed, one pair, three desktops, '
           'three input channels, Ctrl+C, Alt+Tab, independent left/right keys, '
-          f'movement, three clicks, three texts and no extra input, {pauses} negotiated pauses', flush=True)
+          f'movement, three clicks, three texts and no extra input, {pauses} negotiated pauses, '
+          f'added input delay {int(1000 * fence_delay)} ms', flush=True)
 
 
 def check_paste(binary, service, folder, shape, *, paste_input=False):
@@ -245,7 +246,7 @@ def check_paste(binary, service, folder, shape, *, paste_input=False):
           f'{inline} input clipboard requests', flush=True)
 
 
-def run_suite(binary, service, *, paste_only=False, paste_input=False):
+def run_suite(binary, service, *, paste_only=False, paste_input=False, return_timing=False):
     from field_source import native_assets
     tmp = ROOT/'.tmp'
     tmp.mkdir(exist_ok=True)
@@ -274,4 +275,5 @@ def run_suite(binary, service, *, paste_only=False, paste_input=False):
             for rtt, kbps in ((4, 10000), (180, 1600)):
                 for shape in SIZES:
                     with tempfile.TemporaryDirectory(dir=root, prefix='case-') as folder:
-                        measure(binary, Path(folder), service, source, shape, rtt, kbps)
+                        measure(binary, Path(folder), service, source, shape, rtt, kbps,
+                                fence_delay=0 if return_timing else .12)
