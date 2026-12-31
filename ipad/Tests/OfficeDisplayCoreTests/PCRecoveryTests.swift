@@ -129,6 +129,29 @@ final class PCRecoveryTests: XCTestCase {
         XCTAssertNil(plan.retry(.busy, at: 54))
     }
 
+    func testBackoffCountsElapsedTimeEvenWhenTheForegroundBudgetIsPaused() throws {
+        var plan = PCRecoveryPlan()
+        _ = plan.becameReady(at: 0)
+        let first = try XCTUnwrap(plan.retry(.network, at: 2))
+        plan.pause(for: 0.25)
+        XCTAssertEqual(first.remaining(at: 2.5), 0.5, accuracy: 0.001)
+        plan.pause(for: 100)
+        XCTAssertEqual(first.remaining(at: 103), 0)
+        XCTAssertEqual(plan.expires, 122.25)
+        let second = try XCTUnwrap(plan.retry(.network, at: 104, failedAt: 103.5))
+        XCTAssertEqual(second.remaining(at: 104), 1.5, accuracy: 0.001)
+        XCTAssertEqual(second.attempt, 2)
+        let third = try XCTUnwrap(plan.retry(.busy, at: 116, failedAt: 106))
+        XCTAssertEqual(third.remaining(at: 116), 0)
+        XCTAssertEqual(third.attempt, 3)
+        XCTAssertNil(plan.retry(.network, at: 117))
+
+        var expired = PCRecoveryPlan()
+        _ = expired.retry(.network, at: 1, interruptedOpening: true)
+        XCTAssertNil(expired.retry(.network, at: 21, failedAt: 5))
+        XCTAssertNil(expired.retry(.terminal, at: 20, failedAt: 5))
+    }
+
     func testTimeInBackgroundDoesNotSpendOrRefillTheRetryBudget() throws {
         var plan = PCRecoveryPlan()
         XCTAssertNil(plan.retry(.terminal, at: 1, interruptedOpening: true))

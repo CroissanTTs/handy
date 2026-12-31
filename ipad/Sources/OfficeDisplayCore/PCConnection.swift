@@ -172,7 +172,7 @@ public final class PCConnection {
     private var retryTask: Task<Void, Never>?
     private var expiryTask: Task<Void, Never>?
     private var backgroundSince: TimeInterval?
-    private var deferredEnd: (String, PCEndCause)?
+    private var deferredEnd: (reason: String, cause: PCEndCause, failedAt: TimeInterval)?
     private var scheduledRetry: PCRecoveryPlan.Retry?
     private var interruptedOpening = false
     private var pendingControls = false
@@ -351,9 +351,9 @@ public final class PCConnection {
         backgroundSince = nil
         plan.pause(for: now - since)
         guard validateBinding?() != false else { return invalidBinding() }
-        if let (reason, cause) = deferredEnd {
+        if let ended = deferredEnd {
             deferredEnd = nil
-            return recover(reason, cause: cause)
+            return recover(ended.reason, cause: ended.cause, failedAt: ended.failedAt)
         }
         if let expires = plan.expires {
             guard now < expires else { return timedOut() }
@@ -589,15 +589,15 @@ public final class PCConnection {
         let cause = reported.recoveryCause
         if cause == .pairingRequired, !pair, visit == .regular, pin != nil { onPairingRequired?() }
         if backgroundSince != nil, autoReconnect, validateBinding != nil, cause == .network || cause == .busy {
-            deferredEnd = (reason, cause)
+            deferredEnd = (reason, cause, now)
             return
         }
         recover(reason, cause: cause)
     }
 
-    private func recover(_ reason: String, cause: PCEndCause) {
+    private func recover(_ reason: String, cause: PCEndCause, failedAt: TimeInterval? = nil) {
         guard autoReconnect, validateBinding != nil,
-              let retry = plan.retry(cause, at: now, interruptedOpening: interruptedOpening),
+              let retry = plan.retry(cause, at: now, interruptedOpening: interruptedOpening, failedAt: failedAt),
               let expires = plan.expires else {
             let endedDuringRetry = plan.expires != nil && (cause == .network || cause == .busy)
             terminate(endedDuringRetry ? "\(reason)，已停止重连" : reason,
@@ -629,8 +629,12 @@ public final class PCConnection {
         let token = generation
         scheduledRetry = retry
         retryTask = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: UInt64(retry.delay) * 1_000_000_000) }
-            catch { return }
+            guard let start = self?.now else { return }
+            let remaining = retry.remaining(at: start)
+            if remaining > 0 {
+                do { try await Task.sleep(nanoseconds: UInt64((remaining * 1_000_000_000).rounded(.up))) }
+                catch { return }
+            }
             guard !Task.isCancelled, let self, self.generation == token, self.backgroundSince == nil else { return }
             guard self.now < expires else { return self.timedOut() }
             guard self.validateBinding?() == true else { return self.invalidBinding() }

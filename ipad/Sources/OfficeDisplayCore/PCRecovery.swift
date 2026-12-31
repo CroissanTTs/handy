@@ -133,6 +133,13 @@ public struct PCRecoveryReport: Equatable, Sendable {
 struct PCRecoveryPlan {
     struct Retry {
         let attempt, delay: Int
+        let notBefore: TimeInterval
+
+        // The active-session deadline pauses in the background. The minimum
+        // interval between network attempts can elapse without a running task.
+        func remaining(at now: TimeInterval) -> TimeInterval {
+            max(0, min(Double(delay), notBefore - now))
+        }
     }
 
     static let delays = [1, 2, 4]
@@ -160,7 +167,8 @@ struct PCRecoveryPlan {
         onlineSince = onlineSince.map { $0 + elapsed }
     }
 
-    mutating func retry(_ cause: PCEndCause, at now: TimeInterval, interruptedOpening: Bool = false) -> Retry? {
+    mutating func retry(_ cause: PCEndCause, at now: TimeInterval, interruptedOpening: Bool = false,
+                        failedAt: TimeInterval? = nil) -> Retry? {
         // An occupied desktop is retryable only while the previous socket is being released.
         guard cause == .network || (cause == .busy && interruptedAt != nil) else { return nil }
         if onlineSince != nil || (interruptedOpening && interruptedAt == nil) {
@@ -172,10 +180,11 @@ struct PCRecoveryPlan {
         }
         guard let expires, attemptsUsed < Self.delays.count else { return nil }
         let delay = Self.delays[attemptsUsed]
-        guard now + Double(delay) < expires else { return nil }
+        let notBefore = min(now, failedAt ?? now) + Double(delay)
+        guard max(now, notBefore) < expires else { return nil }
         attemptsUsed += 1
         attemptsThisTime += 1
-        return Retry(attempt: attemptsUsed, delay: delay)
+        return Retry(attempt: attemptsUsed, delay: delay, notBefore: notBefore)
     }
 }
 

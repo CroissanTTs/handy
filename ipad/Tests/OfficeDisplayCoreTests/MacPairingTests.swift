@@ -1954,6 +1954,52 @@ final class MacPairingTests: XCTestCase {
     }
 
     @MainActor
+    func testResumeCreditsElapsedBackoffAndRechecksBindingBeforeDial() async throws {
+        for lostWhileAway in [false, true] {
+            let server = try Host()
+            try await server.listen()
+            defer { server.receiver.stop() }
+            let viewer = Host.Key()
+            try await server.pair(viewer)
+            var ready = false, retries = 0, checks = 0
+            var interruption: PCInterruptionReason?
+            let link = PCConnection(host: "127.0.0.1", port: try XCTUnwrap(server.port?.rawValue),
+                pin: server.identity.fingerprint, identity: viewer, mode: .view, pair: false,
+                validateBinding: { checks += 1; return checks == 1 }) { event in
+                    switch event {
+                    case .frame: ready = true
+                    case .reconnecting: retries += 1
+                    case .paired, .temporaryPair, .check: XCTFail("Returning must not request a new grant")
+                    default: break
+                    }
+                }
+            defer { link.stop() }
+            link.onInterruption = { interruption = $0 }
+            link.start()
+            try await server.waitUntil { ready }
+            if lostWhileAway { link.enterBackground() }
+            server.receiver.stop()
+            if !lostWhileAway {
+                try await server.waitUntil { retries == 1 }
+                link.enterBackground()
+            }
+            try await Task.sleep(nanoseconds: 1_250_000_000)
+            XCTAssertEqual(checks, 0)
+            XCTAssertEqual(retries, lostWhileAway ? 0 : 1)
+            XCTAssertNil(interruption)
+            let start = ProcessInfo.processInfo.systemUptime
+            link.enterForeground()
+            try await server.waitUntil { interruption != nil }
+            let elapsed = ProcessInfo.processInfo.systemUptime - start
+            print("Resume after network loss while parked=\(lostWhileAway), binding decision \(Int(elapsed * 1000)) ms")
+            XCTAssertLessThan(elapsed, 0.75, "Restarted a complete one-second backoff on return")
+            XCTAssertEqual(interruption, .binding)
+            XCTAssertEqual(checks, 2)
+            XCTAssertEqual(retries, 1)
+        }
+    }
+
+    @MainActor
     func testReturningStillChecksLocalRevocationWithAutoReconnectOff() async throws {
         let server = try Host()
         try await server.listen()
