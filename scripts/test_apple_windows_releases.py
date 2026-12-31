@@ -76,6 +76,11 @@ def test_protected_mac_uses_the_reviewed_rc40_viewer(monkeypatch):
         '7e2e6fa25ec5d787ecaed3f36a1add7b2236fa29')
 
 
+def test_login_guard_uses_only_the_reviewed_rc40_loopback(monkeypatch):
+    assert select(monkeypatch, ['--rc15', '--rc15-40', '--sessions-only', 'login-guard']) == (
+        '7e2e6fa25ec5d787ecaed3f36a1add7b2236fa29')
+
+
 @pytest.mark.parametrize('rc', [32, 33, 34, 35, 37, 38, 40])
 @pytest.mark.parametrize('flags', [[], ['--paste-input']])
 def test_isolated_paste_selects_reviewed_source(monkeypatch, rc, flags):
@@ -303,6 +308,9 @@ def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, rc, sour
     ['--rc15-link', '--rc15-40', '--sessions-only', 'lock'],
     ['--rc15', '--rc15-40', '--sessions-only', 'lock', '--low-load-interop'],
     ['--rc15', '--rc15-40', '--sessions-only', 'lock', '--input-only'],
+    ['--rc15', '--rc15-40', '--sessions-only', 'login-guard', '--input-only'],
+    ['--rc15', '--rc15-38', '--sessions-only', 'login-guard'],
+    ['--rc15-link', '--rc15-40', '--sessions-only', 'login-guard'],
     ['--rc15', '--rc15-40', '--sessions-only', 'keys'],
     ['--rc15', '--rc15-40', '--sessions-only', 'repeat'],
     ['--rc15', '--rc15-38', '--sessions-only', 'scroll'],

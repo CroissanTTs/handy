@@ -832,6 +832,48 @@ def rotated_loopback_context(folder):
     return context
 
 
+@pytest.mark.skipif(os.environ.get("HANDY_PC_LOGIN_GUARD_FIXTURE") != "1",
+                    reason="Use the isolated RC 40 login-guard fixture")
+@pytest.mark.parametrize("version", ["v3", "v4"])
+@pytest.mark.parametrize("phase", ["opening", "recovery"])
+def test_swift_login_boundary(service, monkeypatch, version, phase):
+    """Mark a fake desktop's ready as login. Never run a login or power service."""
+    receiver, _, _, _, inputs, _, folder = service
+    assert receiver.host == "127.0.0.1"
+    setup(receiver)
+    read_message, send_message = receiver._read, receiver._write
+    ordinary = phase == "recovery"
+    streams, commands = [], []
+
+    async def write(writer, lock, kind, value, *args, **kwargs):
+        if kind == b"J" and value["type"] == "ready":
+            if not ordinary or streams:
+                caps = ["input", "login-v1", "display-pause-v1"]
+                if version == "v4":
+                    caps.append("input-v1")
+                value = dict(value, platform="windows", capabilities=caps)
+            streams.append((writer, value["codec"]))
+        return await send_message(writer, lock, kind, value, *args, **kwargs)
+
+    async def read(reader):
+        message = await read_message(reader)
+        if len(streams) > int(ordinary):
+            commands.append(message["type"])
+        if ordinary and len(streams) == 1 and message["type"] == "ack":
+            # Wait until Apple has presented the first ordinary frame.
+            streams[0][0].transport.abort()
+        return message
+
+    monkeypatch.setattr(receiver, "_write", write)
+    monkeypatch.setattr(receiver, "_read", read)
+    env = dict(os.environ, HANDY_TEST_PORT=str(receiver.port), HANDY_TEST_DIR=str(folder),
+               HANDY_TEST_LOGIN_BOUNDARY=version + "-" + phase)
+    run_swift_client(service, "PCSessionTests.testPythonLoginBoundary", env)
+    assert [codec for _, codec in streams] == ["adaptive-" + version] * (1 + int(ordinary))
+    assert not commands
+    assert not any(target.events for target in inputs)
+
+
 @pytest.mark.parametrize("scenario", ["desktop", "controller", "busy", "flap", "stall", "cancel", "disabled",
                                       "binding", "rotate", "revoked", "reauth", "stop", "invalid", "heartbeat", "touch",
                                       "controller-stop", "controller-reauth", "controller-readonly"])

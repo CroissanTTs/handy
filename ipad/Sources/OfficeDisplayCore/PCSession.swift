@@ -51,6 +51,8 @@ public struct PCDisplayResult: Equatable, Sendable {
 
 /// Optional PC ready hints. The host still checks the signed identity on every channel.
 public struct PCFeatures {
+    struct UnsupportedLogin: Error {}
+
     public let macOS, input, files: Bool
     public let legacyMacKeyboard: Bool
     public let regionalMacKeyboard: Bool
@@ -84,6 +86,9 @@ public struct PCFeatures {
         }
         guard !dictionary || splitMode != nil, (capabilities?.count ?? 0) <= 64, capabilities?.allSatisfy({ $0.utf8.count <= 64 }) != false
         else { throw OfficeWire.Failure.invalidConfiguration }
+        // A login screen requires a restricted client: no text entry, clipboard,
+        // files or retained pictures. Stop before ready ACK or input binding.
+        guard capabilities?.contains("login-v1") != true else { throw UnsupportedLogin() }
         macOS = platform == "macos"
         canPauseDisplay = (macOS || platform == "windows") && capabilities?.contains(PCDisplayPause.capability) == true
         hostKind = PCDeviceKind.host(platform: platform, hint: deviceKind)
@@ -805,6 +810,8 @@ public final class PCSession {
                     self.partialMedia = Data()
                     try then(self, payload)
                 }
+            } catch is PCFeatures.UnsupportedLogin {
+                self.finish("此版本暂不支持远程登录 Windows。请先在电脑上登录，再连接桌面。", .interruption(.unsupportedLogin))
             } catch { self.finish("远端数据无效，已断开") }
         }
     }

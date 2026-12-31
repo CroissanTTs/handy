@@ -110,6 +110,28 @@ final class PCSessionTests: XCTestCase {
         XCTAssertThrowsError(try PCFeatures(platform: "windows", capabilities: ["input", "input-v1"], splitMode: .text))
     }
 
+    func testLoginOnlyReadyCannotBecomeOrdinaryDesktop() throws {
+        for split: PCMode? in [nil, .desktop, .view] {
+            let regular = ["input", "input-v1", "display-pause-v1"]
+            let normal = try PCFeatures(platform: "windows", capabilities: regular + ["restart-v1", "future-v1"],
+                                        splitMode: split)
+            XCTAssertEqual(normal.input, split != .view)
+            XCTAssertTrue(normal.canPauseDisplay)
+            for caps in [["login-v1"], regular + ["login-v1"],
+                         regular + ["files-v2", "clipboard-v1", "login-v1", "restart-v1"]] {
+                XCTAssertThrowsError(try PCFeatures(platform: "windows", capabilities: caps, splitMode: split)) {
+                    XCTAssertTrue($0 is PCFeatures.UnsupportedLogin)
+                }
+            }
+            XCTAssertThrowsError(try PCFeatures(platform: "windows", capabilities: regular + ["login-v1"],
+                                                splitMode: split, selectedMode: split ?? .desktop))
+        }
+        // An incomplete or contradictory platform announcement cannot opt out of protection.
+        for host in [nil, "macos", "unknown"] {
+            XCTAssertThrowsError(try PCFeatures(platform: host, capabilities: ["input", "login-v1"]))
+        }
+    }
+
     func testResolutionRequiresWindowsInputAndBothDisplayCapabilities() throws {
         let required = ["input", "input-v1", "reconfigure", "display-mode", "viewport"]
         func offered(_ platform: String?, _ fields: [String]?, _ mode: PCMode?) throws -> Bool {
@@ -870,6 +892,46 @@ final class PCSessionTests: XCTestCase {
         var scroll = PCTouchGesture(surface: surface, bounds: landscape)
         scroll.sample([CGPoint(x: 180, y: 160), CGPoint(x: 220, y: 160)]).forEach(connection.input)
         scroll.sample([CGPoint(x: 180, y: 112), CGPoint(x: 220, y: 112)], ending: true).forEach(connection.input)
+    }
+
+    @MainActor
+    func testPythonLoginBoundary() async throws {
+        guard let sample = ProcessInfo.processInfo.environment["HANDY_TEST_LOGIN_BOUNDARY"] else {
+            throw XCTSkip("Run the isolated Windows RC 40 login-guard fixture")
+        }
+        let (port, key, pin) = try pairForPython()
+        let split = sample.hasPrefix("v4-"), recovering = sample.hasSuffix("-recovery")
+        let closed = expectation(description: "Login must terminate the ordinary client")
+        var ready = 0, attempts = 0, pictures = 0
+        var interruptions: [PCInterruptionReason] = []
+        let connection = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+                                      mode: .desktop, pair: false, split: split, validateBinding: { true }) { event in
+            switch event {
+            case .features(let features):
+                XCTAssertTrue(recovering && attempts == 0 && features.input)
+                XCTAssertEqual(features.splitInput, split)
+                ready += 1
+            case .frame:
+                XCTAssertTrue(recovering && attempts == 0)
+                pictures += 1
+            case .reconnecting:
+                attempts += 1
+                XCTAssertTrue(recovering && attempts == 1)
+            case .closed(let message):
+                XCTAssertTrue(message.contains("暂不支持远程登录 Windows"))
+                closed.fulfill()
+            case .metrics: break
+            default: XCTFail("Unexpected pairing, restored session or input on login")
+            }
+        }
+        connection.onInterruption = { interruptions.append($0) }
+        connection.start()
+        defer { connection.stop() }
+        await fulfillment(of: [closed], timeout: 10)
+        XCTAssertEqual(ready, recovering ? 1 : 0)
+        XCTAssertEqual(pictures > 0, recovering)
+        XCTAssertEqual(attempts, recovering ? 1 : 0)
+        XCTAssertEqual(interruptions, recovering ? [.unsupportedLogin] : [])
     }
 
     @MainActor

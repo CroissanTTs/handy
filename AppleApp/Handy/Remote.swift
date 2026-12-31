@@ -876,6 +876,7 @@ final class Remote: ObservableObject {
             case .accessChanged: return "\(target)不再允许本次访问。请核对配对和共享权限。"
             case .binding: return "无法确认\(target)的原配对或身份。请先核对设备。"
             case .busy: return "\(target)当前无法恢复这个桌面。请稍后查看设备状态。"
+            case .unsupportedLogin: return "此版本暂不支持远程登录 Windows。请先在\(target)上登录，再连接桌面。"
             case .unknown: return "与\(target)的会话意外结束，未能确认具体原因。"
             }
         }

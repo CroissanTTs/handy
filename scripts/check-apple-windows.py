@@ -223,8 +223,9 @@ def main():
                                help=f"check Windows 0.15 RC {number} {description}")
     candidate.add_argument("--pc-phase", choices=("off", "on"),
                            help="W-031, fixed experimental peer and prepared mobile video only")
-    parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "caret", "handoff", "presence", "clipboard", "selected", "motion", "onset", "video", "scroll", "repeat", "keys", "both"), const="both",
-                        help="test isolated TLS desktops with RC 12 or RC 14–32, RC 33–35/37 clipboard, RC 33/35/37 motion, RC 37 keys, or reviewed scroll and capture fixtures")
+    parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "login-guard", "caret", "handoff", "presence", "clipboard", "selected", "motion", "onset", "video", "scroll", "repeat", "keys", "both"), const="both",
+                        help="test isolated TLS desktops, clipboard, motion, keys, scroll or capture. "
+                             "login-guard checks the ordinary Apple client against a synthetic RC 40 login offer")
     parser.add_argument("--display-clock", action="store_true",
                         help="publish synthetic video surfaces at 60 Hz independently of desktop sampling")
     parser.add_argument("--source-age-ms", type=int, choices=(3, 8, 13),
@@ -297,13 +298,17 @@ def main():
     # RC 40 is only the viewer here. The Swift host is an in-memory test
     # with a loopback listener, no system login and no restart capability.
     protected_mac = host_rc == 40 and args.rc15 and args.sessions_only == "lock"
+    login_guard = args.sessions_only == "login-guard"
+    if login_guard and not (host_rc == 40 and args.rc15):
+        parser.error("--sessions-only login-guard requires --rc15 --rc15-40")
     if args.return_timing and (not ordinary_link or args.paste_only):
         parser.error("--return-timing requires RC 38/40 --rc15-link --low-load-interop without --paste-only")
     shortcut_keys = args.sessions_only == "keys"
     if shortcut_keys and not (host_rc == 37 and args.rc15):
         parser.error("--sessions-only keys requires --rc15 --rc15-37")
     if host_rc >= 33 and not (mobile_paste or ordinary_link or (args.rc15 and product_clipboard)
-                              or viewer or prepared_sender or switch_tabs or shortcut_keys or page_shift or protected_mac):
+                              or viewer or prepared_sender or switch_tabs or shortcut_keys or page_shift or protected_mac
+                              or login_guard):
         parser.error(f"--rc15-{host_rc} requires a reviewed desktop session, --rc15-link --paste-only "
                      "or RC 34/35/37 or hidden RC 40 prepared automatic video")
     if args.preview_clipboard_sync and not (args.rc15 and host_rc == 32 and args.sessions_only == "clipboard"):
@@ -507,7 +512,7 @@ def main():
                 if not entry.isfile() or not (entry.name.endswith(".py") or entry.name in design):
                     raise ValueError("Unexpected receiver archive entry")
                 archive.extract(entry, peer, filter="data")
-        if protected_mac or page_shift or prepared_sender or switch_tabs or shortcut_keys or (mobile_paste and host_rc in REVIEWED_HOSTS) or (
+        if protected_mac or login_guard or page_shift or prepared_sender or switch_tabs or shortcut_keys or (mobile_paste and host_rc in REVIEWED_HOSTS) or (
                 host_rc == 32 and args.sessions_only in ("swift", "windows", "lock")):
             limit_interop_codecs(peer, reviewed)
             if args.trial_rolling_refresh:
@@ -733,6 +738,9 @@ def main():
                 sessions = ["scripts/test_apple_keyboard.py"]
             elif args.sessions_only in ("swift", "windows"):
                 sessions += ["-k", f"test_{args.sessions_only}_switches"]
+            elif login_guard:
+                os.environ["HANDY_PC_LOGIN_GUARD_FIXTURE"] = "1"
+                sessions = ["scripts/test_apple_loopback.py::test_swift_login_boundary"]
             elif protected_mac:
                 sessions = ["scripts/test_apple_loopback.py::test_windows_approval_and_lock",
                             "scripts/test_apple_multisession.py::test_windows_locked_mac"]

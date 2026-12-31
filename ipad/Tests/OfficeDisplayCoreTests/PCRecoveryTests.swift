@@ -39,10 +39,11 @@ final class PCRecoveryTests: XCTestCase {
         }
         XCTAssertEqual(PCEndCause.network.interruption(afterRetry: true), .retryFailed)
         XCTAssertEqual(PCEndCause.network.interruption(afterRetry: false), .transport)
-        for reason in [PCInterruptionReason.replaced, .accessChanged, .binding, .busy] {
+        for reason in [PCInterruptionReason.replaced, .accessChanged, .binding, .busy, .unsupportedLogin] {
             XCTAssertFalse(reason.canRetry)
             var plan = PCRecoveryPlan()
             _ = plan.becameReady(at: 1)
+            XCTAssertEqual(PCEndCause.interruption(reason).interruption(afterRetry: true), reason)
             XCTAssertNil(plan.retry(.interruption(reason), at: 2))
         }
     }

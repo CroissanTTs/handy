@@ -52,12 +52,12 @@ public enum PCDesktopConflict: String, Sendable {
 /// Only stable, allow-listed facts are carried out of the session. Never put
 /// an untrusted status string, peer label or network address into a dialog.
 public enum PCInterruptionReason: Equatable, Sendable {
-    case transport, retryFailed, hostEnded, replaced, accessChanged, binding, busy, unknown
+    case transport, retryFailed, hostEnded, replaced, accessChanged, binding, busy, unsupportedLogin, unknown
 
     public var canRetry: Bool {
         switch self {
         case .transport, .retryFailed, .hostEnded, .unknown: return true
-        case .replaced, .accessChanged, .binding, .busy: return false
+        case .replaced, .accessChanged, .binding, .busy, .unsupportedLogin: return false
         }
     }
 

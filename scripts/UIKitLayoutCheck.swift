@@ -2036,6 +2036,22 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         guard peer.pausedPicture == nil, peer.refreshLimit == .automatic, peer.strategy == .auto else {
             throw Failure(detail: "Explicit stop carried a picture or override to the next user")
         }
+        // The client can see a restricted Windows ready on its next attempt
+        // after a usable ordinary desktop. No login frame is ever delivered.
+        let stopped = Remote(store: PictureStore.self, preferences: defaults)
+        let halted = LayoutInput()
+        stopped.attachPairedFixture(halted, host: host, pin: pin)
+        stopped.fixtureEvent(.features(windows))
+        stopped.fixtureEvent(.frame(frame))
+        let old = stopped.inputGeneration
+        stopped.fixtureEvent(.reconnecting(attempt: 1, limit: 3, reason: "fixture"))
+        guard stopped.pausedPicture != nil else { throw Failure(detail: "Missing ordinary preview") }
+        stopped.fixtureEvent(.closed("此版本暂不支持远程登录 Windows"))
+        guard stopped.frame == nil, stopped.pausedPicture == nil, !stopped.busy, !stopped.canInput,
+              !stopped.beginDirectTyping(generation: old), halted.stops == 1 else {
+            throw Failure(detail: "A terminal login refusal kept an ordinary desktop or input route")
+        }
+        print("Login refusal dropped the ordinary preview and old input route")
         guard !peer.savePicture(.init(), for: selection), let current = peer.pictureSelection(for: host) else {
             throw Failure(detail: "Overwrote concurrent resolution edit")
         }
