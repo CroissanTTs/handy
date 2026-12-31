@@ -526,9 +526,12 @@ footer .footnote b:before{background:currentColor;border-radius:100%;content:"";
   "phonefold": {"g":2,"title":"功能栏收起","tag":"iPhone 竖屏 · 只留箭头","note":"点左下角恢复功能栏。对照桌面网格与左上角文字，切换时画面大小和位置保持不变。","rule":"折叠只切换控件显隐。空白区域不应拦截桌面操作，箭头保留完整触控范围。","links":{"phonebar":"展开功能栏","small":"展开右侧工具","signal":"连接状态"}},
   "sidebar": {"g":2,"title":"功能栏展开","tag":"iPhone 横屏 · 系统键盘已收起","note":"点左下角折叠，再展开。右侧依次为编辑、带 V 的虚拟键盘、语音和弹出系统键盘。","rule":"展开与收起共用 44 点高度，箭头与按键位于同一中线。左侧只放用户保存的快捷键。","links":{"sidefold":"折叠功能栏","edits":"编辑快捷键","sidekeys":"看自带键盘","short":"展开右侧工具","signal":"连接状态"}},
   "sidefold": {"g":2,"title":"功能栏收起","tag":"iPhone 横屏 · 只留箭头","note":"点左下角恢复功能栏。对照桌面网格与左上角文字，切换时画面大小和位置保持不变。","rule":"折叠只切换控件显隐。空白区域不应拦截桌面操作，箭头保留完整触控范围。","links":{"sidebar":"展开功能栏","short":"展开右侧工具","signal":"连接状态"}},
-  "edits": {"g":2,"title":"快捷键设置","tag":"移动端 · 列表","note":"名称和映射在同一行。这里放了三条示例。点击底部加号编排，回列表后点右上角保存。","rule":"初始列表为空，Windows 与 Mac 分开保存。编辑、左滑删除先改草稿，取消时不覆盖原配置。","links":{"chord":"添加快捷键","padbar":"返回功能栏","settings":"返回设置","actions":"看多步操作"}},
-  "chord": {"g":2,"title":"添加快捷键","tag":"移动端 · 编排","note":"先填可选名称，再选左右修饰键与普通键。「完成」回到草稿列表，支持继续添加。","rule":"收起输入法、按回车或旋转设备都应只改变焦点或布局。保留列表、编辑页、名称和未保存修改。","links":{"edits":"返回草稿列表","padbar":"看功能栏"}},
+  "edits": {"g":2,"title":"快捷键设置","tag":"平板 · 竖向编辑区","note":"未填名称时，列表和功能栏都显示实际组合，例如 Ctrl+C。下行保留左右按键位置。自定义名称优先。","rule":"按住右侧把手上下拖动，轻点把手可选上移或下移。左右系统各自排序。点行编辑，左滑删除，最后点保存。","links":{"chord":"添加快捷键","padbar":"返回功能栏","settings":"返回设置","actions":"看多步操作","editswide":"平板横向","editsphone":"手机竖屏","editsside":"手机横屏"}},
+  "chord": {"g":2,"title":"添加快捷键","tag":"移动端 · 编排","note":"先选按键或先命名均可。选键后空名称预览实际组合，改键时自动更新。「完成」回到草稿列表，支持继续添加。","rule":"收起输入法、按回车或旋转设备都应只改变焦点或布局。保留列表、编辑页、名称和未保存修改。","links":{"edits":"返回草稿列表","padbar":"看功能栏"}},
   "actions": {"g":2,"title":"多步快捷操作","tag":"移动端 · 设置入口","note":"组合操作可包含按键、等待和文字。单组快捷键有独立的列表与编辑页。","rule":"把多步操作留在设置内。功能栏只提供常用的快捷键编辑入口。","links":{"settings":"返回设置","edits":"快捷键设置"}},
+  "editswide": {"g":2,"title":"快捷键设置","tag":"平板 · 横向编辑区","note":"拖动不改变按键映射，不向远程桌面发出按键。保存后，键盘上方的顺序和列表相同。","rule":"列表至少有两项才显示把手。首行不提供上移，末行不提供下移。取消时可放弃整个批次。","links":{"chord":"添加快捷键","padbar":"返回功能栏","settings":"返回设置","edits":"平板竖向"}},
+  "editsphone": {"g":2,"title":"快捷键设置","tag":"手机 · 竖屏","note":"窄屏允许完整映射折行。行和把手的触控区分开，点击文字仍能编辑。","rule":"未保存时切换 Windows 和 Mac，两组草稿都保留。排序仅作用于当前一组。","links":{"chord":"添加快捷键","phonebar":"返回功能栏","settings":"返回设置","editsside":"手机横屏"}},
+  "editsside": {"g":2,"title":"快捷键设置","tag":"手机 · 横屏","note":"编辑区高度不足 440 点且宽度至少为 440 点时，系统切换移入顶栏。底部提示与添加并排，留出上下拖动空间。","rule":"把手触控区保持 44 × 44 点，靠近列表边缘可滚动。点按把手也可逐项移动。","links":{"chord":"添加快捷键","sidebar":"返回功能栏","settings":"返回设置","editsphone":"手机竖屏"}},
   "keyboard": {"g":2,"title":"键盘与桌面并用","tag":"iPad 横屏 · 已允许触控","note":"系统 15 已授权剪贴板，显示「粘贴本机」与「剪贴板」。自带键盘上方保留功能栏，允许一边输入一边操作桌面。","rule":"桌面坐标按新画面映射。功能栏和键盘区域不能透传点按。切换电脑应清空修饰状态。","links":{"locked":"关闭桌面触控","pc86":"查看键盘细节","extra86":"数字与菜单","edits":"编辑快捷键","padbar":"返回功能栏","pcprefs":"配列与配色","padpaste":"系统 16 起","mini15":"手机窄屏","phonekeys":"浅色竖屏","macdock":"控制 Mac"}},
   "locked": {"g":2,"title":"输入时暂停触控","tag":"iPad 横屏 · 默认","note":"系统 15 已授权剪贴板。默认关闭「键盘打开时允许操作桌面」。桌面仍显示，键盘和功能栏可用。图中与开启时布局相同。","rule":"系统键盘与自带键盘共用设置。关闭时撤掉触控接收层，桌面空白区域也不能触发远程输入。","links":{"keyboard":"允许桌面触控","settings":"本机设置","edits":"编辑快捷键","extra86":"数字与菜单","padbar":"返回功能栏","pcprefs":"配列与配色","padpaste":"系统 16 起"}},
   "tallkeys": {"g":2,"title":"键盘与竖屏画面","tag":"iPad 竖屏 · 自带键盘","note":"系统 15 已授权剪贴板。保留画面比例和完整键盘，工具位于键盘上沿。下方空间有限时优先保护键位的可操作尺寸。","rule":"紧凑屏幕允许滚动键盘，禁止将键盘上的滑动当成远程手势。","links":{"keyboard":"对照横屏","pc86":"查看键盘细节","extra86":"数字与菜单","edits":"编辑快捷键","tallbar":"返回功能栏","pcprefs":"配列与配色","padpaste":"系统 16 起"}},
@@ -576,7 +579,7 @@ const sets=[{"home":"iPad 横屏","ivory":"浅色","list":"iPad 竖屏","phone":
   {"zoomphone":"手机竖屏","zoomside":"手机横屏","zoomtall":"平板竖屏","zoompad":"平板横屏"},
   {"padbar":"iPad 横屏","tallbar":"iPad 竖屏","phonebar":"手机竖屏","sidebar":"手机横屏"},
   {"padfold":"iPad 横屏","tallfold":"iPad 竖屏","phonefold":"手机竖屏","sidefold":"手机横屏"},
-  {"edits":"快捷键列表","chord":"编排","actions":"多步操作"},
+  {"edits":"平板竖向","editswide":"平板横向","editsphone":"手机竖屏","editsside":"手机横屏","chord":"编排","actions":"多步操作"},
   {"keyboard":"系统 15","padpaste":"16 起","locked":"暂停触控","tallkeys":"竖屏","macdock":"控制 Mac"},
   {"mini15":"系统 15","mini16":"16 起","nopaste":"未授权","phonekeys":"浅色","sidekeys":"横屏"},
   {"pcprefs":"Windows 设置","bookprefs":"Mac 设置"},
@@ -616,7 +619,6 @@ const hits = {
   resolution:{video:[65.5,23.8,5.3,6.3],rail:[87.4,23.8,5,6.3]},
   smallres:{video:[4.3,8.5,12,6.5],small:[57.2,8.5,13.6,6.5]},
   shortmouse:{short:[76.3,4.4,10.3,17.6]},
-  edits:{padbar:[84,.5,15,9],settings:[1,.5,15,9],chord:[3.3,89,93.4,9.2]},
   chord:{edits:[1,2,11,11]},
   actions:{edits:[83,3,14.7,9]},
   pcprefs:{bookprefs:[50,3.8,46,6.6],pc72:[6.1,30.5,29.1,5.7],pc86:[35.4,30.5,29.1,5.7],pc104:[64.7,30.5,29.1,5.7]},
@@ -632,6 +634,10 @@ const hits = {
 function hitGrid(id,w,h,areas){
   const boxes = hits[id] ||= {};
   for(const [dest,[x,y,r,b]] of Object.entries(areas)) boxes[dest]=[100*x/w,100*y/h,100*r/w,100*b/h];
+}
+for(const [id,w,h,bar] of [['edits',520,610,'padbar'],['editswide',610,520,'padbar'],['editsphone',320,568,'phonebar'],['editsside',568,320,'sidebar']]){
+  const add = id==='editsside' ? [w-180,h-54,160,50] : [20,h-64,w-40,50];
+  hitGrid(id,w,h,{settings:[18,6,44,44],[bar]:[w-62,6,44,44],chord:add});
 }
 for(const [id,w,h,bar,back] of [['rail',1180,820,'padbar','home'],['portrait',820,1180,'tallbar','home'],['small',390,844,'phonebar','phone'],['short',667,320,'sidebar','landscape']]){
   // Match PCFloatingPlacement. A short phone must keep the top 74 pt clear.

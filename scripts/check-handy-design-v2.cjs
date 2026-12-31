@@ -30,7 +30,7 @@ async function run() {
       assert.ok(ids.includes(link), 'Unknown link ' + id + ' > ' + link);
       visited.add(link);
     }
-    assert.equal(ids.length, 91);
+    assert.equal(ids.length, 94);
     async function landing(file) {
       await page.goto(pathToFileURL(file).href);
       await page.waitForSelector('#v80 [data-state="idle"]');
@@ -303,6 +303,11 @@ async function run() {
     assert.equal(await page.locator('#sections button').count(),ids.length);
     await page.fill('#filter','快捷键设置');
     await click('sections','edits');
+    for(const id of ['editswide','editsphone','editsside']){
+      await click('variants',id);
+      await click('regions','chord');
+      await click('regions','edits');
+    }
     await page.click('#browse');
     await page.fill('#filter','unlisted');
     assert.equal(await page.locator('#sections button').count(),0);
@@ -345,7 +350,7 @@ async function run() {
     await shot('night');
     await page.click('#browse');await shot('search');await page.click('#exitAll');
     await visit('home');
-    assert.equal(total,232);
+    assert.equal(total,241);
     await visit('screen');
     await click('regions','picker');
     await click('variants','pickersmall');
