@@ -1,6 +1,20 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。99 的对照版本为 Windows 0.15 RC 40 和 Android 0.15 RC 39。按每台设备实际运行的构建号选记录页，旧版结果分别保存。见 [Apple 使用说明](apple-prototype.md#apple-99-的连接恢复)和[跨端进度](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。100 的对照版本为 Windows 0.15 RC 40 和 Android 0.15 RC 39。按每台设备实际运行的构建号选记录页，旧版结果分别保存。见 [Apple 使用说明](apple-prototype.md#apple-100-的移动端键盘)和[跨端进度](collaboration/apple-status.json)。
+
+## Apple 100 实机检查
+
+[iPad 控制 Mac](collaboration/handy-device-check.html#apple100-pad-rc40a39) · [iPad 控制 Windows](collaboration/handy-device-check.html#apple100-padpc-rc40a39) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple100-phone-rc40a39) · [iPhone 控制 Windows](collaboration/handy-device-check.html#apple100-phonepc-rc40a39)
+
+[Windows 控制 Mac](collaboration/handy-device-check.html#apple100-pcmac-rc40a39) · [Mac 控制 Windows](collaboration/handy-device-check.html#apple100-macpc-rc40a39) · [Android 控制 Mac](collaboration/handy-device-check.html#apple100-androidmac-rc40a39) · [Android 控制 Windows](collaboration/handy-device-check.html#apple100-androidpc-rc40a39)
+
+可单独记录[移动 100 控制 Mac 94](collaboration/handy-device-check.html#apple100mac94-pad-rc40a39)、[移动 95 控制 Mac 100](collaboration/handy-device-check.html#apple95mac100-pad-rc40a39)。沿用 99 的连接与恢复检查。移动端重点对照下列操作。
+
+1. 播放全屏视频。反复切换系统输入、电脑键盘、功能栏和折叠状态，记录最慢一次和连续八轮后的内存。核对实际帧率、总下行及点击至屏幕显示的延迟。
+2. 选中 Shift，滑到右侧，短暂拉下控制中心再返回。键盘应在原位置，Shift 应取消。用空白文档确认新一次按键只输入一个字符。旋转手机和平板，分别检查最右列和最后一排，滑动时不应按键。
+3. 重复以上动作，分别改为在控制中心停留超过两秒、切后台、进入设备列表和切换电脑。确认已暂停的画面恢复后才允许操作，旧按键、点击和粘贴不能在新桌面执行。另验收旁白朗读、外接键盘和「减弱动态效果」。
+
+只记录合成测试数据，见[构建 100 测量说明](collaboration/handy-100.md)。
 
 ## Apple 99 实机检查
 
