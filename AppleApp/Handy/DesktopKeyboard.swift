@@ -233,6 +233,7 @@ struct DesktopComputerKeyboard: View {
     let remote: Remote
     let generation: UUID
     private let mac, regional, legacy, clipboard: Bool
+    private let active: Bool
     @Environment(\.colorScheme) private var scheme
     @State private var keys = ComputerKeys()
     @State private var extended: Bool
@@ -245,6 +246,7 @@ struct DesktopComputerKeyboard: View {
         regional = remote.features?.regionalMacKeyboard == true
         legacy = remote.features?.legacyMacKeyboard == true
         clipboard = remote.canExchangeClipboard
+        active = remote.computerKeyRoute == generation
         _extended = State(initialValue: extended)
     }
 
@@ -267,19 +269,22 @@ struct DesktopComputerKeyboard: View {
         let paint = options.finish(mac: mac).colors(scheme)
         let legends = options.legends
         VStack(spacing: 0) {
-            GeometryReader { area in header(compact: area.size.width < 370) }.frame(height: 44)
+            GeometryReader { area in header(compact: area.size.width < 370) }
+                .frame(height: 44).id(generation)
+                .allowsHitTesting(active).accessibilityHidden(!active)
             GeometryReader { area in
                 let layout = ComputerKeyboardLayout(mac: mac, extended: onExtra, available: area.size.width,
                                                     windows: options.windows, region: options.region)
                 KeyboardSurface(layout: layout, mac: mac, regional: regional, legacy: legacy, legends: legends,
                                 finish: options.finish(mac: mac), travel: options.travel,
-                                modifiers: keys.modifiers, activate: tap)
+                                modifiers: keys.modifiers, route: active ? generation : nil, activate: tap)
                     .frame(width: area.size.width, height: area.size.height)
                     .modifier(HandyReveal()).id([mac, onExtra])
                     .background(paint.surface)
             }
         }
         .onChange(of: mac) { _ in resetKeys() }
+        .onChange(of: generation) { _ in _ = keys.takeModifiers() }
         .onChange(of: options.region) { _ in resetKeys() }
         .onChange(of: options.windows) { _ in resetKeys() }
         .background(palette.rail)
@@ -353,7 +358,7 @@ struct DesktopComputerKeyboard: View {
     }
 
     private func tap(_ position: UInt16) {
-        guard remote.inputGeneration == generation, remote.keyboardDock == .computer else { return }
+        guard active, remote.computerKeyRoute == generation else { return }
         if PCKeys.regionalCode(position) != nil {
             remote.sendRegionalKey(position, modifiers: keys.takeModifiers(), generation: generation)
         } else if let chord = keys.tap(position) { send(chord) }
@@ -376,6 +381,7 @@ struct KeyboardSurface: UIViewRepresentable {
     let finish: KeyboardFinish
     let travel: Bool
     let modifiers: [UInt16]
+    var route: UUID?
     var preview = false
     let activate: (UInt16) -> Void
 
@@ -400,6 +406,7 @@ struct KeyboardSurface: UIViewRepresentable {
 
     final class Scroller: UIScrollView {
         private var previous: KeyStyle?
+        private var route: UUID?
         private var keys = [KeyButton]()
         private var onKey: ((UInt16) -> Void)?
 
@@ -410,6 +417,7 @@ struct KeyboardSurface: UIViewRepresentable {
 
         fileprivate func reset() {
             onKey = nil
+            route = nil
             for key in keys {
                 key.cancelTracking(with: nil)
                 key.removeTarget(self, action: #selector(tapped), for: .primaryActionTriggered)
@@ -435,7 +443,17 @@ struct KeyboardSurface: UIViewRepresentable {
                     addSubview(key)
                 }
             }
-            onKey = grid.activate
+            if grid.route != route {
+                for key in keys where key.isTracking || key.isHighlighted {
+                    key.cancelTracking(with: nil)
+                    key.isHighlighted = false
+                }
+                route = grid.route
+            }
+            let enabled = grid.preview || route != nil
+            isUserInteractionEnabled = enabled
+            accessibilityElementsHidden = !enabled
+            onKey = enabled ? grid.activate : nil
             let size = CGSize(width: grid.layout.width, height: grid.layout.contentHeight + (grid.preview ? 0 : 8))
             if contentSize != size { contentSize = size }
             for (key, slot) in zip(keys, slots) {

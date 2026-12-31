@@ -1873,7 +1873,7 @@ struct Desktop: View {
                                 .modifier(HandyReveal())
                         } else if dock == .bar {
                             DesktopKeyboardBar(remote: remote, generation: generation)
-                                .modifier(HandyReveal()).id(generation)
+                                .id(generation).modifier(HandyReveal())
                                 .measuredForLayoutCheck("restingBar")
                         }
                     }
@@ -1882,7 +1882,7 @@ struct Desktop: View {
                         .id(generation)
                         .measuredForLayoutCheck("restingBar")
                     DesktopComputerKeyboard(remote: remote, generation: generation)
-                        .frame(height: computerHeight).id(generation)
+                        .frame(height: computerHeight).id(remote.keyboardSurfaceID)
                 }
             }
         }

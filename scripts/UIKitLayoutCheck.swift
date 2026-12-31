@@ -287,6 +287,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             try checkDirectoryNames()
             try checkDesktopRetention()
             try checkRoundTrip()
+            try checkKeyboardOverlay()
             try checkOverlayWhileOpening()
             try checkStatusReturn()
             try checkSessionNavigation()
@@ -1606,10 +1607,20 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             defaults.reads = 0
             desk.sceneChanged(.inactive)
             desk.sceneChanged(.inactive)
+            guard changes == dockChanges, peer.keyboardDock == .computer, !peer.desktopPointerEnabled else {
+                throw Failure(detail: "Temporary overlay removed the keyboard or left pointer input enabled")
+            }
+            let covered = peer.routedInput, coveredPointer = peer.typingPointer
+            let inactiveKey = peer.inputGeneration
             peer.routedInput(.key(65, true))
             desk.sceneChanged(.active)
             desk.sceneChanged(.active)
             old(.button(1, true))
+            covered(.text("covered"))
+            coveredPointer(.click(10, 10, 1, true))
+            guard sink.edits == [], peer.inputGeneration != inactiveKey else {
+                throw Failure(detail: "Controls created under the system overlay survived focus return")
+            }
             guard peer.frame?.image === image, peer.desktopZoom == zoom, peer.keyboardDock == .computer,
                   sink.backgroundTransitions.isEmpty, sink.edits?.isEmpty == true else {
                 throw Failure(detail: "Transient overlay reset the desktop or accepted stale input")
@@ -1659,9 +1670,14 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 throw Failure(detail: "Stale frame enabled control or left a sheet active")
             }
             peer.fixtureEvent(.waitingForInput(true))
+            let noFrame = peer.routedInput
             peer.fixtureEvent(.frame(frame))
             guard !peer.canInput, peer.keyboardDock == .hidden else { throw Failure(detail: "Grant pending") }
+            let noGrant = peer.routedInput
             peer.fixtureEvent(.waitingForInput(false))
+            noFrame(.text("before frame"))
+            noGrant(.text("before input grant"))
+            guard sink.edits == [] else { throw Failure(detail: "Queued input crossed display or input readiness") }
             guard peer.canInput, peer.keyboardDock == .computer, peer.desktopZoom == zoom else {
                 throw Failure(detail: "Resume lost keyboard or viewport")
             }
@@ -1674,9 +1690,12 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 throw Failure(detail: "Directory lost the selected device")
             }
             let directoryReads = defaults.reads
+            let parked = peer.routedInput
             defaults.reads = 0
             desk.select(id)
             peer.fixtureEvent(.frame(frame))
+            parked(.text("parked"))
+            guard sink.edits == [] else { throw Failure(detail: "Controls captured on a parked page sent input") }
             let selection = (sink.releases, defaults.reads)
             guard sink.backgroundTransitions == [true, false, true, false], sink.stops == 0,
                   peer.canInput, peer.desktopZoom == zoom, peer.keyboardDock == .computer,
@@ -1709,7 +1728,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             guard !peer.isParked else { throw Failure(detail: "Brief overlay paused the display") }
             desk.sceneChanged(.inactive)
             RunLoop.current.run(until: Date().addingTimeInterval(1.85))
-            guard peer.isParked, sink.backgroundTransitions.count == prior + 1,
+            guard peer.isParked, peer.keyboardDock == .hidden, sink.backgroundTransitions.count == prior + 1,
                   sink.backgroundTransitions.last == true, sink.stops == 0 else {
                 throw Failure(detail: "Extended inactivity did not park exactly one desktop")
             }
@@ -3787,6 +3806,91 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             remote.releaseInputs()
         }
         print("Keyboard headers: stale actions rejected, one exact paste and current panel on both hosts")
+    }
+
+    private static func checkKeyboardOverlay() throws {
+        for (platform, width) in [("windows", 390), ("macos", 540)] {
+            let suite = "HandyKeyboardOverlay." + UUID().uuidString
+            guard let prefs = UserDefaults(suiteName: suite),
+                  let image = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 90)).image(actions: { _ in }).cgImage
+            else { throw Failure(detail: "No keyboard overlay fixture") }
+            defer { prefs.removePersistentDomain(forName: suite); PictureStore.binding = nil }
+            let pin = String(repeating: "31", count: 32)
+            PictureStore.binding = pin
+            let peer = Remote(store: PictureStore.self, preferences: prefs)
+            let sink = LayoutInput()
+            sink.edits = []
+            let workspace = ControllerWorkspace(initial: peer)
+            workspace.sceneChanged(.active)
+            peer.attachPairedFixture(sink, host: "192.0.2.8", pin: pin)
+            let features = ["input", "input-v1", "display-pause-v1", PCKeys.fullCapability]
+            peer.fixtureEvent(.features(try PCFeatures(platform: platform, capabilities: features, splitMode: .desktop)))
+            peer.fixtureEvent(.frame(PCFrame(sequence: 1, image: image, x: 20, y: 20, visible: true)))
+            workspace.synchronize(workspace.current.id)
+            guard peer.beginDirectTyping(generation: peer.inputGeneration),
+                  peer.setKeyboardDock(.computer, generation: peer.inputGeneration) else {
+                throw Failure(detail: "Could not activate keyboard under overlay")
+            }
+            let bounds = CGRect(x: 0, y: 0, width: width, height: 844)
+            let host = UIHostingController(rootView: Desktop(remote: peer)
+                .environment(\.handySessions, workspace).defaultAppStorage(prefs).ignoresSafeArea())
+            let window = UIWindow(frame: bounds)
+            window.rootViewController = host
+            guard let root = host.view else { throw Failure(detail: "No keyboard desktop") }
+            if root.superview == nil { window.addSubview(root) }
+            root.frame = bounds
+            host.beginAppearanceTransition(true, animated: false)
+            host.endAppearanceTransition()
+            defer { root.removeFromSuperview(); window.rootViewController = nil }
+            func flush() {
+                root.layoutIfNeeded()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.065))
+                root.layoutIfNeeded()
+            }
+            flush()
+            let keys = keyButtons(in: root)
+            guard let shift = keys[56], let letter = keys[0], let scroll = letter.superview as? UIScrollView else {
+                throw Failure(detail: "Keyboard not mounted")
+            }
+            let before = peer.inputGeneration
+            shift.sendActions(for: .primaryActionTriggered)
+            flush()
+            guard shift.isSelected, sink.edits == [] else { throw Failure(detail: "Cannot preselect Shift") }
+            scroll.setContentOffset(CGPoint(x: 84, y: 0), animated: false)
+            let visible = letter.convert(letter.bounds, to: root)
+            let count = sink.releases
+            letter.isHighlighted = true
+            workspace.sceneChanged(.inactive)
+            flush()
+            guard keyButtons(in: root)[0] === letter, !shift.isSelected, !letter.isHighlighted,
+                  letter.convert(letter.bounds, to: root) == visible, !scroll.isUserInteractionEnabled else {
+                throw Failure(detail: "Keyboard moved, was recreated, or kept a held key during inactive")
+            }
+            letter.sendActions(for: .primaryActionTriggered)
+            shift.sendActions(for: .primaryActionTriggered)
+            workspace.sceneChanged(.active)
+            flush()
+            guard keyButtons(in: root)[0] === letter, scroll.isUserInteractionEnabled, !shift.isSelected,
+                  letter.convert(letter.bounds, to: root) == visible, sink.edits == [],
+                  sink.releases == count + 1, sink.backgroundTransitions == [], peer.inputGeneration != before else {
+                throw Failure(detail: "Keyboard did not resume the original position with a clean input route")
+            }
+            let tap = SavedShortcut(target: platform == "macos" ? .mac : .windows, keys: [0])
+            guard !peer.sendKeyboardKey(tap, generation: before) else { throw Failure(detail: "Expired key route") }
+            letter.sendActions(for: .primaryActionTriggered)
+            guard let expected = tap.events(mac: platform == "macos"), sink.edits == expected else {
+                throw Failure(detail: "First fresh key was lost or retained Shift")
+            }
+            workspace.sceneChanged(.inactive)
+            workspace.sceneChanged(.background)
+            flush()
+            letter.sendActions(for: .primaryActionTriggered)
+            guard keyButtons(in: root).isEmpty, peer.keyboardDock == .hidden,
+                  sink.edits == expected, sink.backgroundTransitions == [true] else {
+                throw Failure(detail: "Parked keyboard leaked controls or input")
+            }
+        }
+        print("Keyboard survived a brief overlay at the same offset, retired old input, and unmounted in background")
     }
 
     private static func checkKeyboardHeaders() throws {

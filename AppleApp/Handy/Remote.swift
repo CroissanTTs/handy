@@ -438,7 +438,7 @@ final class Remote: ObservableObject {
         guard backgrounded != park else { return }
         backgrounded = park
         #if os(iOS)
-        if !park && foreground { retiredGeneration = nil }
+        if !park && foreground { resumeInputRoute() }
         if park { cancelDelayedPause() }
         #endif
         if park {
@@ -624,7 +624,8 @@ final class Remote: ObservableObject {
 
     func sceneActivity(_ active: Bool, directoryVisible: Bool = true, systemOverlay: Bool = false) {
         guard foreground != active else { return }
-        let keepEditor = systemOverlay && keyboardDock.localEditor && currentTarget && interactive
+        let keepDock = systemOverlay && currentTarget && interactive && keyboardDock != .hidden &&
+            (keyboardDock.localEditor || (mode == .desktop && savesBinding && activePin != nil))
         if !active { rememberDock() }
         foreground = active
         if active {
@@ -632,29 +633,37 @@ final class Remote: ObservableObject {
             keyboardTouchPreferenceChanged()
             if directoryVisible && !busy && directoryNeedsRefresh { refreshSavedHosts() }
             if !backgrounded {
-                retiredGeneration = nil
+                resumeInputRoute()
                 finishApproval()
                 resumeVerifiedSession()
                 restorePresentation()
             }
         } else {
             directoryNeedsRefresh = true
-            releaseForSuspension(keepingEditor: keepEditor)
+            releaseForSuspension(keepingKeyboard: keepDock)
         }
+    }
+
+    /// Losing focus invalidates old controls. Also invalidate any callbacks
+    /// created by layout while covered, without a second transport release.
+    private func resumeInputRoute() {
+        guard retiredGeneration != nil else { return }
+        retiredGeneration = nil
+        if session != nil { routing.reset() }
     }
     #endif
 
     // Losing focus, parking a tab and dropping its paused image can all
     // arrive together. Retire the same input route once. Transport pause,
     // permission changes and reconnects still have their own safeguards.
-    private func releaseForSuspension(keepingEditor: Bool = false) {
+    private func releaseForSuspension(keepingKeyboard: Bool = false) {
         #if os(iOS)
         if !foreground || backgrounded {
-            // A local sheet can outlive one brief loss of focus. A real park,
-            // display reset or tab switch must still retire its presentation.
-            if !keepingEditor && keyboardDock.localEditor { keyboardDock = .hidden }
+            // Retire a retained keyboard even when input was already released
+            // by the preceding inactive notification.
+            if !keepingKeyboard && keyboardDock != .hidden { keyboardDock = .hidden }
             guard retiredGeneration != inputGeneration else { return }
-            releaseInputs(keepingKeyboard: keepingEditor)
+            releaseInputs(keepingKeyboard: keepingKeyboard)
             retiredGeneration = inputGeneration
             return
         }
@@ -712,6 +721,7 @@ final class Remote: ObservableObject {
     /// The on-screen keyboard owns text and key events. The visible desktop
     /// keeps only pointer input for this same foreground generation.
     var typingPointer: (PCInput) -> Void {
+        guard typingWithPointer else { return { _ in } }
         let token = inputGeneration, touch = keyboardTouchGeneration
         return { [weak self] event in
             guard let self, self.inputGeneration == token, self.keyboardTouchGeneration == touch,
@@ -2529,8 +2539,17 @@ final class Remote: ObservableObject {
     // A sheet may retain its original dismissal callback across a system
     // overlay. Bind that callback to this presentation, never to input rights.
     private(set) var keyboardEditorID: UUID?
+    // The scroll position lives only for this presentation. Authorization
+    // and each individual press always use the current input generation.
+    private(set) var keyboardSurfaceID: UUID?
+    var computerKeyRoute: UUID? {
+        keyboardDock == .computer && acceptsInput && !isTemporary && actionToken == nil ? inputGeneration : nil
+    }
     @Published private(set) var keyboardDock = KeyboardDock.hidden {
-        didSet { keyboardEditorID = keyboardDock.localEditor ? inputGeneration : nil }
+        didSet {
+            keyboardEditorID = keyboardDock.localEditor ? inputGeneration : nil
+            keyboardSurfaceID = keyboardDock == .computer ? inputGeneration : nil
+        }
     }
 
     @discardableResult
@@ -2669,6 +2688,11 @@ final class Remote: ObservableObject {
 
     /// Keep callbacks from an old canvas or touch sequence out of a new link.
     var routedInput: (PCInput) -> Void {
+        #if os(iOS)
+        // A view can be laid out between the first picture and the input
+        // channel's readiness marker. Such a callback must never arm later.
+        guard currentTarget, supportsInput else { return { _ in } }
+        #endif
         let generation = inputGeneration
         return { [weak self] event in
             guard let self, self.routing.generation == generation else { return }
