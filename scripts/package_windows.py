@@ -22,7 +22,7 @@ from windows.host_core import safe_extract, verify_digest
 from scripts import prepare_console as console
 
 BUILD = '0.15.0-rc.41'
-ANDROID_BUILD = '0.15.0-rc.40'
+ANDROID_BUILD = '0.15.0-rc.42'
 CONSOLE_DIST = console.FILES
 MODELS = ('base-encoder.int8.onnx', 'base-decoder.int8.onnx', 'base-tokens.txt')
 LIBRARIES = ('onnxruntime.dll', 'sherpa-onnx-c-api.dll')

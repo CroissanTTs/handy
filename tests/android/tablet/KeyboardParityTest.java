@@ -333,6 +333,76 @@ public class KeyboardParityTest {
         }
     }
 
+    @Test public void overlayReturnsToTheSameBoardButCannotKeepAChordOrSendAnOldClick() {
+        OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
+        FrameLayout host=new FrameLayout(activity);
+        Commands commands=new Commands();
+        InputDock dock=new InputDock(activity,host,commands);
+        dock.tabletRail(true);dock.setAvailable(true);dock.keyboard();layout(host,640,360);
+        click(host,"打开电脑键盘");layout(host,640,360);
+        View keys=required(host,"电脑键盘按键区");
+        View horizontal=(View)keys.getParent(),vertical=(View)horizontal.getParent();
+        View old=required(keys,"A");
+        click(keys,"左 Ctrl");
+        assertTrue(required(keys,"左 Ctrl").isSelected());
+        horizontal.scrollTo(100,0);vertical.scrollTo(0,35);
+        int x=horizontal.getScrollX(),y=vertical.getScrollY();
+        assertTrue(x>0);
+        dock.onBlur();layout(host,640,360);
+        assertTrue(dock.typing());
+        assertSame(keys,required(host,"电脑键盘按键区"));
+        assertFalse(required(keys,"左 Ctrl").isSelected());
+        View keyboard=(View)vertical.getParent();
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,
+                keyboard.getImportantForAccessibility());
+        old.performClick();
+        assertEquals(0,commands.positionCount);
+        // A new foreground input generation can accept a fresh press only.
+        dock.setAvailable(true);layout(host,640,360);
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO,keyboard.getImportantForAccessibility());
+        assertEquals(x,horizontal.getScrollX());assertEquals(y,vertical.getScrollY());
+        old.performClick();
+        assertEquals(0,commands.positionCount);
+        click(keys,"A");
+        assertEquals(1,commands.positionCount);assertEquals(1,commands.last.length);
+        dock.setAvailable(false);layout(host,640,360);
+        assertNull(find(host,"电脑键盘按键区"));
+        dock.close();
+    }
+
+    @Test public void returnRestoresOnlyTheToolNotAChordOrLocalIme() {
+        for(int mode:new int[]{1,2,3}) {
+            OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
+            FrameLayout host=new FrameLayout(activity);
+            Commands commands=new Commands();
+            InputDock dock=new InputDock(activity,host,commands);
+            dock.tabletRail(true);dock.setAvailable(true);dock.keyboard();layout(host,844,390);
+            if(mode==1) {
+                click(host,"打开电脑键盘");layout(host,844,390);
+                click(required(host,"电脑键盘按键区"),"左 Ctrl");
+            } else if(mode==3) {
+                click(host,"收起键盘");layout(host,844,390);
+                click(host,"收起功能栏");
+            }
+            dock.onBlur();layout(host,844,390);
+            int held=dock.keyboardMode();
+            assertEquals(mode,held);
+            dock.setAvailable(false);dock.restoreKeyboard(held);layout(host,844,390);
+            assertEquals(0,dock.keyboardMode());
+            dock.setAvailable(true);dock.restoreKeyboard(held);layout(host,844,390);
+            assertEquals(mode,dock.keyboardMode());
+            if(mode==1) {
+                assertFalse(required(required(host,"电脑键盘按键区"),"左 Ctrl").isSelected());
+            } else {
+                assertFalse(dock.typing());
+                assertNotNull(required(host,mode==2?"弹出键盘":"展开功能栏"));
+            }
+            assertEquals(0,commands.positionCount);
+            assertTrue(commands.sent.isEmpty());
+            dock.close();
+        }
+    }
+
     @Test public void legacyMacDisablesOnlyFavoritesThatNeedUnavailableKeys() {
         OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
         FrameLayout host=new FrameLayout(activity);

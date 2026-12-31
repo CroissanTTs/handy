@@ -157,6 +157,9 @@ def test_reviewed_source_list_matches_product_inputs():
     assert {'docs/release-0.15.0-rc.41.md', 'docs/release-android-0.15.0-rc.40.md',
             'docs/collaboration/windows-apple-100.md', 'docs/collaboration/windows-apple-100-followup.md',
             'docs/collaboration/windows-apple-android-rc40.md',
+            'docs/collaboration/windows-apple-android-rc42.md',
+            'docs/collaboration/windows-login-compatibility-100.md',
+            'docs/release-android-0.15.0-rc.42.md', 'tests/test_first_login_compatibility.py',
             'tests/test_pc_shortcut_order.py', 'tests/unattended_ui_smoke.py'} <= wanted
     assert {'docs/release-0.15.0-rc.39.md', 'docs/release-0.15.0-rc.40.md',
             'docs/collaboration/windows-rc40-scroll.md', 'scripts/benchmark_page_shift.py',
@@ -340,7 +343,7 @@ def test_names_and_transport_compatibility():
     assert release.product_name(release.BUILD, True)+'.zip' in intro
     assert release.android_filename(release.BUILD) in intro
     assert release.BUILD == '0.15.0-rc.41'
-    assert release.ANDROID_BUILD == '0.15.0-rc.40'
+    assert release.ANDROID_BUILD == '0.15.0-rc.42'
     assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.41'
     assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.41'
     with pytest.raises(TypeError):

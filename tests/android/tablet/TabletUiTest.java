@@ -958,6 +958,51 @@ public class TabletUiTest {
         assertEquals(original.get(1).toString(),ComboLibrary.read(a,false).get(1).toString());
     }
 
+    @Test public void shortcutListMatchesAllFourApple101EditorSizes() throws Exception {
+        Activity a=Robolectric.buildActivity(Activity.class).create().get();
+        JSONArray saved=new JSONArray().put(ComboLibrary.entry("","key CTRL+C",false))
+                .put(ComboLibrary.entry("新建窗口","key CTRL+N",false))
+                .put(ComboLibrary.entry("","key CTRL+SHIFT+S",false));
+        ComboLibrary.write(a,false,saved);
+        ShortcutList page=new ShortcutList(a,false,()->fail("No automatic save"));
+        for(int[] size:new int[][]{{520,610},{568,320},{320,568},{610,520},{440,439},{440,440},{568,320}}) {
+            int width=size[0],height=size[1];
+            boolean compact=width>=440&&height<440;
+            layout(page,width,height);
+            View platform=required(page,"Windows"),save=required(page,"保存全部快捷操作");
+            View add=required(page,"新建快捷键");
+            assertEquals(compact,find(page,"快捷键设置")==null);
+            assertTrue(save.getHeight()>=44&&platform.getHeight()>=44&&add.getHeight()>=50);
+            if(compact){
+                assertEquals(160,add.getWidth());
+                assertTrue(Math.abs(y(platform)-y(save))<8);
+                assertTrue(y(required(page,"Ctrl+C"))<90);
+            } else {
+                assertTrue(y(platform)>=y(save)+save.getHeight());
+                assertEquals(width-40,add.getWidth());
+            }
+            required(page,"左 Ctrl + C");
+            View hint=required(page,"按住右侧把手上下拖动排序");
+            assertTrue(y(hint)>y(required(page,"新建窗口")));
+            assertFalse(page.pending());
+            render(page,"apple101-"+width+"-"+height);
+        }
+        dragShortcut(page,"新建窗口","Ctrl+C");layout(page,568,320);
+        shortcutOrder(page,"新建窗口","Ctrl+C","Ctrl+Shift+S");
+        required(page,"修改尚未保存");
+        layout(page,320,568);shortcutOrder(page,"新建窗口","Ctrl+C","Ctrl+Shift+S");
+        assertEquals(saved.toString(),ComboLibrary.read(a,false).toString());
+        HandyUi.preferences(a).edit().putString("theme","dark").apply();
+        ShortcutList dark=new ShortcutList(a,false,()->fail("No automatic save"));
+        for(int[] size:new int[][]{{568,320},{610,520}}) {
+            layout(dark,size[0],size[1]);
+            assertEquals(size[1]<440,find(dark,"快捷键设置")==null);
+            assertTrue(y(required(dark,"新建快捷键"))+50<=size[1]);
+            required(dark,"左 Ctrl + C");
+            render(dark,"apple101-dark-"+size[0]+"-"+size[1]);
+        }
+    }
+
     @Test public void shortcutDragAndTapReorderOnlyVisibleDraftSlots() throws Exception {
         Activity a=Robolectric.buildActivity(Activity.class).create().get();
         JSONArray original=new JSONArray()

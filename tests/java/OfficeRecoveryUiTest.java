@@ -9,10 +9,13 @@ import static com.limelight.control.ActivityAssertions.*;
 /** Actual activity and Java state machines. Network, Android views and time come from the in-memory fixture. */
 public final class OfficeRecoveryUiTest {
     private static OfficeActivity page(X509Certificate pin,OfficePicture options,boolean viewing)throws Exception {
+        return page(pin,options,viewing,"a".repeat(64));
+    }
+    private static OfficeActivity page(X509Certificate pin,OfficePicture options,boolean viewing,String client)throws Exception {
         OfficeActivity app=new OfficeActivity();
         app.intent.putExtra(OfficeActivity.EXTRA_HOST,"local.fixture")
                 .putExtra(OfficeActivity.EXTRA_SERVER_CERT,pin.getEncoded())
-                .putExtra(PcIdentity.EXTRA_CLIENT,"a".repeat(64));
+                .putExtra(PcIdentity.EXTRA_CLIENT,client);
         app.onCreate(null);
         set(app,"pin",pin);set(app,"initialError",null);set(app,"displayOnly",viewing);
         set(app,"picture",options);
@@ -182,7 +185,12 @@ public final class OfficeRecoveryUiTest {
                 app.onStop();Handler.advance(2000);
                 check(session(app)==s&&!link.closed&&link.suspended&&!app.currentDesktop(s.tools)&&
                         link.pauseRequests.equals(List.of(true)),"two seconds on Home never dials, resumes or unlocks input");
-                if(mode.equals("low-memory")){app.onLowMemory();check(s.still==null,"memory pressure drops pixels");}
+                if(mode.equals("low-memory")){
+                    DesktopViewport crop=s.still.crop;
+                    app.onLowMemory();
+                    check(s.still!=null&&s.still.image==null&&s.still.crop==crop,
+                            "memory pressure drops only pixels and preserves this desktop's crop");
+                }
                 if(mode.equals("timeout")) {
                     Handler.advance(120001);
                     check(s.still==null&&link.closed&&session(app)==null,"bounded background hold");
@@ -445,6 +453,93 @@ public final class OfficeRecoveryUiTest {
             finish(app);
         }
     }
+    private static void focusPause(X509Certificate pin)throws Exception {
+        for(boolean windows:new boolean[]{false,true})for(String path:new String[]{
+                "short","held","resumed","background","before-timeout","dialog","legacy","revoked"}) {
+            OfficeActivity a=page(pin,new OfficePicture(),false);
+            OfficeActivity.Session s=session(a);
+            OfficeConnection wire=s.connection;
+            wire.pauseCapable=!path.equals("legacy");
+            hello(a,windows,true);image(a,1);a.onWindowFocusChanged(true);
+            ControlPanel panel=(ControlPanel)get(a,"panel");
+            panel.dockMode=1;panel.localSheet=path.equals("dialog");
+            LocalPointer pointer=(LocalPointer)get(a,"pointer");
+            pointer.button(1,true);check(pointer.isHeld(),"test needs a drag");
+            a.onWindowFocusChanged(false);Handler.advance(800);
+            check(!pointer.isHeld()&&wire.pauseRequests.isEmpty(),"blur cancels immediately without pausing frames");
+            var released=List.copyOf(wire.inputs);
+            oldAction(actions(a));
+            check(!pointer.isHeld()&&released.equals(wire.inputs),"covered overlay cannot forward late callbacks");
+            if(path.equals("before-timeout")) {
+                a.onPause();a.onStop();Handler.advance(3000);
+                check(wire.pauseRequests.equals(List.of(true)),"real background must not wait or pause twice");
+                a.onResume();a.onWindowFocusChanged(true);
+            } else if(path.equals("short")||path.equals("legacy")||path.equals("dialog")) {
+                if(path.equals("short"))a.onWindowFocusChanged(true);
+                Handler.advance(2500);
+                check(wire.pauseRequests.isEmpty()&&panel.ready,"no stale timer or local editor pause");
+                finish(a);continue;
+            } else {
+                a.onWindowFocusChanged(false);Handler.advance(1199);
+                check(wire.pauseRequests.isEmpty(),"never pause early");
+                Handler.advance(1);
+                check(wire.pauseRequests.equals(List.of(true))&&wire.suspended&&!panel.ready,
+                        "two seconds from first blur, not last callback");
+                check(s.still!=null&&(s.still.image!=null)==windows,"focus pause source privacy");
+                if(path.equals("held")) {
+                    Handler.advance(3000);check(wire.pauseRequests.size()==1,"only one pause request");
+                }
+                if(path.equals("revoked")) {
+                    s.onError("input",-6,"denied");Handler.drain();a.onWindowFocusChanged(true);
+                    check(panel.restores==0&&session(a)==null,"never restore a revoked desktop");
+                    a.onDestroy();continue;
+                }
+                s.onDisplayPaused(true,wire.epoch);Handler.drain();
+                if(path.equals("background")) {
+                    a.onPause();a.onStop();Handler.advance(2500);
+                    check(wire.pauseRequests.equals(List.of(true)),"no second pause on Home");
+                    a.onResume();
+                }
+                a.onWindowFocusChanged(true);
+            }
+            check(wire.pauseRequests.equals(List.of(true,false))&&!panel.ready&&panel.restores==0,
+                    "return waits for fresh paint and input");
+            s.onDisplayPaused(false,wire.epoch);s.onDisplayResumed(wire.epoch);s.onInputReady();Handler.drain();
+            check(!panel.ready&&panel.restores==0,"input grant alone cannot reopen the board");
+            image(a,2);a.onWindowFocusChanged(true);
+            check(panel.ready&&panel.restores==1&&panel.dockMode==1,"one restore after fresh paint only");
+            finish(a);
+        }
+    }
+    private static void previewBudget(X509Certificate pin)throws Exception {
+        OfficeActivity.Session[] held=new OfficeActivity.Session[4];
+        DesktopViewport[] crop=new DesktopViewport[4];
+        for(int i=0;i<held.length;i++) {
+            String client=String.valueOf((char)('a'+i)).repeat(64);
+            OfficeActivity app=page(pin,new OfficePicture(),false,client);
+            OfficeActivity.Session s=held[i]=session(app);
+            s.connection.pauseCapable=true;
+            hello(app,i!=1,true);image(app,1);
+            app.switchSession("");
+            s.onDisplayPaused(true,s.connection.epoch);Handler.drain();
+            check(OfficeSessions.find(s.id)==s&&s.still!=null,"session missing after switch");
+            crop[i]=s.still.crop;app.onDestroy();
+            if(i==2)check(held[0].still.image!=null&&held[1].still.image==null&&held[2].still.image!=null,
+                    "Mac viewport does not consume a Windows picture slot");
+        }
+        check(held[0].still.image==null&&held[2].still.image!=null&&held[3].still.image!=null,
+                "evict only the oldest pixel copy");
+        OfficeActivity app=new OfficeActivity();app.intent.putExtra(OfficeSessions.RESTORE,held[2].id);
+        app.onCreate(null);app.onResume();
+        check(session(app)==held[2]&&progress(app).image==held[2].still.image&&progress(app).image!=null,
+                "the active session may use only its own authenticated still");
+        for(int i:new int[]{0,1,3}) {
+            check(held[i].still.crop==crop[i]&&held[i].still.image==null,
+                    "returning to a preview drops all other pixels without losing viewports");
+        }
+        check(!app.tabletControl(),"a still must never be an input acknowledgment");
+        finish(app);OfficeSessions.clear();
+    }
     private static void composite(X509Certificate pin)throws Exception {
         OfficePicture p=new OfficePicture();p.refresh=30;
         OfficeActivity app=page(pin,p,false);hello(app,true,true);image(app,1);
@@ -463,7 +558,7 @@ public final class OfficeRecoveryUiTest {
         Handler.timers=true;
         try {
             profiles();clocks();permissions(pin);pause(pin);reconnect(pin);localOverride(pin);retiredCallbacks(pin);
-            appleSourceReplacement(pin);videoBoundary(pin);composite(pin);
+            appleSourceReplacement(pin);videoBoundary(pin);previewBudget(pin);focusPause(pin);composite(pin);
             System.out.println("OfficeRecoveryUiTest passed: local profiles, frame budget, 7 permission, 12 pause, 16 reconnect, 2 host override, 5 stale owner, 2 Mac source, 12 video pause/switch and composite cases");
         } finally {Handler.timers=false;OfficeSessions.clear();}
     }

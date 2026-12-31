@@ -27,6 +27,11 @@ public final class OfficeTitlesTest {
         assert labels.get(0).startsWith("Studio · ") && labels.get(1).startsWith("studio · ");
         assert !labels.get(0).equalsIgnoreCase(labels.get(1)) && labels.get(2).equals(names.get(2));
         assert labels.get(0).equals(OfficeTitles.choose(host,"Studio","",labels.get(0),"",key));
+        assert labels.get(0).equals("Studio · 2")&&labels.get(1).equals("studio · 1");
+        for(String mark:List.of("1","37","B2FA","902E-2"))
+            assert ("Studio · "+mark).equals(OfficeTitles.choose(host,"Studio","","Studio · "+mark,"",key));
+        for(String mark:List.of("0","-4","1:9999","1 extra","12345678"))
+            assert "Studio".equals(OfficeTitles.choose(host,"Studio","","Studio · "+mark,"",key));
         var reversed=OfficeTitles.distinct(List.of("studio","Studio"),List.of("pc/B","stream/A"));
         assert reversed.get(0).equals(labels.get(1)) && reversed.get(1).equals(labels.get(0));
         var collision=OfficeTitles.distinct(List.of("同名","同名"),List.of("Aa","BB"));

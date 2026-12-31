@@ -126,7 +126,7 @@ public final class OfficeActivityLifecycleTest {
         sources.put("android/view/Window.java","package android.view;public class Window {public void addFlags(int f){}public void clearFlags(int f){}}");
         sources.put("android/widget/FrameLayout.java","package android.widget;public class FrameLayout extends android.view.ViewGroup {public FrameLayout(android.content.Context c){super(c);}public static class LayoutParams extends android.view.ViewGroup.LayoutParams {public int topMargin,bottomMargin,end;public int getMarginEnd(){return end;}public void setMarginEnd(int margin){end=margin;}public LayoutParams(int w,int h){super(w,h);}public LayoutParams(int w,int h,int g){super(w,h);}}}");
         sources.put("android/widget/LinearLayout.java","package android.widget;public class LinearLayout extends android.view.ViewGroup {public LinearLayout(android.content.Context c){super(c);}}");
-        sources.put("com/limelight/control/OfficeToolbar.java","package com.limelight.control;public class OfficeToolbar extends android.widget.HorizontalScrollView {public OfficeToolbar(android.app.Activity a,android.widget.LinearLayout row,android.widget.Button secondary,String name){super(a);addView(row);}public void bind(android.widget.FrameLayout h,SessionOverlay o,ControlPanel p,boolean v,boolean c,android.view.View... media){}public void enter(){}public void leave(){}public void typing(boolean v){}public void refresh(){}public void desktopSize(int width,int height){}}");
+        sources.put("com/limelight/control/OfficeToolbar.java","package com.limelight.control;public class OfficeToolbar extends android.widget.HorizontalScrollView {boolean popup; boolean popupVisible(){return popup;}public OfficeToolbar(android.app.Activity a,android.widget.LinearLayout row,android.widget.Button secondary,String name){super(a);addView(row);}public void bind(android.widget.FrameLayout h,SessionOverlay o,ControlPanel p,boolean v,boolean c,android.view.View... media){}public void enter(){}public void leave(){}public void typing(boolean v){}public void refresh(){}public void desktopSize(int width,int height){}}");
         sources.put("android/widget/HorizontalScrollView.java","package android.widget;public class HorizontalScrollView extends FrameLayout {public HorizontalScrollView(android.content.Context c){super(c);}public void setHorizontalScrollBarEnabled(boolean v){}}");
         sources.put("android/widget/Button.java","package android.widget;public class Button extends android.view.View {public String text;public Button(android.content.Context c){super(c);}public void setText(String s){text=s;}public void setTextSize(int s){}public void setMinWidth(int w){}public void setMinimumWidth(int w){}public void setAllCaps(boolean b){}}");
         sources.put("android/app/Activity.java","""
@@ -669,6 +669,10 @@ public final class OfficeActivityLifecycleTest {
                 X509Certificate pin;String client;boolean view;
                 final DesktopViewport crop=new DesktopViewport();
                 Object image;
+                static OfficeStill dropPixels(OfficeStill previous) {
+                    if(previous!=null)previous.image=null;
+                    return previous;
+                }
                 static OfficeStill viewportOnly(X509Certificate pin,String client,boolean view,OfficeDesktopView desktop) {
                     if(pin==null)return null;
                     OfficeStill frame=new OfficeStill();frame.pin=pin;frame.client=client;frame.view=view;return frame;
@@ -682,6 +686,8 @@ public final class OfficeActivityLifecycleTest {
                 }
             }
             """);
+        sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("public class ControlPanel {",
+                "public class ControlPanel {boolean localSheet;int dockMode,restores;boolean hasLocalSheet(){return localSheet;}int keyboardMode(){return dockMode;}void restoreKeyboard(int value){dockMode=value;restores++;}"));
         sources.put("com/limelight/control/EarlyReturnAssertions.java","""
             package com.limelight.control;
             import android.os.Bundle;

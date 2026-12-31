@@ -41,6 +41,33 @@ public class DesktopPresenceUiTest {
     }
     static void advance(int ms) {ShadowLooper.idleMainLooper(ms,TimeUnit.MILLISECONDS);}
 
+    @Test public void duplicateNamesAreNumberedWithoutShowingAddresses() {
+        var labels=OfficeTitles.distinct(List.of("Office","office","office · 1","研发","研发"),
+                List.of("stream/2","pc/1","pc/3","stream/4","pc/5"));
+        assertEquals(List.of("Office · 3","office · 2","office · 1","研发 · 2","研发 · 1"),labels);
+    }
+
+    @Test public void coveredDirectoryDefersNewQueriesAndReusesUnexpiredRows() throws Exception {
+        var a=entry(1,1);var b=entry(2,2);
+        List<Runnable> queue=new ArrayList<>();
+        WorkspacePresence model=new WorkspacePresence(queue::add,(peer,probe)->
+                peer==a?State.IDLE:State.UNSUPPORTED,()->{});
+        model.show(List.of(a,b));advance(200);
+        assertEquals(1,queue.size());
+        model.covered(true);queue.remove(0).run();advance(800);
+        assertEquals(State.IDLE,model.state(a));
+        model.refresh();advance(500);assertTrue(queue.isEmpty());
+        model.covered(false);advance(0);
+        assertEquals(1,queue.size());queue.remove(0).run();advance(0);
+        assertEquals(State.UNSUPPORTED,model.state(b));
+        model.covered(true);model.show(List.of(a,b));advance(5_000);
+        model.covered(false);advance(500);assertTrue(queue.isEmpty());
+        model.covered(true);advance(20_000);assertTrue(queue.isEmpty());
+        model.covered(false);advance(0);assertEquals(1,queue.size());
+        queue.remove(0).run();advance(500);assertTrue(queue.isEmpty());
+        model.hide();
+    }
+
     @Test public void visibleOnlySerialDebouncedAndNoLateDelivery()throws Exception {
         PcIdentity.Entry a=entry(1,1),b=entry(2,2),replacement=entry(1,3);
         List<Runnable> queue=new ArrayList<>();

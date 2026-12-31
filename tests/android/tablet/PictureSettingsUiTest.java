@@ -171,6 +171,12 @@ public class PictureSettingsUiTest {
         assertEquals(2f,cropOnly.crop.factor(),.001f);
         assertTrue(cropOnly.matches(mac,client,false));
         assertFalse(cropOnly.matches(win,client,false));
+        assertSame(cropOnly,OfficeStill.dropPixels(cropOnly));
+        OfficeStill trimmed=OfficeStill.dropPixels(still);
+        assertNotNull(trimmed);assertNull(trimmed.image);
+        assertSame(still.crop,trimmed.crop);
+        assertTrue(trimmed.matches(win,client,false));
+        assertFalse(trimmed.matches(mac,client,false));
         assertTrue(still.image.getWidth()*still.image.getHeight()<=640*1024);
         assertEquals(Color.MAGENTA,still.image.getPixel(10,10));
         source.eraseColor(Color.BLUE);

@@ -1,6 +1,6 @@
 # Handy Windows RC 41
 
-完整解压 `Handy-Windows-0.15.0-rc.41.zip`，在固定的本地目录运行 `Handy.exe`。对应 [Handy-Android-0.15.0-rc.40.apk](release-android-0.15.0-rc.40.md)。升级前保存工作，由机主决定何时切换正在运行的版本。
+完整解压 `Handy-Windows-0.15.0-rc.41.zip`，在固定的本地目录运行 `Handy.exe`。对应 [Handy-Android-0.15.0-rc.42.apk](release-android-0.15.0-rc.42.md)。升级前保存工作，由机主决定何时切换正在运行的版本。
 
 ## 远程查看无人值守状态
 
