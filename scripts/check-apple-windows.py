@@ -76,7 +76,7 @@ REVIEWED_HOSTS = {
     35: (REVIEWED_015_RC35, "clipboard, Swift tab switching, motion and prepared video"),
     37: (REVIEWED_015_RC37, "Mac shortcuts, clipboard, Swift tab switching, motion and prepared video"),
     38: (REVIEWED_015_RC38, "ordinary desktop only: Swift tabs, hidden mobile link and paste"),
-    40: (REVIEWED_015_RC40, "ordinary desktop, mobile link, paste, synthetic page changes and hidden mobile video"),
+    40: (REVIEWED_015_RC40, "ordinary desktop, protected Mac viewer, mobile link, paste, synthetic page changes and hidden mobile video"),
 }
 REVIEWED_015_DISPLAY_PHASE = "cfbee367b9953d2fc1c2904776246363d657d993"
 ROOT = Path(__file__).resolve().parents[1]
@@ -294,13 +294,16 @@ def main():
     switch_tabs = host_rc in (35, 37, 38, 40) and args.rc15 and args.sessions_only == "swift"
     ordinary_link = host_rc in (38, 40) and args.rc15_link and args.low_load_interop
     page_shift = host_rc == 40 and args.rc15 and args.sessions_only == "scroll"
+    # RC 40 is only the viewer here. The Swift host is an in-memory test
+    # with a loopback listener, no system login and no restart capability.
+    protected_mac = host_rc == 40 and args.rc15 and args.sessions_only == "lock"
     if args.return_timing and (not ordinary_link or args.paste_only):
         parser.error("--return-timing requires RC 38/40 --rc15-link --low-load-interop without --paste-only")
     shortcut_keys = args.sessions_only == "keys"
     if shortcut_keys and not (host_rc == 37 and args.rc15):
         parser.error("--sessions-only keys requires --rc15 --rc15-37")
     if host_rc >= 33 and not (mobile_paste or ordinary_link or (args.rc15 and product_clipboard)
-                              or viewer or prepared_sender or switch_tabs or shortcut_keys or page_shift):
+                              or viewer or prepared_sender or switch_tabs or shortcut_keys or page_shift or protected_mac):
         parser.error(f"--rc15-{host_rc} requires a reviewed desktop session, --rc15-link --paste-only "
                      "or RC 34/35/37 or hidden RC 40 prepared automatic video")
     if args.preview_clipboard_sync and not (args.rc15 and host_rc == 32 and args.sessions_only == "clipboard"):
@@ -504,7 +507,7 @@ def main():
                 if not entry.isfile() or not (entry.name.endswith(".py") or entry.name in design):
                     raise ValueError("Unexpected receiver archive entry")
                 archive.extract(entry, peer, filter="data")
-        if page_shift or prepared_sender or switch_tabs or shortcut_keys or (mobile_paste and host_rc in REVIEWED_HOSTS) or (
+        if protected_mac or page_shift or prepared_sender or switch_tabs or shortcut_keys or (mobile_paste and host_rc in REVIEWED_HOSTS) or (
                 host_rc == 32 and args.sessions_only in ("swift", "windows", "lock")):
             limit_interop_codecs(peer, reviewed)
             if args.trial_rolling_refresh:
@@ -730,6 +733,9 @@ def main():
                 sessions = ["scripts/test_apple_keyboard.py"]
             elif args.sessions_only in ("swift", "windows"):
                 sessions += ["-k", f"test_{args.sessions_only}_switches"]
+            elif protected_mac:
+                sessions = ["scripts/test_apple_loopback.py::test_windows_approval_and_lock",
+                            "scripts/test_apple_multisession.py::test_windows_locked_mac"]
             elif args.sessions_only == "lock":
                 sessions += ["-k", "test_windows_locked"]
             elif args.sessions_only == "caret":

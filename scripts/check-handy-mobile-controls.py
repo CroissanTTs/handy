@@ -186,6 +186,8 @@ ANDROID_REFERENCES = {
          '341d690a1b01d3b8cec408dc5ba01c09e54b019f29d9df3cd909827b9c33bb5c'),
     38: ('ea9f3bbaf8c92f03147323a41939384de64ab1ff', 'a86d8a77199be465af4174b3de970fe718070c09', 95,
          '83909399650a464139acc5afcfc70cf04cd940574851c719d14d964e129ebb74'),
+    39: ('db97c1abe3bd7f334d6f04dde6db010564a5b347', 'c91b3c4736a903626dd5571303121c52ed393490', 98,
+         '83909399650a464139acc5afcfc70cf04cd940574851c719d14d964e129ebb74'),
 }
 
 
@@ -251,7 +253,7 @@ def android_comparison(pages, rc, html):
     states = Counter(r['state'] for r in rows)
     check(all(r['evidence'].strip() for r in rows) and states == Counter(audit['summary']),
           'Missing Android evidence or inconsistent totals')
-    if 25 <= rc <= 38:
+    if rc >= 25:
         # RC 29 adds zoom controls. RC 30 adds the switcher, compact toolbar and session tabs.
         # Compare exact row sets. RC 27 resolved the four A-062 differences.
         design = (DOCS / 'handy-design-v2.md').read_text(encoding='utf-8')

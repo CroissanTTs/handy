@@ -1057,6 +1057,12 @@ def test_windows_locked_mac(tmp_path, monkeypatch):
         for index in range(2):
             paint(960)
             assert desk.split_input and not peer.cancelled.is_set()
+            # A protected surface from macOS is still part of its existing
+            # desktop. Never confuse it with the Windows boot login receiver.
+            receiver = getattr(desk, "receiver", None)
+            if hasattr(receiver, "login"):
+                assert receiver.platform == "macos" and not receiver.login
+                assert not receiver.supports("restart-v1")
             if index:
                 (tmp_path / "relocked").touch()
             # Only the protected bitmap is visible. A premature command must
