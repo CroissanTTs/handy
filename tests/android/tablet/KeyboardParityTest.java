@@ -347,7 +347,8 @@ public class KeyboardParityTest {
         assertTrue(required(keys,"左 Ctrl").isSelected());
         horizontal.scrollTo(100,0);vertical.scrollTo(0,35);
         int x=horizontal.getScrollX(),y=vertical.getScrollY();
-        assertTrue(x>0);
+        assertEquals(0,x);
+        assertTrue(y>0);
         dock.onBlur();layout(host,640,360);
         assertTrue(dock.typing());
         assertSame(keys,required(host,"电脑键盘按键区"));
@@ -494,11 +495,13 @@ public class KeyboardParityTest {
         click(root,"打开电脑键盘");layout(root,w,h);
         iconTool(root,"收起电脑键盘",true);
         iconTool(root,"收起键盘",false);
-        String page=mac?"导航与数字":"数字与菜单";
+        boolean paged=DesktopKeys.needsPages(mac,86,w,44,3);
+        String page=paged?"字母":mac?"导航与数字":"数字与菜单";
         int top=toolBounds(root,required(root,page)).top;
-        assertEquals(12,toolBounds(root,required(root,page)).left);
+        assertEquals(paged?4:12,toolBounds(root,required(root,page)).left);
+        if(paged)headerSequence(root,top,"字母","功能","数字","配列与配色");
         headerSequence(root,top-44,"快捷键设置","收起电脑键盘","语音输入","收起键盘");
-        assertEquals(w<370?"配色":"配列与配色",((TextView)required(root,"配列与配色")).getText().toString());
+        assertEquals(paged?"":w<370?"配色":"配列与配色",((TextView)required(root,"配列与配色")).getText().toString());
         if(grant) {
             headerSequence(root,top,page,"配列与配色","粘贴本机文字","剪贴板");
             TextView local=(TextView)required(root,"粘贴本机文字");
@@ -506,10 +509,10 @@ public class KeyboardParityTest {
             assertEquals(44,local.getWidth());
             android.graphics.Rect management=toolBounds(root,required(root,"剪贴板"));
             android.graphics.Rect paste=toolBounds(root,local);
-            assertTrue(management.width()>=58);
-            assertEquals(12,w-management.right);
-            assertEquals(4,management.left-paste.right);
-            assertEquals(4,paste.left-toolBounds(root,required(root,"配列与配色")).right);
+            assertTrue(management.width()>=(paged?44:58));
+            assertEquals(paged?4:12,w-management.right);
+            assertEquals(paged?0:4,management.left-paste.right);
+            assertEquals(paged?0:4,paste.left-toolBounds(root,required(root,"配列与配色")).right);
         } else {
             headerSequence(root,top,page,"配列与配色");
             assertNull(find(root,"粘贴本机文字"));assertNull(find(root,"剪贴板"));
@@ -599,10 +602,11 @@ public class KeyboardParityTest {
         assertTrue(required(host,"收起电脑键盘").isSelected());
         TextView paste=(TextView)required(host,"粘贴本机文字");
         View manage=required(host,"剪贴板");
-        assertTrue(manage.getWidth()>=58&&manage.getHeight()>=44);
+        assertTrue(manage.getWidth()>=44&&manage.getHeight()>=44);
+        assertNotNull(((TextView)manage).getCompoundDrawables()[0]);
         assertEquals("",paste.getText().toString());
         assertNotNull(paste.getCompoundDrawables()[0]);
-        assertEquals("配色",((TextView)required(host,"配列与配色")).getText().toString());
+        assertEquals("",((TextView)required(host,"配列与配色")).getText().toString());
         click(host,"粘贴本机文字");click(host,"剪贴板");
         click(host,"左 Ctrl");layout(host,320,640);
         assertNull(find(host,"粘贴本机文字"));assertNull(find(host,"剪贴板"));
@@ -671,12 +675,16 @@ public class KeyboardParityTest {
         assertEquals(44,palette.getWidth());assertEquals(44,palette.getHeight());
         click(keyboard,"左 Ctrl");layout(keyboard,280,220);
         assertEquals("",palette.getText().toString());
-        assertTrue(required(keyboard,"数字与菜单").getWidth()>=80);
-        layout(keyboard,390,220);
+        assertTrue(required(keyboard,"切换键盘页面，当前字母").getWidth()>=44);
+        click(keyboard,"切换键盘页面，当前字母");layout(keyboard,280,220);
+        required(keyboard,"F1");
+        click(keyboard,"切换键盘页面，当前功能");layout(keyboard,280,220);
+        required(keyboard,"数字键盘 0");
+        layout(keyboard,1024,220);
         assertEquals("配列与配色",palette.getText().toString());
         assertTrue(palette.getCompoundDrawablePadding()>0);
         layout(keyboard,320,220);
-        assertEquals("配色",palette.getText().toString());
+        assertEquals("",palette.getText().toString());
         assertEquals("配列与配色",palette.getContentDescription().toString());
         keyboard.close();
     }
@@ -687,15 +695,22 @@ public class KeyboardParityTest {
         for(int size:new int[]{72,86,104}) {
             HandyUi.preferences(activity).edit().putInt(KeyboardOptions.SIZE,size).apply();
             keyboard.open(false,true);layout(keyboard,320,260);
-            assertEquals(size==72?272:316,keyboard.heightIn(768));
+            assertEquals(272,keyboard.heightIn(768));
+            assertEquals(size==72?272:316,keyboard.heightIn(768,1080));
             assertEquals(88,keyboard.heightIn(154));
+            click(keyboard,"数字");
+            layout(keyboard,320,272);
+            assertTrue(required(keyboard,"数字").isSelected());
+            assertNotNull(required(keyboard,"数字键盘 回车"));
+            click(keyboard,"字母");
+            layout(keyboard,1080,316);
             if(size==104) {
                 assertNotNull(required(keyboard,"104 键"));
                 assertNull(find(keyboard,"数字与菜单"));
                 assertNull(find(keyboard,"主键盘"));
             } else {
                 click(keyboard,size==72?"功能与数字":"数字与菜单");
-                layout(keyboard,320,260);
+                layout(keyboard,1080,316);
                 assertTrue(required(keyboard,"主键盘").isSelected());
                 assertNotNull(required(keyboard,"数字键盘 回车"));
             }

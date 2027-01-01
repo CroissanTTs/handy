@@ -749,7 +749,12 @@ public class TabletUiTest {
         click(host,"数字与菜单");layout(host,1024,768);
         for(int[] size:new int[][]{{390,844},{640,320},{844,390},{768,1024}}) {
             layout(host,size[0],size[1]);render(host,"keyboard-num-"+size[0]);
-            assertTrue(y(required(host,"主键盘"))>0);
+            if(size[0]>=809)assertTrue(y(required(host,"主键盘"))>0);
+            else {
+                assertTrue(y(required(host,"字母"))>0);
+                assertTrue(required(host,"数字").isSelected());
+            }
+            assertNotNull(required(host,"数字键盘 回车"));
             assertTrue(x(required(host,"收起电脑键盘"))<size[0]);
         }
         View stale=required(host,"数字键盘 回车");
@@ -796,7 +801,11 @@ public class TabletUiTest {
                     enabled[0]=false;
                     dock.setMacPeer(mac);layout(host,width,height);
                     View board=required(host,"电脑键盘按键区");
-                    click(board,mac?"右 Cmd":"右 Ctrl");click(board,"V");layout(host,width,height);
+                    boolean paged=width<(mac?688:809);
+                    if(paged){click(host,"功能");layout(host,width,height);}
+                    click(board,mac?"右 Cmd":"右 Ctrl");
+                    if(paged){click(host,"字母");layout(host,width,height);}
+                    click(board,"V");layout(host,width,height);
                     if(rail){click(host,"操作");layout(host,width,height);}
                     android.widget.HorizontalScrollView strip=(android.widget.HorizontalScrollView)
                             required(host,"左右滑动查看更多快捷键");

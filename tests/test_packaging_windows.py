@@ -154,7 +154,11 @@ def test_reused_runtime_skips_stale_assets_and_private_state(tmp_path):
 
 def test_reviewed_source_list_matches_product_inputs():
     wanted = set(release.source_paths(release.ROOT, release.BUILD))
-    assert {'docs/release-0.15.0-rc.42.md', 'docs/release-0.15.0-rc.41.md',
+    assert {'scripts/check_mobile_key_parity.py', 'docs/release-0.15.0-rc.43.md',
+            'docs/release-android-0.15.0-rc.43.md',
+            'docs/collaboration/keyboard-portrait-43.html', 'docs/collaboration/apple-keyboard-portrait-43.patch',
+            'docs/collaboration/windows-apple-android-rc43.md', 'docs/collaboration/windows-android-portrait-43.md',
+            'docs/release-0.15.0-rc.42.md', 'docs/release-0.15.0-rc.41.md',
             'tests/task_preview_smoke.py', 'docs/release-android-0.15.0-rc.40.md',
             'docs/collaboration/windows-apple-100.md', 'docs/collaboration/windows-apple-100-followup.md',
             'docs/collaboration/windows-apple-android-rc40.md',
@@ -343,10 +347,10 @@ def test_names_and_transport_compatibility():
     assert release.EXECUTABLE in intro
     assert release.product_name(release.BUILD, True)+'.zip' in intro
     assert release.android_filename(release.BUILD) in intro
-    assert release.BUILD == '0.15.0-rc.42'
-    assert release.ANDROID_BUILD == '0.15.0-rc.42'
-    assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.42'
-    assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.42'
+    assert release.BUILD == '0.15.0-rc.43'
+    assert release.ANDROID_BUILD == '0.15.0-rc.43'
+    assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.43'
+    assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.43'
     with pytest.raises(TypeError):
         release.package(pc=True)
     for path in ('windows/start.cmd', 'windows/rtsp-10s-baseline.cmd', 'windows/rtsp-60s-test.cmd',

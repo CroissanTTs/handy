@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Handy · 竖屏电脑键盘</title>
+<style>
+:root{color-scheme:dark;--paper:#151618;--ink:#f5f3ed;--muted:#aaa9a8;--edge:#393a3d;--rail:#25262a;--plate:#1e1f22;--cap:#383a3f;--special:#4a4d53;--accent:#ffb15c;--on:#2a1908;--selected:#403226;--surface:#202124}
+:root[data-theme="day"]{color-scheme:light;--paper:#f6f4ef;--ink:#282620;--muted:#655f59;--edge:#d5d2cd;--rail:#fffdf8;--plate:#d6d5d2;--cap:#fffdfa;--special:#efede8;--accent:#ad4514;--on:#fff;--selected:#f7e5d7;--surface:#fffdf9}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:1390px;margin:auto;padding:32px 36px 28px}
+header,.head,.row,.demo,.switch,.bar,footer{display:flex;align-items:center}
+header,footer{justify-content:space-between;gap:18px;flex-wrap:wrap}
+h1,h2,p{margin:0}
+h1{font-size:25px;font-weight:620;letter-spacing:.02em}
+.brand{font-weight:670;color:var(--accent);font-size:16px;display:flex;align-items:center;gap:7px}
+.brand svg{width:21px;height:21px}
+.head{gap:18px}
+.head i{width:1px;height:22px;background:var(--edge)}
+button{font:inherit;cursor:pointer;border:0;background:transparent;color:inherit;user-select:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:1px;z-index:1}
+button:hover{filter:brightness(1.12)}
+.tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.switch{border:1px solid var(--edge);padding:3px;border-radius:10px;gap:2px}
+.switch button{height:32px;padding:0 13px;border-radius:7px;color:var(--muted);font-size:13px}
+.switch button[aria-pressed=true]{color:var(--ink);background:var(--cap);box-shadow:0 1px 3px #12121218}
+#light{height:40px;width:40px;border:1px solid var(--edge);border-radius:12px;display:grid;place-items:center}
+svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round;vertical-align:middle}
+.deck{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin:34px auto 30px}
+article{min-width:0}
+h2{font-size:17px;display:flex;gap:10px;align-items:center;font-weight:600}
+h2 span{color:var(--accent);font:600 15px/1.3 ui-monospace,Consolas,monospace}
+.note{font-size:13px;color:var(--muted);margin:5px 0 17px}
+.phone{overflow:hidden;background:var(--plate);border-radius:19px;box-shadow:0 0 0 1px var(--edge),0 9px 28px #0001;width:100%;max-width:438px;margin:0 auto}
+.demo{background:var(--surface);border-bottom:1px solid var(--edge);gap:10px;min-height:62px;padding:12px 16px}
+.demo small{color:var(--muted);font-size:12px;white-space:nowrap}
+output{font:500 17px ui-monospace,Consolas,"Segoe UI",sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
+output:after{content:"";border-left:1.5px solid var(--accent);margin-left:3px}
+.reset{color:var(--muted);width:32px;height:32px}
+.bar{height:48px;padding:0 5px;gap:2px;background:var(--rail)}
+.bar button{height:44px;border-radius:10px;min-width:44px;font-size:13px;font-weight:500;padding:0 4px;color:var(--muted);white-space:nowrap;position:relative}
+.bar .tab{flex:1;max-width:66px}
+.tab[aria-pressed=true]{color:var(--accent);font-weight:650}
+.tab[aria-pressed=true]:after{content:"";position:absolute;bottom:4px;height:2px;border-radius:2px;left:20%;right:20%;background:currentColor}
+.space{flex:1}
+.bar .go{color:var(--accent)}
+.board{padding:5px 3px 3px;height:228px;user-select:none}
+.row{height:44px;justify-content:center}
+.key{height:100%;padding:2.5px 2px;min-width:0}
+.key b{display:flex;align-items:center;justify-content:center;width:100%;min-width:0;height:100%;font-weight:450;background:var(--cap);font-size:18px;border-radius:6.5px;border-top:1px solid #ffffff0f;box-shadow:0 1.6px 0 #0005;line-height:1;white-space:nowrap}
+.key.mod b{background:var(--special);font-size:13px}
+.key.sign b{font-size:15px}
+.key svg{stroke-width:1.8}
+.key.return b,.key[aria-pressed=true] b{color:var(--on);background:var(--accent)}
+.key:active b{transform:translateY(1px);box-shadow:none;filter:brightness(1.35)}
+.nums{display:grid;grid-template-columns:5fr 4fr;gap:7px}
+.pad{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:repeat(5,44px)}
+.home{height:23px;display:grid;place-items:center}
+.home:before{content:"";width:32%;height:4px;background:var(--ink);opacity:.68;border-radius:9px}
+footer{border-top:1px solid var(--edge);padding-top:16px;color:var(--muted);font-size:13px}
+@media(max-width:1160px){main{padding:22px 16px}.deck{gap:15px}}
+@media(max-width:1030px){.deck{grid-template-columns:repeat(2,minmax(0,1fr));max-width:900px;row-gap:26px}}
+@media(max-width:699px){main{padding:18px 0}header,footer{padding:0 12px}.head{gap:12px}h1{font-size:21px}.deck{grid-template-columns:minmax(0,1fr);max-width:438px;gap:32px;margin:24px auto}article h2,article p{margin-left:12px;margin-right:12px}.phone{border-radius:0;box-shadow:none}.tools{gap:6px}.switch button{padding:0 9px}.note{margin-bottom:11px}footer{padding-top:15px}}
+@media(max-width:359px){.key.mod b{font-size:11px}.key{padding:2.5px 1.6px}.bar{padding:0 2px;gap:0}.bar button{font-size:12px}.switch button{padding:0 6px}}
+</style>
+<main>
+<header>
+<div class="head"><div class="brand"><svg viewBox="0 0 24 24"><path stroke-width="0" fill="currentColor" d="M3 6Q2 6 2 8v11q0 1 2 1.5L13 22l-4-10 10 4V10q0-1-2-1.5ZM10 5l10-2q2-.5 2 1.5v9l-1 1v-5q0-2-2-2.5Z"/><path d="m12.5 15.5 5 5"/></svg>Handy</div><i></i><h1>竖屏电脑键盘</h1></div>
+<div class="tools">
+<div class="switch" aria-label="被控设备"><button data-os="mac" aria-pressed="true">Mac</button><button data-os="pc" aria-pressed="false">Windows</button></div>
+<div class="switch" aria-label="同时切换三套键盘"><button data-page="0" aria-pressed="true">字母</button><button data-page="1" aria-pressed="false">功能</button><button data-page="2" aria-pressed="false">数字</button></div>
+<button id="light" aria-label="切换深浅色"></button>
+</div>
+</header>
+<section class="deck" aria-label="三个布局"></section>
+<footer><span>点按按键试用组合键，切换分区会保留选中的修饰键。</span><span>本地演示 · 不连接电脑，不读写剪贴板</span></footer>
+</main>
+<script>
+const el=(tag,cls,caption)=>{const n=document.createElement(tag);n.className=cls;if(caption)n.textContent=caption;return n};
+const paths={
+ Home:'M3 11 12 3l9 8v10H3z',Light:'M16 3a9 9 0 1 0 5 12A8 8 0 0 1 16 3Z',
+ Sun:'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0',
+ Opt:'M2 6h5l8 12h7M14 6h8',Ctrl:'m5 14 7-7 7 7',
+ Cmd:'M8 8H5a3 3 0 1 1 3-3v14a3 3 0 1 1-3-3h14a3 3 0 1 1-3 3V5a3 3 0 1 1 3 3Z',
+ Shift:'M12 3 2 13h6v8h8v-8h6z',Back:'M8 5h13v14H8l-6-7ZM12 9l6 6m0-6-6 6',
+ Tab:'M20 5v14M3 12h13m-6-6 6 6-6 6',Enter:'M21 5v10H3m6-6-6 6 6 6',
+ L:'M20 12H4m7-7-7 7 7 7',R:'M4 12h16m-7-7 7 7-7 7',U:'M12 20V4m-7 7 7-7 7 7',D:'M12 4v16m-7-7 7 7 7-7',
+ Paste:'M9 5H5v16h11v-2M9 3h6v4H9zM15 5h3v3m-7 3h10v7H11z',
+ Clipboard:'M8 5H5v16h14V5h-3M8 3h8v4H8zm0 9h8m-8 4h5',
+ Color:'M12 3a9 9 0 0 0 0 18c3 0-1-6 4-6 8 0 6-12-4-12ZM7 12h.1M10 8h.1M15 8h.1M18 11h.1',
+ Reset:'M5 9a8 8 0 1 1 0 7m0-13v6h6'
+};
+function icon(name){
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg'),p=document.createElementNS(svg.namespaceURI,'path');
+ svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');p.setAttribute('d',paths[name]);svg.append(p);return svg;
+}
+function button(cls,title,action,symbol){
+ const n=el('button',cls);n.title=title;n.setAttribute('aria-label',title);if(symbol)n.append(icon(symbol));else n.textContent=title;n.onclick=action;return n;
+}
+const options=[['平排方向键','方向键并排放在空格和回车之间。'],['倒 T 方向键 · 修订','右箭头上方是 Enter，底排留给加长空格。'],['左手导航','左手移动光标，右手输入标点和回车。']];
+const names={L:'←',R:'→',U:'↑',D:'↓',Tab:'Tab',Enter:'Enter',Back:'退格',Shift:'Shift',Cmd:'Command',Ctrl:'Control',Opt:'Option',Space:'空格',Esc:'Esc',RShift:'右 Shift',RCtrl:'右 Ctrl',RCmd:'右 ⌘',ROpt:'右 ⌥',NumEnter:'小键盘回车',Num0:'小键盘 0'};
+const ids=['Shift','Cmd','Ctrl','Opt','RShift','RCmd','RCtrl','ROpt'];
+const positions=['QWERTYUIOP','ASDFGHJKL','ZXCVBNM'];
+const state=options.map(()=>({page:0,mods:[],last:''}));let mac=true;
+const win={Cmd:'Win',Ctrl:'Ctrl',Opt:'Alt',RCmd:'右 Win',ROpt:'右 Alt',RShift:'右 Shift',RCtrl:'右 Ctrl'};
+const deck=document.querySelector('.deck');
+const all=(sel)=>Array.from(document.querySelectorAll(sel));
+const cap=id=>id.startsWith('Key')?id[3]:(!mac&&win[id])||names[id]||id;
+function update(){
+ all('[data-os]').forEach(btn=>btn.setAttribute('aria-pressed',String((btn.dataset.os==='mac')===mac)));
+ all('[data-page]').forEach(btn=>btn.setAttribute('aria-pressed',String(state.every(s=>s.page===Number(btn.dataset.page)))));
+ document.querySelector('#light').replaceChildren(icon(document.documentElement.dataset.theme==='day'?'Light':'Sun'));
+}
+function draw(i){
+ const s=state[i],a=deck.children[i],board=a.querySelector('.board'),bar=a.querySelector('.bar'),out=a.querySelector('output');
+ const label=()=>{out.textContent=s.mods.length?s.mods.map(cap).join(' + ')+' + …':s.last||'试按按键'};
+ const action=(id)=>{
+   if(ids.includes(id)){
+     if(s.mods.includes(id))s.mods=s.mods.filter(m=>m!==id);else if(s.mods.length<4)s.mods.push(id);
+   } else {s.last=[...s.mods,id].map(cap).join(' + ');s.mods=[]}
+   label();toolbar();board.querySelectorAll('[data-mod]').forEach(k=>k.setAttribute('aria-pressed',String(s.mods.includes(k.dataset.mod))));
+ };
+ function toolbar(){
+  bar.replaceChildren();
+  ['字母','功能','数字'].forEach((name,j)=>{
+    const k=button('tab',name,()=>{s.page=j;draw(i)});k.setAttribute('aria-pressed',String(j===s.page));bar.append(k);
+  });
+  bar.append(el('div','space'),button('','切换配色',()=>document.getElementById('light').click(),'Color'));
+  if(s.mods.length){
+   bar.append(button('','取消',()=>{s.mods=[];draw(i)}),button('go','单独发送',()=>{s.last=s.mods.map(cap).join(' + ');s.mods=[];draw(i)}));
+  }else bar.append(button('','粘贴本机文字',()=>action('粘贴演示'),'Paste'),button('','剪贴板',()=>action('剪贴板演示'),'Clipboard'));
+ }
+ function key(id,w,letter=false){
+   const symbol=letter?null:paths[id]&&(!win[id]||mac)&&!['Home','Tab','Enter'].includes(id)?id:id==='NumEnter'?'Enter':null;
+   const special=!letter&&(names[id]||/^(F\d|Caps|Menu|Del|End|Home|Pg|Help|Clear|Insert|Pause|Prt|Scr|Num Lock)/.test(id));
+   const k=button('key'+(special?' mod':'')+(id==='Enter'||id==='NumEnter'?' return':'')+(letter?'':special?'':' sign'),letter?id:cap(id),()=>action(letter?'Key'+id:id));
+   const face=el('b');if(symbol)face.append(icon(symbol));else face.textContent=letter?id:id==='Num0'?'0':id==='Num Lock'?'Num':cap(id);
+   k.replaceChildren(face);
+   if(w)k.style.width=w+'%';
+   if(ids.includes(id)){k.dataset.mod=id;k.setAttribute('aria-pressed',String(s.mods.includes(id)))}
+   return k;
+ }
+ function row(items,base=0,parent=board,letters=false){
+   const r=el('div','row');parent.append(r);const count=base||items.length;
+   for(const item of items){const [id,units]=Array.isArray(item)?item:[item,1];r.append(key(id,100*units/count,letters))}
+ }
+ label();toolbar();board.replaceChildren();board.classList.toggle('nums',s.page===2);
+ if(!s.page){
+   positions.forEach(line=>row([...line],10,board,true));
+   if(i===0){
+     row(['Esc','Shift','Ctrl','Opt','Cmd','Back']);
+     row(['Tab',['Space',2],'L','U','D','R',['Enter',1.5]],8.5);
+   }else if(i===1){
+     row(['Esc','Ctrl','Opt','Cmd','Shift','Back','U','Enter']);
+     row(['Tab',['Space',4],'L','D','R'],8);
+   }else{
+     row(['Esc','U',['Tab',1.25],'Ctrl','Opt','Cmd','Shift',['Back',1.75]],9);
+     row(['L','D','R',['Space',2.5],',','.', ['Enter',1.5]],9);
+   }
+ }else if(s.page===1){
+   for(let g=0;g<2;g++)row(Array.from({length:6},(_,k)=>'F'+(g*6+k+1)));
+   row([...(mac?['F13','F14','F15']:['PrtSc','ScrLk','Pause']),'Caps','Menu','Esc']);
+   row([mac?'Help':'Insert','Home','PgUp','Del','End','PgDn']);
+   row(['RCtrl','ROpt','RCmd','RShift']);
+ }else{
+   const left=el('div','normal'),pad=el('div','pad');board.append(left,pad);
+   for(const line of ['12345','67890','`-=[]',"\\;',."])row([...line],5,left);
+   row(['/','Shift','Back'],0,left);
+   [mac?'Clear':'Num Lock','÷','×','−','7','8','9','+','4','5','6','1','2','3','NumEnter','Num0','.'].forEach((id,index)=>{
+     const k=key(id);if(id==='+'||id==='NumEnter')k.style.gridRow='span 2';if(id==='Num0')k.style.gridColumn='span 2';
+     if(index&&id!=='NumEnter'&&id!=='Num0'){k.setAttribute('aria-label','小键盘 '+id);k.onclick=()=>action('小键盘 '+id)}
+     pad.append(k);
+   });
+ }
+ update();
+}
+options.forEach(([title,note],i)=>{
+ const a=el('article',''),h=el('h2',''),phone=el('div','phone'),demo=el('div','demo');
+ h.append(el('span','','ABC'[i]),document.createTextNode(title));
+ const out=el('output','');out.setAttribute('aria-live','polite');
+ demo.append(el('small','','按键预览'),out,button('reset','清空预览',()=>{state[i].last='';state[i].mods=[];draw(i)},'Reset'));
+ phone.append(demo,el('div','bar'),el('div','board'),el('div','home'));
+ a.append(h,el('p','note',note),phone);deck.append(a);draw(i);
+});
+document.getElementById('light').onclick=()=>{const e=document.documentElement;e.dataset.theme=e.dataset.theme==='day'?'':'day';update()};
+all('[data-page]').forEach(k=>k.onclick=()=>state.forEach((s,i)=>{s.page=Number(k.dataset.page);draw(i)}));
+all('[data-os]').forEach(k=>k.onclick=()=>{mac=k.dataset.os==='mac';state.forEach((s,i)=>{s.mods=[];s.last='';draw(i)})});
+</script>
+</html>

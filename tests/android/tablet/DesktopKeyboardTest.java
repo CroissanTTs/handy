@@ -44,7 +44,7 @@ public class DesktopKeyboardTest {
     @Test public void m17ExpansionOnThe390PointReferenceKeepsTheMainKeyboardAction() throws Exception {
         OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
         for(boolean compact:new boolean[]{true,false}) {
-            int height=compact?272:316;
+            int height=272;
             HandyUi.preferences(activity).edit().putString("theme",compact?"light":"dark")
                     .putString(KeyboardOptions.PC_FINISH,compact?"LAVENDER":"CLASSIC")
                     .putInt(KeyboardOptions.SIZE,compact?72:86)
@@ -55,14 +55,15 @@ public class DesktopKeyboardTest {
                 kb.clipboardActions(()->fail("no clipboard"),()->fail("no clipboard"));
                 kb.clipboardState(true,true,true);
                 layout(kb,390,height);
-                click(kb,compact?"功能与数字":"数字与菜单");
+                click(kb,"数字");
                 layout(kb,390,height);
-                assertEquals(44,key(kb,"主键盘").getHeight());
+                assertEquals(44,key(kb,"字母").getHeight());
+                assertTrue(key(kb,"数字").isSelected());
                 key(kb,"配列与配色");
                 key(kb,"粘贴本机文字");
                 key(kb,"剪贴板");
                 render(kb,compact?"compare-extra72":"compare-extra86");
-                click(kb,"主键盘");
+                click(kb,"字母");
                 assertNotNull(key(board(kb),"Q"));
             } finally {kb.close();}
         }
@@ -198,7 +199,8 @@ public class DesktopKeyboardTest {
         for(View key:all) {
             String label=key.getContentDescription().toString();
             Rect pos=box(key,board);
-            assertTrue(label+" too small: "+pos,pos.width()>=44&&pos.height()>=44);
+            int min=key instanceof DesktopKeyCap cap&&cap.paged?Math.min(44,(board.getWidth()-6)/10):44;
+            assertTrue(label+" too small: "+pos,pos.width()>=min&&pos.height()>=44);
             assertTrue(label+" outside layout",pos.left>=0&&pos.top>=0&&pos.right<=board.getWidth()&&pos.bottom<=board.getHeight());
             assertFalse("duplicate "+label,labels.contains(label));
             labels.add(label);
@@ -422,17 +424,16 @@ public class DesktopKeyboardTest {
         View board=board(keyboard);
         HorizontalScrollView x=(HorizontalScrollView)board.getParent();
         ScrollView y=(ScrollView)x.getParent();
-        Rect header=box(key(keyboard,"导航与数字"),keyboard);
+        Rect header=box(key(keyboard,"功能"),keyboard);
         swipe(keyboard,310,104,-220,0);
-        assertTrue("slide to the right section",x.getScrollX()>0);
+        assertEquals(0,x.getScrollX());
         swipe(keyboard,150,173,0,-102);
         assertTrue("reach the lower rows",y.getScrollY()>0);
-        int right=x.getScrollX();
         swipe(keyboard,45,103,130,0);
-        assertTrue("switch back to a horizontal drag",x.getScrollX()<right);
-        assertEquals(header,box(key(keyboard,"导航与数字"),keyboard));
+        assertEquals(0,x.getScrollX());
+        assertEquals(header,box(key(keyboard,"功能"),keyboard));
         assertEquals("向左方向键",key(board,"←").createAccessibilityNodeInfo().getContentDescription().toString());
-        click(keyboard,"导航与数字");layout(keyboard,390,196);
+        click(keyboard,"功能");layout(keyboard,390,196);
         assertEquals(0,x.getScrollX());assertEquals(0,y.getScrollY());
         click(board,"右 Control");layout(keyboard,390,196);
         android.view.accessibility.AccessibilityNodeInfo ctrl=key(board,"右 Control").createAccessibilityNodeInfo();
@@ -441,7 +442,7 @@ public class DesktopKeyboardTest {
         click(keyboard,"取消已选修饰键");
         keyboard.close();
     }
-    @Test public void narrowPagesScrollAndNeverLeakPendingModifiersAcrossTargets() throws Exception {
+    @Test public void fittedPagesNeverScrollSidewaysOrLeakPendingModifiersAcrossTargets() throws Exception {
         OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
         List<String> sent=new ArrayList<>();
         DesktopKeyboard keyboard=new DesktopKeyboard(activity,keys->sent.add(Arrays.toString(keys)));
@@ -456,7 +457,9 @@ public class DesktopKeyboardTest {
                     HorizontalScrollView across=(HorizontalScrollView)board.getParent();
                     ScrollView up=(ScrollView)across.getParent();
                     if(!extra&&!mac)assertNull(find(board,"数字键盘 0"));
-                    if(!extra&&w<680)assertTrue("horizontal scroll",across.canScrollHorizontally(1));
+                    assertFalse("horizontal scroll",across.canScrollHorizontally(1));
+                    assertFalse(across.canScrollHorizontally(-1));
+                    assertTrue(board.getWidth()<=w);
                     if(h<200)assertTrue("vertical scroll",up.canScrollVertically(1));
                     if(extra&&w==320)assertTrue("numeric page fits",board.getWidth()<=320);
                     if(w==320||w==640)checkTargets(board);
@@ -481,6 +484,56 @@ public class DesktopKeyboardTest {
         keyboard.close();
     }
 
+    @Test public void pagedKeyboardKeepsTheSameLetterRowsAndOneChordAcrossPages() throws Exception {
+        OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
+        List<String> sent=new ArrayList<>();
+        DesktopKeyboard kb=new DesktopKeyboard(activity,keys->sent.add(Arrays.toString(keys)));
+        for(boolean mac:new boolean[]{false,true}) {
+            String host=mac?"mac":"windows";
+            kb.open(mac,true);
+            kb.clipboardState(true,true,true);
+            layout(kb,390,272);
+            View deck=board(kb);
+            assertTrue(key(kb,"字母").isSelected());
+            assertEquals(39,checkTargets(deck).size());
+            assertEquals(box(key(deck,"主键区 回车"),deck).centerX(),box(key(deck,"→"),deck).centerX());
+            assertEquals(box(key(deck,"↑"),deck).centerX(),box(key(deck,"↓"),deck).centerX());
+            assertEquals(192,key(deck,"空格").getWidth());
+            assertEquals(0,deck.getScrollX());
+            render(kb,"fit-"+host+"-letters");
+            View stale=key(deck,"V");
+            click(deck,mac?"左 Cmd":"左 Win");
+            click(kb,"功能");layout(kb,390,272);
+            stale.performClick();
+            assertTrue(sent.isEmpty());
+            assertNull(find(deck,"数字键盘 0"));
+            click(deck,"F2");
+            assertEquals(List.of("[91, 316]"),sent);
+            sent.clear();
+            layout(kb,390,272);
+            render(kb,"fit-"+host+"-functions");
+            click(deck,mac?"右 Control":"右 Ctrl");
+            click(kb,"数字");layout(kb,390,272);
+            assertNull(find(deck,"F2"));
+            click(deck,"数字键盘 回车");
+            assertEquals(List.of("[413, 412]"),sent);
+            sent.clear();
+            layout(kb,390,272);
+            render(kb,"fit-"+host+"-numbers");
+            click(kb,"字母");layout(kb,390,272);
+            click(deck,"左 Shift");
+            click(deck,mac?"左 Control":"左 Ctrl");
+            click(deck,mac?"左 Option":"左 Alt");
+            click(deck,mac?"左 Cmd":"左 Win");
+            click(kb,"功能");layout(kb,390,272);
+            assertFalse(key(deck,"右 Shift").isEnabled());
+            click(kb,"取消已选修饰键");
+            assertTrue(key(deck,"右 Shift").isEnabled());
+            assertTrue(sent.isEmpty());
+            kb.close();
+        }
+    }
+
     @Test public void windowsSizeIsLocalAndCannotCarryModifiersAcrossLayoutChanges() throws Exception {
         OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
         SharedPreferences prefs=HandyUi.preferences(activity);
@@ -503,23 +556,26 @@ public class DesktopKeyboardTest {
         click(board,"左 Alt");
         prefs.edit().putInt("handy.keyboard.windows.size",72).apply();
         layout(keyboard,640,172);
-        assertEquals(72,checkTargets(board).size());
+        assertEquals(39,checkTargets(board).size());
         assertNull(find(keyboard,"取消已选修饰键"));
         assertNull(find(board,"F1"));
-        assertNotNull(find(board,"菜单"));
+        assertNull(find(board,"菜单"));
         stale.performClick();
         click(board,"C");
         assertEquals(List.of("[413, 412]","[302]"),sent);
         render(keyboard,"compact-landscape");
-        click(board,"左 Shift");click(keyboard,"功能与数字");layout(keyboard,320,314);
-        assertEquals(32,checkTargets(board).size());
+        click(board,"左 Shift");click(keyboard,"功能");layout(keyboard,320,314);
+        assertEquals(28,checkTargets(board).size());
         assertNotNull(find(board,"F12"));
-        assertNull(find(board,"菜单"));
+        assertNotNull(find(board,"菜单"));
+        assertNull(find(board,"数字键盘 0"));
         render(keyboard,"compact-extra");
         prefs.edit().putInt("handy.keyboard.windows.size",104).apply();
         layout(keyboard,320,314);
         assertNull(find(keyboard,"数字与菜单"));
-        assertEquals(104,checkTargets(board).size());
+        assertEquals(39,checkTargets(board).size());
+        assertTrue(key(keyboard,"字母").isSelected());
+        click(keyboard,"功能");layout(keyboard,320,314);
         click(board,"F12");
         assertEquals("[344]",sent.get(2));
         keyboard.close();
@@ -846,7 +902,8 @@ public class DesktopKeyboardTest {
         old.performClick();
         click(board,"A");
         assertEquals(List.of("[286]"),sent);
-        old=key(board,"V");
+        click(keyboard,"功能");layout(keyboard,390,314);
+        old=key(board,"F1");
         click(board,"右 Shift");
         layout(keyboard,844,196);
         old.performClick();
@@ -932,16 +989,16 @@ public class DesktopKeyboardTest {
             click(settings,"机械键盘 复古米白");
             click(settings,"完成");
             ShadowLooper.idleMainLooper();
-            assertEquals(75,across.getScrollX());
+            assertEquals(0,across.getScrollX());
             assertEquals(32,vertical.getScrollY());
-            click(keyboard,"数字与菜单");
+            click(keyboard,"数字");
             click(keyboard,"配列与配色");
             settings=dialog().getWindow().getDecorView();
             key(settings,"按键下沉特效").performClick();
             assertTrue(new KeyboardOptions(HandyUi.of(activity),false).travel);
             click(settings,"完成");
             ShadowLooper.idleMainLooper();
-            assertTrue(key(keyboard,"主键盘").isSelected());
+            assertTrue(key(keyboard,"数字").isSelected());
             assertNotNull(key(board(keyboard),"数字键盘 0"));
             click(keyboard,"配列与配色");
             settings=dialog().getWindow().getDecorView();
@@ -951,6 +1008,9 @@ public class DesktopKeyboardTest {
             ShadowLooper.idleMainLooper();
             assertNull(find(keyboard,"数字与菜单"));
             assertNotNull(key(board(keyboard),"主键区 回车"));
+            assertNull(find(board(keyboard),"数字键盘 0"));
+            click(keyboard,"数字");
+            ShadowLooper.idleMainLooper();
             assertNotNull(key(board(keyboard),"数字键盘 0"));
             keyboard.close();
         } finally {controller.pause().stop().destroy();}
@@ -1008,7 +1068,11 @@ public class DesktopKeyboardTest {
             click(board(keyboard),"左 Ctrl");
             layout(keyboard,width,220);
             List<Rect> occupied=new ArrayList<>();
-            for(String label:new String[]{"数字与菜单","取消已选修饰键","单发修饰键","配列与配色","操作"}) {
+            List<String> visible=new ArrayList<>(List.of("取消已选修饰键","单发修饰键","配列与配色","操作"));
+            if(width<308)visible.add("切换键盘页面，当前字母");
+            else if(width<809)visible.addAll(List.of("字母","功能","数字"));
+            else visible.add("数字与菜单");
+            for(String label:visible) {
                 Rect bounds=box(key(keyboard,label),keyboard);
                 assertTrue(label+" at "+width+" "+bounds,bounds.width()>=44&&bounds.height()>=44&&
                         bounds.left>=0&&bounds.right<=width);

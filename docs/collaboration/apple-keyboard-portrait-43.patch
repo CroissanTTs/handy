@@ -1,0 +1,581 @@
+diff --git a/AppleApp/Handy/ComputerKeyboardLayout.swift b/AppleApp/Handy/ComputerKeyboardLayout.swift
+index 982a5440ec0ace45d935e0f4791dd90f3ee9cbfe..31ce84e27b9e23cb0a5c097af1f4178808bc25dd 100644
+--- a/AppleApp/Handy/ComputerKeyboardLayout.swift
++++ b/AppleApp/Handy/ComputerKeyboardLayout.swift
+@@ -1,6 +1,9 @@
++#if os(iOS) || HANDY_LAYOUT_TEST
++import Foundation
+ #if os(iOS)
+ import OfficeDisplayCore
+ import SwiftUI
++#endif
+ 
+ enum WindowsKeyboardSize: Int, CaseIterable, Identifiable {
+     case compact72 = 72, tkl86 = 86, full104 = 104
+@@ -16,7 +19,7 @@ enum WindowsKeyboardSize: Int, CaseIterable, Identifiable {
+         switch self {
+         case .compact72: return "主键盘保留方向键与导航键。功能键和数字区在扩展页。"
+         case .tkl86: return "主键盘包含功能键、导航键和方向键。数字区和菜单键在扩展页。"
+-        case .full104: return "全键盘始终显示数字区。小屏幕可横向滚动，不再显示扩展入口。"
++        case .full104: return "宽屏显示完整键盘。宽度不足时切换字母、功能和数字三页。"
+         }
+     }
+ }
+@@ -36,8 +39,7 @@ enum MacKeyboardRegion: String, CaseIterable, Identifiable {
+     var doubleReturn: Bool { self == .japan || self == .uk }
+ }
+ 
+-/// Each physical position belongs to exactly one page. Width only affects
+-/// key size and scrolling, never which keys are included in a saved layout.
++/// The selected physical inventory stays intact across window sizes.
+ struct ComputerKeyboardLayout {
+     struct Key: Identifiable {
+         let id: UInt16
+@@ -50,6 +52,94 @@ struct ComputerKeyboardLayout {
+     let width: CGFloat
+     let contentHeight: CGFloat
+ 
++    enum Page: String, CaseIterable {
++        case letters = "字母", functions = "功能", numbers = "数字"
++    }
++
++    private(set) var paged = false
++
++    static func needsPages(mac: Bool, windows: WindowsKeyboardSize, width: CGFloat) -> Bool {
++        let columns: CGFloat = mac ? 15.5 : windows == .full104 ? 22.5 : windows == .compact72 ? 17 : 18.25
++        return width < 6 + 44 * columns
++    }
++
++    /// Keep the existing physical layout whenever its main board actually fits.
++    /// The expanded page must use the same decision or switching tabs changes modes.
++    static func presented(mac: Bool, extended: Bool, available: CGFloat, windows: WindowsKeyboardSize,
++                          region: MacKeyboardRegion, page: Page) -> Self {
++        if needsPages(mac: mac, windows: windows, width: available) {
++            return Self(page: page, available: available, mac: mac, region: region)
++        }
++        return Self(mac: mac, extended: extended, available: available, windows: windows, region: region)
++    }
++
++    private init(page: Page, available: CGFloat, mac: Bool, region: MacKeyboardRegion) {
++        paged = true
++        width = max(0, available)
++        contentHeight = 5 * Self.rowHeight
++        guard available > 12 else { keys = []; return }
++        let inner = available - 6
++        var result = [Key]()
++        func put(_ id: UInt16, _ row: Int, _ x: CGFloat, _ span: CGFloat, _ count: CGFloat,
++                 start: CGFloat = 3, length: CGFloat? = nil, rows: Int = 1) {
++            let step = (length ?? inner) / count
++            let frame = CGRect(x: start + x * step, y: CGFloat(row) * Self.rowHeight,
++                               width: span * step, height: CGFloat(rows) * Self.rowHeight)
++            result.append(Key(id: id, frame: frame))
++        }
++        func line(_ row: Int, _ ids: [UInt16], columns: CGFloat? = nil, length: CGFloat? = nil) {
++            let count = columns ?? CGFloat(ids.count)
++            let offset = (count - CGFloat(ids.count)) / 2
++            for (index, id) in ids.enumerated() {
++                put(id, row, offset + CGFloat(index), 1, count, length: length)
++            }
++        }
++        switch page {
++        case .letters:
++            // Fixed QWERTY positions on all receivers, no extra keys at the sides.
++            line(0, [12, 13, 14, 15, 17, 16, 32, 34, 31, 35], columns: 10)
++            line(1, [0, 1, 2, 3, 5, 4, 38, 40, 37], columns: 10)
++            line(2, [6, 7, 8, 9, 11, 45, 46], columns: 10)
++            line(3, [53, 59, 58, 55, 56, 51, 126, 36])
++            put(48, 4, 0, 1, 8)
++            put(49, 4, 1, 4, 8)
++            for (index, id) in [UInt16(123), 125, 124].enumerated() {
++                put(id, 4, CGFloat(index + 5), 1, 8)
++            }
++        case .functions:
++            line(0, (112...117).compactMap(PCKeys.macKey))
++            line(1, (118...123).compactMap(PCKeys.macKey))
++            line(2, [105, 107, 113, 57, 110, 53])
++            line(3, [114, 115, 116, 117, 119, 121])
++            var right: [UInt16] = [62, 61, 54, 60]
++            if mac && region == .uk { right.append(10) }
++            if mac && region == .japan { right += [93, 94, 102, 104] }
++            line(4, right)
++        case .numbers:
++            // Main digits and the keypad have distinct wire positions.
++            let left = (inner - 6) * 5 / 9
++            line(0, [18, 19, 20, 21, 23], length: left)
++            line(1, [22, 26, 28, 25, 29], length: left)
++            line(2, [50, 27, 24, 33, 30], length: left)
++            line(3, [42, 41, 39, 43, 47], length: left)
++            line(4, [44, 56, 51], length: left)
++            let pad: [[UInt16]] = [[71, 75, 67, 78], [89, 91, 92, 69], [86, 87, 88],
++                                   [83, 84, 85, 76], [82, 65]]
++            for (row, ids) in pad.enumerated() {
++                var x: CGFloat = 0
++                for id in ids {
++                    let span: CGFloat = id == 82 ? 2 : 1
++                    put(id, row, x, span, 4, start: 9 + left, length: inner - left - 6,
++                        rows: id == 69 || id == 76 ? 2 : 1)
++                    x += span
++                }
++            }
++        }
++        keys = result.sorted { a, b in
++            a.frame.minY == b.frame.minY ? a.frame.minX < b.frame.minX : a.frame.minY < b.frame.minY
++        }
++    }
++
+     init(previewWidth: CGFloat) {
+         let positions: [UInt16] = [56, 0, 8, 9, 36]
+         let regular = min(84, max(44, previewWidth / 5))
+diff --git a/AppleApp/Handy/DesktopKeyboard.swift b/AppleApp/Handy/DesktopKeyboard.swift
+index a80c82bb7c2823691b32240d2cc6e8678a4a1cfa..ac119019b2e1aedb8fc164697f7b1cb6f4851d2a 100644
+--- a/AppleApp/Handy/DesktopKeyboard.swift
++++ b/AppleApp/Handy/DesktopKeyboard.swift
+@@ -225,9 +225,11 @@ struct DesktopComputerKeyboard: View {
+     @Environment(\.colorScheme) private var scheme
+     @State private var keys = ComputerKeys()
+     @State private var extended: Bool
++    @State private var page: ComputerKeyboardLayout.Page
+     private var options = KeyboardOptions()
+ 
+-    init(remote: Remote, generation: UUID, extended: Bool = false) {
++    init(remote: Remote, generation: UUID, extended: Bool = false,
++         initialPage: ComputerKeyboardLayout.Page? = nil) {
+         self.remote = remote
+         self.generation = generation
+         mac = remote.features?.macOS == true
+@@ -236,6 +238,7 @@ struct DesktopComputerKeyboard: View {
+         clipboard = remote.canExchangeClipboard
+         active = remote.computerKeyRoute == generation
+         _extended = State(initialValue: extended)
++        _page = State(initialValue: initialPage ?? (extended ? .numbers : .letters))
+     }
+ 
+     private var palette: HandyPalette { HandyPalette(scheme: scheme) }
+@@ -257,22 +260,27 @@ struct DesktopComputerKeyboard: View {
+         let paint = options.finish(mac: mac).colors(scheme)
+         let legends = options.legends
+         VStack(spacing: 0) {
+-            GeometryReader { area in header(compact: area.size.width < 370) }
++            GeometryReader { area in
++                header(width: area.size.width,
++                       paged: ComputerKeyboardLayout.needsPages(mac: mac, windows: options.windows,
++                                                                width: area.size.width))
++            }
+                 .frame(height: 44).id(generation)
+                 .allowsHitTesting(active).accessibilityHidden(!active)
+             GeometryReader { area in
+-                let layout = ComputerKeyboardLayout(mac: mac, extended: onExtra, available: area.size.width,
+-                                                    windows: options.windows, region: options.region)
++                let layout = ComputerKeyboardLayout.presented(mac: mac, extended: onExtra, available: area.size.width,
++                                                              windows: options.windows, region: options.region, page: page)
+                 KeyboardSurface(layout: layout, mac: mac, regional: regional, legacy: legacy, legends: legends,
+                                 finish: options.finish(mac: mac), travel: options.travel,
+                                 modifiers: keys.modifiers, route: active ? generation : nil, activate: tap)
+                     .frame(width: area.size.width, height: area.size.height)
+-                    .modifier(HandyReveal()).id([mac, onExtra])
++                    .modifier(HandyReveal())
++                    .id(layout.paged ? page.rawValue : (onExtra ? "extended" : "main"))
+                     .background(paint.surface)
+             }
+         }
+         .onChange(of: mac) { _ in resetKeys() }
+-        .onChange(of: generation) { _ in _ = keys.takeModifiers() }
++        .onChange(of: generation) { _ in resetKeys() }
+         .onChange(of: options.region) { _ in resetKeys() }
+         .onChange(of: options.windows) { _ in resetKeys() }
+         .background(palette.rail)
+@@ -284,12 +292,43 @@ struct DesktopComputerKeyboard: View {
+     private func resetKeys() {
+         _ = keys.takeModifiers()
+         extended = false
++        page = .letters
++    }
++
++    private func tabs(width: CGFloat) -> some View {
++        // Leave room for appearance and two clipboard or modifier controls.
++        let tabWidth = min(62, max(44, (width - 8 - 3 * 44) / 3))
++        return HStack(spacing: 0) {
++            ForEach(ComputerKeyboardLayout.Page.allCases, id: \.self) { item in
++                Button {
++                    guard active, remote.computerKeyRoute == generation else { return }
++                    // No key events on navigation. The next key can complete a
++                    // chord that was started on another page.
++                    page = item
++                } label: {
++                    Text(item.rawValue)
++                        .foregroundStyle(page == item ? palette.accent : palette.muted)
++                        .frame(width: tabWidth, height: 44)
++                        .overlay(alignment: .bottom) {
++                            if page == item { Capsule().frame(width: 24, height: 2).padding(.bottom, 4) }
++                        }
++                        .contentShape(Rectangle())
++                }
++                .accessibilityAddTraits(page == item ? .isSelected : [])
++                .accessibilityIdentifier("computer.tab." + item.rawValue)
++            }
++        }
++        .layoutPriority(1)
++        .measuredForLayoutCheck("computer.page")
+     }
+ 
+-    private func header(compact: Bool) -> some View {
++    private func header(width: CGFloat, paged: Bool) -> some View {
++        let compact = width < 370
+         let actions = ComputerKeyHeader(remote: remote, generation: generation, keys: $keys)
+-        return HStack(spacing: 4) {
+-            if hasExtra {
++        return HStack(spacing: paged ? 0 : 4) {
++            if paged {
++                tabs(width: width)
++            } else if hasExtra {
+                 Button { extended.toggle() } label: {
+                     Label(extraTitle, systemImage: onExtra ? "keyboard" : "square.grid.3x3")
+                         .font(.system(size: 14, weight: .medium))
+@@ -307,7 +346,7 @@ struct DesktopComputerKeyboard: View {
+             } label: {
+                 HStack(spacing: 5) {
+                     Image(systemName: "paintpalette").font(.system(size: 17, weight: .medium))
+-                    Text(compact ? "配色" : "配列与配色")
++                    if !paged { Text(compact ? "配色" : "配列与配色") }
+                 }
+                 .padding(.horizontal, 5)
+                 .frame(minWidth: 44, minHeight: 44)
+@@ -318,8 +357,11 @@ struct DesktopComputerKeyboard: View {
+             .measuredForLayoutCheck("computer.appearance")
+             if !keys.modifiers.isEmpty {
+                 Button("取消") { actions.cancel() }.frame(minWidth: 44, minHeight: 44)
+-                Button("单独发送") { if let positions = actions.takeModifiers() { send(positions) } }
+-                    .padding(.horizontal, 6).frame(minHeight: 44)
++                Button(paged && compact ? "单发" : "单独发送") {
++                    if let positions = actions.takeModifiers() { send(positions) }
++                }
++                    .padding(.horizontal, paged ? 2 : 6).frame(minWidth: 44, minHeight: 44)
++                    .accessibilityLabel("单独发送修饰键")
+                     .accessibilityIdentifier("computer.modifiers")
+             } else if clipboard {
+                 if #available(iOS 16, macCatalyst 16, *), !HandyLayout.exerciseIOS15 {
+@@ -330,19 +372,32 @@ struct DesktopComputerKeyboard: View {
+                     .labelStyle(.iconOnly).accessibilityLabel("粘贴本机文字")
+                     .accessibilityIdentifier("computer.paste").frame(width: 44, height: 44)
+                     .measuredForLayoutCheck("computer.paste")
++                } else if paged {
++                    Button { actions.paste() } label: {
++                        Image(systemName: "doc.on.clipboard").frame(width: 44, height: 44).contentShape(Rectangle())
++                    }
++                    .accessibilityLabel("粘贴本机文字")
++                    .accessibilityIdentifier("computer.paste")
++                    .measuredForLayoutCheck("computer.paste")
+                 } else {
+                     Button("粘贴本机") { actions.paste() }
+                         .frame(minWidth: 44, minHeight: 44).accessibilityIdentifier("computer.paste")
+                         .measuredForLayoutCheck("computer.paste")
+                 }
+-                Button("剪贴板") { actions.showClipboard() }
+-                    .frame(minWidth: 58, minHeight: 44).accessibilityIdentifier("computer.clipboard")
++                Button { actions.showClipboard() } label: {
++                    if paged {
++                        Image(systemName: "doc.on.doc").frame(width: 44, height: 44).contentShape(Rectangle())
++                    } else {
++                        Text("剪贴板").frame(minWidth: 58, minHeight: 44)
++                    }
++                }
++                    .accessibilityLabel("剪贴板").accessibilityIdentifier("computer.clipboard")
+                     .measuredForLayoutCheck("computer.clipboard")
+             }
+         }
+         .font(.system(size: 14, weight: .medium)).lineLimit(1).minimumScaleFactor(0.75)
+         .foregroundStyle(palette.accent).tint(palette.accent)
+-        .padding(.horizontal, 12).frame(height: 44)
++        .padding(.horizontal, paged ? 4 : 12).frame(height: 44)
+     }
+ 
+     private func tap(_ position: UInt16) {
+@@ -383,7 +438,7 @@ struct KeyboardSurface: UIViewRepresentable {
+     }
+ 
+     func updateUIView(_ view: Scroller, context: Context) {
+-        let style = KeyStyle(mac: mac, regional: regional, legacy: legacy, legends: legends,
++        let style = KeyStyle(mac: mac, regional: regional, legacy: legacy, paged: layout.paged, legends: legends,
+                              finish: finish, scheme: context.environment.colorScheme,
+                              depth: KeyTravel.depth(mac: mac, enabled: travel,
+                                                     reduceMotion: context.environment.accessibilityReduceMotion))
+@@ -398,7 +453,7 @@ struct KeyboardSurface: UIViewRepresentable {
+         private var keys = [KeyButton]()
+         private var onKey: ((UInt16) -> Void)?
+ 
+-        // A swipe that begins over a key must still scroll the keyboard.
++        // A short landscape viewport may still need vertical scrolling.
+         override func touchesShouldCancel(in view: UIView) -> Bool {
+             view is KeyButton || super.touchesShouldCancel(in: view)
+         }
+@@ -444,6 +499,8 @@ struct KeyboardSurface: UIViewRepresentable {
+             onKey = enabled ? grid.activate : nil
+             let size = CGSize(width: grid.layout.width, height: grid.layout.contentHeight + (grid.preview ? 0 : 8))
+             if contentSize != size { contentSize = size }
++            if bounces == grid.layout.paged { bounces = !grid.layout.paged }
++            if grid.layout.paged && contentOffset.x != 0 { contentOffset.x = 0 }
+             for (key, slot) in zip(keys, slots) {
+                 if key.frame != slot.frame { key.frame = slot.frame }
+                 let selected = grid.modifiers.contains(slot.id)
+@@ -465,12 +522,33 @@ struct KeyboardSurface: UIViewRepresentable {
+ }
+ 
+ private struct KeyStyle: Equatable {
+-    let mac, regional, legacy: Bool
++    let mac, regional, legacy, paged: Bool
+     let legends: KeyboardLegends
+     let finish: KeyboardFinish
+     let scheme: ColorScheme
+     let depth: CGFloat
+ 
++    func key(_ id: UInt16) -> KeyLegend {
++        let original = mac ? legends.key(id) : KeyboardLegends.windows(id)
++        guard paged, !mac || legends.labels[id] == nil else { return original }
++        switch id {
++        case 48: return KeyLegend(main: "Tab")
++        case 49: return KeyLegend(main: "空格")
++        case 36: return KeyLegend(main: "Enter")
++        case 51: return KeyLegend(main: "⌫")
++        case 57: return KeyLegend(main: mac ? original.main : "Caps")
++        case 59: return KeyLegend(main: mac ? "⌃" : "Ctrl")
++        case 58: return KeyLegend(main: mac ? "⌥" : "Alt")
++        case 55: return KeyLegend(main: mac ? "⌘" : "Win")
++        case 62: return KeyLegend(main: mac ? "右 ⌃" : "右 Ctrl")
++        case 61: return KeyLegend(main: mac ? "右 ⌥" : "右 Alt")
++        case 54: return KeyLegend(main: mac ? "右 ⌘" : "右 Win")
++        case 60: return KeyLegend(main: mac && original.main == "shift" ? "右 shift" : "右 ⇧")
++        case 56: return mac ? original : KeyLegend(main: "⇧")
++        default: return original
++        }
++    }
++
+     func supports(_ code: UInt16) -> Bool {
+         if PCKeys.regionalCode(code) != nil { return mac && regional }
+         return !legacy || SavedShortcut(target: mac ? .mac : .windows, keys: [code]).available(legacyMac: true)
+@@ -499,11 +577,11 @@ private final class KeyButton: UIButton {
+         supported = style.supports(code)
+         depth = style.depth
+         let mac = style.mac
+-        let legend = mac ? style.legends.key(code) : KeyboardLegends.windows(code)
++        let legend = style.key(code)
+         let type = KeyTypography(legend: legend, position: code, mac: mac)
+-        alignment = type.alignment
++        alignment = style.paged ? .center : type.alignment
+         let paint = colors.paint(code, modifiers: Self.accents.contains(code))
+-        normal = (UIColor(paint.0), UIColor(paint.1))
++        normal = style.paged && (code == 36 || code == 76) ? selection : (UIColor(paint.0), UIColor(paint.1))
+         self.selection = selection
+         super.init(frame: .zero)
+         isAccessibilityElement = true
+diff --git a/AppleApp/Handy/HandyApp.swift b/AppleApp/Handy/HandyApp.swift
+index d34ed0f446ba091fa66b7c332545ed24348671fc..bbbfa562eb8c97f4f2ba441c9ead2050c6f66334 100644
+--- a/AppleApp/Handy/HandyApp.swift
++++ b/AppleApp/Handy/HandyApp.swift
+@@ -1877,7 +1877,9 @@ struct Desktop: View {
+         let dock = remote.keyboardDock
+         let editor = remote.keyboardEditorID
+         return GeometryReader { area in
+-            let compact = remote.features?.macOS == false && windowsSize == .compact72
++            let compact = (remote.features?.macOS == false && windowsSize == .compact72) ||
++                ComputerKeyboardLayout.needsPages(mac: remote.features?.macOS == true,
++                                                  windows: windowsSize, width: area.size.width)
+             let computerHeight = dock.showsComputer ? DesktopComputerKeyboard.height(in: area.size, compact: compact) : 0
+             let parked = dock == .bar || dock == .collapsed
+             let bar = parked || dock.showsComputer ? DirectTypingPanel.height : 0
+diff --git a/scripts/UIKitLayoutCheck.swift b/scripts/UIKitLayoutCheck.swift
+index 58f650c95cf033e22b7f94c58bcc5b918b4f9b34..7f3b526bea42abb4acc4a0618dc131a89b3161f5 100644
+--- a/scripts/UIKitLayoutCheck.swift
++++ b/scripts/UIKitLayoutCheck.swift
+@@ -4286,19 +4286,24 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
+                             (810, false, false, .compact72, .mainland, .fogBlue),
+                             (390, true, false, .compact72, .mainland, .lavender)]
+             }
+-            for (width, extended, dark, windows, region, finish) in samples {
++            let variants = samples.map { ($0, $0.1 ? ComputerKeyboardLayout.Page.numbers : .letters) } +
++                samples.filter { $0.0 == 390 && !$0.1 }.map { ($0, ComputerKeyboardLayout.Page.functions) }
++            for (sample, page) in variants {
++                let (width, extended, dark, windows, region, finish) = sample
+                 prefs.set(windows.rawValue, forKey: KeyboardOptions.windowsKey)
+                 prefs.set(region.rawValue, forKey: KeyboardOptions.regionKey)
+                 prefs.set(finish.rawValue, forKey: mac ? KeyboardOptions.macFinishKey : KeyboardOptions.pcFinishKey)
+                 prefs.set(finish != .graphite && finish != .classic, forKey: KeyboardOptions.travelKey)
+-                let compact = !mac && windows == .compact72
++                let paged = ComputerKeyboardLayout.needsPages(mac: mac, windows: windows, width: CGFloat(width))
++                let compact = paged || (!mac && windows == .compact72)
+                 let bounds = CGRect(x: 0, y: 0, width: CGFloat(width), height: compact ? 272 : 316)
+                 let window = UIWindow(frame: bounds)
+                 guard remote.beginDirectTyping(generation: remote.inputGeneration),
+                       remote.setKeyboardDock(.computer, generation: remote.inputGeneration) else {
+                     throw Failure(detail: "Cannot activate fixture keyboard")
+                 }
+-                let board = DesktopComputerKeyboard(remote: remote, generation: remote.inputGeneration, extended: extended)
++                let board = DesktopComputerKeyboard(remote: remote, generation: remote.inputGeneration,
++                                                    extended: extended, initialPage: page)
+                     .defaultAppStorage(prefs)
+                     .environment(\.colorScheme, dark ? .dark : .light)
+                     .environment(\.locale, Locale(identifier: "zh-Hans"))
+@@ -4315,8 +4320,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
+                 root.layoutIfNeeded()
+                 let buttons = keyButtons(in: root)
+                 let frames = buttons.mapValues { $0.convert($0.bounds, to: root) }
+-                let layout = ComputerKeyboardLayout(mac: mac, extended: extended, available: bounds.width,
+-                                                    windows: windows, region: region)
++                let layout = ComputerKeyboardLayout.presented(mac: mac, extended: extended, available: bounds.width,
++                                                              windows: windows, region: region, page: page)
+                 let pages = controlFrames("computer.", in: root)
+                 guard let styles = pages["computer.appearance"], styles.width >= 44, styles.height >= 44,
+                       bounds.contains(styles), pages.values.allSatisfy({ bounds.insetBy(dx: -0.5, dy: 0).contains($0) }),
+@@ -4325,7 +4330,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
+                       pages["computer.paste"]?.intersects(styles) != true else {
+                     throw Failure(detail: "Keyboard appearance clipped or overlapped at width \(width)")
+                 }
+-                guard (pages["computer.page"] != nil) == (mac || windows != .full104) else {
++                guard (pages["computer.page"] != nil) == (paged || mac || windows != .full104) else {
+                     throw Failure(detail: "Missing extension or redundant 104-key switch")
+                 }
+                 guard window.isHidden, frames.count == layout.keys.count else {
+@@ -4351,7 +4356,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
+                             throw Failure(detail: "Key \(slot.id) has an obstructed hit target")
+                         }
+                     }
+-                    guard let frame = frames[slot.id], frame.width >= 43.5, frame.height >= 43.5,
++                    let minimumWidth = paged ? min(43.5, (bounds.width - 6) / 10 - 0.5) : 43.5
++                    guard let frame = frames[slot.id], frame.width >= minimumWidth, frame.height >= 43.5,
+                           abs(frame.midX - box.midX) < 1, abs(frame.midY - box.midY) < 1,
+                           abs(frame.width - box.width) < 1, abs(frame.height - box.height) < 1 else {
+                         throw Failure(detail: "Keyboard bounds \(os) \(width), key \(slot.id), expected \(box), got \(String(describing: frames[slot.id]))")
+@@ -4359,11 +4365,12 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
+                 }
+                 let alternate = mac ? region != .mainland : windows != .tkl86
+                 let suffix = alternate ? "-" + (mac ? region.rawValue : String(windows.rawValue)) : ""
+-                try saveSample("keys-\(os)-\(extended ? "pad" : "main")\(suffix)",
++                let pageName = page == .functions ? "functions" : extended ? "pad" : "main"
++                try saveSample("keys-\(os)-\(pageName)\(suffix)",
+                                size: bounds.size, root: root, container: window)
+                 guard sink.edits == [] else { throw Failure(detail: "Displaying a keyboard sent an event") }
+-                if !extended {
+-                    try checkKeyActions(buttons, mac: mac, root: root, sink: sink)
++                if page == .letters {
++                    try checkKeyActions(buttons, mac: mac, root: root, sink: sink, paged: paged)
+                     if width == 390 { try checkKeyRotation(in: window, root: root, buttons: buttons) }
+                 }
+                 remote.releaseInputs()
+@@ -4371,7 +4378,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
+                 guard sink.edits == [] else { throw Failure(detail: "Stale key sent input after dismissal") }
+             }
+         }
+-        print("Mac and PC keyboards, native targets, rotation, scrolling, accessibility, modifiers and stale actions passed in 19 hidden views")
++        print("Mac and PC keyboards, fitted pages, rotation, accessibility, modifiers and stale actions passed")
+     }
+ 
+     private static func checkKeyRotation(in window: UIWindow, root: UIView, buttons: [UInt16: UIButton]) throws {
+@@ -4391,32 +4398,38 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
+             let box = button.convert(button.bounds, to: root)
+             return root.bounds.contains(box) && root.hitTest(CGPoint(x: box.midX, y: box.midY), with: nil) === button
+         }
+-        guard !hittable(farKey), hittable(letter) else { throw Failure(detail: "Unexpected compact keyboard") }
+-        scroller.setContentOffset(CGPoint(x: scroller.contentSize.width - scroller.bounds.width, y: 0), animated: false)
+-        guard hittable(farKey), !hittable(letter) else { throw Failure(detail: "Cannot scroll to last key") }
++        guard hittable(farKey), hittable(letter), buttons.values.allSatisfy(hittable),
++              scroller.contentSize.width <= scroller.bounds.width + 0.01 else {
++            throw Failure(detail: "Portrait keyboard must fit without horizontal scrolling")
++        }
+         // The A row ends at 220 pt. Leave it visible while the bottom row
+         // still requires vertical scrolling on a short landscape display.
+         resize(CGRect(x: 0, y: 0, width: 1080, height: 230))
+-        guard keyButtons(in: root)[0] === letter, hittable(letter), abs(scroller.contentOffset.x) < 0.5,
+-              scroller.contentSize.height > scroller.bounds.height else {
+-            throw Failure(detail: "Keyboard widening at \(root.bounds) scroller \(scroller.bounds) content \(scroller.contentSize) same key \(keyButtons(in: root)[0] === letter) hittable \(hittable(letter))")
++        let wide = keyButtons(in: root)
++        guard let a = wide[0], let large = a.superview as? UIScrollView, hittable(a),
++              abs(large.contentOffset.x) < 0.5, large.contentSize.height > large.bounds.height else {
++            throw Failure(detail: "Widening should restore the physical layout at \(root.bounds)")
+         }
+-        scroller.setContentOffset(CGPoint(x: 0, y: scroller.contentSize.height - scroller.bounds.height), animated: false)
+-        guard let space = buttons[49], hittable(space) else { throw Failure(detail: "Cannot scroll to bottom row") }
++        large.setContentOffset(CGPoint(x: 0, y: large.contentSize.height - large.bounds.height), animated: false)
++        guard let space = wide[49], hittable(space) else { throw Failure(detail: "Cannot scroll to bottom row") }
+         resize(original)
+-        guard hittable(letter), abs(scroller.contentOffset.y) < 0.5 else {
++        let back = keyButtons(in: root)
++        guard back.count == buttons.count, back.values.allSatisfy(hittable),
++              let reset = back[0]?.superview as? UIScrollView, abs(reset.contentOffset.y) < 0.5,
++              abs(reset.contentOffset.x) < 0.5 else {
+             throw Failure(detail: "Keyboard offset survived restoration of full height")
+         }
+     }
+ 
+     private static func checkKeyActions(_ buttons: [UInt16: UIButton], mac: Bool,
+-                                        root: UIView, sink: LayoutInput) throws {
++                                        root: UIView, sink: LayoutInput, paged: Bool) throws {
+         func flush() {
+             RunLoop.current.run(until: Date().addingTimeInterval(0.025))
+             root.layoutIfNeeded()
+         }
+         let modifiers: [UInt16] = [56, 59, 58, 55]
+-        guard let key = buttons[0], let fifth = buttons[60] else { throw Failure(detail: "Missing keyboard action") }
++        guard let key = buttons[0], paged || buttons[60] != nil else { throw Failure(detail: "Missing keyboard action") }
++        let fifth = buttons[60]
+         let frame = key.frame
+         guard let face = key.subviews.first(where: { $0.subviews.contains { $0 is UILabel } }) else {
+             throw Failure(detail: "Missing letter key face")
+@@ -4436,18 +4449,18 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
+         guard press.alpha == 0, key.frame == frame else { throw Failure(detail: "Stuck key highlight") }
+         for code in modifiers { buttons[code]?.sendActions(for: .primaryActionTriggered) }
+         flush()
+-        guard key.frame == frame, key.isEnabled, !fifth.isEnabled, sink.edits == [],
+-              fifth.accessibilityTraits.contains(.notEnabled),
++        guard key.frame == frame, key.isEnabled, fifth?.isEnabled != true, sink.edits == [],
++              paged || fifth?.accessibilityTraits.contains(.notEnabled) == true,
+               modifiers.allSatisfy({ buttons[$0]?.isSelected == true && buttons[$0]?.isEnabled == true &&
+                                     buttons[$0]?.accessibilityTraits.contains(.selected) == true }) else {
+             throw Failure(detail: "Modifier selection or fixed key geometry failed")
+         }
+-        fifth.sendActions(for: .primaryActionTriggered)
++        fifth?.sendActions(for: .primaryActionTriggered)
+         key.sendActions(for: .primaryActionTriggered)
+         flush()
+         let wanted = SavedShortcut(target: mac ? .mac : .windows, keys: modifiers + [0])
+-        guard let events = wanted.events(mac: mac), !events.isEmpty, sink.edits == events, fifth.isEnabled,
+-              !fifth.accessibilityTraits.contains(.notEnabled),
++        guard let events = wanted.events(mac: mac), !events.isEmpty, sink.edits == events, fifth?.isEnabled != false,
++              fifth?.accessibilityTraits.contains(.notEnabled) != true,
+               modifiers.allSatisfy({ buttons[$0]?.isSelected == false &&
+                                     buttons[$0]?.accessibilityTraits.contains(.selected) == false }) else {
+             throw Failure(detail: "Native press lost or repeated a modifier, key or release")
+@@ -4522,6 +4535,35 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
+                 }
+                 let main = layout(false), extra = layout(true)
+                 let label = "\(mac ? region.rawValue : String(windows.rawValue)), width \(width)"
++                if ComputerKeyboardLayout.needsPages(mac: mac, windows: windows, width: width) {
++                    var inventory = Set<UInt16>()
++                    for page in ComputerKeyboardLayout.Page.allCases {
++                        let grid = ComputerKeyboardLayout.presented(mac: mac, extended: false, available: width,
++                                                                     windows: windows, region: region, page: page)
++                        let ids = Set(grid.keys.map(\.id))
++                        guard grid.paged, grid.width == width, grid.contentHeight == 220,
++                              grid.keys.count == ids.count else { throw Failure(detail: "Paged geometry \(label)") }
++                        for (index, key) in grid.keys.enumerated() {
++                            let box = key.frame
++                            guard box.width >= min(44, (width - 6) / 10) - 0.01, box.height >= 44,
++                                  box.minX >= 0, box.maxX <= width, box.minY >= 0, box.maxY <= 220,
++                                  !grid.keys.prefix(index).contains(where: {
++                                      $0.frame.intersects(box.insetBy(dx: 0.01, dy: 0.01))
++                                  }) else { throw Failure(detail: "Paged key \(key.id) at \(label)") }
++                        }
++                        if page == .letters {
++                            let boxes = Dictionary(uniqueKeysWithValues: grid.keys.map { ($0.id, $0.frame) })
++                            guard grid.keys.filter({ $0.frame.minY < 132 }).count == 26,
++                                  boxes[36]?.midX == boxes[124]?.midX, boxes[36]?.maxY == boxes[124]?.minY,
++                                  boxes[126]?.midX == boxes[125]?.midX,
++                                  boxes[49]?.width == (width - 6) / 2 else { throw Failure(detail: "Letter rows \(label)") }
++                        } else if page == .functions {
++                            guard ids.isDisjoint(with: PCKeys.keypad) else { throw Failure(detail: "Keypad mixed with functions") }
++                        } else if !ids.isSuperset(of: PCKeys.keypad) { throw Failure(detail: "Missing keypad \(label)") }
++                        inventory.formUnion(ids)
++                    }
++                    guard inventory == expected else { throw Failure(detail: "Fitted inventory mismatch \(label)") }
++                }
+                 for board in [main, extra] {
+                     for (i, key) in board.keys.enumerated() {
+                         let frame = key.frame

@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..3623947a7cec833ccba0e74de91df8530c1c8f16 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..958b11a09ca48d95ab288cee7b63f22c7a003e0a 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,47 @@
@@ -58,8 +58,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..3623947a7cec833ccba0e74de91df853
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.15.0-rc.42"
-+        versionCode = 81
++        versionName "0.15.0-rc.43"
++        versionCode = 82
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -7690,10 +7690,10 @@ index 0000000000000000000000000000000000000000..5d3ade7ffaba1847304c1a539181cb23
 +}
 diff --git a/app/src/main/java/com/limelight/control/DesktopKeyCap.java b/app/src/main/java/com/limelight/control/DesktopKeyCap.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..619323cca894df10d59c6e02728d7efb464f5b78
+index 0000000000000000000000000000000000000000..f9f824b27d3761c5e9e55c698f9c6ebc8458a96b
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/DesktopKeyCap.java
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,309 @@
 +package com.limelight.control;
 +
 +import android.animation.ValueAnimator;
@@ -7712,6 +7712,7 @@ index 0000000000000000000000000000000000000000..619323cca894df10d59c6e02728d7efb
 +final class DesktopKeyCap extends View {
 +    private final HandyUi ui;
 +    private final boolean mac,sample;
++    final boolean paged;
 +    private final String token;
 +    private final KeyboardOptions.Legend legend;
 +    private final KeyboardOptions.Colors colors;
@@ -7730,7 +7731,11 @@ index 0000000000000000000000000000000000000000..619323cca894df10d59c6e02728d7efb
 +    }
 +
 +    DesktopKeyCap(HandyUi ui,String token,KeyboardOptions options,boolean allowed,boolean sample) {
++        this(ui,token,options,allowed,sample,false);
++    }
++    DesktopKeyCap(HandyUi ui,String token,KeyboardOptions options,boolean allowed,boolean sample,boolean paged) {
 +        super(ui.context);
++        this.paged=paged;
 +        this.ui=ui;this.mac=options.mac;this.sample=sample;
 +        density=getResources().getDisplayMetrics().density;
 +        fontScale=Math.min(1.2f,getResources().getConfiguration().fontScale);
@@ -7828,8 +7833,9 @@ index 0000000000000000000000000000000000000000..619323cca894df10d59c6e02728d7efb
 +        int save=canvas.save();
 +        canvas.scale(density,density);
 +        boolean special=colors.special!=0&&(token.equals("ESC")||token.equals("ENTER"));
-+        int fill=isSelected()?ui.accent:special?colors.special:alternate()?colors.alternate:colors.cap;
-+        int ink=isSelected()?ui.onAccent:special?0xffffffff:colors.ink;
++        boolean accent=isSelected()||(paged&&(token.equals("ENTER")||token.equals("NUMENTER")));
++        int fill=accent?ui.accent:special?colors.special:alternate()?colors.alternate:colors.cap;
++        int ink=accent?ui.onAccent:special?0xffffffff:colors.ink;
 +        // Only the inner cap moves. Depth never changes the layout or touch target.
 +        if(depth>0) {
 +            paint.setStyle(Paint.Style.FILL);
@@ -7859,6 +7865,35 @@ index 0000000000000000000000000000000000000000..619323cca894df10d59c6e02728d7efb
 +    }
 +    private void face(Canvas canvas,float w,float y) {
 +        String label=legend.main;
++        if(paged&&!legend.custom) {
++            // Short labels are presentation only. Preserve the physical
++            // token, user captions and distinct main/keypad Return events.
++            switch(token) {
++                case "ENTER":text(canvas,"Enter",13,Paint.Align.CENTER,w,y);return;
++                case "TAB":text(canvas,"Tab",13,Paint.Align.CENTER,w,y);return;
++                case "SPACE":text(canvas,"空格",13,Paint.Align.CENTER,w,y);return;
++                case "BACKSPACE":erase(canvas,w/2,y,false);return;
++                case "RCTRL":case "RCMD":case "ROPTION":case "RWIN":case "RALT":case "RSHIFT":
++                    if(mac&&modifier!=1) {
++                        text(canvas,"右",12,Paint.Align.CENTER,w*.60f,y);
++                        symbol(canvas,w*.65f,y);
++                    } else if(token.equals("RSHIFT")&&(!mac||label.equals("⇧"))) {
++                        text(canvas,"右",12,Paint.Align.CENTER,w*.60f,y);
++                        shift(canvas,w*.65f,y);
++                    } else text(canvas,"右 "+label,13,Paint.Align.CENTER,w,y);
++                    return;
++                case "SHIFT":
++                    if(!mac||label.equals("⇧"))shift(canvas,w/2,y);
++                    else text(canvas,label,13,Paint.Align.CENTER,w,y);
++                    return;
++                case "CTRL":case "OPTION":case "CMD":
++                    if(mac) {symbol(canvas,w/2,y);return;}
++                    break;
++                case "CAPSLOCK":
++                    if(!mac) {text(canvas,"Caps",13,Paint.Align.CENTER,w,y);return;}
++                    break;
++            }
++        }
 +        if(legend.symbol!=null) {
 +            int x=Math.round(sample?w/2:w-17),cy=Math.round(y);
 +            direction.setBounds(x-10,cy-10,x+10,cy+10);
@@ -7886,7 +7921,7 @@ index 0000000000000000000000000000000000000000..619323cca894df10d59c6e02728d7efb
 +            glyph.moveTo(8,-6);glyph.lineTo(8,6);
 +            canvas.drawPath(glyph,paint);
 +        } else if(legend.upper!=null||legend.guide!=null) {
-+            Paint.Align side=mac?Paint.Align.CENTER:Paint.Align.LEFT;
++            Paint.Align side=mac||paged?Paint.Align.CENTER:Paint.Align.LEFT;
 +            // Match the compact two-column legend: centre the entire group,
 +            // then baseline the smaller regional guide just beside the key.
 +            float area=w,guideOffset=0;
@@ -7921,7 +7956,7 @@ index 0000000000000000000000000000000000000000..619323cca894df10d59c6e02728d7efb
 +                case "SHIFT":case "TAB":case "CAPSLOCK":side=Paint.Align.LEFT;break;
 +                case "RSHIFT":case "BACKSPACE":case "ENTER":side=Paint.Align.RIGHT;break;
 +            }
-+            text(canvas,label,label.length()==1?18:label.length()>5?11:13,side,w,y);
++            text(canvas,label,label.length()==1?18:label.length()>5?11:13,paged?Paint.Align.CENTER:side,w,y);
 +        }
 +    }
 +    private void text(Canvas canvas,String value,float size,Paint.Align align,float w,float y) {
@@ -7970,10 +8005,10 @@ index 0000000000000000000000000000000000000000..619323cca894df10d59c6e02728d7efb
 +}
 diff --git a/app/src/main/java/com/limelight/control/DesktopKeyboard.java b/app/src/main/java/com/limelight/control/DesktopKeyboard.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..7b625db4bc30ea3a3da6256bbd3889adda284fe1
+index 0000000000000000000000000000000000000000..cc0248bc049183957a20adf3bdbb308103b00109
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/DesktopKeyboard.java
-@@ -0,0 +1,413 @@
+@@ -0,0 +1,530 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -7996,14 +8031,17 @@ index 0000000000000000000000000000000000000000..7b625db4bc30ea3a3da6256bbd3889ad
 +import java.util.List;
 +import java.util.function.Consumer;
 +
-+/** The V key opens a local physical keyboard for the connected OS. The page
-+ * controls stay pinned while either axis of the key surface can scroll. */
++/** The V key opens the local physical keyboard for the connected OS.
++ * Pin the navigation row above the keys, also on short landscape screens. */
 +final class DesktopKeyboard extends LinearLayout {
 +    private final HandyUi ui;
 +    private final Consumer<int[]> send;
 +    private final DesktopKeys.Pending pending=new DesktopKeys.Pending();
 +    private final List<DesktopKeyCap> modifiers=new ArrayList<>(8);
 +    private final Button pageButton,actions,palette;
++    private final Button[] tabs=new Button[DesktopKeys.Page.values().length];
++    private DesktopKeys.Page selectedPage=DesktopKeys.Page.LETTERS;
++    private boolean paged;
 +    private Button paste,clipboard,clear,alone;
 +    private Runnable localAction,manageAction;
 +    private boolean pasteEnabled;
@@ -8034,7 +8072,12 @@ index 0000000000000000000000000000000000000000..7b625db4bc30ea3a3da6256bbd3889ad
 +        setClickable(true);
 +        setBackgroundColor(ui.rail);
 +        tools=ui.row();
-+        pageButton=ui.button("",HandyUi.QUIET,()->page(!extended));
++        pageButton=ui.button("",HandyUi.QUIET,()->{
++            if(paged) {
++                DesktopKeys.Page[] pages=DesktopKeys.Page.values();
++                selectPage(pages[(selectedPage.ordinal()+1)%pages.length]);
++            } else page(!extended);
++        });
 +        fullSize=ui.single("104 键",14,ui.muted,false);
 +        fullSize.setGravity(Gravity.CENTER);
 +        palette=ui.button("配列与配色",HandyUi.QUIET,this::editAppearance);
@@ -8043,6 +8086,14 @@ index 0000000000000000000000000000000000000000..7b625db4bc30ea3a3da6256bbd3889ad
 +        actions=ui.button("操作",HandyUi.QUIET,()->{});
 +        for(Button button:new Button[]{pageButton,palette,actions})styleHeader(button);
 +        MobileIcons.leading(palette,"paintpalette",17);
++        for(DesktopKeys.Page page:DesktopKeys.Page.values()) {
++            Button tab=ui.button(page.title,HandyUi.QUIET,()->selectPage(page));
++            tabs[page.ordinal()]=tab;
++            styleHeader(tab);
++            tab.setContentDescription(page.title);
++            tab.setVisibility(GONE);
++            tools.addView(tab,ui.box(44,44));
++        }
 +        tools.addView(pageButton,ui.box(102,44));
 +        tools.addView(fullSize,ui.box(56,44));
 +        tools.addView(new View(context),ui.weight(1,1));
@@ -8066,8 +8117,14 @@ index 0000000000000000000000000000000000000000..7b625db4bc30ea3a3da6256bbd3889ad
 +        addView(viewport,ui.rest());
 +    }
 +    int heightIn(int available) {
-+        int max=ui.dp(!mac&&options!=null&&options.windows==72?272:316);
++        return heightIn(available,getWidth());
++    }
++    int heightIn(int available,int width) {
++        int max=ui.dp(options!=null&&((!mac&&options.windows==72)||fitsPages(width))?272:316);
 +        return Math.min(max,Math.max(ui.dp(88),Math.round((available-ui.dp(44))*.68f)));
++    }
++    private boolean fitsPages(int width) {
++        return width>0 && DesktopKeys.needsPages(mac,options.windows,width,ui.dp(44),ui.dp(3));
 +    }
 +    void onLayoutChanged(Runnable changed) {layoutChanged=changed;}
 +    void onModifierChange(Runnable changed) {modifierChanged=changed;}
@@ -8145,6 +8202,10 @@ index 0000000000000000000000000000000000000000..7b625db4bc30ea3a3da6256bbd3889ad
 +    // between the page title and palette, center just the palette artwork.
 +    private void sizeHeader(int width) {
 +        boolean extra=actions.getVisibility()==VISIBLE;
++        if(paged) {
++            sizeTabs(width,extra);
++            return;
++        }
 +        // DesktopKeyboard.swift uses 12 pt outer insets and 4 pt between header items.
 +        // The optional Android actions key and sub-320 windows can borrow those gaps.
 +        boolean standard=width>=ui.dp(320)&&!extra;
@@ -8186,6 +8247,59 @@ index 0000000000000000000000000000000000000000..7b625db4bc30ea3a3da6256bbd3889ad
 +            int size=width<ui.dp(320)?10:width<ui.dp(370)?12:14;
 +            for(Button b:new Button[]{pageButton,palette,alone,clipboard})if(b!=null)b.setTextSize(size);
 +        }
++    }
++    private void sizeTabs(int width,boolean extra) {
++        int cell=ui.dp(44);
++        int padding=width<ui.dp(320)?0:ui.dp(4);
++        tools.setPadding(padding,0,padding,0);
++        int free=width-2*padding;
++        for(int i=0;i<tools.getChildCount();i++) {
++            View child=tools.getChildAt(i);
++            LayoutParams p=(LayoutParams)child.getLayoutParams();
++            if(p.getMarginStart()!=0) {
++                p.setMarginStart(0);
++                p.resolveLayoutDirection(tools.getLayoutDirection());
++            }
++        }
++        if(palette.getVisibility()==VISIBLE) {
++            if(palette.getText().length()!=0)MobileIcons.icon(palette,"paintpalette","配列与配色",19);
++            palette.getLayoutParams().width=cell;
++            free-=cell;
++        }
++        if(clipboard!=null) {
++            if(clipboard.getText().length()!=0)MobileIcons.icon(clipboard,"doc.on.doc","剪贴板",19);
++            clipboard.getLayoutParams().width=cell;
++        }
++        if(alone!=null) {
++            String label=width<ui.dp(370)?"单发":"单独发送";
++            if(!label.contentEquals(alone.getText()))alone.setText(label);
++            alone.getLayoutParams().width=width<ui.dp(370)?cell:ui.dp(62);
++            free-=cell+alone.getLayoutParams().width;
++        } else free-=(paste!=null?cell:0)+(clipboard!=null?cell:0);
++        if(extra)free-=cell;
++        // If a split window cannot hold seven 44dp actions, one button
++        // cycles the same three pages. All three tabs fit at 320dp.
++        boolean cycle=free<tabs.length*cell;
++        pageButton.setVisibility(cycle?VISIBLE:GONE);
++        if(cycle) {
++            if(!selectedPage.title.contentEquals(pageButton.getText())) {
++                pageButton.setText(selectedPage.title);
++                pageButton.setContentDescription("切换键盘页面，当前"+selectedPage.title);
++                pageButton.setCompoundDrawablesRelative(null,null,null,null);
++            }
++            pageButton.getLayoutParams().width=Math.max(cell,Math.min(free,ui.dp(74)));
++        }
++        for(Button tab:tabs) {
++            tab.setVisibility(cycle?GONE:VISIBLE);
++            tab.getLayoutParams().width=Math.max(cell,Math.min(free/tabs.length,ui.dp(62)));
++        }
++    }
++    private void selectPage(DesktopKeys.Page page) {
++        if(!open||covered||!paged||choosingAppearance()||page==selectedPage)return;
++        selectedPage=page;
++        remount();
++        viewport.scrollTo(0,0);
++        across.scrollTo(0,0);
 +    }
 +    boolean choosingAppearance() {return appearance!=null;}
 +    /** A dedicated instance with no editor or shortcut page on the login screen. */
@@ -8339,15 +8453,19 @@ index 0000000000000000000000000000000000000000..7b625db4bc30ea3a3da6256bbd3889ad
 +    private void page(boolean extra) {
 +        if(!open||choosingAppearance()||(extra&&!mac&&options.windows==104))return;
 +        extended=extra;
++        selectedPage=extra?DesktopKeys.Page.NUMBERS:DesktopKeys.Page.LETTERS;
++        largePageTitle();
++        // Keep selected modifiers through a page change, never through a
++        // peer change. Invalidate the old listeners before the next layout.
++        remount();
++        viewport.scrollTo(0,0);across.scrollTo(0,0);
++    }
++    private void largePageTitle() {
 +        String title=extended?"主键盘":mac?"导航与数字":options.windows==72?"功能与数字":"数字与菜单";
 +        pageButton.setText(title);
 +        pageButton.setContentDescription(title);
 +        pageButton.setSelected(extended);
 +        MobileIcons.leading(pageButton,extended?"keyboard":"square.grid.3x3",16);
-+        // Keep selected modifiers through a page change, never through a
-+        // peer change. Invalidate the old listeners before the next layout.
-+        remount();
-+        viewport.scrollTo(0,0);across.scrollTo(0,0);
 +    }
 +    private void remount() {
 +        generation++;
@@ -8367,14 +8485,48 @@ index 0000000000000000000000000000000000000000..7b625db4bc30ea3a3da6256bbd3889ad
 +    private void mount(int width) {
 +        int current=++generation;
 +        layoutWidth=width;
-+        DesktopKeys.Layout layout=new DesktopKeys.Layout(mac,extended,width,ui.dp(44),ui.dp(72),ui.dp(3),
-+                options.windows,options.region);
++        boolean narrow=fitsPages(width);
++        if(narrow!=paged) {
++            paged=narrow;
++            retireHeaderActions();
++            across.scrollTo(0,0);
++            viewport.scrollTo(0,0);
++            if(!paged)largePageTitle();
++        }
++        boolean extra=mac||options.windows!=104;
++        pageButton.setVisibility(!paged&&extra?VISIBLE:GONE);
++        fullSize.setVisibility(!paged&&!extra?VISIBLE:GONE);
++        for(int n=0;n<tabs.length;n++) {
++            Button tab=tabs[n];
++            tab.setVisibility(paged?VISIBLE:GONE);
++            boolean selected=selectedPage.ordinal()==n;
++            tab.setSelected(selected);
++            tab.setTextColor(selected?ui.accent:ui.muted);
++            if(paged) {
++                GradientDrawable underline=new GradientDrawable();
++                underline.setColor(ui.accent);
++                underline.setCornerRadius(ui.dp(1));
++                underline.setBounds(0,0,ui.dp(24),ui.dp(2));
++                tab.setCompoundDrawables(null,null,null,selected?underline:null);
++            }
++        }
++        List<DesktopKeys.Slot> slots;
++        int height;
++        if(paged) {
++            slots=DesktopKeys.fitted(mac,options.region,selectedPage,width,ui.dp(44),ui.dp(3));
++            height=5*ui.dp(44);
++        } else {
++            DesktopKeys.Layout layout=new DesktopKeys.Layout(mac,extended,width,ui.dp(44),ui.dp(72),ui.dp(3),
++                    options.windows,options.region);
++            slots=layout.keys;
++            height=layout.height;
++        }
 +        board.removeAllViews();
 +        modifiers.clear();
-+        board.setMinimumWidth(layout.width);
-+        board.setMinimumHeight(layout.height+ui.dp(8));
-+        for(DesktopKeys.Slot slot:layout.keys) {
-+            DesktopKeyCap cap=new DesktopKeyCap(ui,slot.name,options,allowed(slot.position));
++        board.setMinimumWidth(width);
++        board.setMinimumHeight(height+ui.dp(8));
++        for(DesktopKeys.Slot slot:slots) {
++            DesktopKeyCap cap=new DesktopKeyCap(ui,slot.name,options,allowed(slot.position),false,paged);
 +            cap.setOnClickListener(v->{
 +                if(open&&current==generation&&v.isEnabled())press(slot.position);
 +            });
@@ -8389,10 +8541,10 @@ index 0000000000000000000000000000000000000000..7b625db4bc30ea3a3da6256bbd3889ad
 +}
 diff --git a/app/src/main/java/com/limelight/control/DesktopKeys.java b/app/src/main/java/com/limelight/control/DesktopKeys.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..969f090670418f26bce520a55b194077d42acf93
+index 0000000000000000000000000000000000000000..77a7a0ad0093581cfd63e8c1bd6a2c165b08c72d
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/DesktopKeys.java
-@@ -0,0 +1,250 @@
+@@ -0,0 +1,334 @@
 +package com.limelight.control;
 +
 +import java.util.ArrayList;
@@ -8427,6 +8579,90 @@ index 0000000000000000000000000000000000000000..969f090670418f26bce520a55b194077
 +    }
 +
 +    static int windowsSize(int size) { return size==72||size==104?size:86; }
++
++    enum Page {
++        LETTERS("字母"), FUNCTIONS("功能"), NUMBERS("数字");
++        final String title;
++        Page(String title) { this.title=title; }
++    }
++
++    static boolean needsPages(boolean mac,int windows,int available,int minimum,int padding) {
++        double units=mac?15.5:windows==104?22.5:windows==72?17:18.25;
++        return available<Math.ceil(minimum*units)+2*padding;
++    }
++
++    /** Same physical IDs as the large keyboard. Keep the three letter rows
++     * in fixed positions, including on ISO/JIS and on a Windows receiver. */
++    static List<Slot> fitted(boolean mac,Region region,Page page,int width,int row,int padding) {
++        return new Pages(mac,region,page,width,row,padding).keys;
++    }
++
++    private static final class Pages {
++        final List<Slot> keys=new ArrayList<>(40);
++        final int height,pad;
++        final double inner;
++        Pages(boolean mac,Region region,Page page,int width,int rowHeight,int padding) {
++            height=rowHeight;
++            pad=padding;
++            inner=width-2*pad;
++            if(inner<=2*pad)return;
++            switch(page) {
++                case LETTERS:
++                    line(0,10,inner,"Q","W","E","R","T","Y","U","I","O","P");
++                    line(1,10,inner,"A","S","D","F","G","H","J","K","L");
++                    line(2,10,inner,"Z","X","C","V","B","N","M");
++                    line(3,8,inner,"ESC","CTRL",mac?"OPTION":"ALT",mac?"CMD":"WIN","SHIFT","BACKSPACE","UP","ENTER");
++                    put("TAB",4,0,1,1,8,pad,inner);
++                    put("SPACE",4,1,4,1,8,pad,inner);
++                    put("LEFT",4,5,1,1,8,pad,inner);
++                    put("DOWN",4,6,1,1,8,pad,inner);
++                    put("RIGHT",4,7,1,1,8,pad,inner);
++                    break;
++                case FUNCTIONS:
++                    line(0,6,inner,"F1","F2","F3","F4","F5","F6");
++                    line(1,6,inner,"F7","F8","F9","F10","F11","F12");
++                    line(2,6,inner,mac?"F13":"PRINTSCREEN",mac?"F14":"SCROLLLOCK",mac?"F15":"PAUSE","CAPSLOCK","MENU","ESC");
++                    line(3,6,inner,mac?"HELP":"INSERT","HOME","PAGEUP","DELETE","END","PAGEDOWN");
++                    if(mac&&region==Region.JAPAN)
++                        line(4,8,inner,"RCTRL","ROPTION","RCMD","RSHIFT","YEN","RO","EISU","KANA");
++                    else if(mac&&region==Region.UK)
++                        line(4,5,inner,"RCTRL","ROPTION","RCMD","RSHIFT","ISO");
++                    else line(4,4,inner,"RCTRL",mac?"ROPTION":"RALT",mac?"RCMD":"RWIN","RSHIFT");
++                    break;
++                case NUMBERS:
++                    double left=(inner-2*pad)*5/9;
++                    line(0,5,left,"1","2","3","4","5");
++                    line(1,5,left,"6","7","8","9","0");
++                    line(2,5,left,"GRAVE","MINUS","EQUAL","LBRACKET","RBRACKET");
++                    line(3,5,left,"BACKSLASH","SEMICOLON","QUOTE","COMMA","DOT");
++                    line(4,3,left,"SLASH","SHIFT","BACKSPACE");
++                    String[][] num={{mac?"CLEAR":"NUMLOCK","NUMDIV","NUMMUL","NUMMINUS"},
++                            {"NUM7","NUM8","NUM9","NUMPLUS"},{"NUM4","NUM5","NUM6"},
++                            {"NUM1","NUM2","NUM3","NUMENTER"},{"NUM0","NUMDOT"}};
++                    for(int y=0;y<num.length;y++) {
++                        int x=0;
++                        for(String token:num[y]) {
++                            int span=token.equals("NUM0")?2:1;
++                            int rows=token.equals("NUMPLUS")||token.equals("NUMENTER")?2:1;
++                            put(token,y,x,span,rows,4,3*pad+left,inner-2*pad-left);
++                            x+=span;
++                        }
++                    }
++                    // Screen readers visit the left and right sections by row.
++                    Collections.sort(keys,(a,b)->a.top!=b.top?Integer.compare(a.top,b.top):Integer.compare(a.left,b.left));
++                    break;
++            }
++        }
++        private void line(int row,int columns,double length,String... names) {
++            double x=(columns-names.length)/2.0;
++            for(String name:names)put(name,row,x++,1,1,columns,pad,length);
++        }
++        private void put(String name,int row,double x,int span,int rows,int columns,double start,double length) {
++            int left=(int)Math.round(start+length*x/columns);
++            int right=(int)Math.round(start+length*(x+span)/columns);
++            keys.add(new Slot(name,left,row*height,right,(row+rows)*height));
++        }
++    }
 +
 +    static final class Layout {
 +        final List<Slot> keys=new ArrayList<>(104);
@@ -16636,7 +16872,7 @@ index 0000000000000000000000000000000000000000..e2b9802a4376c8a435cbe1e56452f494
 +}
 diff --git a/app/src/main/java/com/limelight/control/InputDock.java b/app/src/main/java/com/limelight/control/InputDock.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..4901c363e2ff98324489e74cfbea09b9a168c486
+index 0000000000000000000000000000000000000000..f90c2fef58ca982b79cf3cba682a51b98d698002
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/InputDock.java
 @@ -0,0 +1,871 @@
@@ -17431,7 +17667,7 @@ index 0000000000000000000000000000000000000000..4901c363e2ff98324489e74cfbea09b9
 +        boolean inline=textOnly||desktop||parked|| (side?oneLine:(horizontal||room>=dp(540)));
 +        if(office) {
 +            if(physical) {
-+                int height=desktop?computer.heightIn(ready):
++                int height=desktop?computer.heightIn(ready,span):
 +                        Math.min(dp(314),Math.max(dp(106),Math.round(ready*.62f)));
 +                if(computer.getLayoutParams().height!=height)computer.setLayoutParams(new LinearLayout.LayoutParams(-1,height));
 +            }
@@ -17764,7 +18000,7 @@ index 0000000000000000000000000000000000000000..a4586c8aff0a6c1165e6e3bb3da2aed3
 +}
 diff --git a/app/src/main/java/com/limelight/control/KeyboardSettings.java b/app/src/main/java/com/limelight/control/KeyboardSettings.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..8cdb484a90faf711e29ea6329677a8db184e602c
+index 0000000000000000000000000000000000000000..3749460327bdc7af30a3fd7a8d51fa13f0f64020
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/KeyboardSettings.java
 @@ -0,0 +1,646 @@
@@ -18182,7 +18418,7 @@ index 0000000000000000000000000000000000000000..8cdb484a90faf711e29ea6329677a8db
 +        });
 +        note(card,size==72?"主键盘保留方向键与导航键。功能键和数字区在扩展页。":
 +                size==86?"主键盘包含功能键、导航键和方向键。数字区和菜单键在扩展页。":
-+                "全键盘始终显示数字区。小屏幕可横向滚动，不再显示扩展入口。");
++                        "宽屏显示完整键盘。宽度不足时切换字母、功能和数字三页。");
 +    }
 +
 +    private void region(LinearLayout card) {
@@ -26107,10 +26343,10 @@ index 0000000000000000000000000000000000000000..1c972b59f02fdba42ffb42aa6dd4a842
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeConnection.java b/app/src/main/java/com/limelight/control/OfficeConnection.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..1987b756ab18a8025690b8fac53ad33063a49bda
+index 0000000000000000000000000000000000000000..c3d9ece273e50086a73fec4fb04d293df1bb5982
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeConnection.java
-@@ -0,0 +1,1715 @@
+@@ -0,0 +1,1714 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -26682,12 +26918,11 @@ index 0000000000000000000000000000000000000000..1987b756ab18a8025690b8fac53ad330
 +                    channel.packets.readPacket(MEDIA_TIMEOUT_MS);
 +            if(packet[0]=='H') {
 +                if(pcPeer!=null&&!pcVideoNegotiated())throw new OfficePacketReader.ProtocolException("video_not_negotiated");
-+                channel.stage="render";acceptVideo(Arrays.copyOfRange(packet,1,packet.length));channel.stage="frame";
++                channel.stage="render";acceptVideo(packet);channel.stage="frame";
 +            } else if(packet[0]=='F'||packet[0]=='V') {
 +                if(packet[0]=='V'&&!adaptive)throw new OfficePacketReader.ProtocolException("visual_not_negotiated");
-+                byte[] payload=Arrays.copyOfRange(packet,1,packet.length);
 +                OfficeFrame frame;
-+                try {frame=packet[0]=='V'?OfficeFrame.parseVisual(payload,regions):OfficeFrame.parse(payload,usesDictionary());}
++                try {frame=OfficeFrame.parsePacket(packet,usesDictionary(),regions);}
 +                catch(IOException e) {throw new OfficePacketReader.ProtocolException(packet[0]=='V'?"visual_payload":"frame_payload");}
 +                if(!acceptMedia(frame.sequence,frame.width,frame.height,frame.reset,frame.regional,frame,true))continue;
 +                channel.stage="render";listener.onFrame(frame);channel.stage="frame";
@@ -27049,10 +27284,10 @@ index 0000000000000000000000000000000000000000..1987b756ab18a8025690b8fac53ad330
 +        if(replacement>=0)listener.onSourceChanged(replacement);
 +        listener.onState(dimension(message,"width",4096),dimension(message,"height",4096),display,bool(message,"adapted"),string(message,"reason"));
 +    }
-+    private void acceptVideo(byte[] payload) throws IOException {
++    private void acceptVideo(byte[] packet) throws IOException {
 +        if(!version2)throw new OfficePacketReader.ProtocolException("video_not_negotiated");
 +        OfficeVideoFrame frame;
-+        try {frame=OfficeVideoFrame.parse(payload,version3 && spatial,regions);}
++        try {frame=OfficeVideoFrame.parsePacket(packet,version3 && spatial,regions);}
 +        catch(OfficeVideoFrame.UnsupportedProfile profile) {
 +            if(!acceptMedia(profile.sequence,profile.width,profile.height,profile.reset,profile.regional,null,false))return;
 +            listener.onUnsupportedVideo(profile.sequence,profile.width,profile.height,profile.reset,profile.regional);
@@ -27959,10 +28194,10 @@ index 0000000000000000000000000000000000000000..512ff8f822f3111fbe94f6af3114ff76
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeDesktopView.java b/app/src/main/java/com/limelight/control/OfficeDesktopView.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..a6d66fee2c1576a2e0466fb25894e747b24c7a7a
+index 0000000000000000000000000000000000000000..45c317e30dac94ef8a2dd0e3fbfdfe5e370969e8
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeDesktopView.java
-@@ -0,0 +1,667 @@
+@@ -0,0 +1,705 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -27982,6 +28217,7 @@ index 0000000000000000000000000000000000000000..a6d66fee2c1576a2e0466fb25894e747
 +import java.io.IOException;
 +import java.util.ArrayList;
 +import java.util.List;
++import java.util.zip.Inflater;
 +
 +/** Local zoom/pan surface. Remote input is exclusively owned by the existing panels. */
 +public final class OfficeDesktopView extends View implements Closeable {
@@ -28471,8 +28707,10 @@ index 0000000000000000000000000000000000000000..a6d66fee2c1576a2e0466fb25894e747
 +            float unit = getResources().getDisplayMetrics().density;
 +            cursorGlyph.draw(canvas,cursor,cx,cy,unit);
 +        }
-+        List<Runnable> complete = new ArrayList<>(drawComplete); drawComplete.clear();
-+        for (Runnable callback : complete) callback.run();
++        if (!drawComplete.isEmpty()) {
++            List<Runnable> complete = new ArrayList<>(drawComplete); drawComplete.clear();
++            for (Runnable callback : complete) callback.run();
++        }
 +    }
 +    /** Retire a replaced source without detaching the live viewport or its listener. */
 +    void retireSource() {
@@ -28492,6 +28730,9 @@ index 0000000000000000000000000000000000000000..a6d66fee2c1576a2e0466fb25894e747
 +        private final Tile[] cache = new Tile[257];
 +        // Exact bytes only, at most 256 * 64 * 64 * 3 bytes. No readback from the GPU.
 +        private final byte[][] dictionaries = new byte[257][];
++        private byte[] spare;
++        private int[] colors;
++        private Inflater inflater;
 +        private final OfficeFrameOrder order = new OfficeFrameOrder();
 +        private final Budget budget = new Budget();
 +        private boolean closed;
@@ -28524,22 +28765,7 @@ index 0000000000000000000000000000000000000000..a6d66fee2c1576a2e0466fb25894e747
 +                    Tile tile;
 +                    if (patch.source != 0) {
 +                        if (!progressive || frame.jpeg) throw new IOException("RGB extension not negotiated");
-+                        byte[] raw = patch.rgb(patch.source == 257 ? null : dictionaries[patch.source]);
-+                        long bytes = (long)patch.width * patch.height * 4;
-+                        budget.reserve(bytes);
-+                        Bitmap decoded = null;
-+                        try {
-+                            int[] colors = new int[patch.width*patch.height];
-+                            for (int i=0,j=0;i<colors.length;i++,j+=3)
-+                                colors[i]=0xff000000|((raw[j]&255)<<16)|((raw[j+1]&255)<<8)|(raw[j+2]&255);
-+                            decoded = Bitmap.createBitmap(colors,patch.width,patch.height,Bitmap.Config.ARGB_8888);
-+                            tile = new Tile(decoded, bytes, budget); decoded = null;
-+                        } catch (RuntimeException | OutOfMemoryError error) {
-+                            recycle(decoded); budget.release(bytes); throw error;
-+                        }
-+                        Tile previous = cache[patch.cacheId]; cache[patch.cacheId] = tile;
-+                        dictionaries[patch.cacheId] = raw;
-+                        if (previous != null) previous.release();
++                        tile = decodeRgb(patch);
 +                    } else if (patch.png.length != 0) {
 +                        BitmapFactory.Options bounds = new BitmapFactory.Options(); bounds.inJustDecodeBounds = true;
 +                        BitmapFactory.decodeByteArray(patch.png, 0, patch.png.length, bounds);
@@ -28580,7 +28806,42 @@ index 0000000000000000000000000000000000000000..a6d66fee2c1576a2e0466fb25894e747
 +                return result;
 +            } catch (IOException | RuntimeException | OutOfMemoryError error) { result.close(); throw error; }
 +        }
-+        private void clearCache() { for (int i = 1; i < cache.length; i++) { if (cache[i] != null) cache[i].release(); cache[i] = null; dictionaries[i] = null; } }
++        private Tile decodeRgb(OfficeFrame.Patch patch) throws IOException {
++            if (inflater == null) inflater = new Inflater();
++            int slot = patch.cacheId, w = patch.width, h = patch.height;
++            byte[] raw = patch.rgb(patch.source == 257 ? null : dictionaries[patch.source], inflater, spare);
++            if (colors == null) colors = new int[64 * 64];
++            for (int i = 0, j = 0; i < w*h; i++, j+=3)
++                colors[i] = 0xff000000 | ((raw[j]&255)<<16) | ((raw[j+1]&255)<<8) | (raw[j+2]&255);
++            Tile previous = cache[slot], tile = previous;
++            if (previous == null || !previous.replaceRgb(w, h, colors)) {
++                long bytes = (long)w*h*4;
++                budget.reserve(bytes);
++                Bitmap decoded = null;
++                try {
++                    decoded = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
++                    decoded.setPixels(colors, 0, w, 0, 0, w, h);
++                    tile = new Tile(decoded, bytes, budget, true);
++                } catch (RuntimeException | OutOfMemoryError error) {
++                    recycle(decoded); budget.release(bytes); throw error;
++                }
++                cache[slot] = tile;
++                if (previous != null) previous.release();
++            }
++            // Queued batches hold bitmaps only. Rotate the exact old bytes
++            // after validation, including when the basis was this same slot.
++            spare = dictionaries[slot];
++            dictionaries[slot] = raw;
++            return tile;
++        }
++        private void clearCache() {
++            for (int i = 1; i < cache.length; i++) {
++                if (cache[i] != null) cache[i].release();
++                cache[i] = null; dictionaries[i] = null;
++            }
++            spare = null; colors = null;
++            if (inflater != null) { inflater.end(); inflater = null; }
++        }
 +        void acceptVideo(long sequence, int width, int height, boolean reset) throws IOException {
 +            acceptVideo(sequence,width,height,reset,false);
 +        }
@@ -28610,7 +28871,18 @@ index 0000000000000000000000000000000000000000..a6d66fee2c1576a2e0466fb25894e747
 +        final long bytes;
 +        final Budget budget;
 +        private int references = 1;
-+        Tile(Bitmap bitmap, long bytes, Budget budget) { this.bitmap = bitmap; this.bytes = bytes; this.budget = budget; }
++        private final boolean rgb;
++        Tile(Bitmap bitmap, long bytes, Budget budget) { this(bitmap, bytes, budget, false); }
++        Tile(Bitmap bitmap, long bytes, Budget budget, boolean rgb) {
++            this.bitmap = bitmap; this.bytes = bytes; this.budget = budget; this.rgb = rgb;
++        }
++        synchronized boolean replaceRgb(int w, int h, int[] colors) {
++            // A batch (even this same batch) still owns the old pixels until
++            // close(). Only the cache's sole reference permits an overwrite.
++            if (!rgb || references != 1 || bitmap.getWidth() != w || bitmap.getHeight() != h) return false;
++            bitmap.setPixels(colors, 0, w, 0, 0, w, h);
++            return true;
++        }
 +        synchronized void retain() { references++; }
 +        synchronized void release() { if (--references == 0) { recycle(bitmap); budget.release(bytes); } }
 +    }
@@ -28618,9 +28890,10 @@ index 0000000000000000000000000000000000000000..a6d66fee2c1576a2e0466fb25894e747
 +        final OfficeFrame frame;
 +        final boolean first, exact, needsVideoBase;
 +        Bitmap videoBase;
-+        final List<Tile> tiles = new ArrayList<>();
++        final List<Tile> tiles;
 +        private boolean closed;
 +        Batch(OfficeFrame frame, boolean first, boolean exact,boolean transfer) {
++            tiles = new ArrayList<>(frame.patches.size());
 +            this.frame=frame;this.first=first;this.exact=exact;needsVideoBase=transfer;
 +        }
 +        @Override public synchronized void close() {
@@ -28632,10 +28905,10 @@ index 0000000000000000000000000000000000000000..a6d66fee2c1576a2e0466fb25894e747
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeFrame.java b/app/src/main/java/com/limelight/control/OfficeFrame.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..d96241db0aa2c6e83511aeb8715ce64c787945bd
+index 0000000000000000000000000000000000000000..36232e55018463015e8544a5bb028444890fa93d
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeFrame.java
-@@ -0,0 +1,270 @@
+@@ -0,0 +1,294 @@
 +package com.limelight.control;
 +
 +import java.io.IOException;
@@ -28673,11 +28946,20 @@ index 0000000000000000000000000000000000000000..d96241db0aa2c6e83511aeb8715ce64c
 +
 +        /** Decode into a fixed-size RGB buffer. Never use display pixels as a dictionary. */
 +        public byte[] rgb(byte[] previous) throws IOException {
++            Inflater stream = new Inflater();
++            try { return rgb(previous, stream, null); }
++            finally { stream.end(); }
++        }
++
++        // Only the single-reader decoder owns this inflater. Scratch is a
++        // retired dictionary, never a live source, cache entry or UI buffer.
++        byte[] rgb(byte[] previous, Inflater stream, byte[] scratch) throws IOException {
 +            if (source < 1 || source > 257 || width < 1 || height < 1 || width > 64 || height > 64 ||
 +                    (source == 257) != (previous == null))
 +                throw new IOException("Missing or unexpected tile dictionary");
-+            byte[] pixels = new byte[width * height * 3];
-+            Inflater stream = new Inflater();
++            int size = width * height * 3;
++            byte[] pixels = scratch != null && scratch != previous && scratch.length == size
++                    ? scratch : new byte[size];
 +            try {
 +                stream.setInput(png);
 +                int count = 0;
@@ -28699,7 +28981,8 @@ index 0000000000000000000000000000000000000000..d96241db0aa2c6e83511aeb8715ce64c
 +            } catch (DataFormatException | IllegalArgumentException malformed) {
 +                throw new IOException("Invalid RGB patch", malformed);
 +            } finally {
-+                stream.end();
++                // Also discard input and any dictionary after a rejected tile.
++                stream.reset();
 +            }
 +        }
 +    }
@@ -28718,9 +29001,20 @@ index 0000000000000000000000000000000000000000..d96241db0aa2c6e83511aeb8715ce64c
 +        if(w<=0 || h<=0 || x+w>width || y+h>height) throw new IOException("Office rectangle outside desktop");
 +    }
 +    public static OfficeFrame parse(byte[] payload) throws IOException { return parse(payload,false); }
++    // The packet reader has already allocated the tagged envelope. Skip its
++    // one-byte tag in place and copy only the owned tiles/JPEG that survive parsing.
++    static OfficeFrame parsePacket(byte[] packet,boolean dictionaries,boolean regions) throws IOException {
++        if(packet==null||packet.length==0)throw new IOException("Missing office packet type");
++        if(packet[0]=='F')return parse(packet,dictionaries,1);
++        if(packet[0]=='V')return parseVisual(packet,regions,1);
++        throw new IOException("Invalid office packet type");
++    }
 +    public static OfficeFrame parse(byte[] payload, boolean dictionaries) throws IOException {
-+        if(payload==null || payload.length<19 || payload.length>MAX_BYTES) throw new IOException("Invalid office frame size");
-+        ByteBuffer bytes=ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN);
++        return parse(payload,dictionaries,0);
++    }
++    private static OfficeFrame parse(byte[] payload,boolean dictionaries,int offset) throws IOException {
++        if(payload==null || payload.length-offset<19 || payload.length-offset>MAX_BYTES) throw new IOException("Invalid office frame size");
++        ByteBuffer bytes=ByteBuffer.wrap(payload,offset,payload.length-offset).order(ByteOrder.BIG_ENDIAN);
 +        int version=bytes.get()&255,flags=bytes.get()&255;
 +        if(version!=1 || (flags&~3)!=0) throw new IOException("Unsupported office frame flags");
 +        long sequence=bytes.getInt()&0xffffffffL;
@@ -28758,8 +29052,11 @@ index 0000000000000000000000000000000000000000..d96241db0aa2c6e83511aeb8715ce64c
 +    }
 +    /** A negotiated V2 JPEG resets the tile cache and replaces just its complete tile rectangle. */
 +    public static OfficeFrame parseVisual(byte[] payload,boolean regions) throws IOException {
-+        if(payload==null || payload.length<19 || payload.length>MAX_BYTES) throw new IOException("Invalid visual frame size");
-+        ByteBuffer bytes=ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN);
++        return parseVisual(payload,regions,0);
++    }
++    private static OfficeFrame parseVisual(byte[] payload,boolean regions,int offset) throws IOException {
++        if(payload==null || payload.length-offset<19 || payload.length-offset>MAX_BYTES) throw new IOException("Invalid visual frame size");
++        ByteBuffer bytes=ByteBuffer.wrap(payload,offset,payload.length-offset).order(ByteOrder.BIG_ENDIAN);
 +        int version=bytes.get()&255,flags=bytes.get()&255;
 +        boolean regional=regions && version==2;
 +        if((version!=1 && !regional) || flags!=3) throw new IOException("Unsupported visual frame flags");
@@ -30721,10 +31018,10 @@ index 0000000000000000000000000000000000000000..88df83243301e967d4c32a1020d45234
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeVideoFrame.java b/app/src/main/java/com/limelight/control/OfficeVideoFrame.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..e2c129ae9163c8ac9722c950bba7bdf042e8bf0e
+index 0000000000000000000000000000000000000000..d52c28de33b97b296f7d86917322718989d13956
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeVideoFrame.java
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,245 @@
 +package com.limelight.control;
 +
 +import java.io.IOException;
@@ -30741,6 +31038,7 @@ index 0000000000000000000000000000000000000000..e2c129ae9163c8ac9722c950bba7bdf0
 +    public final int regionX, regionY, regionWidth, regionHeight;
 +    public final boolean cursorVisible, reset;
 +    public final byte[] data;
++    private final int configurationBytes;
 +    /** A bounded H envelope with an incompatible AVC profile. No encoded
 +     * bytes are exposed to MediaCodec or allocated using that profile's SPS. */
 +    static final class UnsupportedProfile extends IOException {
@@ -30753,11 +31051,12 @@ index 0000000000000000000000000000000000000000..e2c129ae9163c8ac9722c950bba7bdf0
 +        }
 +    }
 +    private OfficeVideoFrame(long sequence,int width,int height,int x,int y,boolean visible,boolean reset,
-+                             byte[] data,int sw,int sh,int rx,int ry,int rw,int rh) {
++                             byte[] data,int sw,int sh,int rx,int ry,int rw,int rh,int configurationBytes) {
 +        this.sequence=sequence;this.width=width;this.height=height;cursorX=x;cursorY=y;
 +        streamWidth=sw;streamHeight=sh;
 +        regionX=rx;regionY=ry;regionWidth=rw;regionHeight=rh;
 +        cursorVisible=visible;this.reset=reset;this.data=data;
++        this.configurationBytes=configurationBytes;
 +    }
 +    public static OfficeVideoFrame parse(byte[] bytes) throws IOException {
 +        return parse(bytes,false);
@@ -30766,8 +31065,15 @@ index 0000000000000000000000000000000000000000..e2c129ae9163c8ac9722c950bba7bdf0
 +        return parse(bytes,spatial,false);
 +    }
 +    public static OfficeVideoFrame parse(byte[] bytes, boolean spatial, boolean regions) throws IOException {
-+        if(bytes==null || bytes.length<24 || bytes.length>1048576) throw new IOException("Invalid video packet size");
-+        ByteBuffer input=ByteBuffer.wrap(bytes);
++        return parse(bytes,spatial,regions,0);
++    }
++    static OfficeVideoFrame parsePacket(byte[] packet,boolean spatial,boolean regions) throws IOException {
++        if(packet==null||packet.length==0||packet[0]!='H')throw new IOException("Invalid AVC packet type");
++        return parse(packet,spatial,regions,1);
++    }
++    private static OfficeVideoFrame parse(byte[] bytes,boolean spatial,boolean regions,int tag) throws IOException {
++        if(bytes==null || bytes.length-tag<24 || bytes.length-tag>1048576) throw new IOException("Invalid video packet size");
++        ByteBuffer input=ByteBuffer.wrap(bytes,tag,bytes.length-tag);
 +        int version=input.get()&255,flags=input.get()&255;
 +        long sequence=input.getInt()&0xffffffffL;
 +        int width=input.getShort()&65535,height=input.getShort()&65535;
@@ -30798,12 +31104,11 @@ index 0000000000000000000000000000000000000000..e2c129ae9163c8ac9722c950bba7bdf0
 +                (visible==0 && (x!=0 || y!=0)) || length!=input.remaining()) throw new IOException("Invalid video header");
 +        byte[] data=Arrays.copyOfRange(bytes,input.position(),bytes.length);
 +        boolean sps=false,pps=false,idr=false,picture=false,unsupported=false;
-+        int offset=0,count=0;
++        int offset=0,count=0,configurationBytes=0;
 +        while(offset<data.length) {
 +            int prefix=prefix(data,offset);
 +            if(prefix==0 || ++count>1024) throw new IOException("Invalid Annex B start code");
-+            int start=offset+prefix,end=start;
-+            while(end<data.length && prefix(data,end)==0) end++;
++            int start=offset+prefix,end=nextPrefix(data,start);
 +            if(start==end || (data[start]&128)!=0) throw new IOException("Invalid NAL bounds");
 +            int type=data[start]&31,size=end-start;
 +            if(type!=1 && type!=5 && type!=6 && type!=7 && type!=8 && type!=9 && type!=12)
@@ -30823,6 +31128,7 @@ index 0000000000000000000000000000000000000000..e2c129ae9163c8ac9722c950bba7bdf0
 +                sps=true;
 +            }
 +            if(type==8) pps=true;
++            if(type==7||type==8) configurationBytes+=end-offset;
 +            if(type==5) { idr=true;picture=true; }
 +            if(type==1) picture=true;
 +            offset=end;
@@ -30830,7 +31136,18 @@ index 0000000000000000000000000000000000000000..e2c129ae9163c8ac9722c950bba7bdf0
 +        if(!picture || ((sps || pps) && !idr) || ((flags&1)!=0 && !(sps && pps && idr)))
 +            throw new IOException("Video reset needs SPS PPS IDR");
 +        if(unsupported)throw new UnsupportedProfile(sequence,width,height,(flags&1)!=0,regional);
-+        return new OfficeVideoFrame(sequence,width,height,x,y,visible==1,(flags&1)!=0,data,sw,sh,rx,ry,rw,rh);
++        return new OfficeVideoFrame(sequence,width,height,x,y,visible==1,(flags&1)!=0,data,sw,sh,rx,ry,rw,rh,configurationBytes);
++    }
++    /** Find the same earliest 00 00 [00] 01 prefix as a bytewise scan.
++     * A nonzero byte cannot be either of the two zeros before the next 01. */
++    static int nextPrefix(byte[] bytes,int from) {
++        for(int i=from+2;i<bytes.length;) {
++            byte value=bytes[i];
++            if(value==1 && bytes[i-1]==0 && bytes[i-2]==0)
++                return i>=from+3 && bytes[i-3]==0 ? i-3 : i-2;
++            i+=value==0?1:3;
++        }
++        return bytes.length;
 +    }
 +    private static int prefix(byte[] bytes,int offset) {
 +        if(offset+3<=bytes.length && bytes[offset]==0 && bytes[offset+1]==0) {
@@ -30851,20 +31168,24 @@ index 0000000000000000000000000000000000000000..e2c129ae9163c8ac9722c950bba7bdf0
 +    DecoderInput decoderInput() {
 +        if(!reset) return new DecoderInput(null,null,data);
 +        ByteArrayOutputStream sps=new ByteArrayOutputStream(),pps=new ByteArrayOutputStream();
-+        ByteArrayOutputStream sample=new ByteArrayOutputStream(data.length);
++        byte[] sample=new byte[data.length-configurationBytes];
++        int written=0;
 +        // parse() has already validated every NAL and the full allocation bounds.
 +        for(int offset=0;offset<data.length;) {
-+            int start=offset+prefix(data,offset),end=start;
-+            while(end<data.length && prefix(data,end)==0)end++;
++            int start=offset+prefix(data,offset),end=nextPrefix(data,start);
 +            int type=data[start]&31;
 +            if(type==7 || type==8) {
 +                ByteArrayOutputStream target=type==7?sps:pps;
 +                target.write(0);target.write(0);target.write(0);target.write(1);
 +                target.write(data,start,end-start);
-+            } else sample.write(data,offset,end-offset);
++            } else {
++                System.arraycopy(data,offset,sample,written,end-offset);
++                written+=end-offset;
++            }
 +            offset=end;
 +        }
-+        return new DecoderInput(sps.toByteArray(),pps.toByteArray(),sample.toByteArray());
++        if(written!=sample.length)throw new IllegalStateException("AVC configuration changed after validation");
++        return new DecoderInput(sps.toByteArray(),pps.toByteArray(),sample);
 +    }
 +
 +    /** Inspect allocation dimensions before a decoder sees untrusted SPS bytes. */
@@ -42797,10 +43118,10 @@ index 0000000000000000000000000000000000000000..42cfb79cbe1fefe7b9852082cf28b33b
 +}
 diff --git a/app/src/main/java/com/limelight/control/WindowsLoginControls.java b/app/src/main/java/com/limelight/control/WindowsLoginControls.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..2068c2285f958994066d20761f69b7a616654b98
+index 0000000000000000000000000000000000000000..5fb2c8959cb7c64f1e6c702026b586c7ae011790
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/WindowsLoginControls.java
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,125 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -42875,7 +43196,8 @@ index 0000000000000000000000000000000000000000..2068c2285f958994066d20761f69b7a6
 +    private void fit() {
 +        if(closed)return;
 +        int available=host.getHeight()-host.getPaddingTop();
-+        int bottom=open?Math.min(Math.max(0,available),keyboard.heightIn(available)):0;
++        int bottom=open?Math.min(Math.max(0,available),keyboard.heightIn(available,
++                host.getWidth()-host.getPaddingLeft()-host.getPaddingRight())):0;
 +        FrameLayout.LayoutParams size=(FrameLayout.LayoutParams)keyboard.getLayoutParams();
 +        if(size.height!=bottom) {size.height=bottom;keyboard.setLayoutParams(size);}
 +        FrameLayout.LayoutParams media=(FrameLayout.LayoutParams)viewport.getLayoutParams();

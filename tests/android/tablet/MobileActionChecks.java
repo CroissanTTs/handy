@@ -96,7 +96,13 @@ final class MobileActionChecks {
         int target = Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 44,
                 view.getResources().getDisplayMetrics()));
         assertTrue(description + " height " + view.getHeight(), view.getHeight() >= target);
-        assertTrue(description + " width " + view.getWidth(), view.getWidth() >= target);
+        int minimum=target;
+        if(view instanceof DesktopKeyCap cap && cap.paged) {
+            int gutter=Math.round(3*view.getResources().getDisplayMetrics().density);
+            minimum=Math.min(target,(((View)view.getParent()).getWidth()-2*gutter)/10);
+            assertTrue("paged key attached to an empty board",minimum>0);
+        }
+        assertTrue(description + " width " + view.getWidth(), view.getWidth() >= minimum);
         if (field || (view instanceof ViewGroup && !(view instanceof SessionArt77.Tool))) return;
         if (text.isEmpty()) {
             assertTrue(description + " missing accessible name", !name.isEmpty());

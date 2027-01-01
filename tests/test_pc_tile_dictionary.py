@@ -124,6 +124,35 @@ def test_v3_and_unnegotiated_v4_reject_rgb_patch():
             Decoder(source_platform=platform).decode(b'F', FIRST)
 
 
+def test_exact_short_text_strips_do_not_need_the_full_tile_compression_cost():
+    total = previous = 0
+    # Antialias-free line fragments with changing backgrounds and glyph spans.
+    dictionary = bytes(64 * 64 * 3)
+    for n in range(96):
+        image = Image.new('RGB', (64, 12), (221 + n % 23, 224 + n % 27, 225 + n % 29))
+        ImageDraw.Draw(image).rectangle((n % 8, 2, 23 + n % 41, 8), (25, 61 + n % 31, 83))
+        raw = image.tobytes()
+        payload = TileEncoder._deflate(raw, dictionary)
+        reader = zlib.decompressobj(zdict=dictionary)
+        assert reader.decompress(payload) == raw and reader.eof and not reader.unused_data
+        total += len(payload)
+        previous += len(compressed(raw, dictionary))
+        dictionary = raw
+    assert total < previous
+
+
+@pytest.mark.parametrize('rows', [1, 15, 16, 17, 64])
+def test_short_strip_transition_remains_compatible_with_full_dictionaries(rows):
+    rng = random.Random(406)
+    basis = rng.randbytes(64 * 64 * 3)
+    raw = rng.randbytes(rows * 64 * 3)
+    data = TileEncoder._deflate(raw, basis)
+    reader = zlib.decompressobj(zdict=basis)
+    assert reader.decompress(data) == raw and reader.eof and not reader.unused_data
+    if rows > 16:
+        assert data == compressed(raw, basis)
+
+
 def test_real_encoder_roundtrip_with_evictions_odd_edges_and_fragmentation():
     rng = random.Random(391)
     image = Image.frombytes('RGB', (261, 199), rng.randbytes(261 * 199 * 3))

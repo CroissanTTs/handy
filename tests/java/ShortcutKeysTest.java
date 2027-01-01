@@ -22,6 +22,43 @@ public final class ShortcutKeysTest {
         }
         return positions;
     }
+    private static void checkFitted(boolean mac,DesktopKeys.Region region,int width,int min,int pad,Set<Integer> expected) {
+        Set<Integer> inventory=new TreeSet<>();
+        for(DesktopKeys.Page page:DesktopKeys.Page.values()) {
+            List<DesktopKeys.Slot> slots=DesktopKeys.fitted(mac,region,page,width,min,pad);
+            Set<Integer> codes=new HashSet<>();
+            Map<String,DesktopKeys.Slot> names=new HashMap<>();
+            StringBuilder letters=new StringBuilder();
+            for(DesktopKeys.Slot slot:slots) {
+                eq(codes.add(slot.position),true);
+                eq(slot.left>=pad&&slot.right<=width-pad&&slot.top>=0&&slot.bottom<=5*min,true);
+                eq(slot.right-slot.left>=Math.min(min,(width-2*pad)/10)&&slot.bottom-slot.top>=min,true);
+                for(DesktopKeys.Slot peer:slots)if(slot!=peer)
+                    eq(slot.bottom<=peer.top||slot.top>=peer.bottom||slot.right<=peer.left||slot.left>=peer.right,true);
+                if(slot.top<3*min)letters.append(slot.name);
+                names.put(slot.name,slot);
+            }
+            if(page==DesktopKeys.Page.LETTERS) {
+                eq(letters.toString(),"QWERTYUIOPASDFGHJKLZXCVBNM");
+                eq(names.get("ENTER").left,names.get("RIGHT").left);
+                eq(names.get("ENTER").bottom,names.get("RIGHT").top);
+                eq(names.get("UP").left,names.get("DOWN").left);
+                eq(names.get("TAB").right,names.get("SPACE").left);
+                eq(Math.abs(2*(names.get("SPACE").right-names.get("SPACE").left)-(width-2*pad))<=2,true);
+            }
+            if(page==DesktopKeys.Page.FUNCTIONS) {
+                eq(names.containsKey("F12"),true);
+                eq(names.containsKey("NUM0"),false);
+            }
+            if(page==DesktopKeys.Page.NUMBERS) {
+                eq(names.containsKey("F1"),false);
+                eq(names.get("NUMENTER").bottom-names.get("NUMENTER").top,2*min);
+                for(int i=0;i<10;i++)eq(names.get(String.valueOf(i)).position!=names.get("NUM"+i).position,true);
+            }
+            inventory.addAll(codes);
+        }
+        eq(inventory,expected);
+    }
     private static void checkLayouts(boolean mac,Set<Integer> standard) {
         for(DesktopKeys.Region region:DesktopKeys.Region.values()) {
             Set<Integer> extras=new TreeSet<>();
@@ -31,11 +68,13 @@ public final class ShortcutKeysTest {
             expected.addAll(extras);
             for(int size:new int[]{72,86,104})for(float density:new float[]{1,1.25f,2.625f,3.5f}) {
                 int min=Math.round(44*density),max=Math.round(72*density),pad=Math.round(3*density);
-                for(int dp:new int[]{280,320,390,640,768,995,996,1024,1366,2048}) {
+                for(int dp:new int[]{280,320,360,375,390,430,640,687,688,753,754,768,808,809,810,995,996,1024,1366,2048}) {
                     int width=Math.round(dp*density);
                     DesktopKeys.Layout main=new DesktopKeys.Layout(mac,false,width,min,max,pad,size,region);
                     DesktopKeys.Layout more=new DesktopKeys.Layout(mac,true,width,min,max,pad,size,region);
                     Set<Integer> page=checkPage(main,min),additional=checkPage(more,min);
+                    eq(DesktopKeys.needsPages(mac,size,width,min,pad),main.width>width);
+                    if(main.width>width)checkFitted(mac,region,width,min,pad,expected);
                     eq(main.height,min*(!mac&&size==72?5:6));
                     if(dp>=320)eq(more.width,width);
                     eq(Collections.disjoint(page,additional),true);

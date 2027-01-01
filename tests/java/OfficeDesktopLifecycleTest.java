@@ -50,7 +50,12 @@ public final class OfficeDesktopLifecycleTest {
                 public final int[] pixels;
                 private final int width,height;
                 private boolean recycled;
-                private Bitmap(int w,int h) { width=w;height=h;pixels=new int[w*h];live++;peak=Math.max(peak,live); }
+                public static int created;
+                private Bitmap(int w,int h) { created++;width=w;height=h;pixels=new int[w*h];live++;peak=Math.max(peak,live); }
+                public void setPixels(int[] data,int offset,int stride,int x,int y,int w,int h) {
+                    check();
+                    for(int i=0;i<h;i++)System.arraycopy(data,offset+i*stride,pixels,(y+i)*width+x,w);
+                }
                 public static Bitmap createBitmap(int w,int h,Config config) { return new Bitmap(w,h); }
                 public static Bitmap createBitmap(int[] data,int w,int h,Config config) {
                     Bitmap bitmap = new Bitmap(w,h); System.arraycopy(data,0,bitmap.pixels,0,data.length); return bitmap;
@@ -851,6 +856,62 @@ public final class OfficeDesktopLifecycleTest {
                     for(int n:coords)packet.putShort((short)n);
                     return OfficeFrame.parse(packet.array());
                 }
+                private static byte[] solid(int width,int color) {
+                    byte[] data=new byte[width*64*3];
+                    for(int i=0;i<data.length;i+=3) {
+                        data[i]=(byte)(color>>16);data[i+1]=(byte)(color>>8);data[i+2]=(byte)color;
+                    }
+                    return data;
+                }
+                private static byte[] packedRow(int seq,int slots,int w,int color,byte[] basis) {
+                    byte[] data=solid(w,color),buffer=new byte[data.length+128];
+                    java.util.zip.Deflater compressor=new java.util.zip.Deflater(3);
+                    int len;
+                    try {
+                        if(basis!=null)compressor.setDictionary(basis);
+                        compressor.setInput(data);compressor.finish();len=compressor.deflate(buffer);
+                        check(compressor.finished(),"incomplete generated row");
+                    } finally {compressor.end();}
+                    ByteBuffer row=ByteBuffer.allocate(19+(16+len)*slots).put((byte)1).put((byte)(seq==1?3:2))
+                        .putInt(seq).putShort((short)(64*slots)).putShort((short)64)
+                        .putShort((short)0).putShort((short)0).put((byte)0).putShort((short)0).putShort((short)slots);
+                    for(int slot=1;slot<=slots;slot++)row.putShort((short)((slot-1)*64)).putShort((short)0)
+                        .putShort((short)w).putShort((short)64).putInt(((basis==null?257:slot)<<16)|slot)
+                        .putInt(len).put(buffer,0,len);
+                    return row.array();
+                }
+                // Run this exact harness against both revisions. Numbers cover parser,
+                // inflater and tile conversion with an array-backed JVM bitmap, not ART/GPU.
+                public static void benchmark() throws Exception {
+                    int slots=30,total=640,warm=160;
+                    int a=0x186296,b=0x641920;
+                    byte[][] packets={packedRow(1,slots,64,a,null),packedRow(2,slots,64,b,solid(64,a)),
+                                      packedRow(3,slots,64,a,solid(64,b))};
+                    long[] times=new long[total];
+                    com.sun.management.ThreadMXBean meter=(com.sun.management.ThreadMXBean)
+                        java.lang.management.ManagementFactory.getThreadMXBean();
+                    long allocated=0;
+                    int created=0;
+                    try(OfficeDesktopView.Decoder decoder=new OfficeDesktopView.Decoder()) {
+                        for(int i=0;i<warm+total;i++) {
+                            if(i==warm) {allocated=meter.getCurrentThreadAllocatedBytes();created=Bitmap.created;}
+                            byte[] data=packets[i==0?0:(i%2==1?1:2)];
+                            ByteBuffer.wrap(data).putInt(2,i+1);
+                            long start=System.nanoTime();
+                            try(var batch=decoder.decode(OfficeFrame.parse(data,true),true)) {
+                                check(batch.tiles.size()==slots,"missing benchmark tile");
+                            }
+                            if(i>=warm)times[i-warm]=System.nanoTime()-start;
+                        }
+                        allocated=meter.getCurrentThreadAllocatedBytes()-allocated;
+                        created=Bitmap.created-created;
+                    }
+                    Arrays.sort(times);
+                    System.out.println("tiles="+slots+" batches="+total+" median_us="+times[total/2]/1000+
+                        " p95_us="+times[total*95/100]/1000+" allocated_bytes_per_batch="+allocated/total+
+                        " created_bitmaps="+created);
+                    check(Bitmap.live==0,"measured tiles leaked");
+                }
                 private static void movingPane() throws Exception {
                     int w=781,h=547;
                     OfficeDesktopView view=new OfficeDesktopView(new Context());
@@ -887,7 +948,72 @@ public final class OfficeDesktopLifecycleTest {
                     check(scratch.isRecycled(),"drop small scroll buffer before a complete snapshot");
                     view.close();decoder.close();check(Bitmap.live==0,"drop all scroll buffers at close");
                 }
+                private static OfficeFrame tagged(byte type,byte[] payload) throws Exception {
+                    byte[] packet=ByteBuffer.allocate(payload.length+1).put(type).put(payload).array();
+                    OfficeFrame frame=OfficeFrame.parsePacket(packet,true,false);
+                    Arrays.fill(packet,(byte)0);
+                    return frame;
+                }
+                private static void reuseWhileQueued() throws Exception {
+                    int a=0xff214366,b=0xff0ee972,c=0xff521853;
+                    OfficeDesktopView view=new OfficeDesktopView(new Context());
+                    OfficeDesktopView.Decoder decoder=new OfficeDesktopView.Decoder();
+                    try {
+                        try(var first=decoder.decode(tagged((byte)'F',packedRow(1,1,64,a,null)),true);
+                            var second=decoder.decode(tagged((byte)'F',packedRow(2,1,64,b,solid(64,a))),true)) {
+                            view.apply(first);
+                            Bitmap bitmap=(Bitmap)field(view,"desktop");
+                            check(bitmap.pixels[0]==a && bitmap.pixels[4095]==a,"queued frame changed under reader");
+                            view.apply(second);
+                            check(bitmap.pixels[0]==b && bitmap.pixels[4095]==b,"new frame lost pixels");
+                        }
+                        Object inflater=field(decoder,"inflater"),colors=field(decoder,"colors");
+                        int before=Bitmap.created;
+                        try(var third=decoder.decode(tagged((byte)'F',packedRow(3,1,64,c,solid(64,b))),true)) {
+                            check(inflater==field(decoder,"inflater")&&colors==field(decoder,"colors"),
+                                "decoder scratch was not reused");
+                            view.apply(third);
+                            check(Bitmap.created==before,"unique same-sized slot should reuse backing pixels");
+                        }
+                        try(var narrow=decoder.decode(tagged((byte)'F',packedRow(4,1,7,a,solid(64,c))),true)) {
+                            view.apply(narrow);
+                            Bitmap bitmap=(Bitmap)field(view,"desktop");
+                            check(bitmap.pixels[0]==a&&bitmap.pixels[4038]==a&&bitmap.pixels[4039]==c,
+                                  "edge width must not paint the previous scratch tail");
+                        }
+                        // Twice in one frame, a compressed replacement may write
+                        // its own dictionary slot while an earlier tile is queued.
+                        byte[] left=packedRow(5,1,7,b,solid(7,a)),right=packedRow(5,1,7,c,solid(7,b));
+                        ByteBuffer pair=ByteBuffer.allocate(left.length+right.length-19).put(left);
+                        pair.putShort(17,(short)2);
+                        pair.put(right,19,right.length-19);pair.putShort(left.length,(short)7);
+                        try(var same=decoder.decode(tagged((byte)'F',pair.array()),true)) {
+                            view.apply(same);
+                            Bitmap bitmap=(Bitmap)field(view,"desktop");
+                            check(bitmap.pixels[0]==b&&bitmap.pixels[7]==c,"same-packet tile replacement changed earlier draw");
+                        }
+                        byte[] bad=packedRow(6,1,7,a,solid(7,b));
+                        try {decoder.decode(tagged((byte)'F',bad),true);throw new AssertionError("wrong dictionary");}
+                        catch(java.io.IOException expected) { }
+                        decoder.resetForResume();
+                        check(field(decoder,"inflater")==null&&field(decoder,"colors")==null&&field(decoder,"spare")==null,
+                            "resume retained old pixel buffers");
+                        try(var reset=decoder.decode(tagged((byte)'F',packedRow(1,1,64,a,null)),true)) {
+                            view.apply(reset);
+                        }
+                        byte[] jpg=image("JPEG",64,64,b);
+                        byte[] packet=ByteBuffer.allocate(19+jpg.length).put((byte)1).put((byte)3).putInt(2)
+                            .putShort((short)64).putShort((short)64).putShort((short)0).putShort((short)0)
+                            .put((byte)0).putInt(jpg.length).put(jpg).array();
+                        OfficeFrame preview=tagged((byte)'V',packet);
+                        check(Arrays.equals(preview.patches.get(0).png,jpg),"visual aliased packet storage");
+                        apply(view,decoder,preview);
+                        check(field(decoder,"inflater")==null,"visual retained old decompressor");
+                    } finally { decoder.close(); decoder.close();view.close(); }
+                    check(Bitmap.live==0,"tile reuse leaked cached/queued images");
+                }
                 public static void run() throws Exception {
+                    reuseWhileQueued();
                     movingPane();localizedComposition();
                     directComposition();
                     viewport();
@@ -1051,6 +1177,10 @@ public final class OfficeDesktopLifecycleTest {
         try(URLClassLoader loader=new URLClassLoader(new java.net.URL[]{classes.toUri().toURL()},ClassLoader.getPlatformClassLoader())) {
             try {
                 Class<?> assertions=loader.loadClass("com.limelight.control.RendererLifecycleAssertions");
+                if(args.length==1&&"--tile-benchmark".equals(args[0])) {
+                    assertions.getMethod("benchmark").invoke(null);
+                    return;
+                }
                 assertions.getMethod("run").invoke(null);
                 boolean regions=args.length==2 && "--regions".equals(args[0]);
                 if(args.length>0) assertions.getMethod("verifyWire",String.class,boolean.class)

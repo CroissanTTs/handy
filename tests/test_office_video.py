@@ -9,6 +9,40 @@ from PIL import Image, ImageDraw
 from windows.office_video import H264Encoder, _pack_rgb
 
 
+@pytest.mark.parametrize('size', [(642,362),(1662,1080),(1920,1080),(1081,1931)])
+def test_aligned_rgbx_preserves_every_encoder_plane_including_compact(size):
+    image = Image.frombytes('RGB', size, random.Random(1743).randbytes(size[0]*size[1]*3))
+    def convert(format):
+        frame = av.VideoFrame(*size, format=format)
+        _pack_rgb(image, frame)
+        assert frame.to_image().tobytes() == image.tobytes()
+        reform = av.video.reformatter.VideoReformatter()
+        for w,h in (size, tuple(2*((side+1)//3) for side in size)):
+            result = reform.reformat(frame, width=w, height=h, format='yuv420p',
+                                     interpolation='BILINEAR', threads=2)
+            for plane in result.planes:
+                yield b''.join(memoryview(plane)[i*plane.line_size:i*plane.line_size+plane.width]
+                               for i in range(plane.height))
+    assert list(convert('rgb0')) == list(convert('rgb24'))
+
+
+def test_rgbx_unsupported_conversion_retries_before_committing_one_picture():
+    encoder=H264Encoder(640,360)
+    class Legacy:
+        def reformat(self, frame, **kwargs):
+            assert frame.format.name == 'rgb0'
+            raise ValueError('unsupported plane')
+    try:
+        encoder.converter=Legacy()
+        picture=Image.new('RGB',(640,360),'#239988')
+        data=encoder.encode(picture)
+        assert data and encoder.index==1 and not encoder._pack
+        assert encoder._rgb.format.name=='rgb24' and encoder._rgb.to_image().tobytes()==picture.tobytes()
+        assert encoder.encode_repeat(picture) and encoder.index==2
+    finally:
+        encoder.close()
+
+
 @pytest.mark.parametrize('size', [(2, 2), (322, 182), (640, 360), (1278, 720), (1920, 1080)])
 def test_chunked_plane_and_reuse_preserve_every_rgb_row(size):
     frame = av.VideoFrame(*size, format='rgb24')

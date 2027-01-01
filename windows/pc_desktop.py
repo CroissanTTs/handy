@@ -1,8 +1,10 @@
 """Windows LRO desktop. Decode every delta, publish only complete frames to Tk."""
 from collections import OrderedDict, deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import io
 from math import gcd
+import os
 import queue
 import threading
 import time
@@ -111,15 +113,66 @@ def _rgb_canvas(size, plane):
     return image
 
 
+def _scale_filter(image, size, text_detail):
+    shrink = size[0] <= image.width and size[1] <= image.height
+    return Image.Resampling.HAMMING if text_detail and shrink else Image.Resampling.BILINEAR
+
+
 def scale_canvas(image, size, text_detail=False):
     """Resize the original RGB composite once. Never filter a 1:1 presentation."""
     if image.size == size:
         return image
     # Like bilinear, Hamming's kernel stops at one sample radius. Its
     # non-negative weights keep text edges crisp without bright/dark rings.
-    shrink = size[0] <= image.width and size[1] <= image.height
-    method = Image.Resampling.HAMMING if text_detail and shrink else Image.Resampling.BILINEAR
-    return image.resize(size, method)
+    return image.resize(size, _scale_filter(image, size, text_detail))
+
+
+# One lazy worker shared by all sessions. Never queue frames or block a
+# second desktop behind the first. Pillow releases the GIL while filtering.
+_scale_gate = threading.Lock()
+_scale_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='HandyScale')
+
+
+def _preview_split(source, dest):
+    """An integer source edge with identical floating-point sample positions."""
+    step = dest // gcd(source, dest)
+    if step & (step - 1):
+        return None
+    edge = (dest // (2 * step)) * step
+    if edge * 3 < dest:
+        return None
+    return edge, edge * source // dest
+
+
+def _scale_preview(image, size, text_detail):
+    """Decoder only. Both halves read the full source, including filter halos."""
+    w, h = size
+    if (not 384_000 <= w*h <= 2_500_000 or w >= image.width or h >= image.height
+            or (os.cpu_count() or 1) < 4):
+        return scale_canvas(image, size, text_detail)
+    split = _preview_split(image.height, h)
+    if split is None or not _scale_gate.acquire(blocking=False):
+        return scale_canvas(image, size, text_detail)
+    try:
+        row, source_row = split
+        method = _scale_filter(image, size, text_detail)
+        # Force any lazy Pillow input to load on its owner before sharing it.
+        image.load()
+        top = _scale_worker.submit(image.resize, (w, row), method, (0, 0, image.width, source_row))
+        try:
+            lower = image.resize((w, h-row), method, (0, source_row, image.width, image.height))
+        finally:
+            upper = top.result()
+        result = _rgb_buffer(size)
+        result.paste(upper, (0, 0))
+        result.paste(lower, (0, row))
+        return result
+    except (RuntimeError, MemoryError, OSError, ValueError, TypeError):
+        # A worker may be unavailable during shutdown or on a constrained host.
+        pass
+    finally:
+        _scale_gate.release()
+    return scale_canvas(image, size, text_detail)
 
 
 def update_box(image, previous, size):
@@ -512,7 +565,7 @@ class Decoder:
             except (ValueError, OverflowError, RuntimeError):
                 pass
         # Odd frame dimensions can include a padded row/column in the video.
-        return scale_canvas(self.snapshot, size, text_detail)
+        return _scale_preview(self.snapshot, size, text_detail)
 
 
 class SessionTraffic:

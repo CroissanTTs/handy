@@ -196,13 +196,19 @@ docs/release-0.15.0-rc.38.md
 docs/release-0.15.0-rc.39.md
 docs/release-0.15.0-rc.40.md
 docs/release-0.15.0-rc.41.md
+docs/release-0.15.0-rc.42.md
 docs/release-android-0.15.0-rc.40.md
 docs/release-android-0.15.0-rc.42.md
+docs/release-android-0.15.0-rc.43.md
 docs/collaboration/windows-apple-100.md
 docs/collaboration/windows-apple-100-followup.md
 docs/collaboration/windows-login-compatibility-100.md
 docs/collaboration/windows-apple-android-rc40.md
 docs/collaboration/windows-apple-android-rc42.md
+docs/collaboration/windows-apple-android-rc43.md
+docs/collaboration/keyboard-portrait-43.html
+docs/collaboration/apple-keyboard-portrait-43.patch
+docs/collaboration/windows-android-portrait-43.md
 tests/test_pc_shortcut_order.py
 tests/unattended_ui_smoke.py
 docs/collaboration/windows-rc39-performance.md
@@ -278,6 +284,7 @@ scripts/package.ps1
 scripts/package_windows.py
 scripts/benchmark_receive_memory.py
 scripts/benchmark_send_memory.py
+scripts/check_mobile_key_parity.py
 scripts/benchmark_page_shift.py
 scripts/prepare_console.py
 scripts/prepare-voice.py

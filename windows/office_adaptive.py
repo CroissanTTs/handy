@@ -2000,6 +2000,8 @@ class AdaptiveEncoder:
             tile, raw, key, entry = self._cost_tiles._lookup(image, dirty)
             if entry is not None and entry[1] == raw:
                 return 0
+            if tile is None:
+                tile = image.crop(dirty)
             stream = io.BytesIO()
             tile.save(stream, format='PNG', compress_level=3)
             cheapest = min(cheapest, len(stream.getvalue()) / (tile.width * tile.height))

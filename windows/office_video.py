@@ -8,19 +8,23 @@ from PIL import Image
 
 
 def _pack_rgb(image, frame):
-    """Pack directly into a reusable, aligned RGB plane in bounded chunks."""
+    """Pack an aligned RGB plane without a frame-sized Python byte string."""
     plane = frame.planes[0]
     stride = plane.line_size
     target = memoryview(plane)
     total = stride * image.height
-    if (image.mode != 'RGB' or frame.format.name != 'rgb24'
+    fmt = frame.format.name
+    channels = 4 if fmt == 'rgb0' else 3
+    if (image.mode != 'RGB' or fmt not in ('rgb24', 'rgb0')
             or image.size != (frame.width, frame.height)
-            or stride < 3 * image.width or len(target) != total):
+            or stride < channels * image.width or len(target) != total):
         raise ValueError('Unexpected RGB layout')
     image.load()
     # Same raw encoder as Image.tobytes, without its list of chunks and
     # the subsequent multi-megabyte join. Pillow's raw encoder is optional.
-    encoder = Image.core.raw_encoder('RGB', 'RGB', stride, 1)
+    # Pillow already stores RGB in four-byte pixels. FFmpeg's rgb0 ignores
+    # that fourth byte, avoiding a separate per-pixel 4 -> 3 shuffle.
+    encoder = Image.core.raw_encoder('RGB', 'RGBX' if channels == 4 else 'RGB', stride, 1)
     encoder.setimage(image.im, (0, 0, *image.size))
     offset = 0
     while True:
@@ -114,7 +118,18 @@ class H264Encoder:
                 padded.paste(padded.crop((0, self.height - 1, self.coded_width, self.height)), (0, self.height))
             image = padded
         self._load_rgb(image)
-        return self._encode(self.converter.reformat(self._rgb, format='yuv420p', threads=self.workers))
+        try:
+            frame = self.converter.reformat(self._rgb, format='yuv420p', threads=self.workers)
+        except (AttributeError, TypeError, ValueError, RuntimeError, av.FFmpegError):
+            if self._rgb.format.name != 'rgb0':
+                raise
+            # No access unit has been submitted. Retry the conversion only.
+            self._pack = False
+            self._rgb = None
+            self.converter = av.video.reformatter.VideoReformatter()
+            self._load_rgb(image)
+            frame = self.converter.reformat(self._rgb, format='yuv420p', threads=self.workers)
+        return self._encode(frame)
 
     def encode_compact(self, image):
         """Downsample only the negotiated AVC raster during RGB → YUV conversion."""
@@ -148,17 +163,21 @@ class H264Encoder:
         return self._encode(self.converter.reformat(self._rgb, format='yuv420p', threads=self.workers))
 
     def _load_rgb(self, image):
-        if self._rgb is None or (self._rgb.width, self._rgb.height) != image.size:
-            self._rgb = av.VideoFrame(*image.size, format='rgb24')
         if self._pack:
             try:
+                if self._rgb is None or (self._rgb.width, self._rgb.height) != image.size:
+                    self._rgb = av.VideoFrame(*image.size, format='rgb0')
                 _pack_rgb(image, self._rgb)
-            except (AttributeError, TypeError, BufferError, RuntimeError, ValueError, OverflowError):
+                return
+            except (AttributeError, TypeError, BufferError, RuntimeError, ValueError, OverflowError, av.FFmpegError):
                 # Different Pillow/PyAV builds can change the raw interface.
                 # Replace every visible row before reusing this frame.
                 self._pack = False
-        if not self._pack:
-            self._rgb.set_image(image)
+                self._rgb = None
+        if (self._rgb is None or (self._rgb.width, self._rgb.height) != image.size
+                or self._rgb.format.name != 'rgb24'):
+            self._rgb = av.VideoFrame(*image.size, format='rgb24')
+        self._rgb.set_image(image)
 
     def _encode(self, frame):
         frame.pts = self.index

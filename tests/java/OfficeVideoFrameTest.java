@@ -104,6 +104,34 @@ public final class OfficeVideoFrameTest {
         reject(null,true,true);
         reject(new byte[1048577],true,true);
     }
+    private static void boundariesAndOwnership() throws Exception {
+        // Exhaustively cover overlapping start codes, zero runs, emulation
+        // prevention, and partial prefixes at both ends of a search window.
+        for(int pattern=0;pattern<65536;pattern++) {
+            byte[] bytes=new byte[8];
+            for(int i=0;i<bytes.length;i++)bytes[i]=(byte)((pattern>>(2*i))&3);
+            for(int offset=0;offset<=bytes.length;offset++) {
+                int expected=bytes.length;
+                for(int p=offset;p+2<bytes.length;p++)
+                    if(bytes[p]==0&&bytes[p+1]==0&&(bytes[p+2]==1||
+                            p+3<bytes.length&&bytes[p+2]==0&&bytes[p+3]==1)) {expected=p;break;}
+                if(OfficeVideoFrame.nextPrefix(bytes,offset)!=expected)throw new AssertionError("missed AVC delimiter");
+            }
+        }
+        byte[] payload=packet(3,au);
+        byte[] envelope=ByteBuffer.allocate(payload.length+1).put((byte)'H').put(payload).array();
+        OfficeVideoFrame parsed=OfficeVideoFrame.parsePacket(envelope,false,false);
+        Arrays.fill(envelope,(byte)0);
+        OfficeVideoFrame.DecoderInput split=parsed.decoderInput();
+        if(!Arrays.equals(parsed.data,au)||!Arrays.equals(split.sample,new byte[]{0,0,1,0x65,1})
+                ||!Arrays.equals(split.pps,new byte[]{0,0,0,1,0x68,1})||split.sps.length<5)
+            throw new AssertionError("AVC sample aliased the envelope or lost start codes");
+        byte[] wrong=ByteBuffer.allocate(payload.length+1).put((byte)'F').put(payload).array();
+        for(byte[] bad:new byte[][]{null,{},wrong,{'H'},new byte[1048578]}) {
+            try { OfficeVideoFrame.parsePacket(bad,true,true);throw new AssertionError("accepted bad packet"); }
+            catch(IOException expected) { }
+        }
+    }
     public static void main(String[] args) throws Exception {
         if(args.length>1 && args[0].equals("--edges")) {
             for(int i=1;i<args.length;i++) {
@@ -131,6 +159,7 @@ public final class OfficeVideoFrameTest {
             OfficeVideoFrame parsed=OfficeVideoFrame.parse(java.nio.file.Files.readAllBytes(java.nio.file.Path.of(args[0])));
             System.out.println(parsed.sequence+":"+parsed.width+":"+parsed.height+":"+parsed.reset);return;
         }
+        boundariesAndOwnership();
         OfficeVideoFrame frame = OfficeVideoFrame.parse(packet(3,au));
         if(frame.sequence!=0xffffffffL || frame.width!=321 || frame.height!=181 || !frame.reset || !frame.cursorVisible)
             throw new AssertionError();

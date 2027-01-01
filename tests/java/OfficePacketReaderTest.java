@@ -206,7 +206,7 @@ public final class OfficePacketReaderTest {
         state.invoke(client,parse.invoke(null,(Object)text.replace("\"display\":false","\"display\":true").getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         absolute.invoke(client,1,2);if(!queue.isEmpty())throw new AssertionError("Display state waits for media before input");
         var video=connection.getDeclaredMethod("acceptVideo",byte[].class);video.setAccessible(true);
-        byte[] payload=java.nio.ByteBuffer.allocate(24).put((byte)1).put((byte)2).putInt(1).putShort((short)800).putShort((short)600)
+        byte[] payload=java.nio.ByteBuffer.allocate(25).put((byte)'H').put((byte)1).put((byte)2).putInt(1).putShort((short)800).putShort((short)600)
                 .putShort((short)0).putShort((short)0).put((byte)0).putInt(5).put(new byte[]{0,0,1,0x41,1}).array();
         video.invoke(client,(Object)payload);absolute.invoke(client,1,2);
         if(queue.size()!=1)throw new AssertionError("Delivered H frame enables input after display state");queue.clear();

@@ -96,7 +96,7 @@ public final class OfficeActivityLifecycleTest {
                 public void setSaveFromParentEnabled(boolean value){}
                 public void setClickable(boolean value){}
                 public void setGravity(int gravity){}
-                public int getPaddingTop(){return 0;}
+                public int getPaddingTop(){return 0;}public int getPaddingLeft(){return 0;}public int getPaddingRight(){return 0;}
                 public void setClipToPadding(boolean value){}
                 public void removeView(View child){child.parent=null;}
                 public interface OnLayoutChangeListener {void onLayoutChange(View view,int l,int t,int r,int b,int pl,int pt,int pr,int pb);}
@@ -516,7 +516,7 @@ public final class OfficeActivityLifecycleTest {
                 DesktopKeyboard(android.app.Activity a,java.util.function.Consumer<int[]> listener){super(a);send=listener;}
                 void openForLogin(){open=true;}
                 void onLayoutChanged(Runnable listener){}
-                int heightIn(int available){return available/2;}
+                int heightIn(int available,int width){return available/2;}
                 void cancel(){}
                 void close(){open=false;}
             }

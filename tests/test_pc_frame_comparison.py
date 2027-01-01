@@ -11,6 +11,30 @@ from windows import office_delta as delta
 from windows.office_delta import FrameChange, TileEncoder
 
 
+def test_packed_tiles_and_references_read_exact_rgb_without_cropping(monkeypatch):
+    source = Image.frombytes('RGB', (127, 133), random.Random(705).randbytes(127*133*3))
+    boxes = [(3,4,67,68), (0,0,1,1), (126,69,127,133), (69,117,127,133), (0,118,64,119)]
+    tiles = TileEncoder()
+    cached = [source.crop(box).tobytes() for box in boxes]
+    with patch.object(Image.Image, 'crop', side_effect=AssertionError('extra tile copy')):
+        for box, data in zip(boxes, cached):
+            assert tiles._lookup(source, box)[1] == data
+            tiles._patch(source, box, compact=True)
+            assert len(tiles._patch(source, box, references_only=True)) == delta.PATCH.size
+    # A short third-party raw response cannot stand in for a complete crop.
+    class Short:
+        def setimage(self, *args): pass
+        def encode(self, n): return n-1, 1, bytes(n-1)
+    create = Image.core.raw_encoder
+    calls=[]
+    def partial(*args):
+        calls.append(1)
+        return Short() if len(calls)==1 else create(*args)
+    monkeypatch.setattr(Image.core, 'raw_encoder', partial)
+    tile, payload, _, _ = tiles._lookup(source, boxes[0])
+    assert tile is not None and payload == cached[0]
+
+
 def texture(size, seed):
     return Image.frombytes('RGB', size, random.Random(seed).randbytes(size[0] * size[1] * 3))
 

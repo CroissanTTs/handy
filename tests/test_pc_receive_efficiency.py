@@ -17,6 +17,49 @@ from windows.office_delta import HEADER, PATCH
 from windows.office_adaptive import VIDEO_HEADER
 
 
+@pytest.mark.parametrize("source,size", [
+    ((1920,1080),(1280,720)), ((1661,1080),(1107,720)), ((1619,1074),(1109,716)),
+    ((2560,1440),(1920,960)), ((1399,1080),(1037,864)),
+])
+@pytest.mark.parametrize("detail", [False,True])
+def test_parallel_preview_is_pixel_identical_including_filter_boundary(monkeypatch, source, size, detail):
+    monkeypatch.setattr(pc.os, 'cpu_count', lambda: 8)
+    original = pc._scale_worker.submit
+    calls = []
+    def record(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+    monkeypatch.setattr(pc._scale_worker, 'submit', record)
+    rgb = random.Random(7456).randbytes(3*source[0]*source[1])
+    decoder = pc.Decoder()
+    decoder.snapshot = image = Image.frombytes('RGB', source, rgb)
+    expected = pc.scale_canvas(image, size, detail)
+    assert decoder.preview(size, text_detail=detail).tobytes() == expected.tobytes()
+    assert len(calls) == 1
+    assert image.tobytes() == rgb
+    assert decoder.preview(source) is image
+
+
+def test_preview_busy_worker_insufficient_cores_and_thread_failure_do_not_queue(monkeypatch):
+    image = Image.new('RGB', (1440,1080), '#183022')
+    target = (960,720)
+    expected = pc.scale_canvas(image, target, True).tobytes()
+    attempts = []
+    def unavailable(*args):
+        attempts.append(True)
+        raise RuntimeError('worker unavailable')
+    monkeypatch.setattr(pc._scale_worker, 'submit', unavailable)
+    monkeypatch.setattr(pc.os, 'cpu_count', lambda: 2)
+    assert pc._scale_preview(image, target, True).tobytes() == expected
+    monkeypatch.setattr(pc.os, 'cpu_count', lambda: 8)
+    with pc._scale_gate:
+        assert pc._scale_preview(image, target, True).tobytes() == expected
+    assert pc._preview_split(1080, 719) is None
+    assert not attempts
+    assert pc._scale_preview(image, target, True).tobytes() == expected
+    assert attempts == [True] and not pc._scale_gate.locked()
+
+
 @pytest.mark.parametrize('source,size', [
     ((192, 108), (128, 72)), ((240, 135), (160, 90)), ((176, 96), (140, 75)),
     ((320, 197), (192, 103)), ((512, 320), (384, 240)), ((288, 136), (72, 34)),

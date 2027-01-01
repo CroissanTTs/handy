@@ -14,6 +14,7 @@ MAX_FRAME = 1048576
 BATCH_TARGET = 65536
 VIDEO_COST_LIMIT = 32768
 TILE = 64
+_SHORT_RGB_BYTES = TILE * 16 * 3
 _SCROLL_SAMPLE_WIDTH = 128
 
 
@@ -637,7 +638,7 @@ class TileEncoder:
         self.sources[grid] = key
         self.destinations[cid] = grid, key
         if basis is None or len(raw) < 64:
-            source, packed = 257, zlib.compress(raw, 5)
+            source, packed = 257, zlib.compress(raw, 6 if len(raw) <= _SHORT_RGB_BYTES else 5)
         else:
             source, packed = basis[0], self._deflate(raw, basis[1])
 
@@ -670,11 +671,32 @@ class TileEncoder:
 
     @staticmethod
     def _deflate(raw, dictionary):
-        stream = zlib.compressobj(5, zdict=dictionary)
+        # Up to 16 rows of a 64-wide tile. A slightly deeper match search
+        # catches repeated strips of text. Keep the smaller hash table local
+        # to these edits, and leave the full-window zdict and wire format intact.
+        if len(raw) <= _SHORT_RGB_BYTES:
+            stream = zlib.compressobj(6, memLevel=6, zdict=dictionary)
+        else:
+            stream = zlib.compressobj(5, zdict=dictionary)
         return stream.compress(raw) + stream.flush()
 
     def _lookup(self, image, tile_box):
-        """Read a candidate slot without changing cache order or accounting."""
+        """Pack the validated tile directly, deferring a crop until a PNG miss."""
+        x, y, r, b = tile_box
+        width, height = r-x, b-y
+        if (image.mode == 'RGB' and 0 <= x < r <= image.width and 0 <= y < b <= image.height
+                and width <= TILE and height <= TILE):
+            try:
+                image.load()
+                encoder = Image.core.raw_encoder('RGB', 'RGB', 0, 1)
+                encoder.setimage(image.im, tile_box)
+                length = width * height * 3
+                count, status, raw = encoder.encode(length)
+                if status == 1 and isinstance(raw, bytes) and count == len(raw) == length:
+                    key = (width, height, hashlib.sha256(raw).digest())
+                    return None, raw, key, self.cache.get(key)
+            except (AttributeError, BufferError, TypeError, ValueError, RuntimeError, OverflowError, OSError):
+                pass
         tile = image.crop(tile_box)
         raw = tile.tobytes()
         key = (*tile.size, hashlib.sha256(raw).digest())
@@ -716,7 +738,7 @@ class TileEncoder:
     def _patch(self, image, tile_box, *, references_only=False, compact=False, cache_only=False):
         x, y = tile_box[:2]
         tile, raw, key, entry = self._lookup(image, tile_box)
-        tw, th = tile.size
+        tw, th = tile_box[2] - x, tile_box[3] - y
         # Compare bytes as well: content hashes alone never establish equality.
         if entry is not None and entry[1] == raw:
             cid = entry[0]
@@ -747,6 +769,8 @@ class TileEncoder:
                     self.cache[key] = (cid, raw)
                     return None
                 stream = io.BytesIO()
+                if tile is None:
+                    tile = image.crop(tile_box)
                 tile.save(stream, format='PNG', compress_level=3)
                 png = stream.getvalue()
                 self.cache[key] = (cid, raw)
