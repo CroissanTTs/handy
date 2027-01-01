@@ -9,6 +9,45 @@ struct SavedShortcut: Codable, Equatable, Identifiable {
     var target: Target
     var name = ""
     var keys: [UInt16] = []
+    var icon: ShortcutIcon?
+
+    /// Missing storage means a first visit. A saved empty array is a
+    /// deliberate choice and must stay empty, including after a relaunch.
+    static func editorItems(_ data: Data) throws -> [Self] {
+        #if os(iOS)
+        if data.isEmpty { return presets }
+        #endif
+        return try decode(data)
+    }
+
+    #if os(iOS)
+    static let presets: [Self] = Target.allCases.flatMap { target -> [Self] in
+        let mac = target == .mac
+        let edit: UInt16 = mac ? 55 : 59
+        return [
+            Self(target: target, name: mac ? "Spotlight" : "系统搜索", keys: mac ? [55, 49] : [55, 1], icon: .search),
+            Self(target: target, keys: [59, 32]),
+            Self(target: target, name: "复制", keys: [edit, 8], icon: .copy),
+            Self(target: target, name: "粘贴", keys: [edit, 9], icon: .paste),
+            Self(target: target, keys: [48]),
+            Self(target: target, keys: [36])
+        ]
+    }
+
+    var buttonIcon: ShortcutIcon? {
+        if let icon { return icon == .text ? nil : icon }
+        guard name.isEmpty, let key = keys.last else { return nil }
+        return ShortcutIcon.keycap(key)
+    }
+
+    /// In a chord an outline can replace only its own key, never the
+    /// modifier names. The full accessible title is independent of this.
+    var keycapPrefix: String? {
+        guard name.isEmpty, let key = keys.last, let keycap = ShortcutIcon.keycap(key),
+              buttonIcon == keycap else { return nil }
+        return keys.dropLast().map { automaticKeyName($0) + "+" }.joined()
+    }
+    #endif
 
     var summary: String {
         keys.map { PhysicalKeyEditor.name($0, windows: target == .windows) }.joined(separator: " + ")
@@ -16,20 +55,21 @@ struct SavedShortcut: Codable, Equatable, Identifiable {
     /// Keep an automatic name out of storage. Changing a key then updates
     /// every presentation, including shortcuts created by older versions.
     var automaticTitle: String {
-        keys.map { key in
-            let mac = target == .mac
-            switch key {
-            case 59: return "Ctrl"
-            case 62: return "右Ctrl"
-            case 56: return "Shift"
-            case 60: return "右Shift"
-            case 55: return mac ? "⌘" : "Win"
-            case 54: return mac ? "右⌘" : "右Win"
-            case 58: return mac ? "⌥" : "Alt"
-            case 61: return mac ? "右⌥" : "右Alt"
-            default: return PhysicalKeyEditor.name(key, windows: !mac)
-            }
-        }.joined(separator: "+")
+        keys.map(automaticKeyName).joined(separator: "+")
+    }
+    private func automaticKeyName(_ key: UInt16) -> String {
+        let mac = target == .mac
+        switch key {
+        case 59: return "Ctrl"
+        case 62: return "右Ctrl"
+        case 56: return "Shift"
+        case 60: return "右Shift"
+        case 55: return mac ? "⌘" : "Win"
+        case 54: return mac ? "右⌘" : "右Win"
+        case 58: return mac ? "⌥" : "Alt"
+        case 61: return mac ? "右⌥" : "右Alt"
+        default: return PhysicalKeyEditor.name(key, windows: !mac)
+        }
     }
     var title: String { name.isEmpty ? automaticTitle : name }
     var mappingDetail: String? {
@@ -134,7 +174,7 @@ struct SavedShortcut: Codable, Equatable, Identifiable {
 struct ShortcutShelf: DynamicProperty {
     @AppStorage("handy.shortcutButtons.v1") var data = Data()
     func items(for target: SavedShortcut.Target) -> [SavedShortcut] {
-        ((try? SavedShortcut.decode(data)) ?? []).filter { $0.target == target }
+        ((try? SavedShortcut.editorItems(data)) ?? []).filter { $0.target == target }
     }
 }
 
@@ -186,7 +226,7 @@ struct ShortcutEdits {
 
     init(_ data: Data) throws {
         original = data
-        initial = try SavedShortcut.decode(data)
+        initial = try SavedShortcut.editorItems(data)
         items = initial
     }
 
@@ -197,6 +237,26 @@ struct ShortcutEdits {
         }
         items = try SavedShortcut.updating(items, original: old, with: value)
     }
+
+    #if os(iOS)
+    func missingPresets(for target: SavedShortcut.Target) -> [SavedShortcut] {
+        let rows = items.filter { $0.target == target }
+        return SavedShortcut.presets.filter { preset in
+            preset.target == target && !rows.contains { $0.keys == preset.keys || $0.title == preset.title }
+        }
+    }
+
+    mutating func addPresets(_ presets: [SavedShortcut], for target: SavedShortcut.Target) throws {
+        var draft = self
+        for preset in presets {
+            guard draft.missingPresets(for: target).contains(preset) else { throw SavedShortcut.Failure.changed }
+            var item = preset
+            item.id = UUID()
+            try draft.apply(item, replacing: nil)
+        }
+        self = draft
+    }
+    #endif
 
     /// List offsets refer to a single destination. Reject a stale snapshot
     /// before moving, and leave the other destination in its original slots.
@@ -254,6 +314,9 @@ struct ShortcutButtonEditor: View {
     @State private var editing: SavedShortcut?
     @State private var notice = ""
     @State private var discarding = false
+    #if os(iOS)
+    @State private var choosingPresets = false
+    #endif
 
     init(target: SavedShortcut.Target = .windows, close: (() -> Void)? = nil) {
         _target = State(initialValue: target)
@@ -283,11 +346,7 @@ struct ShortcutButtonEditor: View {
                     notice = ""
                 }
                 .id(editing.id)
-            } else {
-                GeometryReader { area in
-                    overview(compact: area.size.height < 440 && area.size.width >= 440)
-                }
-            }
+            } else { settings }
         }
         .foregroundStyle(palette.ink).background(palette.canvas).tint(palette.accent)
         .onAppear {
@@ -303,6 +362,31 @@ struct ShortcutButtonEditor: View {
         #if os(macOS)
         .frame(width: 560, height: 610)
         #endif
+    }
+
+    @ViewBuilder private var settings: some View {
+        #if os(iOS)
+        if choosingPresets, let batch {
+            ShortcutPresetPicker(target: target, batch: batch, palette: palette, close: { choosingPresets = false }) {
+                try self.batch?.addPresets($0, for: target)
+                notice = ""
+            }
+        } else { editorList }
+        #else
+        editorList
+        #endif
+    }
+
+    private var editorList: some View {
+        GeometryReader { area in
+            let compact = area.size.height < 440 && area.size.width >= 440
+            #if os(iOS)
+            let inlineFooter = compact || (area.size.width >= 480 && area.size.height < 680)
+            #else
+            let inlineFooter = compact
+            #endif
+            overview(compact: compact, inlineFooter: inlineFooter)
+        }
     }
 
     private var platforms: some View {
@@ -323,7 +407,7 @@ struct ShortcutButtonEditor: View {
         .accessibilityIdentifier("chord.platform").measuredForLayoutCheck("chord.platform")
     }
 
-    private func overview(compact: Bool) -> some View {
+    private func overview(compact: Bool, inlineFooter: Bool) -> some View {
         let rows = (batch?.items ?? []).filter { $0.target == target }
         return VStack(spacing: 0) {
             HStack {
@@ -361,6 +445,15 @@ struct ShortcutButtonEditor: View {
                 .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
                 .measuredForLayoutCheck("chord.empty")
             } else {
+                #if os(iOS)
+                MobileShortcutList(rows: rows, palette: palette, edit: { editing = $0 }, remove: remove) { from, to, visible in
+                    // UIKit reports the final row. SwiftUI inserts before removing the source.
+                    move(IndexSet(integer: from), to: from < to ? to + 1 : to, in: visible)
+                }
+                .frame(minHeight: 0, maxHeight: .infinity)
+                .id(target)
+                .measuredForLayoutCheck("chord.list")
+                #else
                 List {
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
                         HStack(spacing: 4) {
@@ -391,23 +484,29 @@ struct ShortcutButtonEditor: View {
                 .frame(minHeight: 0, maxHeight: .infinity)
                 .id(target)
                 .measuredForLayoutCheck("chord.list")
+                #endif
             }
             Divider()
-            let add = Button { editing = SavedShortcut(target: target) } label: {
-                Label("添加快捷键", systemImage: "plus").font(.headline)
-                    .frame(maxWidth: .infinity, minHeight: 50)
-                    .foregroundStyle(palette.onAccent)
-                    .background(palette.accent, in: RoundedRectangle(cornerRadius: 14))
-                    .contentShape(Rectangle())
+            let add = HStack(spacing: 10) {
+                #if os(iOS)
+                Button { choosingPresets = true } label: {
+                    Text("预设").font(.body.weight(.medium))
+                        .padding(.horizontal, 16).frame(minWidth: 62, minHeight: 50)
+                        .foregroundStyle(palette.accent)
+                        .background(palette.tint, in: RoundedRectangle(cornerRadius: 14))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).disabled(batch == nil)
+                .accessibilityIdentifier("chord.presets").measuredForLayoutCheck("chord.presets")
+                #endif
+                addButton.disabled(batch == nil || rows.count >= 48)
             }
-            .buttonStyle(.plain).disabled(batch == nil || rows.count >= 48)
-            .accessibilityIdentifier("chord.add").measuredForLayoutCheck("chord.add")
             Group {
-                if compact {
+                if inlineFooter {
                     HStack(spacing: 12) {
                         editNotice(count: rows.count)
                         Spacer(minLength: 0)
-                        add.frame(width: 160)
+                        add.frame(width: 226)
                     }
                 } else {
                     VStack(spacing: 10) {
@@ -416,9 +515,21 @@ struct ShortcutButtonEditor: View {
                     }
                 }
             }
-            .padding(.horizontal, 20).padding(.vertical, compact ? 4 : 14)
+            .padding(.horizontal, 20).padding(.vertical, compact ? 2 : inlineFooter ? 4 : 14)
             .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private var addButton: some View {
+        Button { editing = SavedShortcut(target: target) } label: {
+            Label("添加快捷键", systemImage: "plus").font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .foregroundStyle(palette.onAccent)
+                .background(palette.accent, in: RoundedRectangle(cornerRadius: 14))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("chord.add").measuredForLayoutCheck("chord.add")
     }
 
     @ViewBuilder
@@ -428,10 +539,15 @@ struct ShortcutButtonEditor: View {
         } else if batch?.hasChanges == true {
             Text("修改尚未保存").font(.footnote).foregroundStyle(palette.muted)
         } else if count > 1 {
+            #if os(iOS)
+            Text("长按整行，上下拖动排序").font(.footnote).foregroundStyle(palette.muted)
+            #else
             Text("按住右侧把手上下拖动排序").font(.footnote).foregroundStyle(palette.muted)
+            #endif
         }
     }
 
+    #if os(macOS)
     private func shortcutRow(_ item: SavedShortcut) -> some View {
         Button { editing = item } label: {
             HStack(spacing: 12) {
@@ -456,18 +572,24 @@ struct ShortcutButtonEditor: View {
         .buttonStyle(.plain).accessibilityIdentifier("chord.item")
         .measuredForLayoutCheck("chord.item." + item.id.uuidString)
     }
+    #endif
 
     private func remove(_ item: SavedShortcut) {
         do { try batch?.apply(nil, replacing: item); notice = "" }
         catch { notice = error.localizedDescription }
     }
 
-    private func move(_ offsets: IndexSet, to destination: Int, in rows: [SavedShortcut]) {
-        guard editing == nil, rows.first?.target == target else { return }
+    @discardableResult
+    private func move(_ offsets: IndexSet, to destination: Int, in rows: [SavedShortcut]) -> Bool {
+        guard batch != nil, editing == nil, rows.first?.target == target else { return false }
         do {
             try batch?.move(fromOffsets: offsets, toOffset: destination, visible: rows)
             notice = ""
-        } catch { notice = error.localizedDescription }
+            return true
+        } catch {
+            notice = error.localizedDescription
+            return false
+        }
     }
 
     private func save() {
@@ -479,6 +601,7 @@ struct ShortcutButtonEditor: View {
     }
 }
 
+#if os(macOS)
 /// Keep the grab area outside the editor button. List owns the drag and
 /// scrolling. A tap offers the same move without requiring a drag gesture.
 private struct ShortcutMoveHandle: View {
@@ -506,6 +629,8 @@ private struct ShortcutMoveHandle: View {
             }
     }
 }
+
+#endif
 
 struct ShortcutComposer: View {
     @Environment(\.colorScheme) private var scheme
@@ -550,6 +675,9 @@ struct ShortcutComposer: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    #if os(iOS)
+                    ShortcutIconPicker(selection: $draft.icon, palette: palette)
+                    #endif
                     HStack(spacing: 4) {
                         TextField("名称（选填）", text: $draft.name,
                                   prompt: Text(verbatim: draft.keys.isEmpty ? "名称（选填）" : draft.automaticTitle))
@@ -642,7 +770,16 @@ struct ShortcutComposer: View {
                     draft.toggle(key)
                     notice = ""
                 } label: {
-                    Text(verbatim: label)
+                    HStack(spacing: 5) {
+                        #if os(iOS)
+                        if let icon = ShortcutIcon.keycap(key) {
+                            icon.glyph()
+                            if icon == .tab || icon == .enter { Text(icon.title) }
+                        } else { Text(verbatim: label) }
+                        #else
+                        Text(verbatim: label)
+                        #endif
+                    }
                         .font(.callout.weight(.medium)).lineLimit(1).minimumScaleFactor(0.72)
                         .padding(.horizontal, 2)
                         .frame(maxWidth: .infinity, minHeight: 44)

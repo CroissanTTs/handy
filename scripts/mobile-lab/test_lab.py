@@ -1526,19 +1526,22 @@ class Measurements(unittest.TestCase):
         client['platform'] = 'macos'
         client['displayPause'] = True
         client['returnUS'] = {key: [100, 1000, 1200] for key in ('approval', 'opening', 'overlay', 'foreground', 'tab')}
+        client['returnUS']['overlay'] = [100, 0, 102]
         client['focusUS'] = 220
         for changes in (dict(returnUS={}), dict(focusUS=True), dict(focusUS=-1),
+                        dict(returnUS=dict(client['returnUS'], overlay=[100, 1200, 1400])),
                         dict(returnUS=dict(client['returnUS'], tab=[100, 1200, 1000])),
                         dict(returnUS=dict(client['returnUS'], opening=[100, 1000, -1])),
                         dict(returnUS=dict(client['returnUS'], foreground=[100, 1000, False]))):
             with self.assertRaises(ValueError):
                 check_evidence('phone', host, dict(client, **changes), 7)
-        for changes in (dict(pauses=2, resumes=2), dict(pauses=5, resumes=5), dict(resumes=1), dict(paused_samples=1)):
+        for changes in (dict(pauses=1, resumes=1), dict(pauses=4, resumes=4), dict(resumes=1), dict(paused_samples=1)):
             with self.assertRaises(ValueError):
                 check_evidence('phone', dict(host, **changes), client, 7)
         with self.assertRaises(ValueError):
             check_evidence('phone', host, dict(client, displayPause=False), 7)
         check_evidence('phone', host, client, 7)
+        check_evidence('phone', dict(host, pauses=2, resumes=2), client, 7)
         parked = dict(client, returnUS=dict(client['returnUS'], suspended=[130, 900, 1100]))
         live = dict(host, pauses=4, resumes=4)
         cold = dict(live, streams=4, resumes=3)

@@ -201,6 +201,7 @@ struct MobileShortcutPanel: View {
             let rows = (page.panelKeys.count + columns - 1) / columns
             let panelHeight = keys ? CGFloat(max(392, 216 + 48 * rows + (large ? 48 : 0))) :
                 (large || !favorites.isEmpty ? 392 : (mac ? 194 : 256))
+            let height = min(panelHeight, max(0, area.size.height - 16))
             VStack(spacing: 6) {
                 HStack(spacing: 4) {
                     section("常用", selected: !keys) { selectKeys(false) }
@@ -222,7 +223,7 @@ struct MobileShortcutPanel: View {
                         keyGrid(columns: columns, large: large)
                     } else {
                         commonGrid(columns: large ? 1 : (width < 280 || textSize > .extraLarge ? 2 : 3),
-                                   favorites: favorites)
+                                   favorites: favorites, available: height - 66)
                         if !mac { explorerButton.padding(.top, 6) }
                     }
                 }
@@ -230,7 +231,7 @@ struct MobileShortcutPanel: View {
             }
             .padding(8)
             .buttonStyle(.plain)
-            .frame(width: width, height: min(panelHeight, max(0, area.size.height - 16)))
+            .frame(width: width, height: height)
             .handyPanel(16)
             .padding(8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -256,41 +257,67 @@ struct MobileShortcutPanel: View {
         keys = next
     }
 
-    private func commonGrid(columns: Int, favorites: [SavedShortcut]) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
-            ForEach(favorites) { item in
-                let available = item.available(legacyMac: remote.features?.legacyMacKeyboard == true)
-                Button { remote.sendSavedShortcut(item, generation: generation) } label: {
-                    VStack(spacing: 2) {
-                        Text(verbatim: item.title).font(.callout.weight(.semibold))
-                        if !available { Text("当前连接不支持").font(.caption) }
-                        else if !item.name.isEmpty, let mapping = item.mappingDetail {
-                            Text(verbatim: mapping).font(.caption)
-                        }
+    private func favorite(_ item: SavedShortcut, compact: Bool) -> some View {
+        let available = item.available(legacyMac: remote.features?.legacyMacKeyboard == true)
+        return Button { remote.sendSavedShortcut(item, generation: generation) } label: {
+            VStack(spacing: 2) {
+                ShortcutBarLabel(item: item)
+                if !compact {
+                    if !available { Text("当前连接不支持").font(.caption) }
+                    else if !item.name.isEmpty, let mapping = item.mappingDetail {
+                        Text(verbatim: mapping).font(.caption)
                     }
-                    .lineLimit(2).minimumScaleFactor(0.8)
-                    .frame(maxWidth: .infinity, minHeight: 54)
-                    .background(palette.tint, in: RoundedRectangle(cornerRadius: 10))
-                    .contentShape(Rectangle())
                 }
-                .disabled(!available)
-                .accessibilityHint(available ? "发送自定义快捷键" : "当前连接不支持")
             }
-            ForEach(RemoteShortcut.common(mac: mac)) { item in
-                Button { remote.sendShortcut(item.keys, generation: generation) } label: {
-                    VStack(spacing: 2) {
-                        Text(verbatim: item.title).font(.callout.weight(.semibold))
-                        Text(verbatim: item.hint).font(.caption.monospaced()).foregroundStyle(palette.muted)
+            .lineLimit(2).minimumScaleFactor(0.8)
+            .padding(.horizontal, compact ? 12 : 0)
+            .frame(minWidth: compact ? 64 : 0, maxWidth: .infinity, minHeight: compact ? 44 : 54)
+            .background(palette.tint, in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
+        }
+        .disabled(!available)
+        .accessibilityHint(available ? "发送自定义快捷键" : "当前连接不支持")
+    }
+
+    private func commonGrid(columns: Int, favorites: [SavedShortcut], available: CGFloat) -> some View {
+        let rows = (favorites.count + columns - 1) / columns
+        // Reserve a complete row for remote copy and paste. The compact
+        // shelf scrolls independently, in the same order as the bottom bar.
+        let compact = rows > 0 && CGFloat(rows * 60 + 54) > available
+        return VStack(spacing: 6) {
+            if compact {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(favorites) { favorite($0, compact: true) }
                     }
-                    .lineLimit(2).minimumScaleFactor(0.8)
-                    .frame(maxWidth: .infinity, minHeight: 54)
-                    .background(palette.muted.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
-                    .contentShape(Rectangle())
                 }
-                .accessibilityLabel(Text(verbatim: item.title + " " + item.hint))
-                .accessibilityIdentifier("shortcut." + item.id)
-                .measuredForLayoutCheck("shortcut." + item.id)
+                .frame(height: 44)
+                .measuredForLayoutCheck("shortcut.shelf")
             }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
+                if !compact {
+                    ForEach(favorites) { favorite($0, compact: false) }
+                }
+                commonActions
+            }
+        }
+    }
+
+    private var commonActions: some View {
+        ForEach(RemoteShortcut.common(mac: mac)) { item in
+            Button { remote.sendShortcut(item.keys, generation: generation) } label: {
+                VStack(spacing: 2) {
+                    Text(verbatim: item.title).font(.callout.weight(.semibold))
+                    Text(verbatim: item.hint).font(.caption.monospaced()).foregroundStyle(palette.muted)
+                }
+                .lineLimit(2).minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, minHeight: 54)
+                .background(palette.muted.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel(Text(verbatim: item.title + " " + item.hint))
+            .accessibilityIdentifier("shortcut." + item.id)
+            .measuredForLayoutCheck("shortcut." + item.id)
         }
     }
 

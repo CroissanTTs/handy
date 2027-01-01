@@ -21,6 +21,9 @@ struct TouchFixture: App {
         if CommandLine.arguments.contains("--fresh-buttons") {
             UserDefaults.standard.removeObject(forKey: "handy.shortcutButtons.v1")
         }
+        if CommandLine.arguments.contains("--empty-buttons") {
+            UserDefaults.standard.set(Data("[]".utf8), forKey: "handy.shortcutButtons.v1")
+        }
         if CommandLine.arguments.contains("--sample-shortcuts") {
             // Interleaved storage catches sorting the global array by platform-local indices.
             let items = [
@@ -45,6 +48,8 @@ struct TouchFixture: App {
         WindowGroup {
             if CommandLine.arguments.contains("--directory") {
                 Home(preferences: Self.directory).environment(\.tabletSamples, Self.samples)
+            } else if CommandLine.arguments.contains("--session-picker") {
+                SessionPickerFixture()
             } else if CommandLine.arguments.contains("--setup") {
                 Home()
             } else if CommandLine.arguments.contains("--files") {
@@ -60,6 +65,42 @@ struct TouchFixture: App {
                 TouchCounters().modifier(DragObserver())
             }
         }
+    }
+}
+
+/// Anchor the production popover at the corner, with local links only.
+@MainActor
+private struct SessionPickerFixture: View {
+    @State private var open = false
+    @StateObject private var workspace: ControllerWorkspace = {
+        let defaults = UserDefaults(suiteName: "Handy.Touch.Picker")!
+        let desk = ControllerWorkspace(initial: Remote(preferences: defaults))
+        let count = CommandLine.arguments.contains("--six-tabs") ? 6 :
+            (CommandLine.arguments.contains("--three-tabs") ? 3 : 2)
+        for index in 0..<count {
+            let remote = desk.current.remote
+            remote.attachFixture(TouchInputRecorder(), host: "device\(index).invalid")
+            remote.mode = .desktop
+            remote.features = try? PCFeatures(platform: "windows", capabilities: ["input", "display-pause-v1"])
+            remote.busy = true
+            remote.ready = true
+            desk.showDevices()
+        }
+        if let first = desk.tabs.first { desk.select(first.id) }
+        return desk
+    }()
+
+    var body: some View {
+        Button { open = true } label: {
+            Label("切换电脑", systemImage: "rectangle.on.rectangle")
+                .labelStyle(.iconOnly).frame(width: 56, height: 48)
+        }
+        .accessibilityIdentifier("desktop.sessions")
+        .popover(isPresented: $open) {
+            TabletSessionPicker(workspace: workspace) { open = false }
+        }
+        .padding(.leading, 60).padding(.top, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
@@ -205,6 +246,19 @@ private final class TouchInputRecorder: DesktopInputLink, ObservableObject {
     func resumeInput() {}
     private var parked = false
     @Published var returns = 0
+    private var coveredAt: TimeInterval?
+    @Published private(set) var coveredSeconds: TimeInterval = 0
+    @Published private(set) var overlayCount = 0
+    func setSystemOverlay(_ covered: Bool) {
+        guard CommandLine.arguments.contains("--notification-center") else { return }
+        if covered {
+            coveredAt = ProcessInfo.processInfo.systemUptime
+        } else if let start = coveredAt {
+            coveredSeconds = ProcessInfo.processInfo.systemUptime - start
+            overlayCount += 1
+            coveredAt = nil
+        }
+    }
     func enterBackground() { parked = true }
     func enterForeground() {
         if parked { returns += 1 }
@@ -219,6 +273,11 @@ private struct RateFixture: View {
     @StateObject private var remote: Remote = {
         let defaults = UserDefaults(suiteName: "Handy.Touch.Fixture")!
         defaults.removeObject(forKey: "mobilePointing")
+        if CommandLine.arguments.contains("--keyboard-touch") {
+            defaults.set(true, forKey: MobileInputPreferences.keyboardTouch)
+        } else {
+            defaults.removeObject(forKey: MobileInputPreferences.keyboardTouch)
+        }
         return Remote(preferences: defaults)
     }()
     @StateObject private var sink = TouchInputRecorder()
@@ -282,18 +341,24 @@ private struct RateFixture: View {
                 Text("OK").accessibilityIdentifier("fixture.textAccepted").allowsHitTesting(false)
             }
         }.onAppear {
-            remote.attachFixture(sink)
+            let notifications = CommandLine.arguments.contains("--notification-center")
+            if notifications {
+                remote.attachPairedFixture(sink, host: "192.0.2.26", pin: String(repeating: "26", count: 32))
+            } else {
+                remote.attachFixture(sink)
+            }
             remote.floatingControls = !CommandLine.arguments.contains("--top-tools")
             if CommandLine.arguments.contains("--tablet-keys") {
                 workspace = ControllerWorkspace(initial: remote)
-                if !CommandLine.arguments.contains("--keep-buttons") {
-                    UserDefaults.standard.removeObject(forKey: "handy.shortcutButtons.v1")
+                if !CommandLine.arguments.contains("--keep-buttons") && !CommandLine.arguments.contains("--fresh-buttons") {
+                    UserDefaults.standard.set(Data("[]".utf8), forKey: "handy.shortcutButtons.v1")
                 }
             }
             let controller = !mode.displays
             remote.mode = mode
             let mac = controller || CommandLine.arguments.contains("--mac-peer")
             var capabilities = controller ? ["input"] : ["input", "files-v1", "reconfigure", "h264"]
+            if notifications { capabilities.append("display-pause-v1") }
             if !mac && !controller { capabilities += ["display-mode", "viewport"] }
             if CommandLine.arguments.contains("--local-paste") {
                 capabilities.append("clipboard-v1")
@@ -335,6 +400,11 @@ private struct RateFixture: View {
         .overlay(alignment: .bottomTrailing) {
             if sink.returns != 0 {
                 Text(verbatim: "\(sink.returns)").accessibilityIdentifier("fixture.returns").allowsHitTesting(false)
+            } else if CommandLine.arguments.contains("--notification-center") {
+                HStack {
+                    Text(verbatim: "\(sink.overlayCount)").accessibilityIdentifier("fixture.overlayCount")
+                    Text(verbatim: "\(Int(sink.coveredSeconds * 1000))").accessibilityIdentifier("fixture.overlayMS")
+                }.allowsHitTesting(false)
             }
         }
     }

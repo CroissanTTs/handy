@@ -56,6 +56,7 @@ REVIEWED_015_RC37 = "25462bc78f71d5b7926fbdcc079a0fbdde70a277"
 REVIEWED_015_RC38 = "8b882c861baacb807a3a0d91f9fdf4a2b4fae6fb"
 REVIEWED_015_RC40 = "7e2e6fa25ec5d787ecaed3f36a1add7b2236fa29"
 REVIEWED_015_RC41 = "103f8d186344376b3f4258682cb0a59c3c24bb1a"
+REVIEWED_015_RC42 = "8d14bcf36b6fe93d834b272762c8f3bfc70a51b1"
 REVIEWED_MENU_FIX = "71364838631e0af13cfa1a422ba46152e693df16"
 # Only explicitly reviewed pins can be selected, even if new RCs appear remotely.
 REVIEWED_HOSTS = {
@@ -79,6 +80,7 @@ REVIEWED_HOSTS = {
     38: (REVIEWED_015_RC38, "ordinary desktop only: Swift tabs, hidden mobile link and paste"),
     40: (REVIEWED_015_RC40, "ordinary desktop, protected Mac viewer, mobile link, paste, synthetic page changes and hidden mobile video"),
     41: (REVIEWED_015_RC41, "ordinary Swift tabs, shortcuts, protected Mac viewer or synthetic login refusal"),
+    42: (REVIEWED_015_RC42, "ordinary mobile link, foreground overlays and background resume"),
 }
 REVIEWED_015_DISPLAY_PHASE = "cfbee367b9953d2fc1c2904776246363d657d993"
 ROOT = Path(__file__).resolve().parents[1]
@@ -239,9 +241,9 @@ def main():
     parser.add_argument("--release-motion", action="store_true",
                         help="build the synthetic motion or video host with Swift release optimizations and one worker")
     parser.add_argument("--low-load-interop", action="store_true",
-                        help="use one video worker in the private RC 20–32 desktop/mobile or RC 38/40 mobile fixture")
+                        help="use one video worker in the private RC 20–32 desktop/mobile or RC 38/40/42 mobile fixture")
     parser.add_argument("--return-timing", action="store_true",
-                        help="time RC 38/40 ordinary mobile resume without the artificial 120 ms input delay")
+                        help="time RC 38/40/42 ordinary mobile resume without the artificial 120 ms input delay")
     parser.add_argument("--paste-only", action="store_true",
                         help="exercise native and mobile Paste against the in-memory 0.15 RC 19–35/37 receiver")
     parser.add_argument("--paste-input", action="store_true",
@@ -276,6 +278,8 @@ def main():
                         help="measure a single PyAV import during the release onset idle interval")
     args = parser.parse_args()
     host_rc = args.host_rc or 0
+    if host_rc == 42 and not (args.rc15_link and args.low_load_interop and not args.paste_only):
+        parser.error("--rc15-42 requires --rc15-link --low-load-interop without --paste-only")
     if host_rc == 41 and not (args.rc15 and args.sessions_only in ("keys", "lock", "login-guard", "swift")):
         parser.error("--rc15-41 requires --rc15 --sessions-only keys, lock, login-guard or swift")
     product_clipboard = host_rc in (33, 34, 35, 37) and args.sessions_only == "clipboard"
@@ -297,7 +301,7 @@ def main():
         parser.error("--trial-rolling-refresh needs RC 35 prepared automatic video and a local sink")
     viewer = host_rc in (33, 35, 37) and args.rc15 and args.sessions_only in ("motion", "onset", "video")
     switch_tabs = host_rc in (35, 37, 38, 40, 41) and args.rc15 and args.sessions_only == "swift"
-    ordinary_link = host_rc in (38, 40) and args.rc15_link and args.low_load_interop
+    ordinary_link = host_rc in (38, 40, 42) and args.rc15_link and args.low_load_interop
     page_shift = host_rc == 40 and args.rc15 and args.sessions_only == "scroll"
     # Windows is only the viewer here. The Swift host is an in-memory test
     # with a loopback listener, no system login and no restart capability.
@@ -306,7 +310,7 @@ def main():
     if login_guard and not (host_rc in (40, 41) and args.rc15):
         parser.error("--sessions-only login-guard requires --rc15 with --rc15-40 or --rc15-41")
     if args.return_timing and (not ordinary_link or args.paste_only):
-        parser.error("--return-timing requires RC 38/40 --rc15-link --low-load-interop without --paste-only")
+        parser.error("--return-timing requires RC 38/40/42 --rc15-link --low-load-interop without --paste-only")
     shortcut_keys = args.sessions_only == "keys"
     if shortcut_keys and not (host_rc in (37, 41) and args.rc15):
         parser.error("--sessions-only keys requires --rc15 with --rc15-37 or --rc15-41")
@@ -327,7 +331,7 @@ def main():
     handoff_peer = host_rc in REVIEWED_HOSTS
     if args.low_load_interop and (not (args.rc15 or args.rc15_link) or not handoff_peer
                                  or args.input_only or args.sessions_only):
-        parser.error("--low-load-interop requires RC 20–32 desktop/mobile or the ordinary RC 38/40 mobile link")
+        parser.error("--low-load-interop requires RC 20–32 desktop/mobile or the ordinary RC 38/40/42 mobile link")
     full_keys = args.rc15_19 or handoff_peer
     caret_peer = args.rc15_17 or args.rc15_18 or full_keys
     pause_peer = args.rc15_12 or args.rc15_14 or args.rc15_15 or args.rc15_16 or caret_peer
@@ -584,11 +588,11 @@ def main():
         from windows import office_server
 
         modules = [pc_synthetic_host, test_office_server, test_office_session_v3, office_server]
-        if reviewed in (REVIEWED_015_RC38, REVIEWED_015_RC40, REVIEWED_015_RC41):
+        if reviewed in (REVIEWED_015_RC38, REVIEWED_015_RC40, REVIEWED_015_RC41, REVIEWED_015_RC42):
             from windows import unattended
             modules.append(unattended)
             if office_server.OfficeReceiver.login_only is not False or office_server.OfficeReceiver.restart is not None:
-                raise RuntimeError("RC 38/40/41 tests require the ordinary synthetic desktop with no restart handler")
+                raise RuntimeError("RC 38/40/41/42 tests require the ordinary synthetic desktop with no restart handler")
         if local_files:
             from windows import file_permissions, file_grants, file_transfer
             modules.extend([file_permissions, file_grants, file_transfer])

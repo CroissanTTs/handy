@@ -16,8 +16,7 @@ struct KeyboardBarHandle: View {
         return Button {
             remote.setKeyboardDock(folded ? .bar : .collapsed, generation: generation)
         } label: {
-            Image(systemName: folded ? "chevron.right" : "chevron.left")
-                .font(.system(size: 16, weight: .semibold))
+            HandyGlyph(folded ? .pointRight : .pointLeft, size: 22)
                 .frame(width: 32, height: 32)
                 .foregroundStyle(palette.onAccent)
                 .background(palette.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -31,7 +30,7 @@ struct KeyboardBarHandle: View {
     }
 }
 
-/// Only the user's shortcuts for this host appear at the left. The computer
+/// Only shortcuts for this target system appear at the left. The computer
 /// keyboard and the native input method deliberately have separate lifetimes.
 struct DesktopKeyboardBar: View {
     @ObservedObject var remote: Remote
@@ -62,12 +61,13 @@ struct DesktopKeyboardBar: View {
                             guard prepareShortcut() else { return }
                             remote.sendKeyboardKey(item, generation: generation)
                         } label: {
-                            Text(verbatim: item.title).font(.system(size: 14, weight: .medium))
-                                .lineLimit(1).padding(.horizontal, 12).frame(minWidth: 40, minHeight: 32)
+                            ShortcutBarLabel(item: item)
+                                .padding(.horizontal, 12).frame(minWidth: 40, minHeight: 32)
                                 .foregroundStyle(palette.accent)
                                 .background(palette.tint, in: RoundedRectangle(cornerRadius: 9))
                                 .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                         }
+                        .accessibilityLabel(Text(verbatim: item.title))
                         .accessibilityIdentifier("desktop.savedKey")
                         .disabled(!item.available(legacyMac: remote.features?.legacyMacKeyboard == true))
                     }
@@ -76,20 +76,20 @@ struct DesktopKeyboardBar: View {
             }
             .frame(maxWidth: .infinity).frame(height: 44)
             .measuredForLayoutCheck("directField")
-            tool("快捷键设置", id: "directShortcuts", image: "slider.horizontal.3") {
+            tool("快捷键设置", id: "directShortcuts", icon: .shortcuts) {
                 remote.setKeyboardDock(.editing, generation: generation)
             }
             tool(computer ? "收起电脑键盘" : "打开电脑键盘", id: "virtualKeyboard",
-                 image: "keyboard", badge: true, active: computer) {
+                 icon: .virtualKeyboard, active: computer) {
                 remote.setKeyboardDock(computer ? .bar : .computer, generation: generation)
             }
-            tool("语音输入", id: "directVoice", image: "mic") {
+            tool("语音输入", id: "directVoice", icon: .voice) {
                 guard generation == remote.inputGeneration else { return }
                 if !parked && !remote.setKeyboardDock(.bar, generation: generation) { return }
                 remote.beginActions(at: .voice, generation: remote.inputGeneration)
             }
             tool(parked ? "弹出键盘" : "收起键盘", id: "directFinish",
-                 image: parked ? "keyboard" : "keyboard.chevron.compact.down", up: parked) {
+                 icon: parked ? .showKeyboard : .hideKeyboard) {
                 if parked { remote.beginDirectTyping(generation: generation) }
                 else { remote.setKeyboardDock(.bar, generation: generation) }
             }
@@ -100,25 +100,13 @@ struct DesktopKeyboardBar: View {
         .overlay(alignment: .top) { palette.border.frame(height: 0.5).allowsHitTesting(false) }
     }
 
-    private func tool(_ title: String, id: String, image: String, badge: Bool = false, up: Bool = false,
+    private func tool(_ title: String, id: String, icon: HandyControl,
                       active: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: image).font(.system(size: 18, weight: .medium))
+            HandyGlyph(icon, accent: active ? palette.onAccent : palette.accent)
                 .foregroundStyle(active ? palette.onAccent : palette.ink)
                 .frame(width: 36, height: 34)
                 .background(active ? palette.accent : .clear, in: RoundedRectangle(cornerRadius: 9))
-                .overlay(alignment: .bottomTrailing) {
-                    if badge || up {
-                        Group {
-                            if up { Image(systemName: "chevron.up") }
-                            else { Text(verbatim: "V") }
-                        }
-                        .font(.system(size: 10, weight: .heavy))
-                        .foregroundStyle(active ? palette.accent : palette.onAccent)
-                        .frame(width: 15, height: 15)
-                        .background(active ? palette.surface : palette.accent, in: Circle())
-                    }
-                }
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel(Text(title)).accessibilityIdentifier("desktop." + id)

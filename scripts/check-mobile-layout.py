@@ -19,6 +19,7 @@ def main():
     suite.add_argument("--home-only", action="store_true", help="run the connection layouts only")
     suite.add_argument("--tablet-only", action="store_true", help="run the tablet session layouts only")
     suite.add_argument("--sessions-only", action="store_true", help="check device tabs and the desktop picker")
+    suite.add_argument("--shortcuts-only", action="store_true", help="check shortcut presets, reordering and editor layouts")
     suite.add_argument("--zoom-only", action="store_true", help="verify the local zoom panel in compatibility mode")
     suite.add_argument("--keyboard-headers-only", action="store_true", help="check iOS 15 and modern keyboard paste headers")
     suite.add_argument("--keys-only", action="store_true", help="measure the live shortcut keyboard only")
@@ -32,7 +33,7 @@ def main():
     args = parser.parse_args()
     if (args.paste_only or args.suspend_only) and not args.link:
         parser.error("--paste-only and --suspend-only require --link")
-    if args.link and (args.keyboard_headers_only or args.pointer_only or args.motion_only or args.sessions_only or args.zoom_only or args.home_only or args.tablet_only or args.keys_only
+    if args.link and (args.keyboard_headers_only or args.pointer_only or args.motion_only or args.sessions_only or args.shortcuts_only or args.zoom_only or args.home_only or args.tablet_only or args.keys_only
                       or args.names_only or args.appearance_only or args.home_samples):
         parser.error("run network and layout fixtures separately")
     if (args.pointer_only or args.motion_only or args.names_only or args.appearance_only) and args.home_samples:
@@ -62,6 +63,9 @@ def main():
             return
         if args.sessions_only:
             subprocess.run([binary, "--sessions-only", *command], check=True, timeout=40)
+            return
+        if args.shortcuts_only:
+            subprocess.run([binary, "--shortcuts-only", "--ios15-layout", *command], check=True, timeout=45)
             return
         if args.zoom_only:
             subprocess.run([binary, "--zoom-only", *command], check=True, timeout=25)

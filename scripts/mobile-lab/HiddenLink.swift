@@ -59,6 +59,7 @@ final class HiddenLink {
         resume()
         let sync = labClock()
         observe()
+        if key == "overlay", frame != start || interactive == nil { throw LabError.invalid }
         try await wait(key, 20) { interactive != nil }
         guard let frame, let interactive else { throw LabError.invalid }
         returnUS[key] = [sync, frame, interactive].map { Int(($0 - start) * 1_000_000) }
@@ -162,7 +163,8 @@ final class HiddenLink {
         remote.clipboardChanged()
         remote.routedPaste()
         guard remote.isParked, remote.ready, reads == 0, mirrored == 0,
-              remote.frame == nil, remote.pausedPicture != nil, !remote.canExchangeClipboard else { throw LabError.invalid }
+              remote.frame == nil, (remote.pausedPicture != nil) == (remote.features?.macOS == false),
+              !remote.canExchangeClipboard else { throw LabError.invalid }
         remote.sceneChanged(.active)
         try await wait("clipboard desktop resumed", 12) {
             remote.canExchangeClipboard && remote.frame != nil && remote.frame?.sequence != before
@@ -581,26 +583,29 @@ final class HiddenLink {
               !reopened.isParked, reopened.recovery == nil else { throw LabError.invalid }
         let pauses = reopened.features?.canPauseDisplay == true
         guard windows || pauses else { throw LabError.invalid }
-        let longRoute = reopened.routedInput
-        let lastActive = reopened.frame?.sequence
-        workspace.sceneChanged(.inactive)
-        if pauses {
-            try await wait("extended overlay", 4) { reopened.isParked }
-            try await Task.sleep(nanoseconds: 320_000_000)
-            guard reopened.frame == nil, reopened.pausedPicture?.zoom == savedView,
-                  !reopened.canInput else { throw LabError.invalid }
+        var parkedCorrectly: Bool {
+            reopened.frame == nil && (windows ? reopened.pausedPicture?.zoom == savedView : reopened.pausedPicture == nil)
         }
+        let longRoute = reopened.routedInput
+        step = "reading notifications"
+        workspace.sceneChanged(.inactive)
+        try await Task.sleep(nanoseconds: 3_000_000_000)
+        let coveredRoute = reopened.routedInput
+        reopened.input(.text("blocked under notifications"))
+        guard !reopened.isParked, reopened.ready, reopened.frame != nil, reopened.pausedPicture == nil,
+              !reopened.beginDirectTyping(generation: reopened.inputGeneration) else { throw LabError.invalid }
         try await measureReturn("overlay", to: reopened) { workspace.sceneChanged(.active) }
         longRoute(.text("stale after long interruption"))
+        coveredRoute(.text("stale notification gesture"))
         guard reopened.pausedPicture == nil, reopened.desktopZoom == savedView,
-              reopened.recovery == nil, !pauses || reopened.frame?.sequence != lastActive else { throw LabError.invalid }
+              reopened.recovery == nil, reopened.canInput else { throw LabError.invalid }
         let parkedRoute = reopened.routedInput
         let last = reopened.frame?.sequence
         workspace.sceneChanged(.inactive)
         workspace.sceneChanged(.background)
         try await Task.sleep(nanoseconds: 320_000_000)
         guard reopened.isParked, !reopened.canInput, reopened.busy,
-              !pauses || (reopened.frame == nil && reopened.pausedPicture?.zoom == savedView) else {
+              !pauses || parkedCorrectly else {
             throw LabError.invalid
         }
         workspace.sceneChanged(.inactive)
@@ -633,8 +638,7 @@ final class HiddenLink {
             workspace.sceneChanged(.inactive)
             workspace.sceneChanged(.background)
             try await Task.sleep(nanoseconds: 450_000_000)
-            guard pauses, reopened.isParked, reopened.frame == nil, !reopened.canInput,
-                  reopened.pausedPicture?.zoom == savedView else { throw LabError.invalid }
+            guard pauses, reopened.isParked, !reopened.canInput, parkedCorrectly else { throw LabError.invalid }
             try Data().write(to: folder.appendingPathComponent("leave"), options: .atomic)
             try await wait("suspended", 48) {
                 FileManager.default.fileExists(atPath: folder.appendingPathComponent("continued").path)

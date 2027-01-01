@@ -30,6 +30,8 @@ def return_times(client, *, suspended=0):
         if (type(row) is not list or len(row) != 3 or not all(map(valid, row))
                 or row[2] < max(row[:2])):
             raise ValueError('invalid desktop return ordering')
+        if key == 'overlay' and row[1] != 0:
+            raise ValueError('notification return waited for another picture')
         rows.append(key + '=' + '/'.join(f'{n / 1000:.2f}' for n in row))
     return f'Return ms (synchronous/frame/input) focus={focus / 1000:.2f} ' + ' '.join(rows)
 
@@ -43,7 +45,9 @@ def check_evidence(shape, host, client, transports, platform='macos', *, suspend
     counts = dict(reviews=1, pairs=1, streams=3+expired, texts=3, clicks=3, incorrect=0)
     if platform == 'macos':
         count = host.get('pauses')
-        expected = (4, 5) if suspended else (3, 4)
+        # Background and tab switch each pause once. Opening can negotiate
+        # before activation. Reading notifications must not add a pause.
+        expected = (3, 4) if suspended else (2, 3)
         if (type(count) is not int or count not in expected or host.get('resumes') != count-expired
                 or host.get('paused_samples') != 0 or client.get('displayPause') is not True):
             raise ValueError('missing pause or capture continued while parked')

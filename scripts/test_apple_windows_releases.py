@@ -88,6 +88,12 @@ def test_apple101_pins_the_reviewed_rc41_endpoints(monkeypatch, mode):
     assert (os.environ.get('HANDY_PC_RC37_KEYS') == '1') == (mode == 'keys')
 
 
+@pytest.mark.parametrize('flags', [[], ['--return-timing']])
+def test_apple102_mobile_resume_uses_the_reviewed_rc42_desktop(monkeypatch, flags):
+    args = ['--rc15-link', '--rc15-42', '--low-load-interop', *flags]
+    assert select(monkeypatch, args) == '8d14bcf36b6fe93d834b272762c8f3bfc70a51b1'
+
+
 @pytest.mark.parametrize('rc', [32, 33, 34, 35, 37, 38, 40])
 @pytest.mark.parametrize('flags', [[], ['--paste-input']])
 def test_isolated_paste_selects_reviewed_source(monkeypatch, rc, flags):
@@ -326,6 +332,10 @@ def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, rc, sour
     ['--rc15', '--rc15-41', '--sessions-only', 'scroll'],
     ['--rc15-link', '--rc15-41', '--low-load-interop'],
     ['--rc15-link', '--rc15-41', '--paste-only'],
+    ['--rc15-link', '--rc15-42'],
+    ['--rc15-link', '--rc15-42', '--low-load-interop', '--paste-only'],
+    ['--rc15', '--rc15-42', '--sessions-only', 'swift'],
+    ['--rc15', '--rc15-42', '--low-load-interop'],
     ['--rc15', '--rc15-38', '--sessions-only', 'scroll'],
     ['--rc15-video-mobile', 'LAB', 'auto', '--rc15-40', '--prepared-motion'],
     ['--rc15-video-mobile', 'LAB', 'auto', '--rc15-40', '--prepared-motion', '--hidden-phone', '--hidden-pad'],

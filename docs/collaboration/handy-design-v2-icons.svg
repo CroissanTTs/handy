@@ -1,0 +1,150 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="432" viewBox="0 0 720 432">
+  <title>Handy · 移动端控制图标</title>
+  <desc>24 × 24. Use currentColor for the outline and --accent for the detail. Each symbol is a separate icon.</desc>
+  <defs>
+    <symbol id="picture" viewBox="0 0 24 24">
+      <path fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" d="M22 10.15L22 14.1C22 15.757 20.657 17.1 19 17.1L5 17.1C3.343 17.1 2 15.757 2 14.1L2 6.2C2 4.543 3.343 3.2 5 3.2L19 3.2C20.657 3.2 22 4.543 22 6.2ZM12 17.1L12 20.8M7.6 20.8L16.4 20.8"/>
+      <path fill="var(--accent,currentColor)" fill-rule="nonzero" d="M5.1 10.6L5.1 13.2C5.1 13.697 5.503 14.1 6 14.1L9.4 14.1C9.897 14.1 10.3 13.697 10.3 13.2C10.3 12.703 9.897 12.3 9.4 12.3L6 12.3L6.9 13.2L6.9 10.6C6.9 10.103 6.497 9.7 6 9.7C5.503 9.7 5.1 10.103 5.1 10.6ZM14.6 8L18 8L17.1 7.1L17.1 9.7C17.1 10.197 17.503 10.6 18 10.6C18.497 10.6 18.9 10.197 18.9 9.7L18.9 7.1C18.9 6.603 18.497 6.2 18 6.2L14.6 6.2C14.103 6.2 13.7 6.603 13.7 7.1C13.7 7.597 14.103 8 14.6 8Z"/>
+    </symbol>
+    <symbol id="mouse" viewBox="0 0 24 24">
+      <path fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" d="M18.9 12L18.9 15.1C18.9 18.911 15.811 22 12 22L12 22C8.189 22 5.1 18.911 5.1 15.1L5.1 8.9C5.1 5.089 8.189 2 12 2L12 2C15.811 2 18.9 5.089 18.9 8.9ZM5.2 10.3L8.3 11.1M15.7 11.1L18.8 10.3"/>
+      <path fill="var(--accent,currentColor)" fill-rule="nonzero" d="M13.25 8.325L13.25 9.75C13.25 10.44 12.69 11 12 11L12 11C11.31 11 10.75 10.44 10.75 9.75L10.75 6.9C10.75 6.21 11.31 5.65 12 5.65L12 5.65C12.69 5.65 13.25 6.21 13.25 6.9Z"/>
+    </symbol>
+    <symbol id="input" viewBox="0 0 24 24">
+      <path fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" d="M22.4 12L22.4 16.1C22.4 17.978 20.878 19.5 19 19.5L5 19.5C3.122 19.5 1.6 17.978 1.6 16.1L1.6 7.9C1.6 6.022 3.122 4.5 5 4.5L19 4.5C20.878 4.5 22.4 6.022 22.4 7.9Z"/>
+      <path fill="currentColor" d="M6.9 8.5L6.9 8.76C6.9 9.113 6.613 9.4 6.26 9.4L5.54 9.4C5.187 9.4 4.9 9.113 4.9 8.76L4.9 8.24C4.9 7.887 5.187 7.6 5.54 7.6L6.26 7.6C6.613 7.6 6.9 7.887 6.9 8.24ZM11 8.5L11 8.76C11 9.113 10.713 9.4 10.36 9.4L9.64 9.4C9.287 9.4 9 9.113 9 8.76L9 8.24C9 7.887 9.287 7.6 9.64 7.6L10.36 7.6C10.713 7.6 11 7.887 11 8.24ZM15.1 8.5L15.1 8.76C15.1 9.113 14.813 9.4 14.46 9.4L13.74 9.4C13.387 9.4 13.1 9.113 13.1 8.76L13.1 8.24C13.1 7.887 13.387 7.6 13.74 7.6L14.46 7.6C14.813 7.6 15.1 7.887 15.1 8.24ZM19.2 8.5L19.2 8.76C19.2 9.113 18.913 9.4 18.56 9.4L17.84 9.4C17.487 9.4 17.2 9.113 17.2 8.76L17.2 8.24C17.2 7.887 17.487 7.6 17.84 7.6L18.56 7.6C18.913 7.6 19.2 7.887 19.2 8.24ZM6.9 12.1L6.9 12.36C6.9 12.713 6.613 13 6.26 13L5.54 13C5.187 13 4.9 12.713 4.9 12.36L4.9 11.84C4.9 11.487 5.187 11.2 5.54 11.2L6.26 11.2C6.613 11.2 6.9 11.487 6.9 11.84ZM11 12.1L11 12.36C11 12.713 10.713 13 10.36 13L9.64 13C9.287 13 9 12.713 9 12.36L9 11.84C9 11.487 9.287 11.2 9.64 11.2L10.36 11.2C10.713 11.2 11 11.487 11 11.84ZM15.1 12.1L15.1 12.36C15.1 12.713 14.813 13 14.46 13L13.74 13C13.387 13 13.1 12.713 13.1 12.36L13.1 11.84C13.1 11.487 13.387 11.2 13.74 11.2L14.46 11.2C14.813 11.2 15.1 11.487 15.1 11.84ZM19.2 12.1L19.2 12.36C19.2 12.713 18.913 13 18.56 13L17.84 13C17.487 13 17.2 12.713 17.2 12.36L17.2 11.84C17.2 11.487 17.487 11.2 17.84 11.2L18.56 11.2C18.913 11.2 19.2 11.487 19.2 11.84Z"/>
+      <path fill="var(--accent,currentColor)" fill-rule="nonzero" d="M16.9 15.75L16.9 15.75C16.9 16.275 16.475 16.7 15.95 16.7L8.05 16.7C7.525 16.7 7.1 16.275 7.1 15.75L7.1 15.75C7.1 15.225 7.525 14.8 8.05 14.8L15.95 14.8C16.475 14.8 16.9 15.225 16.9 15.75Z"/>
+    </symbol>
+    <symbol id="shortcuts" viewBox="0 0 24 24">
+      <path fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" d="M8.2 19.3L6 19.3Q2.5 19.3 2.5 15.8L2.5 6.3Q2.5 2.8 6 2.8L15.2 2.8Q18.7 2.8 18.7 6.3M6.4 13.4L11.9 7.9M7.5 7.9L11.9 7.9L11.9 12.3"/>
+      <path fill="var(--accent,currentColor)" fill-rule="nonzero" d="M10.6 21.5L11.5 17.5L18.1 10.9L21.2 14L14.6 20.6ZM19.2 9.8L20.1 8.9Q20.8 8.2 21.5 8.9L23.2 10.6Q23.9 11.3 23.2 12L22.3 12.9Z"/>
+    </symbol>
+    <symbol id="virtualKeyboard" viewBox="0 0 24 24">
+      <path fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" d="M9.4 17.2L5 17.2Q1.7 17.2 1.7 13.9L1.7 6.5Q1.7 3.2 5 3.2L17.7 3.2Q21 3.2 21 6.5L21 7.5"/>
+      <path fill="currentColor" d="M6.8 7.2L6.8 7.46C6.8 7.813 6.513 8.1 6.16 8.1L5.44 8.1C5.087 8.1 4.8 7.813 4.8 7.46L4.8 6.94C4.8 6.587 5.087 6.3 5.44 6.3L6.16 6.3C6.513 6.3 6.8 6.587 6.8 6.94ZM10.55 7.2L10.55 7.46C10.55 7.813 10.263 8.1 9.91 8.1L9.19 8.1C8.837 8.1 8.55 7.813 8.55 7.46L8.55 6.94C8.55 6.587 8.837 6.3 9.19 6.3L9.91 6.3C10.263 6.3 10.55 6.587 10.55 6.94ZM14.3 7.2L14.3 7.46C14.3 7.813 14.013 8.1 13.66 8.1L12.94 8.1C12.587 8.1 12.3 7.813 12.3 7.46L12.3 6.94C12.3 6.587 12.587 6.3 12.94 6.3L13.66 6.3C14.013 6.3 14.3 6.587 14.3 6.94ZM18.05 7.2L18.05 7.46C18.05 7.813 17.763 8.1 17.41 8.1L16.69 8.1C16.337 8.1 16.05 7.813 16.05 7.46L16.05 6.94C16.05 6.587 16.337 6.3 16.69 6.3L17.41 6.3C17.763 6.3 18.05 6.587 18.05 6.94ZM6.8 11.1L6.8 11.36C6.8 11.713 6.513 12 6.16 12L5.44 12C5.087 12 4.8 11.713 4.8 11.36L4.8 10.84C4.8 10.487 5.087 10.2 5.44 10.2L6.16 10.2C6.513 10.2 6.8 10.487 6.8 10.84ZM10.55 11.1L10.55 11.36C10.55 11.713 10.263 12 9.91 12L9.19 12C8.837 12 8.55 11.713 8.55 11.36L8.55 10.84C8.55 10.487 8.837 10.2 9.19 10.2L9.91 10.2C10.263 10.2 10.55 10.487 10.55 10.84Z"/>
+      <path fill="var(--accent,currentColor)" fill-rule="evenodd" d="M23.5 15.75L23.5 18.3C23.5 20.067 22.067 21.5 20.3 21.5L15.2 21.5C13.433 21.5 12 20.067 12 18.3L12 13.2C12 11.433 13.433 10 15.2 10L20.3 10C22.067 10 23.5 11.433 23.5 13.2ZM14.5 13.55C13.95 12.42 15.57 11.67 16.1 12.8L17.75 16.48L19.4 12.8C19.93 11.67 21.55 12.42 21 13.55L18.6 18.78Q17.75 20.3 16.9 18.78Z"/>
+    </symbol>
+    <symbol id="voice" viewBox="0 0 24 24">
+      <path fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" d="M15.8 8.35L15.8 11C15.8 13.099 14.099 14.8 12 14.8L12 14.8C9.901 14.8 8.2 13.099 8.2 11L8.2 5.7C8.2 3.601 9.901 1.9 12 1.9L12 1.9C14.099 1.9 15.8 3.601 15.8 5.7ZM4.5 10.9C4.5 20.9 19.5 20.9 19.5 10.9M12 18.5L12 21.9"/>
+      <path fill="var(--accent,currentColor)" fill-rule="nonzero" d="M13 7.425L13 8.75C13 9.302 12.552 9.75 12 9.75L12 9.75C11.448 9.75 11 9.302 11 8.75L11 6.1C11 5.548 11.448 5.1 12 5.1L12 5.1C12.552 5.1 13 5.548 13 6.1Z"/>
+    </symbol>
+    <symbol id="hideKeyboard" viewBox="0 0 24 24">
+      <path fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" d="M22.2 8.75L22.2 11.9C22.2 13.557 20.857 14.9 19.2 14.9L4.8 14.9C3.143 14.9 1.8 13.557 1.8 11.9L1.8 5.6C1.8 3.943 3.143 2.6 4.8 2.6L19.2 2.6C20.857 2.6 22.2 3.943 22.2 5.6Z"/>
+      <path fill="currentColor" d="M6.9 6.9L6.9 7.16C6.9 7.513 6.613 7.8 6.26 7.8L5.54 7.8C5.187 7.8 4.9 7.513 4.9 7.16L4.9 6.64C4.9 6.287 5.187 6 5.54 6L6.26 6C6.613 6 6.9 6.287 6.9 6.64ZM11 6.9L11 7.16C11 7.513 10.713 7.8 10.36 7.8L9.64 7.8C9.287 7.8 9 7.513 9 7.16L9 6.64C9 6.287 9.287 6 9.64 6L10.36 6C10.713 6 11 6.287 11 6.64ZM15.1 6.9L15.1 7.16C15.1 7.513 14.813 7.8 14.46 7.8L13.74 7.8C13.387 7.8 13.1 7.513 13.1 7.16L13.1 6.64C13.1 6.287 13.387 6 13.74 6L14.46 6C14.813 6 15.1 6.287 15.1 6.64ZM19.2 6.9L19.2 7.16C19.2 7.513 18.913 7.8 18.56 7.8L17.84 7.8C17.487 7.8 17.2 7.513 17.2 7.16L17.2 6.64C17.2 6.287 17.487 6 17.84 6L18.56 6C18.913 6 19.2 6.287 19.2 6.64ZM16.9 10.925L16.9 10.95C16.9 11.447 16.497 11.85 16 11.85L8 11.85C7.503 11.85 7.1 11.447 7.1 10.95L7.1 10.9C7.1 10.403 7.503 10 8 10L16 10C16.497 10 16.9 10.403 16.9 10.9Z"/>
+      <path fill="var(--accent,currentColor)" fill-rule="nonzero" d="M7.316 19.029L11.316 22.329C11.713 22.657 12.287 22.657 12.684 22.329L16.684 19.029C17.142 18.651 17.207 17.974 16.829 17.516C16.451 17.058 15.774 16.993 15.316 17.371L11.316 20.671L12.684 20.671L8.684 17.371C8.226 16.993 7.549 17.058 7.171 17.516C6.793 17.974 6.858 18.651 7.316 19.029Z"/>
+    </symbol>
+    <symbol id="showKeyboard" viewBox="0 0 24 24">
+      <path fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" d="M22.2 8.75L22.2 11.9C22.2 13.557 20.857 14.9 19.2 14.9L4.8 14.9C3.143 14.9 1.8 13.557 1.8 11.9L1.8 5.6C1.8 3.943 3.143 2.6 4.8 2.6L19.2 2.6C20.857 2.6 22.2 3.943 22.2 5.6Z"/>
+      <path fill="currentColor" d="M6.9 6.9L6.9 7.16C6.9 7.513 6.613 7.8 6.26 7.8L5.54 7.8C5.187 7.8 4.9 7.513 4.9 7.16L4.9 6.64C4.9 6.287 5.187 6 5.54 6L6.26 6C6.613 6 6.9 6.287 6.9 6.64ZM11 6.9L11 7.16C11 7.513 10.713 7.8 10.36 7.8L9.64 7.8C9.287 7.8 9 7.513 9 7.16L9 6.64C9 6.287 9.287 6 9.64 6L10.36 6C10.713 6 11 6.287 11 6.64ZM15.1 6.9L15.1 7.16C15.1 7.513 14.813 7.8 14.46 7.8L13.74 7.8C13.387 7.8 13.1 7.513 13.1 7.16L13.1 6.64C13.1 6.287 13.387 6 13.74 6L14.46 6C14.813 6 15.1 6.287 15.1 6.64ZM19.2 6.9L19.2 7.16C19.2 7.513 18.913 7.8 18.56 7.8L17.84 7.8C17.487 7.8 17.2 7.513 17.2 7.16L17.2 6.64C17.2 6.287 17.487 6 17.84 6L18.56 6C18.913 6 19.2 6.287 19.2 6.64ZM16.9 10.925L16.9 10.95C16.9 11.447 16.497 11.85 16 11.85L8 11.85C7.503 11.85 7.1 11.447 7.1 10.95L7.1 10.9C7.1 10.403 7.503 10 8 10L16 10C16.497 10 16.9 10.403 16.9 10.9Z"/>
+      <path fill="var(--accent,currentColor)" fill-rule="nonzero" d="M8.684 22.329L12.684 19.029L11.316 19.029L15.316 22.329C15.774 22.707 16.451 22.642 16.829 22.184C17.207 21.726 17.142 21.049 16.684 20.671L12.684 17.371C12.287 17.043 11.713 17.043 11.316 17.371L7.316 20.671C6.858 21.049 6.793 21.726 7.171 22.184C7.549 22.642 8.226 22.707 8.684 22.329Z"/>
+    </symbol>
+    <symbol id="pointRight" viewBox="0 0 24 24">
+      <path fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" d="M9 5.5L15 12L9 18.5"/>
+    </symbol>
+    <symbol id="pointLeft" viewBox="0 0 24 24">
+      <path fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" d="M15 5.5L9 12L15 18.5"/>
+    </symbol>
+    <symbol id="search" viewBox="0 0 24 24">
+      <path fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" d="M17.3 9.95C17.3 14.009 14.009 17.3 9.95 17.3C5.891 17.3 2.6 14.009 2.6 9.95C2.6 5.891 5.891 2.6 9.95 2.6C14.009 2.6 17.3 5.891 17.3 9.95ZM15.3 15.3L21.3 21.3"/>
+      <path fill="var(--accent,currentColor)" fill-rule="nonzero" d="M9.95 5.6Q10.65 9.25 14.3 9.95Q10.65 10.65 9.95 14.3Q9.25 10.65 5.6 9.95Q9.25 9.25 9.95 5.6Z"/>
+    </symbol>
+    <symbol id="control" viewBox="0 0 24 24">
+      <path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M2.5 15.4L12 5.9L21.5 15.4L18.35 18.55L12 12.2L5.65 18.55Z"/>
+    </symbol>
+    <symbol id="copy" viewBox="0 0 24 24">
+      <path fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" d="M21 9.625L21 14.25C21 15.769 19.769 17 18.25 17L11 17C9.481 17 8.25 15.769 8.25 14.25L8.25 5C8.25 3.481 9.481 2.25 11 2.25L18.25 2.25C19.769 2.25 21 3.481 21 5ZM5.1 7.3Q3 7.8 3 10.1L3 18.9Q3 21.7 5.8 21.7L12.8 21.7Q15.1 21.7 15.6 19.8"/>
+      <path fill="var(--accent,currentColor)" fill-rule="nonzero" d="M17.6 7.425L17.6 7.43C17.6 7.938 17.188 8.35 16.68 8.35L12.52 8.35C12.012 8.35 11.6 7.938 11.6 7.43L11.6 7.42C11.6 6.912 12.012 6.5 12.52 6.5L16.68 6.5C17.188 6.5 17.6 6.912 17.6 7.42Z"/>
+    </symbol>
+    <symbol id="paste" viewBox="0 0 24 24">
+      <path fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" d="M15.85 4.3L15.85 5C15.85 5.939 15.089 6.7 14.15 6.7L9.85 6.7C8.911 6.7 8.15 5.939 8.15 5L8.15 3.6C8.15 2.661 8.911 1.9 9.85 1.9L14.15 1.9C15.089 1.9 15.85 2.661 15.85 3.6ZM8 4.2L7 4.2Q3.8 4.2 3.8 7.4L3.8 18.8Q3.8 22 7 22L17 22Q20.2 22 20.2 18.8L20.2 7.4Q20.2 4.2 17 4.2L16 4.2"/>
+      <path fill="var(--accent,currentColor)" fill-rule="nonzero" d="M16.1 11.95L16.1 11.95C16.1 12.475 15.675 12.9 15.15 12.9L8.85 12.9C8.325 12.9 7.9 12.475 7.9 11.95L7.9 11.95C7.9 11.425 8.325 11 8.85 11L15.15 11C15.675 11 16.1 11.425 16.1 11.95ZM13.5 16.25L13.5 16.25C13.5 16.775 13.075 17.2 12.55 17.2L8.85 17.2C8.325 17.2 7.9 16.775 7.9 16.25L7.9 16.25C7.9 15.725 8.325 15.3 8.85 15.3L12.55 15.3C13.075 15.3 13.5 15.725 13.5 16.25Z"/>
+    </symbol>
+    <symbol id="tab" viewBox="0 0 24 24">
+      <path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M2 9L11 9L11 4L19 12L11 20L11 15L2 15ZM22 4L22 20"/>
+    </symbol>
+    <symbol id="enter" viewBox="0 0 24 24">
+      <path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M2 14L9 7L9 11.5L16 11.5L16 3L21.5 3L21.5 16.5L9 16.5L9 21Z"/>
+    </symbol>
+    <symbol id="left" viewBox="0 0 24 24">
+      <path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M2 12L10 4L10 9L22 9L22 15L10 15L10 20Z"/>
+    </symbol>
+    <symbol id="right" viewBox="0 0 24 24">
+      <path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M22 12L14 4L14 9L2 9L2 15L14 15L14 20Z"/>
+    </symbol>
+    <symbol id="up" viewBox="0 0 24 24">
+      <path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M12 2L4 10L9 10L9 22L15 22L15 10L20 10Z"/>
+    </symbol>
+    <symbol id="down" viewBox="0 0 24 24">
+      <path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M12 22L4 14L9 14L9 2L15 2L15 14L20 14Z"/>
+    </symbol>
+  </defs>
+  <g color="#222321" style="--accent:#A94320" transform="translate(0 0)">
+    <rect width="720" height="144" fill="#FCFBF8"/>
+    <use href="#picture" x="18" y="18" width="36" height="36"/>
+    <use href="#mouse" x="90" y="18" width="36" height="36"/>
+    <use href="#input" x="162" y="18" width="36" height="36"/>
+    <use href="#shortcuts" x="234" y="18" width="36" height="36"/>
+    <use href="#virtualKeyboard" x="306" y="18" width="36" height="36"/>
+    <use href="#voice" x="378" y="18" width="36" height="36"/>
+    <use href="#hideKeyboard" x="450" y="18" width="36" height="36"/>
+    <use href="#showKeyboard" x="522" y="18" width="36" height="36"/>
+    <use href="#pointRight" x="594" y="18" width="36" height="36"/>
+    <use href="#pointLeft" x="666" y="18" width="36" height="36"/>
+    <use href="#search" x="18" y="90" width="36" height="36"/>
+    <use href="#control" x="90" y="90" width="36" height="36"/>
+    <use href="#copy" x="162" y="90" width="36" height="36"/>
+    <use href="#paste" x="234" y="90" width="36" height="36"/>
+    <use href="#tab" x="306" y="90" width="36" height="36"/>
+    <use href="#enter" x="378" y="90" width="36" height="36"/>
+    <use href="#left" x="450" y="90" width="36" height="36"/>
+    <use href="#right" x="522" y="90" width="36" height="36"/>
+    <use href="#up" x="594" y="90" width="36" height="36"/>
+    <use href="#down" x="666" y="90" width="36" height="36"/>
+  </g>
+  <g color="#F1F0ED" style="--accent:#FFB45F" transform="translate(0 144)">
+    <rect width="720" height="144" fill="#222326"/>
+    <use href="#picture" x="18" y="18" width="36" height="36"/>
+    <use href="#mouse" x="90" y="18" width="36" height="36"/>
+    <use href="#input" x="162" y="18" width="36" height="36"/>
+    <use href="#shortcuts" x="234" y="18" width="36" height="36"/>
+    <use href="#virtualKeyboard" x="306" y="18" width="36" height="36"/>
+    <use href="#voice" x="378" y="18" width="36" height="36"/>
+    <use href="#hideKeyboard" x="450" y="18" width="36" height="36"/>
+    <use href="#showKeyboard" x="522" y="18" width="36" height="36"/>
+    <use href="#pointRight" x="594" y="18" width="36" height="36"/>
+    <use href="#pointLeft" x="666" y="18" width="36" height="36"/>
+    <use href="#search" x="18" y="90" width="36" height="36"/>
+    <use href="#control" x="90" y="90" width="36" height="36"/>
+    <use href="#copy" x="162" y="90" width="36" height="36"/>
+    <use href="#paste" x="234" y="90" width="36" height="36"/>
+    <use href="#tab" x="306" y="90" width="36" height="36"/>
+    <use href="#enter" x="378" y="90" width="36" height="36"/>
+    <use href="#left" x="450" y="90" width="36" height="36"/>
+    <use href="#right" x="522" y="90" width="36" height="36"/>
+    <use href="#up" x="594" y="90" width="36" height="36"/>
+    <use href="#down" x="666" y="90" width="36" height="36"/>
+  </g>
+  <g color="#FFB45F" style="--accent:#FFB45F" transform="translate(0 288)">
+    <rect width="720" height="144" fill="#362C22"/>
+    <use href="#picture" x="18" y="18" width="36" height="36"/>
+    <use href="#mouse" x="90" y="18" width="36" height="36"/>
+    <use href="#input" x="162" y="18" width="36" height="36"/>
+    <use href="#shortcuts" x="234" y="18" width="36" height="36"/>
+    <use href="#virtualKeyboard" x="306" y="18" width="36" height="36"/>
+    <use href="#voice" x="378" y="18" width="36" height="36"/>
+    <use href="#hideKeyboard" x="450" y="18" width="36" height="36"/>
+    <use href="#showKeyboard" x="522" y="18" width="36" height="36"/>
+    <use href="#pointRight" x="594" y="18" width="36" height="36"/>
+    <use href="#pointLeft" x="666" y="18" width="36" height="36"/>
+    <use href="#search" x="18" y="90" width="36" height="36"/>
+    <use href="#control" x="90" y="90" width="36" height="36"/>
+    <use href="#copy" x="162" y="90" width="36" height="36"/>
+    <use href="#paste" x="234" y="90" width="36" height="36"/>
+    <use href="#tab" x="306" y="90" width="36" height="36"/>
+    <use href="#enter" x="378" y="90" width="36" height="36"/>
+    <use href="#left" x="450" y="90" width="36" height="36"/>
+    <use href="#right" x="522" y="90" width="36" height="36"/>
+    <use href="#up" x="594" y="90" width="36" height="36"/>
+    <use href="#down" x="666" y="90" width="36" height="36"/>
+  </g>
+</svg>

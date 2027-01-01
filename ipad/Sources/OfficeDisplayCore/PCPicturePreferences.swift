@@ -47,6 +47,9 @@ public struct PCPicturePreference: Codable, Equatable, Sendable {
 /// After a gap there is no catch-up burst or delay before the first image.
 struct PCPictureClock {
     let limit: PCRefreshLimit
+    var systemOverlay = false {
+        didSet { if systemOverlay != oldValue { reset() } }
+    }
     private var deadline: TimeInterval?
     private var earliest: TimeInterval?
 
@@ -54,7 +57,7 @@ struct PCPictureClock {
 
     /// Only the explicit 30 fps limit can defer conversion. Reuse the same
     /// absolute boundary as display delivery, regardless of callback cost.
-    var videoConversionDeadline: TimeInterval? { limit == .thirty ? earliest : nil }
+    var videoConversionDeadline: TimeInterval? { !systemOverlay && limit == .thirty ? earliest : nil }
 
     func wait(at now: TimeInterval) -> TimeInterval {
         guard let earliest, now.isFinite else { return 0 }
@@ -62,7 +65,15 @@ struct PCPictureClock {
     }
 
     mutating func delivered(at now: TimeInterval) {
-        guard limit != .automatic, now.isFinite else { return }
+        guard now.isFinite else { return }
+        // Keep one latest complete picture at up to 8 Hz while covered. Do
+        // not defer colour conversion to this slower clock: uncovering must
+        // be able to drain the buffer immediately, even on a static desktop.
+        if systemOverlay {
+            earliest = now + 1.0 / 8
+            return
+        }
+        guard limit != .automatic else { return }
         let interval = 1 / Double(limit.rawValue)
         // Charge each callback to its nominal slot. Recover a small late wake
         // across several slots without trying to catch up after a full stall.

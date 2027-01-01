@@ -117,6 +117,31 @@ final class PCPicturePreferenceTests: XCTestCase {
         }
     }
 
+    func testSystemOverlayCoalescesUntilUncoveredWithoutChangingRefreshPreference() {
+        for limit in PCRefreshLimit.allCases {
+            var clock = PCPictureClock(limit)
+            clock.delivered(at: 0)
+            clock.systemOverlay = true
+            clock.delivered(at: 0.01)
+            XCTAssertEqual(clock.wait(at: 0.01), 0.125, accuracy: 1e-8)
+            XCTAssertNil(clock.videoConversionDeadline)
+            // A duplicate notification or a replacement image must not
+            // accidentally restore the full foreground cadence.
+            clock.systemOverlay = true
+            XCTAssertEqual(clock.wait(at: 0.03), 0.105, accuracy: 1e-8)
+            clock.reset()
+            XCTAssertEqual(clock.wait(at: 0.04), 0)
+            clock.delivered(at: 0.04)
+            XCTAssertEqual(clock.wait(at: 0.04), 0.125, accuracy: 1e-8)
+            clock.systemOverlay = false
+            XCTAssertEqual(clock.wait(at: 0.05), 0)
+            clock.delivered(at: 0.05)
+            let expected = limit == .automatic ? 0 : 1 / Double(limit.rawValue) - 0.004
+            XCTAssertEqual(clock.wait(at: 0.05), expected, accuracy: 1e-8)
+            XCTAssertEqual(clock.videoConversionDeadline != nil, limit == .thirty)
+        }
+    }
+
     func testDelayedPictureIsLatestAndResetCanWakeIt() throws {
         let b = PCDisplayBuffer()
         let image = try XCTUnwrap(CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8,

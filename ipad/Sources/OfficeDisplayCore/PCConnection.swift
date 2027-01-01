@@ -321,6 +321,19 @@ public final class PCConnection {
 
     public func releaseInputs() { session?.releaseInputs() }
 
+    #if os(iOS)
+    /// An inactive foreground scene still owns its live desktop. Keep the
+    /// normal display ACKs, pairing and decoder, changing only delivery pace.
+    public func setSystemOverlay(_ covered: Bool) {
+        guard started, !stopped, mode.displays, presentation.systemOverlay != covered else { return }
+        presentation.systemOverlay = covered
+        guard nextPicture != nil else { return }
+        nextPicture?.cancel()
+        nextPicture = nil
+        drain(generation)
+    }
+    #endif
+
     /// Keep the authenticated channel and any pending approval. No background
     /// execution entitlement, retry timer, fresh input or display ACK is needed.
     public func enterBackground() {

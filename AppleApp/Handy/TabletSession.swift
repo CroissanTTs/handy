@@ -61,11 +61,73 @@ struct TabletSessionPicker: View {
     @Environment(\.colorScheme) private var scheme
     private var palette: HandyPalette { HandyPalette(scheme: scheme) }
 
+    @ScaledMetric(relativeTo: .body) private var scaledRowHeight: CGFloat = 48
+    private var rowHeight: CGFloat { max(48, ceil(scaledRowHeight)) }
+    private let gap: CGFloat = 6
+
+    private func height(_ count: Int) -> CGFloat {
+        CGFloat(max(1, count)) * (rowHeight + gap) - gap
+    }
+
+    private var rows: some View {
+        VStack(spacing: gap) {
+            ForEach(workspace.tabs) { page in
+                let active = page.id == workspace.current.id
+                Button {
+                    close()
+                    if !active { workspace.select(page.id) }
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "desktopcomputer")
+                        Text(verbatim: workspace.name(page)).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 4)
+                        if page.grantedMode == .view {
+                            Text("仅显示").font(.caption).lineLimit(1).layoutPriority(1)
+                        }
+                        if active { Image(systemName: "checkmark") }
+                        else {
+                            Text(workspace.usesLegacyDisplay(page) ? "兼容模式" : "后台").font(.caption)
+                        }
+                    }
+                    .padding(.horizontal, 12).frame(height: rowHeight)
+                    .foregroundStyle(active ? palette.accent : palette.ink)
+                    .background(active ? palette.tint : palette.rail, in: RoundedRectangle(cornerRadius: 12))
+                }
+                .id(page.id)
+                .accessibilityAddTraits(active ? .isSelected : [])
+                .accessibilityIdentifier("sessions.switch")
+                #if HANDY_ENTRY_CHECK && targetEnvironment(macCatalyst)
+                .measuredForLayoutCheck("pickerRow." + page.id.uuidString)
+                #endif
+            }
+        }
+    }
+
+    // A fitting list has no scroll offset at all. In compact windows show
+    // only whole rows and reveal the selection with the smallest displacement.
+    @ViewBuilder private func devices(available: CGFloat) -> some View {
+        let capacity = max(1, Int((available + gap + 0.5) / (rowHeight + gap)))
+        if workspace.tabs.count <= capacity {
+            rows
+        } else {
+            ScrollViewReader { reader in
+                ScrollView { rows }
+                    .onAppear {
+                        if let index = workspace.tabs.firstIndex(where: { $0.id == workspace.current.id }),
+                           index >= capacity {
+                            reader.scrollTo(workspace.current.id, anchor: .bottom)
+                        }
+                    }
+            }
+            .id(capacity)
+            .frame(height: height(capacity))
+            .clipped()
+        }
+    }
+
     var body: some View {
-        // In compact height the system can offer less than the ideal
-        // popover size. Both actions stay reachable while just the rows scroll.
-        let listHeight = min(260, CGFloat(max(1, workspace.tabs.count)) * 54)
-        VStack(spacing: 10) {
+        let listHeight = height(min(5, workspace.tabs.count))
+        VStack(spacing: 8) {
             HStack {
                 Text("切换电脑").font(.headline)
                 Spacer()
@@ -74,45 +136,12 @@ struct TabletSessionPicker: View {
                 }
                 .measuredForLayoutCheck("pickerDone")
             }
-            ScrollViewReader { reader in
-                ScrollView {
-                    VStack(spacing: 6) {
-                        ForEach(workspace.tabs) { page in
-                            let active = page.id == workspace.current.id
-                            Button {
-                                close()
-                                if !active { workspace.select(page.id) }
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: "desktopcomputer")
-                                    Text(verbatim: workspace.name(page)).lineLimit(1).truncationMode(.middle)
-                                    Spacer(minLength: 4)
-                                    if page.grantedMode == .view {
-                                        Text("仅显示").font(.caption).lineLimit(1).layoutPriority(1)
-                                    }
-                                    if active { Image(systemName: "checkmark") }
-                                    else {
-                                        Text(workspace.usesLegacyDisplay(page) ? "兼容模式" : "后台").font(.caption)
-                                    }
-                                }
-                                .padding(.horizontal, 12).frame(minHeight: 48)
-                                .foregroundStyle(active ? palette.accent : palette.ink)
-                                .background(active ? palette.tint : palette.rail, in: RoundedRectangle(cornerRadius: 12))
-                            }
-                            .id(page.id)
-                            .accessibilityAddTraits(active ? .isSelected : [])
-                            .accessibilityIdentifier("sessions.switch")
-                            #if HANDY_ENTRY_CHECK && targetEnvironment(macCatalyst)
-                            .measuredForLayoutCheck("pickerRow." + page.id.uuidString)
-                            #endif
-                        }
-                    }
-                }
-                .onAppear { reader.scrollTo(workspace.current.id, anchor: .center) }
+            GeometryReader { area in
+                devices(available: area.size.height)
+                    .frame(maxWidth: .infinity)
+                    .measuredForLayoutCheck("pickerScroll")
             }
-            .frame(minHeight: 48, idealHeight: listHeight, maxHeight: listHeight)
-            .clipped()
-            .measuredForLayoutCheck("pickerScroll")
+            .frame(minHeight: rowHeight, idealHeight: listHeight, maxHeight: listHeight)
             Button {
                 close()
                 workspace.showDevices()
@@ -443,13 +472,14 @@ struct TabletSignalDetails<Diagnostics: View>: View {
     }
 }
 
-struct TabletSessionLabel: View {
-    let title, symbol: String
+struct TabletSessionLabel<Icon: View>: View {
+    let title: String
     let width: CGFloat
+    @ViewBuilder let icon: () -> Icon
 
     var body: some View {
         HStack(spacing: 5) {
-            Image(systemName: symbol).accessibilityHidden(true)
+            icon().accessibilityHidden(true)
             Text(verbatim: title)
         }
         .font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.72)

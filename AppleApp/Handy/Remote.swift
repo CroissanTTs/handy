@@ -34,6 +34,9 @@ protocol DesktopInputLink: AnyObject {
     func requestDisplayResolution(_ value: PCDisplayResolution) -> Bool
     func releaseInputs()
     func resumeInput()
+    #if os(iOS)
+    func setSystemOverlay(_ covered: Bool)
+    #endif
     func enterBackground()
     func enterForeground()
     func stop()
@@ -439,7 +442,6 @@ final class Remote: ObservableObject {
         backgrounded = park
         #if os(iOS)
         if !park && foreground { resumeInputRoute() }
-        if park { cancelDelayedPause() }
         #endif
         if park {
             if releaseTask != nil { disconnect("已停止接管，请重新检查桌面状态") }
@@ -534,7 +536,6 @@ final class Remote: ObservableObject {
         discardPicture()
         #if os(iOS)
         pendingDock = nil
-        cancelDelayedPause()
         stopMirroring()
         #endif
     }
@@ -544,38 +545,6 @@ final class Remote: ObservableObject {
     private var pendingDock: KeyboardDock?
     private var retiredGeneration: UUID?
     private var directoryNeedsRefresh = false
-    private var delayedPause: Task<Void, Never>?
-    private var pauseDeadline: TimeInterval?
-
-    private func cancelDelayedPause() {
-        pauseDeadline = nil
-        delayedPause?.cancel()
-        delayedPause = nil
-    }
-
-    // A brief system overlay should cost no display round trip. A longer
-    // interruption can use the existing negotiated pause on the same link.
-    private var canParkInactiveDisplay: Bool {
-        !foreground && !backgrounded && busy && ready && mode.displays && frame != nil &&
-        selectedPage && savesBinding && activePin != nil && target == address &&
-        !fileIntent && check == nil && pending == nil && session != nil &&
-        features?.canPauseDisplay == true
-    }
-
-    private func pauseIfStillInactive() {
-        guard let deadline = pauseDeadline, canParkInactiveDisplay, delayedPause == nil else { return }
-        let id = connectionID
-        delayedPause = Task { @MainActor [weak self] in
-            let remaining = max(0, deadline - ProcessInfo.processInfo.systemUptime)
-            do { try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000)) }
-            catch { return }
-            guard !Task.isCancelled, let self, self.connectionID == id else { return }
-            self.delayedPause = nil
-            guard self.canParkInactiveDisplay else { return }
-            self.inactiveWindow = true
-            self.updateDisplayActivity()
-        }
-    }
 
     private func rememberDock() {
         guard foreground, selectedPage, savesBinding, mode == .desktop, ready else { return }
@@ -598,11 +567,9 @@ final class Remote: ObservableObject {
     }
 
     func sceneChanged(_ phase: ScenePhase, directoryVisible: Bool = true) {
-        let losingFocus = foreground && phase == .inactive
         sceneActivity(phase == .active, directoryVisible: directoryVisible, systemOverlay: phase == .inactive)
         switch phase {
         case .background:
-            cancelDelayedPause()
             inactiveWindow = true
             if check != nil || fileIntent {
                 disconnect("已暂停，请回到前台后重新开始此操作")
@@ -612,13 +579,8 @@ final class Remote: ObservableObject {
         case .active:
             inactiveWindow = false
             updateDisplayActivity()
-        case .inactive:
-            // The first picture can arrive while Control Center is already
-            // covering the app. Count the grace period from focus loss once.
-            if losingFocus && busy && selectedPage && !backgrounded && mode.displays {
-                pauseDeadline = ProcessInfo.processInfo.systemUptime + 2
-                pauseIfStillInactive()
-            }
+        // Notification Center can cover a live scene for any length of time.
+        // Leave an already parked scene parked on the way out of background.
         default: break
         }
     }
@@ -628,9 +590,10 @@ final class Remote: ObservableObject {
         let keepDock = systemOverlay && currentTarget && interactive && keyboardDock != .hidden &&
             (keyboardDock.localEditor || (mode == .desktop && savesBinding && activePin != nil))
         if !active { rememberDock() }
+        // Flush a coalesced picture before allowing a new input generation.
+        if active { session?.setSystemOverlay(false) }
         foreground = active
         if active {
-            cancelDelayedPause()
             keyboardTouchPreferenceChanged()
             if directoryVisible && !busy && directoryNeedsRefresh { refreshSavedHosts() }
             if !backgrounded {
@@ -642,6 +605,7 @@ final class Remote: ObservableObject {
         } else {
             directoryNeedsRefresh = true
             releaseForSuspension(keepingKeyboard: keepDock)
+            if systemOverlay && !backgrounded { session?.setSystemOverlay(true) }
         }
     }
 
@@ -1727,7 +1691,6 @@ final class Remote: ObservableObject {
             if pendingResolution != nil { applySavedResolution() }
             #if os(iOS)
             if first && retryNumber == nil { restorePresentation() }
-            if first { pauseIfStillInactive() }
             #endif
         case .reconnecting(let attempt, let limit, let reason):
             #if os(iOS)
@@ -2626,6 +2589,17 @@ final class Remote: ObservableObject {
         routing.reset(directMode: mode)
         return true
     }
+
+    #if os(iOS)
+    /// UIKit can revoke the field's focus before SwiftUI reports an
+    /// inactive scene. Retire the IME immediately but let rememberDock()
+    /// see the parked bar in either notification order.
+    func directKeyboardLostFocus(generation: UUID) {
+        guard typingDirectly, generation == inputGeneration else { return }
+        if mode == .desktop, savesBinding, setKeyboardDock(.bar, generation: generation) { return }
+        endDirectTyping(generation: generation)
+    }
+    #endif
 
     func endDirectTyping(generation: UUID) {
         guard typingDirectly, generation == inputGeneration else { return }

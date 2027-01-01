@@ -38,7 +38,7 @@ struct DirectTypingPanel: View {
                           (remote.savesBinding && remote.features?.clipboard == true ? .local : .unavailable),
                        reference: remote.mode == .text ? nil : responder,
                        onHide: { remote.setKeyboardDock(.bar, generation: generation) },
-                       onFocusLost: { remote.endDirectTyping(generation: generation) }) { edit in
+                       onFocusLost: { remote.directKeyboardLostFocus(generation: generation) }) { edit in
             do {
                 guard try remote.sendDirect(edit, generation: generation) else {
                     warning = remote.pasteNotice == nil ? "连接已变化，请重新打开键盘" : nil
@@ -81,14 +81,17 @@ struct DirectTypingPanel: View {
                             remote.endDirectTyping(generation: generation)
                             remote.beginActions(at: .voice, generation: remote.inputGeneration)
                         } label: {
-                            Image(systemName: "mic").frame(width: 44, height: Self.height).contentShape(Rectangle())
+                            HandyGlyph(.voice, accent: Color(uiColor: typingColor(\.accent)))
+                                .foregroundStyle(Color(uiColor: typingColor(\.ink)))
+                                .frame(width: 44, height: Self.height).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain).accessibilityLabel("语音输入").accessibilityIdentifier("desktop.directVoice")
                         .measuredForLayoutCheck("directVoice")
                         Button {
                             remote.endDirectTyping(generation: generation)
                         } label: {
-                            Image(systemName: "keyboard.chevron.compact.down")
+                            HandyGlyph(.hideKeyboard, accent: Color(uiColor: typingColor(\.accent)))
+                                .foregroundStyle(Color(uiColor: typingColor(\.ink)))
                                 .frame(width: 44, height: Self.height).contentShape(Rectangle())
                         }
                         .accessibilityLabel("收起键盘")

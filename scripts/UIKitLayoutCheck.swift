@@ -49,6 +49,8 @@ private final class LayoutInput: DesktopInputLink {
         edits?.append(value)
     }
     var backgroundTransitions: [Bool] = []
+    var overlayTransitions: [Bool] = []
+    func setSystemOverlay(_ covered: Bool) { overlayTransitions.append(covered) }
     var didPark: (() -> Void)?
     var stops = 0
     func enterBackground() { backgroundTransitions.append(true); didPark?() }
@@ -293,6 +295,19 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             try checkSessionNavigation()
             return
         }
+        if args.contains("--shortcuts-only") {
+            for (width, height) in [(320, 216), (844, 188)] {
+                try measure(CGSize(width: width, height: height), .desktop)
+            }
+            try checkShortcutEdits()
+            try checkShortcutMovement()
+            try checkPictureRecovery()
+            try checkShortcutDraft()
+            for (width, height) in [(320, 568), (390, 844), (580, 650)] {
+                try shortcutButtons(CGSize(width: width, height: height))
+            }
+            return
+        }
         if args.contains("--zoom-only") {
             // Force the real compatibility toolbar by using a larger Dynamic Type category.
             for (w, h, mode) in [(390, 844, PCMode.desktop), (844, 390, .view),
@@ -359,6 +374,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         try checkInvitationAndRouting()
         try checkPointingAndZoom()
         try checkShortcutEdits()
+        try checkShortcutMovement()
         try checkTabletRows()
         try checkTabletSelection()
         try checkPageSwitching()
@@ -1725,27 +1741,32 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 throw Failure(detail: "Covered desktop lost keyboard or viewport")
             }
             let prior = sink.backgroundTransitions.count
+            let previousRoute = peer.routedInput
+            sink.releases = 0
+            sink.overlayTransitions = []
             desk.sceneChanged(.inactive)
-            // An additional inactive notification cannot restart the grace period.
+            // Reading notifications can take longer than the old two-second timer.
             RunLoop.current.run(until: Date().addingTimeInterval(0.4))
             guard !peer.isParked else { throw Failure(detail: "Brief overlay paused the display") }
             desk.sceneChanged(.inactive)
             RunLoop.current.run(until: Date().addingTimeInterval(1.85))
-            guard peer.isParked, peer.keyboardDock == .hidden, sink.backgroundTransitions.count == prior + 1,
-                  sink.backgroundTransitions.last == true, sink.stops == 0 else {
-                throw Failure(detail: "Extended inactivity did not park exactly one desktop")
+            let coveredRoute = peer.routedInput
+            coveredRoute(.text("under notifications"))
+            guard !peer.isParked, peer.frame?.image === image, peer.keyboardDock == .computer,
+                  !peer.desktopPointerEnabled, sink.backgroundTransitions.count == prior, sink.stops == 0 else {
+                throw Failure(detail: "\(platform) notification overlay parked the desktop after 2s " +
+                    "parked=\(peer.isParked) transitions=\(sink.backgroundTransitions.count - prior) stops=\(sink.stops)")
             }
-            peer.fixtureEvent(.displayPending)
             desk.sceneChanged(.active)
-            guard !peer.isParked, !peer.canInput, peer.frame == nil,
-                  (platform == "windows" ? peer.pausedPicture?.zoom == zoom : peer.pausedPicture == nil) else {
-                throw Failure(detail: "Input before foreground picture")
+            previousRoute(.key(65, true))
+            coveredRoute(.key(66, true))
+            guard peer.canInput, peer.desktopPointerEnabled, peer.frame?.image === image,
+                  peer.keyboardDock == .computer, peer.desktopZoom == zoom, peer.pausedPicture == nil,
+                  sink.backgroundTransitions.count == prior, sink.releases == 1,
+                  sink.overlayTransitions == [true, false], sink.stops == 0, sink.edits == [], peer.recovery == nil else {
+                throw Failure(detail: "Notification return waited for a frame, lost the desktop or replayed input")
             }
-            peer.fixtureEvent(.frame(frame))
-            guard peer.canInput, peer.keyboardDock == .computer, peer.desktopZoom == zoom,
-                  sink.backgroundTransitions.count == prior + 2 else {
-                throw Failure(detail: "Long overlay lost the view, keyboard or link")
-            }
+            print("Notification overlay \(platform) kept the desktop and keyboard, no pause, redial or stale input")
             let added = "192.0.2.10"
             defaults.set([host, added], forKey: "devices")
             desk.showDevices()
@@ -1783,21 +1804,22 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             capabilities: ["input", "input-v1", "display-pause-v1"], splitMode: .desktop)))
         guard !peer.isParked, !peer.ready else { throw Failure(detail: "Parked an unready link") }
         peer.fixtureEvent(.frame(frame))
-        guard !peer.isParked else { throw Failure(detail: "An opening frame skipped the grace period") }
+        guard !peer.isParked else { throw Failure(detail: "An opening frame parked the desktop") }
         peer.routedInput(.key(65, true))
         RunLoop.current.run(until: Date().addingTimeInterval(1.1))
-        guard peer.isParked, peer.pausedPicture?.image === image, sink.backgroundTransitions == [true],
-              sink.edits?.isEmpty == true else {
-            throw Failure(detail: "Opening under a system overlay kept streaming after the original grace period")
+        let covered = peer.routedInput
+        guard !peer.isParked, peer.frame?.image === image, peer.pausedPicture == nil,
+              sink.backgroundTransitions.isEmpty, sink.edits == [] else {
+            throw Failure(detail: "Opening under notifications paused or sent input")
         }
         peer.sceneChanged(.active)
-        guard !peer.canInput, peer.frame == nil else { throw Failure(detail: "Input before first new frame") }
-        peer.fixtureEvent(.frame(frame))
-        guard peer.canInput, sink.backgroundTransitions == [true, false], sink.stops == 0 else {
+        covered(.text("old input during opening"))
+        guard peer.canInput, peer.frame?.image === image, sink.backgroundTransitions.isEmpty,
+              sink.edits == [], sink.stops == 0 else {
             throw Failure(detail: "First frame under an overlay lost its session")
         }
         peer.disconnect()
-        print("Opening under an overlay paused once at the original deadline and resumed with a new frame")
+        print("First picture under notifications was usable on return without another frame")
     }
 
     private static func checkDirectoryNames() throws {
@@ -2183,7 +2205,24 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             guard settings["deviceResolution"] != nil, settings["deviceRefresh"] != nil,
                   add["addressContinue"]?.height ?? 0 >= 44 else { throw Failure(detail: "Missing picture or add controls") }
         }
-        let copy = SavedShortcut(target: .windows, keys: [59, 8])
+        let newList = try ShortcutEdits(Data())
+        defaults.removeObject(forKey: "handy.shortcutButtons.v1")
+        let fresh = try sample("starter", form, ShortcutButtonEditor(target: .mac))
+        let macRows = newList.items.filter { $0.target == .mac }.compactMap { fresh["chord.item." + $0.id.uuidString] }
+        guard let region = fresh["chord.list"], macRows.count == 6,
+              macRows.allSatisfy({ region.insetBy(dx: -1, dy: -1).contains($0) }) else {
+            throw Failure(detail: "Default iPad shortcut list clipped \(macRows), \(fresh["chord.list"] as Any)")
+        }
+        if CommandLine.arguments.contains("--home-samples") {
+            let blank = try ShortcutEdits(Data("[]".utf8))
+            for (name, target, size) in [("pc", SavedShortcut.Target.windows, phone), ("mac", .mac, form)] {
+                let scheme: ColorScheme = target == .mac ? .dark : .light
+                let palette = HandyPalette(scheme: scheme)
+                let choices = ShortcutPresetPicker(target: target, batch: blank, palette: palette, close: {}, insert: { _ in })
+                try sample("presets-" + name, size, choices.background(palette.canvas), scheme: scheme)
+            }
+        }
+        let copy = SavedShortcut(target: .windows, keys: [59, 8], icon: .copy)
         let items = [copy, SavedShortcut(target: .mac, keys: [55, 9]),
                      SavedShortcut(target: .windows, name: "新建窗口", keys: [59, 45]),
                      SavedShortcut(target: .windows, keys: [59, 56, 1])]
@@ -2191,13 +2230,14 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         for area in [form, phone, CGSize(width: 568, height: 320), CGSize(width: 610, height: 520)] {
             let rows = try sample("editor", area, ShortcutButtonEditor(), scheme: area.width > area.height ? .dark : .light)
             guard let list = rows["chord.list"], let save = rows["chord.save"], let add = rows["chord.add"],
+                  let presets = rows["chord.presets"], presets.maxX < add.minX, presets.height >= 44,
                   let row = rows["chord.item." + copy.id.uuidString],
-                  let grip = rows["chord.move." + copy.id.uuidString],
+                  rows.keys.allSatisfy({ !$0.hasPrefix("chord.move.") }),
                   save.maxY <= list.minY, list.maxY <= add.minY, add.maxY <= area.height,
                   list.height >= 2 * 70,
-                  grip.width >= 44, grip.height >= 44, grip.maxX <= area.width, row.maxX <= grip.minX,
-                  abs(grip.midY - row.midY) <= 1, grip.minY >= list.minY, grip.maxY <= list.maxY else {
-                throw Failure(detail: "Shortcut list or fixed actions misplaced \(rows)")
+                  row.height >= 70, row.width >= list.width - 1,
+                  row.minY >= list.minY - 1, row.maxY <= list.maxY + 1 else {
+                throw Failure(detail: "Shortcut must offer full-row movement with no separate handle \(rows)")
             }
         }
         for (suffix, area) in [("", size), ("-narrow", phone), ("-wide", CGSize(width: 568, height: 320))] {
@@ -2599,7 +2639,33 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             page.ready = true
             desk.showDevices()
         }
-        for (index, link) in links.enumerated() { try insert(index, link) }
+        for (index, link) in links.enumerated() {
+            try insert(index, link)
+            guard [2, 3, 6].contains(desk.tabs.count), let last = desk.tabs.last else { continue }
+            desk.select(last.id)
+            guard desk.current.id == last.id else { throw Failure(detail: "Could not switch to the last device") }
+            let count = desk.tabs.count
+            for height in [400, 240] {
+                let size = CGSize(width: 318, height: height)
+                try render(TabletSessionPicker(workspace: desk) {}, size: size, dark: false,
+                           name: "picker-last-\(count)") { frames, _ in
+                    guard let list = frames["pickerScroll"],
+                          let selected = frames["pickerRow." + last.id.uuidString] else {
+                        throw Failure(detail: "Missing last-device picker")
+                    }
+                    let all = desk.tabs.compactMap { frames["pickerRow." + $0.id.uuidString] }
+                    let visible = all.filter { list.intersection($0).height > 1 }
+                    guard all.count == count, !visible.isEmpty, visible.last == selected,
+                          visible.allSatisfy({ list.insetBy(dx: -1, dy: -1).contains($0) }),
+                          abs(selected.maxY - list.maxY) <= 1,
+                          abs(visible[0].minY - list.minY) <= 1,
+                          height < 400 || visible.count == min(5, count) else {
+                        throw Failure(detail: "Last-device picker shifted: \(count) tabs, list \(list), rows \(all)")
+                    }
+                }
+            }
+            desk.showDevices()
+        }
         let pages = desk.tabs
         guard pages.count == names.count, pages.map({ $0.remote.selectedHost }) == names,
               pages.allSatisfy({ $0.remote.isParked }),
@@ -2726,7 +2792,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         guard replacement.stops == 1, links.allSatisfy({ $0.stops == 1 }), desk.tabs.isEmpty else {
             throw Failure(detail: "Session cleanup failed")
         }
-        print("Device tabs: 12 home sizes/themes, 6 picker variants, read-only resume, single close and stale IDs passed")
+        print("Device tabs: 12 home sizes/themes, 12 picker variants including last selection, read-only resume, single close and stale IDs passed")
     }
 
     private static func checkPageSwitching() throws {
@@ -3163,6 +3229,51 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
     }
 
     private static func checkShortcutEdits() throws {
+        let firstRun = try ShortcutEdits(Data())
+        for target in SavedShortcut.Target.allCases {
+            let presets = firstRun.items.filter { $0.target == target }
+            let keys = presets.map(\.keys)
+            let modifier: UInt16 = target == .mac ? 55 : 59
+            let search: [UInt16] = target == .mac ? [55, 49] : [55, 1]
+            guard keys == [search, [59, 32], [modifier, 8], [modifier, 9], [48], [36]],
+                  presets.map(\.buttonIcon) == [.search, nil, .copy, .paste, .tab, .enter],
+                  presets.filter(\.isPaste) == [presets[3]], presets.allSatisfy({ $0.events(mac: target == .mac) != nil }),
+                  firstRun.missingPresets(for: target).isEmpty else {
+                throw Failure(detail: "Missing first-run shortcut presets on \(target.rawValue): \(keys)")
+            }
+            // An older list with a renamed copy, a custom entry called Paste and a different target.
+            let retained = [SavedShortcut(target: target, name: "剪贴", keys: [modifier, 8]),
+                            SavedShortcut(target: target == .mac ? .windows : .mac, keys: [48]),
+                            SavedShortcut(target: target, name: "粘贴", keys: [123])]
+            let data = try JSONEncoder().encode(retained)
+            var existing = try ShortcutEdits(data)
+            let missing = existing.missingPresets(for: target)
+            guard existing.items == retained, missing.map(\.keys) == [search, [59, 32], [48], [36]] else {
+                throw Failure(detail: "Custom rows were replaced or offered duplicate presets")
+            }
+            try existing.addPresets(missing, for: target)
+            var icon = retained[0]
+            icon.icon = .right
+            try existing.apply(icon, replacing: retained[0])
+            let saved = try ShortcutEdits(existing.commit(over: data))
+            guard saved.items == existing.items, saved.items[0].buttonIcon == .right,
+                  saved.items[0].keys == retained[0].keys, saved.items[1] == retained[1],
+                  saved.missingPresets(for: target).isEmpty,
+                  (try? existing.addPresets(missing, for: target)) == nil else {
+                throw Failure(detail: "Icons or preset restore changed bindings or created duplicates")
+            }
+        }
+        let spaces = SavedShortcut(target: .mac, keys: [59, 123])
+        let nextField = SavedShortcut(target: .windows, keys: [60, 48])
+        guard ShortcutIcon.allCases.allSatisfy({ $0.image != nil }),
+              SavedShortcut(target: .mac, keys: [36], icon: .text).buttonIcon == nil,
+              spaces.title == "Ctrl+←", spaces.keycapPrefix == "Ctrl+", spaces.buttonIcon == .left,
+              nextField.title == "右Shift+Tab", nextField.keycapPrefix == "右Shift+", nextField.buttonIcon == .tab else {
+            throw Failure(detail: "Missing outline or a hidden modifier")
+        }
+        guard try ShortcutEdits(Data("[]".utf8)).items.isEmpty else {
+            throw Failure(detail: "Deleted shortcuts came back")
+        }
         let original = SavedShortcut(target: .mac, name: "旧名称", keys: [55, 8])
         let storage = try SavedShortcut.updating(Data(), original: nil, with: original)
         var batch = try ShortcutEdits(storage)
@@ -3196,6 +3307,71 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             throw Failure(detail: "Cancelled deletion persisted")
         }
         print("Batch shortcut add, rename, delete, platform isolation, cancel and stale window passed")
+    }
+
+    /// Exercise UIKit's actual interactive movement and its data source. Only
+    /// the recognizer states are supplied by the fixture. No drag providers.
+    private static func checkShortcutMovement() throws {
+        let key = "handy.shortcutButtons.v1"
+        let domain = "HandyMoves." + UUID().uuidString
+        guard let prefs = UserDefaults(suiteName: domain) else { throw Failure(detail: "No move domain") }
+        defer { prefs.removePersistentDomain(forName: domain) }
+        let values = [SavedShortcut(target: .windows, keys: [59, 8]), SavedShortcut(target: .mac, keys: [55, 8]),
+                      SavedShortcut(target: .windows, name: "查找", keys: [59, 3]), SavedShortcut(target: .windows, keys: [59, 9])]
+        let data = try JSONEncoder().encode(values)
+        prefs.set(data, forKey: key)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 590, height: 650))
+        let editor = ShortcutButtonEditor().defaultAppStorage(prefs).environment(\.scenePhase, .active)
+        let host = UIHostingController(rootView: editor)
+        window.rootViewController = host
+        guard let root = host.view else { throw Failure(detail: "No move editor") }
+        if root.superview == nil { window.addSubview(root) }
+        root.frame = window.bounds
+        host.beginAppearanceTransition(true, animated: false)
+        host.endAppearanceTransition()
+        defer {
+            host.beginAppearanceTransition(false, animated: false)
+            host.endAppearanceTransition()
+            root.removeFromSuperview()
+            window.rootViewController = nil
+        }
+        func collection(_ v: UIView) -> UICollectionView? {
+            if let list = v as? UICollectionView, list.delegate is MobileShortcutList.Coordinator { return list }
+            for sub in v.subviews { if let list = collection(sub) { return list } }
+            return nil
+        }
+        _ = controlFrames("chord.", in: root)
+        guard let list = collection(root), let handler = list.delegate as? MobileShortcutList.Coordinator,
+              !list.dragInteractionEnabled,
+              list.gestureRecognizers?.contains(where: { ($0 as? UILongPressGestureRecognizer)?.minimumPressDuration == 0.35 }) == true
+        else { throw Failure(detail: "Missing local shortcut press gesture") }
+        func drag(_ from: Int, _ to: Int, _ x: CGFloat, _ end: UIGestureRecognizer.State, _ expected: [Int]) throws {
+            let source = IndexPath(item: from, section: 0), target = IndexPath(item: to, section: 0)
+            guard let first = list.cellForItem(at: source), let last = list.cellForItem(at: target) else {
+                throw Failure(detail: "Missing shortcut rows")
+            }
+            let start = CGPoint(x: x, y: first.frame.midY), finish = CGPoint(x: x, y: last.frame.midY)
+            handler.track(.began, at: start)
+            handler.track(.changed, at: finish)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.26))
+            handler.track(end, at: finish)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.32))
+            let frames = controlFrames("chord.", in: root)
+            let rows = expected.map { values[$0] }
+            let ys = rows.compactMap { frames["chord.item." + $0.id.uuidString]?.midY }
+            guard handler.items == rows, handler.owner.rows == rows, ys.count == rows.count, ys == ys.sorted(),
+                  prefs.data(forKey: key) == data, frames["chord.done"] == nil else {
+                throw Failure(detail: "Shortcut drag \(from) to \(to) gave \(handler.items.map(\.title)), positions \(ys)")
+            }
+        }
+        try drag(0, 2, 22, .cancelled, [0, 2, 3])
+        try drag(2, 0, 302, .ended, [3, 0, 2])
+        try drag(1, 2, 25, .ended, [3, 2, 0])
+        try drag(1, 1, 550, .ended, [3, 2, 0])
+        guard handler.actions(at: IndexPath(item: 1, section: 0))?.actions.first?.style == .destructive,
+              list.cellForItem(at: IndexPath(item: 0, section: 0))?.contentView.accessibilityCustomActions?.map(\.name) == ["下移", "删除"]
+        else { throw Failure(detail: "Delete or accessible moves missing after drop") }
+        print("UIKit shortcut list moved up/down from full row, cancelled, held still and retained draft, swipe and VoiceOver actions")
     }
 
     private static func checkWorkspaces() throws {
@@ -3307,6 +3483,10 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             container.rootViewController = nil
         }
         let frames = controlFrames("chord.", in: root)
+        guard let icons = frames["chord.icons"], icons.height >= 44,
+              bounds.insetBy(dx: -1, dy: -1).contains(icons) else {
+            throw Failure(detail: "Shortcut icon choices missing at \(size)")
+        }
         for keys in [[59, 56, 58, 55], [123, 126, 125, 124]] {
             let row = keys.compactMap { frames["chord.\($0)"] }
             guard row.count == 4, row.allSatisfy({ bounds.insetBy(dx: -1, dy: -1).contains($0) &&
@@ -3909,6 +4089,23 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             peer.fixtureEvent(.features(try PCFeatures(platform: platform, capabilities: features, splitMode: .desktop)))
             peer.fixtureEvent(.frame(PCFrame(sequence: 1, image: image, x: 20, y: 20, visible: true)))
             workspace.synchronize(workspace.current.id)
+            // UIKit can retire its keyboard either before or after the
+            // SwiftUI scene becomes inactive. Both orders must park the bar.
+            for fieldFirst in [true, false] {
+                guard peer.beginDirectTyping(generation: peer.inputGeneration) else {
+                    throw Failure(detail: "Cannot open IME before an overlay")
+                }
+                let route = peer.inputGeneration
+                if fieldFirst { peer.directKeyboardLostFocus(generation: route) }
+                workspace.sceneChanged(.inactive)
+                if !fieldFirst { peer.directKeyboardLostFocus(generation: route) }
+                workspace.sceneChanged(.active)
+                peer.directKeyboardLostFocus(generation: route)
+                guard !peer.typingDirectly, peer.keyboardDock == .bar, peer.inputGeneration != route,
+                      sink.backgroundTransitions.isEmpty, sink.edits == [] else {
+                    throw Failure(detail: "IME focus order changed the parked bar or leaked input")
+                }
+            }
             guard peer.beginDirectTyping(generation: peer.inputGeneration),
                   peer.setKeyboardDock(.computer, generation: peer.inputGeneration) else {
                 throw Failure(detail: "Could not activate keyboard under overlay")
@@ -4475,7 +4672,9 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             root.frame = bounds
             root.setNeedsLayout()
             root.layoutIfNeeded()
-            RunLoop.current.run(until: Date().addingTimeInterval(0.09))
+            // Export the settled 140 ms disclosure, not a dimmed frame during the transition.
+            let wait = CommandLine.arguments.contains("--home-samples") ? 0.26 : 0.09
+            RunLoop.current.run(until: Date().addingTimeInterval(wait))
             root.layoutIfNeeded()
             var frames: [String: CGRect] = [:]
             func visit(_ view: UIView) {
@@ -5614,6 +5813,12 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                   !copy.intersects(close), ["quickInput", "keyboard", "sender", "pad", "toolbar"].allSatisfy({
                       frames[$0] == nil
                   }), canvases.isEmpty else { throw Failure(detail: "Shortcut panel \(size) \(frames)") }
+            if let shelf = frames["shortcut.shelf"] {
+                guard tolerance.contains(shelf), shelf.height >= 43, shelf.maxY <= copy.minY,
+                      let paste = frames["shortcut.paste"], tolerance.contains(paste), paste.height >= 43 else {
+                    throw Failure(detail: "Compact shortcut shelf obscured remote actions at \(size)")
+                }
+            }
             remote.endShortcuts(generation: priorMenu)
             guard remote.showingShortcuts else { throw error }
             remote.endShortcuts(generation: key)

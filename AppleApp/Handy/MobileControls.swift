@@ -514,9 +514,9 @@ struct MobileControls<Stats: View, Sender: View>: View {
             !showStatistics && !editingDraft && textSize <= .extraLarge
     }
 
-    private func railLabel(_ title: String, _ icon: String, height: CGFloat = 56) -> some View {
+    private func railLabel<Icon: View>(_ title: String, height: CGFloat = 56, @ViewBuilder icon: () -> Icon) -> some View {
         VStack(spacing: 3) {
-            Image(systemName: icon).font(.system(size: 18, weight: .medium))
+            icon().accessibilityHidden(true)
             Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1)
         }
         .frame(width: 58, height: height).contentShape(Rectangle())
@@ -646,13 +646,13 @@ struct MobileControls<Stats: View, Sender: View>: View {
         .position(x: rect.midX, y: rect.midY)
     }
 
-    private func railButton(_ label: String, _ icon: String, height: CGFloat, active: Bool = false,
+    private func railButton(_ label: String, _ icon: HandyControl, height: CGFloat, active: Bool = false,
                             perform: @escaping () -> Void) -> some View {
         Button {
             guard expanded else { return }
             perform()
         } label: {
-            railLabel(label, icon, height: height)
+            railLabel(label, height: height) { HandyGlyph(icon, size: 23) }
                 .foregroundStyle(active ? TabletRailPage.amber : Color.white)
                 .background(active ? TabletRailPage.amber.opacity(0.14) : Color.clear,
                             in: RoundedRectangle(cornerRadius: 13))
@@ -666,17 +666,17 @@ struct MobileControls<Stats: View, Sender: View>: View {
     }
 
     @ViewBuilder private func railItems(generation: UUID, height: CGFloat) -> some View {
-        railButton("画面", "display", height: height, active: toolPanel == .picture || toolPanel == .resolution) {
+        railButton("画面", .picture, height: height, active: toolPanel == .picture || toolPanel == .resolution) {
             selectTool(.picture)
         }
         .accessibilityIdentifier("desktop.picture").measuredForLayoutCheck("picture")
         if canSend {
-            railButton("鼠标", "cursorarrow", height: height, active: toolPanel == .mouse) {
+            railButton("鼠标", .mouse, height: height, active: toolPanel == .mouse) {
                 selectTool(.mouse)
             }
             .accessibilityIdentifier("desktop.pointingMode").accessibilityLabel("鼠标与触控")
             .measuredForLayoutCheck("pointingMode")
-            railButton("输入", "keyboard", height: height) {
+            railButton("输入", .input, height: height) {
                 toolPanel = nil
                 remote.beginDirectTyping(generation: generation)
             }
@@ -746,9 +746,11 @@ struct MobileControls<Stats: View, Sender: View>: View {
                 }
                 Group {
                     if expanded {
-                        Button { if expanded { toggleRail() } } label: { railLabel("收起", "chevron.right", height: height) }
+                        Button { if expanded { toggleRail() } } label: {
+                            railLabel("收起", height: height) { HandyGlyph(.pointRight, size: 23) }
+                        }
                     } else {
-                        Image(systemName: "chevron.left").font(.body.weight(.semibold))
+                        Color.clear.overlay(HandyGlyph(.pointLeft))
                             .frame(width: rail.width, height: rail.height).contentShape(Rectangle())
                             .gesture(reposition(in: size, group: false)
                                 .exclusively(before: TapGesture().onEnded { if !expanded { toggleRail() } }))
@@ -869,12 +871,12 @@ struct MobileControls<Stats: View, Sender: View>: View {
                 }
             Spacer(minLength: 0)
             Menu { pictureItems(generation) } label: {
-                TabletSessionLabel(title: "画面", symbol: "slider.horizontal.3", width: width)
+                TabletSessionLabel(title: "画面", width: width) { HandyGlyph(.picture, size: 19) }
             }
             .accessibilityIdentifier("desktop.picture").measuredForLayoutCheck("picture")
             mouseSwitch(width: narrow ? 80 : 94, icon: true, generation: generation)
             Button { remote.beginShortcuts(generation: generation) } label: {
-                TabletSessionLabel(title: "快捷键", symbol: "command", width: width + 14)
+                TabletSessionLabel(title: "快捷键", width: width + 14) { Image(systemName: "command") }
             }
             .measuredForLayoutCheck("shortcuts")
             if portrait == nil {
@@ -886,7 +888,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
                     guard generation == remote.inputGeneration else { return }
                     remote.openFiles()
                 } label: {
-                    TabletSessionLabel(title: "文件", symbol: "folder", width: width)
+                    TabletSessionLabel(title: "文件", width: width) { Image(systemName: "folder") }
                 }
                 .accessibilityLabel("文件传输").accessibilityIdentifier("desktop.files")
                 .measuredForLayoutCheck("tabletFiles")
@@ -922,7 +924,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
             if expanded {
                 HStack(spacing: 0) {
                     Button(role: .destructive) { remote.disconnect() } label: {
-                        barLabel("返回", "chevron.left", layout)
+                        barLabel("返回", layout) { Image(systemName: "chevron.left") }
                     }
                     .accessibilityLabel("断开")
                     .foregroundStyle(palette.warning)
@@ -932,7 +934,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
                         Button {
                             remote.beginActions(at: .clipboard, generation: generation)
                         } label: {
-                            barLabel("剪贴板", "doc.on.clipboard", layout, width: layout.clipboardWidth)
+                            barLabel("剪贴板", layout, width: layout.clipboardWidth) { Image(systemName: "doc.on.clipboard") }
                         }
                         .accessibilityIdentifier("desktop.clipboard")
                         .measuredForLayoutCheck("clipboard")
@@ -942,13 +944,13 @@ struct MobileControls<Stats: View, Sender: View>: View {
                         .measuredForLayoutCheck("more")
                     if layout.hasShortcuts {
                         Button { remote.beginShortcuts(generation: generation) } label: {
-                            barLabel("快捷键", "command", layout, width: layout.shortcutWidth)
+                            barLabel("快捷键", layout, width: layout.shortcutWidth) { Image(systemName: "command") }
                         }
                         .measuredForLayoutCheck("shortcuts")
                     }
                     statisticsButton(layout.status)
                     Button { expanded = false } label: {
-                        barLabel("全屏", "arrow.up.left.and.arrow.down.right", layout)
+                        barLabel("全屏", layout) { Image(systemName: "arrow.up.left.and.arrow.down.right") }
                     }
                     .accessibilityIdentifier("工具栏")
                     .accessibilityLabel("全屏")
@@ -1109,10 +1111,10 @@ struct MobileControls<Stats: View, Sender: View>: View {
         .buttonStyle(.plain)
     }
 
-    private func barLabel(_ title: String, _ icon: String, _ layout: PCMobileToolbar,
-                          width: CGFloat? = nil) -> some View {
+    private func barLabel<Icon: View>(_ title: String, _ layout: PCMobileToolbar,
+                                     width: CGFloat? = nil, @ViewBuilder icon: () -> Icon) -> some View {
         HStack(spacing: 4) {
-            if layout.icons { Image(systemName: icon).accessibilityHidden(true) }
+            if layout.icons { icon().accessibilityHidden(true) }
             Text(verbatim: title)
         }
         .font(.callout.weight(.medium)).lineLimit(1).minimumScaleFactor(0.72)
@@ -1125,7 +1127,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
         let title = active ? "鼠标" : "触控"
         return Menu { mouseItems(generation) } label: {
             HStack(spacing: 3) {
-                if icon { Image(systemName: "cursorarrow").accessibilityHidden(true) }
+                if icon { HandyGlyph(.mouse, size: 18) }
                 Text(verbatim: title).lineLimit(width < 56 ? 2 : 1)
                     .minimumScaleFactor(0.65).multilineTextAlignment(.center)
             }
@@ -1146,7 +1148,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
 
     private func pictureMenu(_ layout: PCMobileToolbar, generation: UUID) -> some View {
         Menu { pictureItems(generation) } label: {
-            barLabel("画面", "display", layout)
+            barLabel("画面", layout) { HandyGlyph(.picture, size: 19) }
         }
         .accessibilityIdentifier("desktop.picture")
         .measuredForLayoutCheck("picture")
@@ -1281,9 +1283,9 @@ struct MobileControls<Stats: View, Sender: View>: View {
                 }
             }
         } label: {
-            if floating { railLabel("更多", "ellipsis") }
+            if floating { railLabel("更多") { Image(systemName: "ellipsis").font(.body.weight(.medium)) } }
             else if tablet { Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle()) }
-            else if let bar { barLabel("更多", "ellipsis.circle", bar) }
+            else if let bar { barLabel("更多", bar) { Image(systemName: "ellipsis.circle") } }
             else { Image(systemName: "ellipsis.circle").frame(width: 44, height: 44).contentShape(Rectangle()) }
         }
         .accessibilityLabel("更多")
@@ -1338,9 +1340,9 @@ struct MobileControls<Stats: View, Sender: View>: View {
 
     @ViewBuilder private func inputLabel(_ size: CGSize) -> some View {
         if floating {
-            railLabel("输入", "keyboard")
+            railLabel("输入") { HandyGlyph(.input, size: 23) }
         } else if tabletBar {
-            TabletSessionLabel(title: "输入", symbol: "keyboard", width: size.width)
+            TabletSessionLabel(title: "输入", width: size.width) { HandyGlyph(.input, size: 19) }
         } else {
             compactInputLabel(size)
         }
@@ -1350,13 +1352,13 @@ struct MobileControls<Stats: View, Sender: View>: View {
         Group {
             if #available(iOS 16, macCatalyst 16, *), !HandyLayout.exerciseIOS15 {
                 ViewThatFits(in: .horizontal) {
-                    Label("输入", systemImage: "keyboard").fixedSize()
-                    Image(systemName: "keyboard")
+                    Label { Text("输入") } icon: { HandyGlyph(.input, size: 19) }.fixedSize()
+                    HandyGlyph(.input, size: 19)
                 }
             } else if size.width >= 92 && textSize <= .large {
-                Label("输入", systemImage: "keyboard").lineLimit(1)
+                Label { Text("输入") } icon: { HandyGlyph(.input, size: 19) }.lineLimit(1)
             } else {
-                Image(systemName: "keyboard")
+                HandyGlyph(.input, size: 19)
             }
         }
         .font(.callout.weight(.medium))
