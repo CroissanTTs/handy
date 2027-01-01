@@ -169,11 +169,14 @@ def test_menu_and_session_order_literal_modifiers_and_stale_action(tmp_path):
 
 @pytest.mark.skipif(os.environ.get('HANDY_TEST_HIDDEN_UI') != '1', reason='opt-in offscreen Tk')
 @pytest.mark.parametrize('scale', [1, 1.5])
-def test_hidden_home_editor_session_draft_and_no_input(tmp_path, monkeypatch, scale):
+def test_hidden_home_editor_session_draft_and_no_input(tmp_path, monkeypatch, scale, request):
+    import gc
     import tkinter as tk
     from tests.host_home_smoke import PrivateDialog, invisible
     from windows import pc_actions, workspace_pages
     from windows.host_ui import Theme
+    # Release the editor's Tcl variables on this thread before the next stream test.
+    request.addfinalizer(gc.collect)
     monkeypatch.setattr(tk.Tk, 'readprofile', lambda *_: None)
     monkeypatch.setattr(tk, 'Toplevel', PrivateDialog)
     monkeypatch.setattr(pc_actions.voice_input, 'available', lambda: False)
