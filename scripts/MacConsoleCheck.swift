@@ -459,9 +459,10 @@ struct MacConsoleCheck {
             guard session.lastCover == .preparing, let first = loginStreams.first else { throw Failure.unsafe }
             try first.emit()
             try await wait { loginFrames == 1 && !session.resizing }
-            guard session.lastCover == nil, session.lastLoginResult == .captured else { throw Failure.mismatch }
+            guard session.lastCover == nil, session.lastLoginResult == .captured, session.lastLoginCheck != nil,
+                  session.unattendedReception == .protected else { throw Failure.mismatch }
             try first.emit(0) // WindowServer delivered an opaque black replacement.
-            guard session.lastLoginResult == .blank else { throw Failure.mismatch }
+            guard session.lastLoginResult == .blank, session.lastLoginCheck != nil else { throw Failure.mismatch }
             try await wait { cards == 3 && !session.resizing }
             guard session.lastCover == .retry else { throw Failure.mismatch }
             viewer.input(.key(9, true))
@@ -503,6 +504,9 @@ struct MacConsoleCheck {
             guard loginStreams.count == 1, let stream = loginStreams.first else { throw Failure.unsafe }
             try stream.emit()
             try await wait { loginFrames == 1 && !session.resizing }
+            guard let check = session.lastLoginCheck, session.unattendedReception == .protected else {
+                throw Failure.mismatch
+            }
             let keys: [PCInput] = [.click(90, 68, 1, true), .click(90, 68, 1, false),
                                    .key(9, true), .key(9, false)]
             keys.forEach(viewer.input)
@@ -516,7 +520,9 @@ struct MacConsoleCheck {
             guard session.protected, !closed, !wrong, captures == 0, !strayInput else { throw Failure.privateSource }
             console = awake
             session.consoleChanged(.unlocked, snapshot: console)
-            guard stream.stopped, session.lastLoginResult == .captured else { throw Failure.unsafe }
+            guard stream.stopped, session.lastLoginResult == .captured, session.lastLoginCheck == check else {
+                throw Failure.unsafe
+            }
             try stream.emit()
         } else if observe {
             // Observe only. The app must dispatch the real notifications and

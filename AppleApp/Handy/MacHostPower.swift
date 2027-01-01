@@ -38,6 +38,7 @@ final class MacHostPower {
     private var desktop = false
     private var release: (() -> Void)?
     private var releaseDesktop: (() -> Void)?
+    var onIdleProtectionChanged: ((Bool) -> Void)?
     private var source: CFRunLoopSource?
     private let pluggedIn: () -> Bool
     private let begin: () -> (() -> Void)
@@ -137,10 +138,13 @@ final class MacHostPower {
             releaseDesktop = nil
         }
         if hold {
-            if release == nil { release = begin() }
-        } else {
-            release?()
+            guard release == nil else { return }
+            release = begin()
+            onIdleProtectionChanged?(true)
+        } else if let end = release {
+            end()
             release = nil
+            onIdleProtectionChanged?(false)
         }
     }
 }
