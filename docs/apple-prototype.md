@@ -2,6 +2,18 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
+## Apple 102 的快捷键和切机
+
+iPhone 和 iPad 在「设置 → 快捷键设置」中编辑，也可点远控功能栏右侧第一个带铅笔的按键。轻点一行修改，左滑删除。排序时按住行内任意位置，浮起后拖到目标位置。旁白用户可选「上移」和「下移」。点「完成」继续编辑，最后点右上角「保存」。Mac 桌面端的拖动入口沿用 101。
+
+- 首次使用提供六项。Mac 有 Spotlight、Ctrl+U、复制、粘贴、Tab 和 Enter。Windows 用系统搜索取代 Spotlight，复制和粘贴用 Ctrl 键。升级会保留已有顺序和主动清空的列表。点底部「预设」可补齐缺少的项目，再返回列表保存。
+- 名称上方横滑选择图标。「自动」用空心图形显示方向键、Tab 和 Enter，保留前面的修饰键。「文字」显示完整名称。图标不改变发送的按键。
+- 右侧工具栏按画面、鼠标、输入、收起排列。下方功能栏右侧依次为快捷键设置、电脑键盘 V、语音和系统键盘收放。查看[共用图标](collaboration/handy-design-v2-icons.svg)和[新版列表](collaboration/handy-design-v2.html#starter)。
+- 在左上角切换电脑，选中最后一台后重新打开，列表能放下时各行应保持原位。小窗口只滚动到足以显示当前行。
+- 拉下通知中心后，如果系统仍将 Handy 留在前台，原连接和当前画面保留。覆盖期间会松开按下的键并暂停操作。实际进入后台、切机或网络故障仍按原来的暂停或恢复路径处理。
+
+见 [102 实机检查](apple-first-release.md#apple-102-实机检查)。
+
 ## Apple 101 的快捷键
 
 iPhone、iPad 在「设置 → 快捷键设置」里编辑，远控时也可点键盘功能栏的滑杆图标。Mac 从「设置 → 快捷操作 → 快捷键设置」进入。

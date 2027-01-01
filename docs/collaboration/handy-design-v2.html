@@ -494,14 +494,15 @@ footer .footnote b:before{background:currentColor;border-radius:100%;content:"";
   "settings": {"g":0,"title":"设置","tag":"iPad · 输入与操作","note":"全局开关适用于这台控制设备连接的所有电脑。快捷键、组合操作与虚拟键盘分别管理。","rule":"键盘打开时默认暂停桌面触控。开启后允许边输入边操作。保留外接键盘的独立设置。","links":{"edits":"快捷键设置","actions":"快捷操作","pcprefs":"虚拟键盘","locked":"查看触控开关效果","home":"完成"}},
   "loading": {"g":1,"title":"正在连接桌面","tag":"移动端 · 等待首帧","note":"身份复核通过到首帧可用之间，只保留连接提示与取消。点「模拟收到首帧」继续。","rule":"在新桌面可展示前保持过渡界面。不得闪出旧调试页、原始地址或上一台电脑的画面。","links":{"screen":"模拟收到首帧","busy":"目标已占用","home":"取消连接"}},
   "screen": {"g":1,"title":"沉浸桌面","tag":"iPad 横屏 · 侧栏收起","note":"点右侧把手展开工具，点左上角查看状态或切换电脑。黑边保留远端的原始比例。","rule":"状态组可吸附在上、左、下三边，给右侧工具留出位置。拖动控件不能触发远程点击。","links":{"rail":"展开侧栏","signal":"连接状态","picker":"切换电脑","drag":"进入拖拽","recovery":"切回应用"}},
-  "picker": {"g":1,"title":"切换电脑","tag":"切换电脑 · 浅色","note":"这是会话内切机列表。勾号表示当前电脑，原有的仅显示权限随会话保留。列表内没有关闭按钮。","rule":"标签页在设备首页。点击下方「连接另一台电脑」进入目录。要断开当前电脑，可用展开工具栏时的电源键。","links":{"screen":"完成","pickersmall":"窄屏","recovery":"恢复另一台","tabpaddark":"连接另一台电脑","switcher":"对照较早的首页"}},
-  "pickersmall": {"g":1,"title":"切换电脑","tag":"窄屏切换 · 深色","note":"窗口高度缩小时，列表在标题与添加按钮之间滚动。自动定位到当前会话。","rule":"280 × 220 为可用弹层容器的示例大小。顶部和底部始终可点，列表高度按剩余空间收缩。","links":{"screen":"完成","picker":"标准尺寸","tabphone":"连接另一台电脑"}},
+  "picker": {"g":1,"title":"切换电脑","tag":"六台电脑 · 已选最后一台","note":"勾号表示当前电脑。选中最后一台再打开时，首尾两行都应显示完整。","rule":"最多同时展示五行。超出时只移动到足以看清当前项的位置。点其他电脑切回，底部可连接新电脑。","links":{"screen":"完成","pickersmall":"窄屏","recovery":"恢复另一台","tabpaddark":"连接另一台电脑","switcher":"对照较早的首页","pickerpair":"只连两台"}},
+  "pickersmall": {"g":1,"title":"切换电脑","tag":"窄屏切换 · 深色","note":"小窗口仍保留标题、完成和添加。列表按完整行滚动，当前项已经可见时不自动居中。","rule":"280 × 220 弹层示例。每行至少 48 点，间隔 6 点，已授权的仅显示状态随会话保留。","links":{"screen":"完成","picker":"标准尺寸","tabphone":"连接另一台电脑"}},
+  "pickerpair": {"g":1,"title":"切换电脑","tag":"两台电脑 · 已选第二台","note":"当前项在末行。列表能放下所有设备时不滚动，再次打开时两行保持原位。","rule":"切换只改变勾选与前台会话。完成和连接另一台电脑保持可见。","links":{"screen":"完成","picker":"六台电脑","pickersmall":"紧凑高度","tabpaddark":"连接另一台电脑"}},
   "compactphone": {"g":1,"title":"兼容工具","tag":"手机竖屏 · 兼容","note":"可控制。大字号下回到兼容工具。点放大镜可进入本机查看，点柱形图展开统计。","rule":"使用系统大字号触发。普通字号默认使用悬浮工具。合成桌面不含真实用户数据。","links":{"zoomphone":"打开本机查看","compactstats":"连接统计","screen":"对照普通桌面","compactside":"下一种布局"}},
   "compactside": {"g":1,"title":"兼容工具","tag":"手机横屏 · 兼容","note":"仅显示。保留更多、统计、断开、收起、画面和本机查看。不显示输入按钮。","rule":"使用系统大字号触发。普通字号默认使用悬浮工具。合成桌面不含真实用户数据。","links":{"zoomside":"打开本机查看","screen":"对照普通桌面","compacttall":"下一种布局"}},
   "compacttall": {"g":1,"title":"兼容工具","tag":"平板竖屏 · 兼容","note":"仅显示。此处用大字号进入兼容工具，竖屏不会额外出现旧触控板。","rule":"使用系统大字号触发。普通字号默认使用悬浮工具。合成桌面不含真实用户数据。","links":{"zoomtall":"打开本机查看","screen":"对照普通桌面","compactpad":"下一种布局"}},
   "compactpad": {"g":1,"title":"兼容工具","tag":"平板横屏 · 兼容","note":"可控制。显示鼠标方式、组合操作、更多、连接统计、断开与收起。平板不提供体感入口。","rule":"使用系统大字号触发。普通字号默认使用悬浮工具。合成桌面不含真实用户数据。","links":{"zoompad":"打开本机查看","screen":"对照普通桌面","compactphone":"下一种布局"}},
   "compactstats": {"g":1,"title":"连接统计","tag":"兼容统计 · 浅色","note":"兼容工具下点柱形图展开详情。接收、解码、图层与输入反馈分别显示。图中读数均为合成示例。","rule":"小窗口内可滚动查看，点同一柱形图收起。无可靠样本时保留缺失标记。","links":{"compactphone":"收起统计","zoomphone":"打开本机查看","diag":"对照常规诊断"}},
-  "rail": {"g":1,"title":"右侧工具","tag":"iPad 横屏","note":"从上到下是画面、鼠标、输入和收起。断开独立放在右上角，仅随工具栏一起出现。","rule":"把手可上下移动，展开后工具固定在右侧中间。展开、收起与菜单切换均不挤动画面。","links":{"video":"画面","mouse":"鼠标与触控","padbar":"查看输入功能栏","screen":"收起侧栏","signal":"状态","picker":"切换电脑","home":"断开示例"}},
+  "rail": {"g":1,"title":"右侧工具","tag":"iPad 横屏","note":"右侧由上至下为画面、鼠标、输入和收起。工具使用 Handy 线条图标，选中项高亮。断开独立放在右上角。","rule":"把手可上下移动，展开后工具固定在右侧中间。展开、收起与菜单切换均不挤动画面。","links":{"video":"画面","mouse":"鼠标与触控","padbar":"查看输入功能栏","screen":"收起侧栏","signal":"状态","picker":"切换电脑","home":"断开示例"}},
   "portrait": {"g":1,"title":"竖屏工具","tag":"iPad 竖屏","note":"宽幅桌面按比例显示。工具栏靠右居中，断开与收起分别占据不同位置。","rule":"顶部和底部黑边可容纳浮动控件。横竖屏改变不能改变当前桌面或修改主机分辨率。","links":{"video":"画面","mouse":"鼠标与触控","screen":"收起侧栏","signal":"状态","picker":"切换电脑","home":"断开示例","tallbar":"竖屏功能栏","tallkeys":"竖屏键盘"}},
   "small": {"g":1,"title":"窄屏工具","tag":"iPhone 竖屏","note":"有限宽度留给桌面，画面和鼠标二级面板从侧栏左侧出现。","rule":"不能把菜单挤到屏幕外。短屏和分屏使用可滚动内容，保留收起与断开。","links":{"smallres":"小屏分辨率","mouse":"鼠标与触控","phonebar":"竖屏功能栏","screen":"收起示例","signal":"状态","picker":"切换电脑","phone":"断开示例"}},
   "short": {"g":1,"title":"短屏工具","tag":"iPhone 横屏","note":"工具收紧到可用高度内，右上角仍与其他操作分离。","rule":"断开与输入不可重叠。小尺寸下校验悬浮组、菜单、指针和安全区。","links":{"shortmouse":"鼠标与触控","video":"画面","sidebar":"横屏功能栏","signal":"连接状态","screen":"收起示例","picker":"切换电脑","landscape":"断开示例"}},
@@ -518,20 +519,23 @@ footer .footnote b:before{background:currentColor;border-radius:100%;content:"";
   "signal": {"g":1,"title":"连接状态","tag":"移动端 · 概览","note":"看 TCP 往返、下载与接收帧率。标题右侧的「详细诊断」在原处展开。图中读数来自合成测试。","rule":"网络往返、接收帧率与屏幕实显分开表述。无样本时明确未知，不把推算当成实测。","links":{"diag":"详细诊断","screen":"关闭状态"}},
   "diag": {"g":1,"title":"详细诊断","tag":"移动端 · 展开","note":"面板增宽，标签和数据占用可用空间。再次点击标题旁的按钮收起。","rule":"不在诊断中编辑设备名或画面上限。保留必要的排障信息，并避免公开真实地址。","links":{"signal":"收起诊断","screen":"关闭状态"}},
   "recovery": {"g":1,"title":"恢复上次桌面","tag":"移动端 · 前后台","note":"同一连接可恢复时，保留上一帧和简短提示。首张新画面就绪后继续操作。","rule":"仅同一授权、同一设备可复用。锁定、隐私保护、换机或撤权时撤掉旧画面。恢复期阻止旧输入。","links":{"screen":"收到新画面","home":"取消恢复","wake":"看受保护画面"}},
-  "padbar": {"g":2,"title":"功能栏展开","tag":"iPad 横屏 · 系统键盘已收起","note":"点左下角折叠，再展开。右侧依次为编辑、带 V 的虚拟键盘、语音和弹出系统键盘。","rule":"展开与收起共用 44 点高度，箭头与按键位于同一中线。左侧只放用户保存的快捷键。","links":{"padfold":"折叠功能栏","edits":"编辑快捷键","keyboard":"看自带键盘","rail":"展开右侧工具","signal":"连接状态"}},
+  "padbar": {"g":2,"title":"功能栏展开","tag":"iPad 横屏 · 系统键盘已收起","note":"右侧固定为快捷键编辑、电脑键盘 V、语音、弹出系统键盘。左侧横滑选择已保存的按键。","rule":"展开与收起共用 44 点高度。首次使用按目标系统提供六个预设，之前清空过的列表保持为空。","links":{"padfold":"折叠功能栏","edits":"编辑快捷键","keyboard":"看自带键盘","rail":"展开右侧工具","signal":"连接状态","starter":"查看 Mac 预设"}},
   "padfold": {"g":2,"title":"功能栏收起","tag":"iPad 横屏 · 只留箭头","note":"点左下角恢复功能栏。对照桌面网格与左上角文字，切换时画面大小和位置保持不变。","rule":"折叠只切换控件显隐。空白区域不应拦截桌面操作，箭头保留完整触控范围。","links":{"padbar":"展开功能栏","rail":"展开右侧工具","signal":"连接状态"}},
-  "tallbar": {"g":2,"title":"功能栏展开","tag":"iPad 竖屏 · 系统键盘已收起","note":"点左下角折叠，再展开。右侧依次为编辑、带 V 的虚拟键盘、语音和弹出系统键盘。","rule":"展开与收起共用 44 点高度，箭头与按键位于同一中线。左侧只放用户保存的快捷键。","links":{"tallfold":"折叠功能栏","edits":"编辑快捷键","tallkeys":"看自带键盘","portrait":"展开右侧工具","signal":"连接状态"}},
+  "tallbar": {"g":2,"title":"功能栏展开","tag":"iPad 竖屏 · 系统键盘已收起","note":"右侧固定为快捷键编辑、电脑键盘 V、语音、弹出系统键盘。左侧横滑选择已保存的按键。","rule":"展开与收起共用 44 点高度。首次使用按目标系统提供六个预设，之前清空过的列表保持为空。","links":{"tallfold":"折叠功能栏","edits":"编辑快捷键","tallkeys":"看自带键盘","portrait":"展开右侧工具","signal":"连接状态","starter":"查看 Mac 预设"}},
   "tallfold": {"g":2,"title":"功能栏收起","tag":"iPad 竖屏 · 只留箭头","note":"点左下角恢复功能栏。对照桌面网格与左上角文字，切换时画面大小和位置保持不变。","rule":"折叠只切换控件显隐。空白区域不应拦截桌面操作，箭头保留完整触控范围。","links":{"tallbar":"展开功能栏","portrait":"展开右侧工具","signal":"连接状态"}},
-  "phonebar": {"g":2,"title":"功能栏展开","tag":"iPhone 竖屏 · 系统键盘已收起","note":"点左下角折叠，再展开。右侧依次为编辑、带 V 的虚拟键盘、语音和弹出系统键盘。","rule":"展开与收起共用 44 点高度，箭头与按键位于同一中线。左侧只放用户保存的快捷键。","links":{"phonefold":"折叠功能栏","edits":"编辑快捷键","phonekeys":"看自带键盘","small":"展开右侧工具","signal":"连接状态"}},
+  "phonebar": {"g":2,"title":"功能栏展开","tag":"iPhone 竖屏 · 系统键盘已收起","note":"右侧固定为快捷键编辑、电脑键盘 V、语音、弹出系统键盘。左侧横滑选择已保存的按键。","rule":"展开与收起共用 44 点高度。首次使用按目标系统提供六个预设，之前清空过的列表保持为空。","links":{"phonefold":"折叠功能栏","edits":"编辑快捷键","phonekeys":"看自带键盘","small":"展开右侧工具","signal":"连接状态","starter":"查看 Mac 预设"}},
   "phonefold": {"g":2,"title":"功能栏收起","tag":"iPhone 竖屏 · 只留箭头","note":"点左下角恢复功能栏。对照桌面网格与左上角文字，切换时画面大小和位置保持不变。","rule":"折叠只切换控件显隐。空白区域不应拦截桌面操作，箭头保留完整触控范围。","links":{"phonebar":"展开功能栏","small":"展开右侧工具","signal":"连接状态"}},
-  "sidebar": {"g":2,"title":"功能栏展开","tag":"iPhone 横屏 · 系统键盘已收起","note":"点左下角折叠，再展开。右侧依次为编辑、带 V 的虚拟键盘、语音和弹出系统键盘。","rule":"展开与收起共用 44 点高度，箭头与按键位于同一中线。左侧只放用户保存的快捷键。","links":{"sidefold":"折叠功能栏","edits":"编辑快捷键","sidekeys":"看自带键盘","short":"展开右侧工具","signal":"连接状态"}},
+  "sidebar": {"g":2,"title":"功能栏展开","tag":"iPhone 横屏 · 系统键盘已收起","note":"右侧固定为快捷键编辑、电脑键盘 V、语音、弹出系统键盘。左侧横滑选择已保存的按键。","rule":"展开与收起共用 44 点高度。首次使用按目标系统提供六个预设，之前清空过的列表保持为空。","links":{"sidefold":"折叠功能栏","edits":"编辑快捷键","sidekeys":"看自带键盘","short":"展开右侧工具","signal":"连接状态","starter":"查看 Mac 预设"}},
   "sidefold": {"g":2,"title":"功能栏收起","tag":"iPhone 横屏 · 只留箭头","note":"点左下角恢复功能栏。对照桌面网格与左上角文字，切换时画面大小和位置保持不变。","rule":"折叠只切换控件显隐。空白区域不应拦截桌面操作，箭头保留完整触控范围。","links":{"sidebar":"展开功能栏","short":"展开右侧工具","signal":"连接状态"}},
-  "edits": {"g":2,"title":"快捷键设置","tag":"平板 · 竖向编辑区","note":"未填名称时，列表和功能栏都显示实际组合，例如 Ctrl+C。下行保留左右按键位置。自定义名称优先。","rule":"按住右侧把手上下拖动，轻点把手可选上移或下移。左右系统各自排序。点行编辑，左滑删除，最后点保存。","links":{"chord":"添加快捷键","padbar":"返回功能栏","settings":"返回设置","actions":"看多步操作","editswide":"平板横向","editsphone":"手机竖屏","editsside":"手机横屏"}},
-  "chord": {"g":2,"title":"添加快捷键","tag":"移动端 · 编排","note":"先选按键或先命名均可。选键后空名称预览实际组合，改键时自动更新。「完成」回到草稿列表，支持继续添加。","rule":"收起输入法、按回车或旋转设备都应只改变焦点或布局。保留列表、编辑页、名称和未保存修改。","links":{"edits":"返回草稿列表","padbar":"看功能栏"}},
+  "edits": {"g":2,"title":"快捷键设置","tag":"平板 · 竖向编辑区","note":"未填名称时，列表和功能栏都显示实际组合，例如 Ctrl+C。下行保留左右按键位置。自定义名称优先。","rule":"长按整行约 0.35 秒后上下拖动，点行编辑，左滑删除。切换平台保留草稿，点保存后统一生效。","links":{"chord":"添加快捷键","padbar":"返回功能栏","settings":"返回设置","actions":"看多步操作","editswide":"平板横向","editsphone":"手机竖屏","editsside":"手机横屏","presetspc":"选择预设","starter":"Mac 初始列表"}},
+  "chord": {"g":2,"title":"添加快捷键","tag":"移动端 · 编排","note":"名称上方横滑选图标。Tab、Enter、方向键采用空心轮廓。自动按键名与自定义名称都保留，图标不改变发送的按键。","rule":"收起输入法和旋转屏幕不退出编辑。「完成」返回草稿，点列表页的「保存」统一生效。","links":{"edits":"返回草稿列表","padbar":"看功能栏"}},
   "actions": {"g":2,"title":"多步快捷操作","tag":"移动端 · 设置入口","note":"组合操作可包含按键、等待和文字。单组快捷键有独立的列表与编辑页。","rule":"把多步操作留在设置内。功能栏只提供常用的快捷键编辑入口。","links":{"settings":"返回设置","edits":"快捷键设置"}},
-  "editswide": {"g":2,"title":"快捷键设置","tag":"平板 · 横向编辑区","note":"拖动不改变按键映射，不向远程桌面发出按键。保存后，键盘上方的顺序和列表相同。","rule":"列表至少有两项才显示把手。首行不提供上移，末行不提供下移。取消时可放弃整个批次。","links":{"chord":"添加快捷键","padbar":"返回功能栏","settings":"返回设置","edits":"平板竖向"}},
-  "editsphone": {"g":2,"title":"快捷键设置","tag":"手机 · 竖屏","note":"窄屏允许完整映射折行。行和把手的触控区分开，点击文字仍能编辑。","rule":"未保存时切换 Windows 和 Mac，两组草稿都保留。排序仅作用于当前一组。","links":{"chord":"添加快捷键","phonebar":"返回功能栏","settings":"返回设置","editsside":"手机横屏"}},
-  "editsside": {"g":2,"title":"快捷键设置","tag":"手机 · 横屏","note":"编辑区高度不足 440 点且宽度至少为 440 点时，系统切换移入顶栏。底部提示与添加并排，留出上下拖动空间。","rule":"把手触控区保持 44 × 44 点，靠近列表边缘可滚动。点按把手也可逐项移动。","links":{"chord":"添加快捷键","sidebar":"返回功能栏","settings":"返回设置","editsphone":"手机竖屏"}},
+  "editswide": {"g":2,"title":"快捷键设置","tag":"平板 · 横向编辑区","note":"拖动不改变按键映射，不向远程桌面发出按键。保存后，键盘上方的顺序和列表相同。","rule":"长按整行浮起，松手落位。旁白操作提供上移和下移，首尾只给可用方向。取消可放弃整批修改。","links":{"chord":"添加快捷键","padbar":"返回功能栏","settings":"返回设置","edits":"平板竖向","presetspc":"选择预设","starter":"Mac 初始列表"}},
+  "editsphone": {"g":2,"title":"快捷键设置","tag":"手机 · 竖屏","note":"窄屏允许长名称和完整映射折行。长按行内图标、文字或留白均可排序，点按仍能编辑。","rule":"未保存时切换 Windows 和 Mac，两组草稿都保留。排序仅作用于当前一组。","links":{"chord":"添加快捷键","phonebar":"返回功能栏","settings":"返回设置","editsside":"手机横屏","presetspc":"选择预设","starter":"Mac 初始列表"}},
+  "editsside": {"g":2,"title":"快捷键设置","tag":"手机 · 横屏","note":"编辑区高度不足 440 点且宽度至少为 440 点时，系统切换移入顶栏。底部提示与添加并排，留出上下拖动空间。","rule":"上下拖动前先长按整行。轻扫列表仍可滚动。预设与添加入口固定在底部。","links":{"chord":"添加快捷键","sidebar":"返回功能栏","settings":"返回设置","editsphone":"手机竖屏","presetspc":"选择预设","starter":"Mac 初始列表"}},
+  "starter": {"g":2,"title":"初始快捷键","tag":"iPad · Mac","note":"首次使用提供 Spotlight、Ctrl+U、复制、粘贴、Tab 和 Enter。Windows 改用系统搜索与 Ctrl+C、Ctrl+V。","rule":"已有的配置不变。可点「预设」选择缺少的项目。长按整行排序，点保存后生效。","links":{"edits":"看 Windows 列表","presetsmac":"选择预设","chord":"添加快捷键","macdock":"返回电脑键盘","settings":"取消"}},
+  "presetsmac": {"g":2,"title":"常用快捷键","tag":"iPad · Mac","note":"从空列表补回 Mac 预设。搜索是 ⌘+空格，Ctrl+U 使用 Control。","rule":"单项或全部添加都只更新草稿。已有同名或同键位的项不重复添加。仍需在外层保存。","links":{"starter":"看添加后的草稿","presetspc":"Windows 预设","edits":"返回编辑"}},
+  "presetspc": {"g":2,"title":"常用快捷键","tag":"手机 · Windows","note":"Windows 搜索使用 Win+S。复制和粘贴发送 Windows 对应按键。","rule":"最多保存 48 项。自定义的名称、映射和顺序均保留，预设追加在当前平台末尾。","links":{"edits":"返回编辑","presetsmac":"Mac 预设","editsphone":"手机列表"}},
   "keyboard": {"g":2,"title":"键盘与桌面并用","tag":"iPad 横屏 · 已允许触控","note":"系统 15 已授权剪贴板，显示「粘贴本机」与「剪贴板」。自带键盘上方保留功能栏，允许一边输入一边操作桌面。","rule":"桌面坐标按新画面映射。功能栏和键盘区域不能透传点按。切换电脑应清空修饰状态。","links":{"locked":"关闭桌面触控","pc86":"查看键盘细节","extra86":"数字与菜单","edits":"编辑快捷键","padbar":"返回功能栏","pcprefs":"配列与配色","padpaste":"系统 16 起","mini15":"手机窄屏","phonekeys":"浅色竖屏","macdock":"控制 Mac"}},
   "locked": {"g":2,"title":"输入时暂停触控","tag":"iPad 横屏 · 默认","note":"系统 15 已授权剪贴板。默认关闭「键盘打开时允许操作桌面」。桌面仍显示，键盘和功能栏可用。图中与开启时布局相同。","rule":"系统键盘与自带键盘共用设置。关闭时撤掉触控接收层，桌面空白区域也不能触发远程输入。","links":{"keyboard":"允许桌面触控","settings":"本机设置","edits":"编辑快捷键","extra86":"数字与菜单","padbar":"返回功能栏","pcprefs":"配列与配色","padpaste":"系统 16 起"}},
   "tallkeys": {"g":2,"title":"键盘与竖屏画面","tag":"iPad 竖屏 · 自带键盘","note":"系统 15 已授权剪贴板。保留画面比例和完整键盘，工具位于键盘上沿。下方空间有限时优先保护键位的可操作尺寸。","rule":"紧凑屏幕允许滚动键盘，禁止将键盘上的滑动当成远程手势。","links":{"keyboard":"对照横屏","pc86":"查看键盘细节","extra86":"数字与菜单","edits":"编辑快捷键","tallbar":"返回功能栏","pcprefs":"配列与配色","padpaste":"系统 16 起"}},
@@ -579,7 +583,8 @@ const sets=[{"home":"iPad 横屏","ivory":"浅色","list":"iPad 竖屏","phone":
   {"zoomphone":"手机竖屏","zoomside":"手机横屏","zoomtall":"平板竖屏","zoompad":"平板横屏"},
   {"padbar":"iPad 横屏","tallbar":"iPad 竖屏","phonebar":"手机竖屏","sidebar":"手机横屏"},
   {"padfold":"iPad 横屏","tallfold":"iPad 竖屏","phonefold":"手机竖屏","sidefold":"手机横屏"},
-  {"edits":"平板竖向","editswide":"平板横向","editsphone":"手机竖屏","editsside":"手机横屏","chord":"编排","actions":"多步操作"},
+  {"starter":"初始列表","edits":"平板竖向","editswide":"平板横向","editsphone":"手机竖屏","editsside":"手机横屏","chord":"编排","actions":"多步操作"},
+  {"presetsmac":"Mac","presetspc":"Windows"},
   {"keyboard":"系统 15","padpaste":"16 起","locked":"暂停触控","tallkeys":"竖屏","macdock":"控制 Mac"},
   {"mini15":"系统 15","mini16":"16 起","nopaste":"未授权","phonekeys":"浅色","sidekeys":"横屏"},
   {"pcprefs":"Windows 设置","bookprefs":"Mac 设置"},
@@ -591,7 +596,7 @@ const sets=[{"home":"iPad 横屏","ivory":"浅色","list":"iPad 竖屏","phone":
   {"files":"移动端","transfer":"桌面端"},
   {"settings":"本机设置","pcprefs":"Windows 键盘","bookprefs":"Mac 键盘"},
   {"tabphone":"手机竖屏浅色","tabphonedark":"手机竖屏深色","tabside":"手机横屏浅色","tabsidedark":"手机横屏深色","tabtall":"平板竖屏浅色","tabtalldark":"平板竖屏深色","tabpad":"平板横屏浅色","tabpaddark":"平板横屏深色"},
-  {"picker":"正常高度","pickersmall":"紧凑高度"},
+  {"picker":"六台电脑","pickerpair":"两台电脑","pickersmall":"紧凑高度"},
   {"compactphone":"手机竖屏","compactside":"手机横屏","compacttall":"平板竖屏","compactpad":"平板横屏","compactstats":"展开统计"},
   {"switcher":"移动端","tabs":"桌面端"},
   {"add":"添加电脑","home":"设备页"}];
@@ -636,9 +641,12 @@ function hitGrid(id,w,h,areas){
   for(const [dest,[x,y,r,b]] of Object.entries(areas)) boxes[dest]=[100*x/w,100*y/h,100*r/w,100*b/h];
 }
 for(const [id,w,h,bar] of [['edits',520,610,'padbar'],['editswide',610,520,'padbar'],['editsphone',320,568,'phonebar'],['editsside',568,320,'sidebar']]){
-  const add = id==='editsside' ? [w-180,h-54,160,50] : [20,h-64,w-40,50];
-  hitGrid(id,w,h,{settings:[18,6,44,44],[bar]:[w-62,6,44,44],chord:add});
+  const x=id==='editsphone'?20:w-246, y=h-(id==='editsside'?52:id==='editsphone'?64:54);
+  hitGrid(id,w,h,{settings:[18,6,44,44],[bar]:[w-62,6,44,44],presetspc:[x,y,66,50],chord:[x+76,y,w-x-96,50]});
 }
+hitGrid('starter',520,610,{settings:[18,6,44,44],macdock:[458,6,44,44],edits:[24,60,232,44],presetsmac:[274,556,66,50],chord:[350,556,150,50]});
+hitGrid('presetsmac',520,610,{edits:[14,6,44,44],starter:[420,6,86,44]});
+hitGrid('presetspc',320,568,{edits:[14,6,44,44],editsphone:[220,6,86,44]});
 for(const [id,w,h,bar,back] of [['rail',1180,820,'padbar','home'],['portrait',820,1180,'tallbar','home'],['small',390,844,'phonebar','phone'],['short',667,320,'sidebar','landscape']]){
   // Match PCFloatingPlacement. A short phone must keep the top 74 pt clear.
   const x=w-82,item=Math.min(56,Math.max(44,Math.floor((h-111)/4)));
@@ -657,7 +665,8 @@ for (const [name,w,h] of [['tabphone',390,844],['tabside',844,390],['tabtall',82
     hitGrid(name+suffix,w,h,{screen:[106,4,92,44],add:[w-54,4,44,44]});
   }
 }
-hitGrid('picker',318,400,{screen:[258,16,44,44],recovery:[16,70,286,48],tabpaddark:[16,340,286,44]});
+hitGrid('picker',318,400,{screen:[258,16,44,44],recovery:[16,68,286,48],tabpaddark:[16,340,286,44]});
+hitGrid('pickerpair',318,240,{screen:[258,17,44,44],tabpaddark:[16,179,286,44]});
 hitGrid('pickersmall',280,220,{screen:[220,16,44,44],tabphone:[16,160,248,44]});
 hitGrid('parkfailure',390,844,{tabphonedark:[41,476,308,44]});
 hitGrid('compactphone',390,844,{zoomphone:[218,58,44,44],compactstats:[250,9,44,44]});

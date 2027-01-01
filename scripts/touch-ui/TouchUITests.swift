@@ -1676,14 +1676,13 @@ final class TouchUITests: XCTestCase {
         let finish = app.buttons["desktop.directFinish"].firstMatch
         XCTAssertTrue(finish.waitForExistence(timeout: 4))
         finish.tap()
-        if pad {
-            let voice = app.buttons["desktop.directVoice"].firstMatch
-            XCTAssertTrue(voice.waitForExistence(timeout: 4))
-            XCTAssertEqual(voice.label, "语音输入")
-            voice.tap()
-        } else {
-            select("语音输入")
-        }
+        // Both platforms keep the function bar after dismissing the IME.
+        // Don't cover its voice button with a menu bearing the same label.
+        let voice = app.buttons["desktop.directVoice"].firstMatch
+        XCTAssertTrue(voice.waitForExistence(timeout: 4))
+        XCTAssertTrue(voice.isHittable)
+        XCTAssertEqual(voice.label, "语音输入")
+        voice.tap()
         XCTAssertTrue(app.buttons["确认发送"].firstMatch.waitForExistence(timeout: 3))
         XCTAssertFalse(app.buttons["确认发送"].firstMatch.isEnabled)
         XCTAssertFalse(app.alerts.firstMatch.exists)

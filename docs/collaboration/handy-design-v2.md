@@ -1,6 +1,6 @@
 # Handy 交互设计 V2
 
-[**移动端逐控件表与原稿索引**](handy-design-v2-controls.md) · Apple 80–101 修订、入口、图形语义、热区、横竖屏与深浅主题。Android 共用本表，旧图中的状态和操作以新版控件表为准。
+[**移动端逐控件表与原稿索引**](handy-design-v2-controls.md) · Apple 80–102 修订、入口、图形语义、热区、横竖屏与深浅主题。Android 共用本表，旧图中的状态和操作以新版控件表为准。
 
 [**80 交互稿**](handy-design-v2.html#v80) · [接管](handy-design-v2.html#v80-busy) · [中断](handy-design-v2.html#v80-end) · [桌面动效](handy-design-v2.html#v80-live) · [配色演示](handy-design-v2.html#v80-keys) · [协议与实施顺序](apple-windows-controls.md)
 
@@ -8,15 +8,53 @@
 
 四端共用以下交互。未指定名称或清除名称后，用目标键盘的键名按实际顺序以 `+` 连接，如 `Ctrl+Shift+S`、`⌘+V`。单键显示键名，右侧修饰键保留右侧标识。用户自己填写的名称优先。自动名称随按键变化，不能回填成固定的「组合键」。列表、功能栏和菜单按同一规则显示。全名和按键说明相同只显示一次。
 
-在平台自己的快捷键列表内上下拖动，明确显示拖动入口。点行编辑、左滑删除保留。支持不使用拖动的上移和下移。已有批量保存的界面只改草稿，点右上角「保存」后列表、会话和下次启动沿用新顺序，取消不写入。另一平台的条目和顺序不变，排序不触发远程按键。
+移动端轻点一行编辑，左滑删除。按住行内图标、名称、映射或留白约 0.35 秒后整行浮起，上下拖动排序。常规滑动仍滚动列表。无障碍操作提供上移和下移，只在有可移动位置时展示。至少两项才允许移动。桌面端保留自己的排序入口。已有批量保存的界面只改草稿，点右上角「保存」后列表、会话和下次启动沿用新顺序，取消不写入。另一平台的条目和顺序不变，排序不触发远程按键。
 
-**101 列表原稿**　[平板竖向](handy-design-v2.html#edits) · [平板横向](handy-design-v2.html#editswide) · [手机竖屏](handy-design-v2.html#editsphone) · [手机横屏](handy-design-v2.html#editsside)。按住行尾三横线拖动，轻点可逐项移动。短横屏把平台切换移入顶栏，提示和添加按钮并排。编辑区尺寸、热区与禁用规则见 [M19](handy-design-v2-controls.md#m19)。同一份原稿用于 Windows 与 Android 的交互核对，实作状态按各端回执记录。
+**102 列表原稿**　[平板竖向](handy-design-v2.html#edits) · [平板横向](handy-design-v2.html#editswide) · [手机竖屏](handy-design-v2.html#editsphone) · [手机横屏](handy-design-v2.html#editsside)。长按整行，省去独立把手。短横屏把平台切换移入顶栏，提示与「预设」「添加快捷键」并排。编辑区尺寸、热区与禁用规则见 [M19](handy-design-v2-controls.md#m19)。同一份原稿用于 Windows 与 Android 的交互核对，实作状态按各端回执记录。
 
 Windows RC 41 与 Android RC 40 已实现自动命名与排序。Android RC 42 进一步对照上述四个窗口尺寸，包括短横屏布局和旋转后保留草稿。Windows 控制 Mac 时，按已生效的键位映射生成名称。显式指定的 Control 仍是 Control。右侧标识不可省略。符号和文字按键盘显示，不能从显示文本反向生成控制事件。见[首次跨端复核](handy-101-parity.md)。
 
-## 101 的恢复预览（M11、M27）
+### 102 移动端初始列表与预设
+
+[Mac 初始列表](handy-design-v2.html#starter) · [Mac 预设](handy-design-v2.html#presetsmac) · [Windows 预设](handy-design-v2.html#presetspc) · [图标与编排](handy-design-v2.html#chord)。Android 共用这套页面和顺序。
+
+| 顺序 | Mac | Windows |
+| --- | --- | --- |
+| 1 | Spotlight，⌘+空格 | 系统搜索，Win+S |
+| 2 | Ctrl+U | Ctrl+U |
+| 3 | 复制，⌘+C | 复制，Ctrl+C |
+| 4 | 粘贴，⌘+V | 粘贴，Ctrl+V |
+| 5 | Tab | Tab |
+| 6 | Enter | Enter |
+
+首次没有存储记录时显示每组的六项。已有自定义列表、另一平台为空或保存过空列表时沿用原设置。「预设」可单选或一次补齐，同名或相同键位顺序已有的条目不再追加。一组上限 48 项，空间不够时禁用「全部添加」。现有条目原位置不动。最后从列表统一保存。
+
+名称上方的图标选择支持「自动」「文字」和指定图形。Tab、Enter、四向箭头用空心轮廓。自动模式保留组合中的修饰键和加号，例如 Ctrl 加左箭头。旁白读完整名称。编辑图形不更改键位、左右修饰键、复制归属或粘贴路由。
+
+## 102 移动端工具图标（M12、M16、M19）
+
+[共用 SVG 符号与配色预览](handy-design-v2-icons.svg) · [侧栏](handy-design-v2.html#rail) · [输入栏](handy-design-v2.html#padbar) · [紧凑横屏](handy-design-v2.html#sidebar)。iPhone、iPad、Android 使用同一套轮廓。原稿由 Apple 端矢量路径导出，每个 `symbol` 都有独立的 24 × 24 坐标系。图形只表达本地入口。V 是键帽内的镂空，不用字符或表情代替。
+
+| 位置 | SVG 标识与用途 |
+| --- | --- |
+| 展开栏 | `picture` 画面、`mouse` 鼠标、`input` 输入、`pointRight` 收起。收起后点 `pointLeft` 重新展开 |
+| 下方固定四项 | `shortcuts` 编辑快捷键、`virtualKeyboard` 电脑键盘 V、`voice` 语音、`hideKeyboard` 收起键盘或 `showKeyboard` 弹出系统键盘 |
+| 功能栏左侧 | `pointLeft` 收起、`pointRight` 展开。维持原有 44 点高度 |
+| 快捷键 | `search`、`control`、`copy`、`paste`、`tab`、`enter`、`left`、`right`、`up`、`down` |
+
+线条圆头圆角。浅色功能栏主线 #222321、强调 #A94320，深色主线 #F1F0ED、强调 #FFB45F。已选电脑键盘用强调底和反色前景。悬浮工具栏常态白色，选中琥珀色。移植时把 currentColor 映射到前景，--accent 映射到强调色或同一前景。保留 V 的奇偶填充规则。底栏图形 24，侧栏 23。热区、焦点顺序和无障碍名称见[移动端逐控件表](handy-design-v2-controls.md)。Swift 路径改动后按 [ExportControlIcons.swift](../../scripts/ExportControlIcons.swift) 顶部命令导出并核对。
+
+## 102 通知中心与切机（M11、M27）
+
+拉下通知中心或控制中心后，系统仍将应用留在前台时，立即释放远程按键、指针和旧输入回调，保留当前画面、缩放及可复用的键盘位置。不会因为覆盖超过两秒就主动暂停或重连。Apple 端合并画面更新，覆盖期间本地交付上限为每秒 8 次，恢复时立即交付最新完整帧并回到用户选择的节奏。这个上限只管本地交付。进入后台、切到另一台电脑、撤权和真实断网仍分别走原有暂停、保护与恢复路径。
+
+[两台电脑](handy-design-v2.html#pickerpair) · [六台电脑](handy-design-v2.html#picker) · [紧凑高度](handy-design-v2.html#pickersmall)。列表按完整行分配高度，能放下时不滚动。空间不足且当前项不在可见范围时，把选中项移动到最后一个完整可见位置。切换到末台再打开，不能自动把该行居中或露出半行。
+
+## 101 与 102 的恢复预览（M11、M27）
 
 Apple 101、Windows RC 41、Android RC 40 控制 Mac 时，切机、暂停、断线恢复只保留会话需要的状态，等待新画面，不用上一次桌面截图作恢复预览。同尺寸恢复保留本地视口。普通 Windows 桌面仍可按原条件保留最后一帧。系统登录和来源不明时禁止保留。应用内预览与系统切换器分项验收，具体范围见 [W-080](apple-source-privacy-101.md)。Apple 100 的历史行为见下表。
+
+Apple 102 保持这一恢复规则。[Windows RC 42](https://github.com/CroissanTTs/handy/commit/8d14bcf36b6fe93d834b272762c8f3bfc70a51b1) 另行调整 Alt+Tab 中当前已连接窗口的预览。普通会话有当前画面后默认显示，可按设备关闭。暂停、等待换源、临时共享和登录等状态仅显示图标。Mac 端还没有单独的画面保护标记，预览开启时锁屏画面也可能出现在 Windows 系统切换器中。实机需分别检查两种预览。
 
 ## 100 的恢复与无人值守对照
 
@@ -26,7 +64,7 @@ Apple 100、Windows RC 40 和 Android RC 39 共用本稿。移动端沿用[逐�
 | --- | --- | --- |
 | 共享本机 | 分别说明登录后启动、自动接收、已配对设备范围、锁屏访问和重新启动后首次登录。显示实际生效状态，系统权限待处理时告诉机主要处理哪一项。 | Mac 100 的锁屏默认仅唤醒。Windows 首次登录由机主另行启用。两项不能互相代替。 |
 | 设备状态、使用中和中断（M02、M09、M10） | 已配对表示身份有效。可达性、桌面占用、访问受限分开显示。仅在主机明确允许接管时显示「断开并连接」。受保护时不展示其他人的设备名，不提示再次配对。 | 旧端无状态查询时保留未知。锁屏、登录接收和网络超时不能相互推断。 |
-| 切机和切前台（M11、M27） | 离开时清除按下状态、待提交操作和失效回调。普通已配对桌面可保留一张恢复图。切回先看到本次有效画面，输入就绪后才允许操作。 | Apple 100 对短时系统浮层保留键盘位置，持续失焦约 2 秒暂停画面，进后台或切机立即暂停。Android 按系统生命周期分别核对，延时不作为跨平台硬编码要求。 |
+| 切机和切前台（M11、M27） | 离开时清除按下状态、待提交操作和失效回调。普通已配对桌面可保留一张恢复图。切回先看到本次有效画面，输入就绪后才允许操作。 | Apple 100、101 曾按失焦时长暂停。102 按应用是否真的进入后台区分，见上文。Android 同样区分暂时失焦、后台与切机。 |
 | 电脑键盘和剪贴板（M16、M17、M22） | 开合电脑键盘按回车键实际可见和可点验收。切机或撤权后旧操作无效。普通桌面沿用 95 的最近复制规则。 | 系统登录只允许受限键鼠，不带入草稿、文本包、语音、批量操作、剪贴板或文件。只看不出现操作入口。 |
 | 登录和重启（M13、M26、桌面「电脑」菜单） | 重启入口仅在当前主机明确提供、长期配对、前台显示与控制且输入已就绪时出现。确认中列出目标、未保存风险和取消方式。切机、失焦和撤权使确认失效，断线不重发。 | Windows 与 Android 已有入口。Apple 100 正式代码无此入口。Mac 锁屏不显示「重启 Windows」。 |
 
@@ -249,7 +287,7 @@ Mac、iPhone 和 iPad 继续使用当前外形和显示设置。连续移动和�
 ## 怎样阅读
 
 - 下载仓库后，在浏览器打开 `handy-design-v2.html`。保留旁边的 `handy-design-v2/` 图片目录和仓库内的 `AppleApp/DeviceArt/`。也可以在仓库根目录执行 `python3 -B scripts/package-handy-design-v2.py`，只复制生成的 `build/Handy-Design-V2.html`。
-- 共有 94 个界面，按「我的电脑」「远程桌面」「输入与操作」「虚拟键盘」「Mac 共享」分组。用「点按提示」查看 241 个热区。可直接点按、选择同名文字按钮、按左右方向键、放大看原图或搜索。链接中的井号后面是界面编号。
+- 共有 98 个界面，按「我的电脑」「远程桌面」「输入与操作」「虚拟键盘」「Mac 共享」分组。用「点按提示」查看 256 个热区。可直接点按、选择同名文字按钮、按左右方向键、放大看原图或搜索。链接中的井号后面是界面编号。
 - 中间的图由 76 的 SwiftUI、UIKit 和 AppKit 视图在隐藏测试窗口中生成。输入均为合成样例。外围导航、提示框和跨端说明属于评审工具。图中的信号、带宽、设备、授权、快捷键和目录仅为示例。查看原型不会连接、授予权限、发送文本或写入设置。
 - 画面按状态独立取样。对照门类可跨设备、尺寸、平台和主题，尤其是带有“对照”“示例”“模拟”的入口。按键按下、系统输入法、运行时数据流、视频与惯性等动态行为由实现和验收表约束。标注的尺寸为 PNG 像素数，Mac 窗口使用双倍采样，不能直接用作点数。
 - 取证版本为 [Apple 76 源码](https://github.com/CroissanTTs/handy/tree/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d)，对照 [Windows RC22 与 Android RC13](https://github.com/CroissanTTs/handy/tree/7d6cdae2ef3c12c44957196794f677bf345ecdb0)。本文的 Android、Windows 列是复用位置和待验收项。对端没有因此自动升级。
@@ -340,7 +378,7 @@ Android 以补丁内的 Java 类为定位点，行号均相对于固定版本的
 2. 从 [功能栏](handy-design-v2.html#padbar) 开始。依次选择平板横、平板竖、手机竖、手机横，折叠并恢复。比对合成白底标尺、画面四角和箭头。输入名称后收起输入法，保留界面继续编辑。以 Windows 和 Mac 各测一次真实系统剪贴板与目标快捷键。
 3. 分别用 [常用授权](handy-design-v2.html#approve) 和 [临时访问](handy-design-v2.html#guest) 对照主机展示范围。测试目录只使用合成文件。核对先文件、先桌面、只读、拒绝与撤权。隐私替代画面不能作为已经支持系统登录界面的证据。
 4. Apple 端基线保留 iOS 与 iPadOS 15。回传平台、版本、界面编号、尺寸、是否通过和差异原因。测试材料不得带真实桌面、凭据、设备资料或剪贴板内容。功能和性能另按[联合验收口径](handy-reference-study.md)记录。
-5. 本次离线验证覆盖 94 张图与可达入口、241 个热区的重叠与边界、四组功能栏的五种窗口宽高、目录、搜索、放大和自包含文件。Apple 实现测试还会核对实际图像矩形和触控层。[移动端回归 · UIKitLayoutCheck.swift:2830–2893](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/scripts/UIKitLayoutCheck.swift#L2830-L2893) · [桌面端回归 · MacEntryCheck.swift:3012–3164](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/scripts/MacEntryCheck.swift#L3012-L3164)。仍须单独检验 iPadOS 15 实机输入法和系统权限，不能由离屏结果代替。
+5. 本次离线验证覆盖 98 张图与可达入口、256 个热区的重叠与边界、四组功能栏的五种窗口宽高、目录、搜索、放大和自包含文件。Apple 实现测试还会核对实际图像矩形和触控层。[移动端回归 · UIKitLayoutCheck.swift:2830–2893](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/scripts/UIKitLayoutCheck.swift#L2830-L2893) · [桌面端回归 · MacEntryCheck.swift:3012–3164](https://github.com/CroissanTTs/handy/blob/2b0ea9bd3667d9988520ff70b4ee9b9df6b9531d/scripts/MacEntryCheck.swift#L3012-L3164)。仍须单独检验 iPadOS 15 实机输入法和系统权限，不能由离屏结果代替。
 6. 在[桌面动效](handy-design-v2.html#v80-live)快速展开、收起、再展开工具栏，点「画面」再换「鼠标」，关闭后点信号。展开和收起期间，不能把点击发到按钮背后的远端。面板关完应立即能操作原位置。放大后重复，检查新视频帧能直接替换，缩放和光标不跟随控件动画移动。最后在两台合成设备间切换，旧页面的输入回调应失效。普通和减弱动态效果分别验证。
 
 Mac 可单独运行 `nice -n 19 python3 -IB scripts/check-mobile-layout.py --motion-only`。这个[移动端检查](../../scripts/touch-ui/MotionFixture.swift)通过隐藏的 Catalyst 窗口调用实际工具栏动作，以合成画面检查四种横竖屏尺寸的布局、命中区域、图层和动画开关。测试内注入两种动效偏好，不修改系统设置。它不测量真机屏幕上的动画帧率。

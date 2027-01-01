@@ -1,6 +1,32 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。101 默认对照 Windows 0.15 RC 41 和 Android 0.15 RC 42。100 默认对照 Windows 0.15 RC 40 和 Android 0.15 RC 39。按每台设备实际运行的构建号选记录页，旧版结果分别保存。见 [Apple 使用说明](apple-prototype.md#apple-101-的快捷键)和[跨端进度](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。102 默认对照 Windows 0.15 RC 42 和 Android 0.15 RC 42。101 默认对照 Windows 0.15 RC 41 和 Android 0.15 RC 42。100 默认对照 Windows 0.15 RC 40 和 Android 0.15 RC 39。按每台设备实际运行的构建号选记录页，旧版结果分别保存。见 [Apple 使用说明](apple-prototype.md#apple-102-的快捷键和切机)和[跨端进度](collaboration/apple-status.json)。
+
+## Apple 102 实机检查
+
+[iPad 控制 Mac](collaboration/handy-device-check.html#apple102-pad-rc42a42) · [iPad 控制 Windows](collaboration/handy-device-check.html#apple102-padpc-rc42a42) · [iPhone 控制 Mac](collaboration/handy-device-check.html#apple102-phone-rc42a42) · [iPhone 控制 Windows](collaboration/handy-device-check.html#apple102-phonepc-rc42a42)
+
+[Mac 控制 Windows](collaboration/handy-device-check.html#apple102-macpc-rc42a42) · [Windows 控制 Mac](collaboration/handy-device-check.html#apple102-pcmac-rc42a42) · [Android 控制 Mac](collaboration/handy-device-check.html#apple102-androidmac-rc42a42) · [Android 控制 Windows](collaboration/handy-device-check.html#apple102-androidpc-rc42a42)
+
+[移动 102 搭配 Mac 100](collaboration/handy-device-check.html#apple102mac100-pad-rc42a42)
+
+[操作入口](apple-prototype.md#apple-102-的快捷键和切机) · [同一份 V2](collaboration/handy-design-v2.md#快捷键命名与拖动排序m19m16)。记录实际的系统、机型和对端版本。模拟器与本机回环的记录与实机分开。
+
+1. iPad 或 iPhone 分别连接 Mac、Windows。桌面滚动、静止和键盘展开时下拉通知中心，停留 3 秒和 15 秒再收起。仍属前台时画面不闪回设备页，无重拨或按键补发。另测等待首帧时下拉、从通知直接去其他应用、按主屏幕键和真实断网。后几项需要核对暂停、恢复和断线原因。
+2. 建立两个及三个桌面，切到末台再打开切换栏。列表不得上跳，勾号、仅显示状态和设备名完整。窄分屏留出完成和连接另一台的空间。若有更多会话，测试首尾来回切换。
+3. 用已有配置升级，验证未改名、未插队、未恢复已删除的按钮。从「预设」补齐缺项。长按行内文字或图标上下移动，检查轻点编辑、左滑删除、取消与保存。切换平台时不串组。选 Ctrl 和方向键，再分别选择 Tab、Enter 的轮廓图形，核对显示和实际按键。
+4. 横竖屏切换并测试浅色、深色、旁白、减弱动态效果。右侧工具栏及下方功能栏的图形、命中区和展开收起方向以 [M12](collaboration/handy-design-v2-controls.md#m12)、[M16](collaboration/handy-design-v2-controls.md#m16)、[M19](collaboration/handy-design-v2-controls.md#m19) 为准。语音只检查入口，不需要录制。
+
+### 102 已验证范围
+
+| 检查 | 结果 | 还需验证 |
+| --- | --- | --- |
+| 前后台和通知中心 | iPadOS 和 iOS 26.5 模拟器用系统手势覆盖 3 秒和 15 秒，未进入后台或重建会话。键盘收至功能栏后可以重新弹出。退回主屏幕后再打开只走一次后台恢复。 | iPadOS 15.2.1 实机系统行为、真实网络中断和长时间后台挂起 |
+| 切换电脑 | iPad 模拟器用 2、3、6 个本地测试会话选择最后一台后重开。可见行高度与位置误差不超过 1 点，末行与添加按钮相距 8 点。 | 实机分屏、放大文字和多台电脑同时在线 |
+| 快捷键和图标 | 手机和平板模拟器验证整行拖动、编辑、左滑删除、保存和取消。iPad 另测首次预设、空列表、补齐和图形与键码分离。底栏四项和侧栏三项的点击区域均至少 44×44 点。 | 实际键盘与输入法、旁白朗读和设备上的色彩 |
+| 连接 | Mac 和 Windows RC 40、RC 42 的测试主机，分别使用手机和平板布局。每组覆盖 4 ms、10 Mbps 与 180 ms、1.6 Mbps 两档模拟网络，共 12 组。前台遮挡没有增加重拨和暂停，切机和后台暂停正常。 | 真实传输速度、实显帧率和输入到画面回显时延 |
+
+模拟器界面测试按设备分别计数，iPad 19 项、iPhone 7 项。测试会话和网络回环均在本地运行。兼容检查使用 iOS 15 布局代码。实机记录页保留待测状态。
 
 ## Apple 101 实机检查
 
