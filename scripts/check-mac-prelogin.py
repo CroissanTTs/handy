@@ -11,9 +11,11 @@ import sys
 
 def read(*args):
     try:
-        proc = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=5,
+        # Only the exit status of launchctl is needed. Discard private job metadata.
+        out = subprocess.DEVNULL if args[0] == "/bin/launchctl" else subprocess.PIPE
+        proc = subprocess.run(args, stdout=out, stderr=subprocess.DEVNULL, text=True, errors="replace", timeout=5,
                               stdin=subprocess.DEVNULL, env={"LC_ALL": "C", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"})
-        return proc.returncode, proc.stdout if proc.returncode == 0 else ""
+        return proc.returncode, (proc.stdout or "") if proc.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):
         return None, ""
 
@@ -82,20 +84,24 @@ def observe(run, status):
 
     sockets = value("/usr/sbin/netstat", "-an", "-p", "tcp")
 
-    def service(name, port):
+    def system_job(name):
         code, _ = run("/bin/launchctl", "print", "system/" + name)
-        return {"job": {0: "loaded", 113: "not_found"}.get(code, "unknown"),
-                "listener": listener(sockets, port)}
+        return {0: "loaded", 113: "not_found"}.get(code, "unknown")
 
-    def mount(executable):
+    def service(name, port):
+        return {"job": system_job(name), "listener": listener(sockets, port)}
+
+    def mount(path):
         # st_dev may be identical on both members of an APFS volume group.
-        result = value("/bin/df", "-P", str(executable))
+        result = value("/bin/df", "-P", str(path))
         if result.endswith(" /System/Volumes/Data"):
             return "data_volume"
         return "system_volume" if result.endswith(" /") else "unknown"
 
     version = value("/usr/bin/sw_vers", "-productVersion").split(".")[0]
     vault = value("/usr/bin/fdesetup", "status").splitlines()
+    # A hardware capability, never evidence that a reboot is armed or will succeed.
+    auth_restart = value("/usr/bin/fdesetup", "supportsauthrestart")
     route = value("/sbin/route", "-n", "get", "default")
     device = re.search(r"^\s*interface:\s*(en[0-9]+)\s*$", route, re.M)
     link, local = "unknown", None
@@ -118,8 +124,14 @@ def observe(run, status):
         "macos_major": int(version) if re.fullmatch(r"[0-9]{1,3}", version) else None,
         "filevault": {"FileVault is On.": "on", "FileVault is Off.": "off"}.get(
             vault[0] if len(vault) == 1 else "", "unknown"),
+        "authenticated_restart_reported": {"true": True, "false": False}.get(auth_restart),
         "handy_fixed_install": mount(Path.home() / "Applications/HandyMac.app/Contents/MacOS/HandyMac"),
         "tailscale_gui_install": mount("/Applications/Tailscale.app/Contents/MacOS/Tailscale"),
+        "tailscaled_system_jobs": {"upstream": system_job("com.tailscale.tailscaled"),
+                                   "homebrew": system_job("homebrew.mxcl.tailscale")},
+        # Upstream installation locations only, even if tailscaled is not installed.
+        "tailscaled_standard_directories": {"program": mount("/usr/local/bin"),
+                                            "service": mount("/Library/LaunchDaemons")},
         "remote_login": service("com.openssh.sshd", 22),
         "screen_sharing": service("com.apple.screensharing", 5900),
         "link": link,

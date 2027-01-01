@@ -121,3 +121,50 @@ def test_loaded_jobs_and_listening_ports_do_not_qualify_a_boot():
     assert report["screen_sharing"] == {"job": "loaded", "listener": "loopback_only"}
     assert report["scope"] == "current_session_only"
     assert "sensitive" not in json.dumps(report)
+
+
+@pytest.mark.parametrize("answer, expected", [
+    ((0, "true\n"), True), ((0, "false\n"), False), ((1, "true"), None), ((0, "true\nextra"), None),
+])
+def test_authenticated_restart_is_only_a_capability_query(answer, expected):
+    queries = []
+
+    def run(*argv):
+        if argv[0] == "/usr/bin/fdesetup":
+            queries.append(argv[1:])
+            if argv[1:] == ("status",):
+                return 0, "FileVault is On."
+            return answer
+        return 1, ""
+
+    report = check.observe(run, None)
+    assert queries == [("status",), ("supportsauthrestart",)]
+    assert report["authenticated_restart_reported"] is expected
+    assert report["filevault"] == "on"
+    assert report["scope"] == "current_session_only"
+    assert "extra" not in json.dumps(report)
+
+
+@pytest.mark.parametrize("upstream, brew, expected", [
+    (113, 113, ("not_found", "not_found")), (0, 113, ("loaded", "not_found")),
+    (113, 0, ("not_found", "loaded")), (1, None, ("unknown", "unknown")),
+])
+def test_gui_and_system_jobs_are_independent_observations(upstream, brew, expected):
+    def run(*argv):
+        if argv[0] == "/bin/launchctl":
+            assert argv[1] == "print" and argv[2].startswith("system/")
+            code = {"system/com.tailscale.tailscaled": upstream,
+                    "system/homebrew.mxcl.tailscale": brew}.get(argv[2], 113)
+            return code, "private job details"
+        if argv[0] == "/bin/df" and argv[-1] in {
+            "/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/usr/local/bin", "/Library/LaunchDaemons"
+        }:
+            return 0, "/dev/example 1 1 0 100% /System/Volumes/Data"
+        return 1, ""
+
+    report = check.observe(run, None)
+    assert report["tailscale_gui_install"] == "data_volume"
+    assert report["tailscaled_system_jobs"] == dict(zip(("upstream", "homebrew"), expected))
+    assert report["tailscaled_standard_directories"] == {"program": "data_volume", "service": "data_volume"}
+    assert report["other_subnet_router"] == "unknown"
+    assert "private" not in json.dumps(report)

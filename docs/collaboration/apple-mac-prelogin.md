@@ -14,7 +14,21 @@
 
 先盘点同一局域网已有的设备。Tailscale 官方说明 [Apple TV](https://tailscale.com/docs/install/appletv)、[群晖 NAS](https://tailscale.com/docs/integrations/synology) 和 [Android TV 等常接电的 Android 设备](https://tailscale.com/docs/features/subnet-routers?tab=android) 都可提供子网路由。只授权需要的控制设备访问目标 Mac。路由获批和访问策略允许是两件事。不要将远程登录或屏幕共享端口直接暴露到公网。部分子网路由不响应 ping，应按实际服务验证。
 
-[Tailscale 的版本对照](https://tailscale.com/docs/concepts/macos-variants)表明两种图形版均不支持登录前运行，命令行服务版支持登录前运行。该表没有承诺在 FileVault 锁住数据卷时可运行。把二进制、配置或身份留在加密数据卷上，不能解决解锁前的依赖。家用路由器的 DHCP 地址保留可以减少地址漂移，仍需实测。
+## 只用一台 Mac 能把 Tailscale 提前到哪一步
+
+| Mac 所在阶段 | Tailscale 图形版 | 独立的 `tailscaled` 系统服务 |
+| --- | --- | --- |
+| 已登录，后来熄屏或锁屏 | 用户会话保留，已连接的客户端可以继续运行 | 系统服务可运行。两者都要求整机仍在运行且网络可达 |
+| 数据卷已解锁，停在 macOS 登录窗口 | 登录项要等用户登录 | 可在用户登录前运行。还要验证节点认证、网络和控制端连通性 |
+| 重启后 FileVault 正等待首次解锁 | 无法从锁定的数据卷加载 | 标准安装也依赖数据卷，不能提供这一步的网络入口 |
+
+[官方版本对照](https://tailscale.com/docs/concepts/macos-variants)把 App Store 版和独立图形版列为不支持登录前运行。图形版自带的 `tailscale` 命令只提供管理入口。[无人值守选项](https://tailscale.com/docs/how-to/run-unattended)只适用 Windows。Mac 要在用户登录前连接，须使用独立服务并由系统加载。[官方安装源码](https://github.com/tailscale/tailscale/blob/v1.102.4/cmd/tailscaled/install_darwin.go#L23-L51)表明程序和启动配置位于 `/usr/local/bin` 和 `/Library/LaunchDaemons`。两者若在加密数据卷，启动时必须先解锁该卷。[Homebrew 服务说明](https://docs.brew.sh/Manpage#services-subcommand)也区分用户登录项与系统服务。只安装命令行工具无法证明系统服务已加载。
+
+**异地只依赖 Mac 自己的 Tailscale 时，可以先验证计划内重启。** 在机主确认并且设备支持时，macOS 的一次性认证重启可为这次重启预先授权解锁磁盘。这样才有机会在图形登录前启动 `tailscaled`，让控制端连到 Mac。显示登录窗口仍需独立的、已获准的图形接收能力。普通重启、系统崩溃和断电恢复不能依赖这次授权。
+
+[系统手册](https://manpagez.com/man/8/fdesetup/)和 macOS 26 本机的 `man fdesetup` 明确警告，此操作会在重启期间暂时降低 FileVault 的保护。只在机主了解影响、能够本地恢复的单次试验中考虑，不默认启用，不保管系统密码，不预留长期授权。只读支持查询不会执行或预约重启。
+
+**验证顺序。** 先在数据卷已解锁、无人登录时，分别验证另一端能否经服务版连到系统服务、显示实际登录窗口、完成图形登录并把控制交还 Handy。要单独确认换用服务版后的设备身份和地址，保留现场恢复手段。此项通过后才值得验证一次性认证重启。保留 FileVault 的普通重启另测，跨网时先用独立入口到达 Mac 的局域网地址。路由器的 DHCP 地址保留可降低地址变化风险。
 
 ## 重启后的两个阶段
 
@@ -84,7 +98,13 @@ tailscale status --json | nice -n 19 python3 -IB scripts/check-mac-prelogin.py -
 
 `scope=current_session_only` 表示只反映本次用户会话。脚本查看当前系统版本、芯片、FileVault、固定安装位置所在卷、默认网络类型、远程登录与屏幕共享的系统作业及本机 22、5900 端口监听。未查询系统授权内容，不联系其他设备，不发送登录请求，不更改开关。脚本本身不输出名称、地址或账号。系统命令失败或格式无法辨识时保留未知。
 
-可选项仅匹配当前默认物理接口的局域网 IPv4 地址与其他节点的 [PrimaryRoutes](https://github.com/tailscale/tailscale/blob/b3c6c81757947c70eb17104a2c5403dfbf3580a5/ipn/ipnstate/ipnstate.go)，排除默认路由。`online_match` 只表示看见在线候选，不能证明控制端访问规则、重启后地址或服务可达。`none_seen` 只表示当前看不到匹配，不能排除其他 VPN、未获准的路由或可配置的设备。`unknown` 不能计为离线。只读工具与原接收检查共 25 项 Python 测试通过。
+脚本将以下三项独立记录，避免把安装状态误判成启动前可用。
+
+- `tailscaled_system_jobs` 只查官方和 Homebrew 两个常见系统服务名。`loaded` 表示当前已经加载，无法证明已经联网。`not_found` 无法排除自定义服务。
+- `tailscaled_standard_directories` 显示官方标准安装目录所在的卷。目录存在不代表已安装程序。
+- `authenticated_restart_reported` 仅反映系统只读查询 `fdesetup supportsauthrestart` 的返回值。`true` 不代表已安排重启，也不保证下一次重启可远程连接。`null` 表示结果无法核实。
+
+可选项仅匹配当前默认物理接口的局域网 IPv4 地址与其他节点的 [PrimaryRoutes](https://github.com/tailscale/tailscale/blob/b3c6c81757947c70eb17104a2c5403dfbf3580a5/ipn/ipnstate/ipnstate.go)，排除默认路由。`online_match` 只表示看见在线候选，不能证明控制端访问规则、重启后地址或服务可达。`none_seen` 只表示当前看不到匹配，不能排除其他 VPN、未获准的路由或可配置的设备。`unknown` 不能计为离线。只读工具与原接收检查共 33 项 Python 测试通过。
 
 实机实验须有机主明确安排、备用恢复手段和可用的本地操作条件。保留 FileVault、系统登录和原访问限制，避免在唯一远控链路上直接重启。系统授权和登录凭据由机主操作，不上传机器信息、画面、按键或认证日志。
 
