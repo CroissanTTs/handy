@@ -1,0 +1,56 @@
+diff --git a/windows/pc_desktop.py b/windows/pc_desktop.py
+--- a/windows/pc_desktop.py
++++ b/windows/pc_desktop.py
+@@ -248,6 +248,10 @@
+             self.features = frozenset(features)
+         else:
+             self.features = None
++        # A sign-in offer must never fall back to an ordinary desktop.
++        self.login = 'login-v1' in (self.features or ())
++        if self.login and self.platform != 'windows':
++            raise PeerError('当前版本不支持此设备的登录界面')
+         self.split = ready.get('codec') == 'adaptive-v4'
+         if self.split:
+             if self.platform not in ('windows', 'macos'):
+@@ -255,12 +259,11 @@
+             self.features = self.features or frozenset()
+             if not {'input', 'input-v1'} <= self.features:
+                 self.features = self.features.difference(CONTROL_FEATURES)
+-        self.login = self.platform == 'windows' and 'login-v1' in (self.features or ())
+         if self.login:
+             # A contradictory ready must never enable restart or a side channel at sign-in.
+             self.features = self.features.intersection(LOGIN_FEATURES)
+         elif self.features and self.platform != 'windows':
+-            self.features = self.features.difference(('login-v1', 'restart-v1'))
++            self.features = self.features.difference(('restart-v1',))
+         if self.features and pc_pairing.CLIPBOARD_SYNC in self.features:
+             if ready.get('codec') != 'adaptive-v4' or not {'input', 'input-v1', 'clipboard-v1'} <= self.features:
+                 self.features = self.features.difference((pc_pairing.CLIPBOARD_SYNC,))
+diff --git a/tests/test_pc_login_view.py b/tests/test_pc_login_view.py
+--- a/tests/test_pc_login_view.py
++++ b/tests/test_pc_login_view.py
+@@ -454,13 +454,23 @@
+     assert not desk._held and not desk.commands.qsize()
+
+
++@pytest.mark.parametrize('split', [False, True])
++@pytest.mark.parametrize('platform', ['macos', '', 'unknown'])
++@pytest.mark.parametrize('control', [False, True])
++@pytest.mark.parametrize('extra', [(), ('clipboard-v1', 'files-v1', 'files-v2'), (RESTART,)])
++def test_unsupported_login_cannot_open_an_ordinary_desktop(split, platform, control, extra):
++    base = ('input', 'display-pause-v1', 'input-v1') if split else ('input', 'display-pause-v1')
++    with pytest.raises(PeerError, match='不支持此设备的登录界面'):
++        receiver(*base, LOGIN, *extra, platform=platform, control=control, split=split)
++
++
+ def test_macos_and_normal_windows_keep_existing_capabilities():
+     for platform in ('windows', 'macos'):
+         features = receiver('input', 'input-v1', *EXTRAS, RESTART, platform=platform, split=True)
+         assert features.supports(RESTART) == (platform == 'windows')
+         assert all(features.supports(name) for name in EXTRAS)
+         assert pc_viewer.clipboard_default(features)
+-    mac = receiver('input', 'files-v1', LOGIN, RESTART, platform='macos')
++    mac = receiver('input', 'files-v1', RESTART, platform='macos')
+     assert mac.supports('files-v1') and mac.supports('input')
+     assert not mac.supports(LOGIN) and not mac.supports(RESTART)
+

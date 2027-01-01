@@ -17,6 +17,8 @@ Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。103 和 102 
 
 ### 当前技术边界
 
+分阶段实验、控制端差异和本地复查见[重启后接入调研与 A-084](collaboration/apple-mac-prelogin.md)。这项研究未改变发布版本的功能。
+
 - [Apple 的 FileVault 文档](https://support.apple.com/zh-cn/guide/deployment/dep82064ec40/web)给出了 Apple 芯片、macOS 26 及以上、已启用远程登录和符合要求的网络下，机主通过 SSH 远程解锁数据卷的方式。仍需单独证明图形登录与桌面接入。Handy 尚未集成该路径。
 - [Tailscale 图形版](https://tailscale.com/docs/concepts/macos-variants)依赖用户登录。跨网可评估同网段常开设备上的[子网路由](https://tailscale.com/docs/features/subnet-routers)。能到达局域网地址只能证明网络条件。不能假定 Mac 自身安装的后台服务能在数据卷解锁前运行。
 - [Apple 对登录前会话的说明](https://developer.apple.com/forums/thread/775067)提供了调查登录前进程的方向。该进程能启动也不能证明 macOS 允许采集或输入。当前 Handy 没有此类接收端。Windows 被控的登录协议与 Mac 被控的交付状态分开，Apple 控制 Windows 的试验见 [W-078](collaboration/apple-unattended-100.md)。

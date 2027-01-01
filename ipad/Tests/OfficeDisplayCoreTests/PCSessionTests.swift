@@ -147,6 +147,28 @@ final class PCSessionTests: XCTestCase {
         }
     }
 
+    // A-084 covers the same twelve offers on Apple, Windows and Android.
+    // An ordinary controller must not downgrade a login offer to a desktop,
+    // even when the host also lists ordinary clipboard and file capabilities.
+    func testLoginFeatureMatrixOnBothDesktopPlatforms() throws {
+        for split: PCMode? in [nil, .desktop] {
+            let base = ["input", "display-pause-v1"] + (split == nil ? [] : ["input-v1"])
+            let regular = base + ["clipboard-v1", "files-v1", "files-v2"]
+            for platform in ["windows", "macos"] {
+                let desk = try PCFeatures(platform: platform, capabilities: regular, splitMode: split)
+                XCTAssertTrue(desk.input && desk.clipboard && desk.files && desk.fileBrowser)
+                XCTAssertEqual(desk.splitInput, split != nil)
+                for offer in [base, regular] {
+                    XCTAssertThrowsError(try PCFeatures(platform: platform,
+                                                       capabilities: offer + ["login-v1"],
+                                                       splitMode: split)) { error in
+                        XCTAssertTrue(error is PCFeatures.UnsupportedLogin)
+                    }
+                }
+            }
+        }
+    }
+
     func testResolutionRequiresWindowsInputAndBothDisplayCapabilities() throws {
         let required = ["input", "input-v1", "reconfigure", "display-mode", "viewport"]
         func offered(_ platform: String?, _ fields: [String]?, _ mode: PCMode?) throws -> Bool {
