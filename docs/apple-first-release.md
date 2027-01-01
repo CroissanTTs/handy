@@ -1,6 +1,20 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。102 默认对照 Windows 0.15 RC 42 和 Android 0.15 RC 42。101 默认对照 Windows 0.15 RC 41 和 Android 0.15 RC 42。100 默认对照 Windows 0.15 RC 40 和 Android 0.15 RC 39。按每台设备实际运行的构建号选记录页，旧版结果分别保存。见 [Apple 使用说明](apple-prototype.md#apple-102-的快捷键和切机)和[跨端进度](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。103 和 102 默认对照 Windows 0.15 RC 42 和 Android 0.15 RC 42。101 默认对照 Windows 0.15 RC 41 和 Android 0.15 RC 42。100 默认对照 Windows 0.15 RC 40 和 Android 0.15 RC 39。按每台设备实际运行的构建号选记录页，旧版结果分别保存。见 [Apple 使用说明](apple-prototype.md#apple-103-的-ipad-亮屏)和[跨端进度](collaboration/apple-status.json)。
+
+## Apple 103 实机检查
+
+[iPad 控制 Mac 100](collaboration/handy-device-check.html#apple103mac100-pad-rc42a42) · [iPad 控制 Mac 103](collaboration/handy-device-check.html#apple103-pad-rc42a42) · [iPad 控制 Windows](collaboration/handy-device-check.html#apple103-padpc-rc42a42)
+
+1. 用与原安装标识匹配的包覆盖升级。主屏幕、应用资源库显示「Handy」，在「设置」底部的「关于」核对构建号 103。检查原配对和快捷键仍在。
+2. 保持 iPad 原有自动锁定设置。在设备列表和静止的远程桌面分别不触碰，超过原定时限后仍应亮屏。测试等待连接、分屏和下拉通知中心再返回。多窗口时将其中一个移至后台，剩余的前台窗口应保持亮屏。核对远端没有额外点击或按键。
+3. 所有 Handy 窗口退到后台后，应能按系统设定自动锁定。重新打开 Handy 后亮屏请求恢复。另测手动锁屏和解锁。若系统原本设为「永不」，记录此项无法判定。iPhone 仍跟随系统。
+
+### 103 已验证范围
+
+- iPadOS 26.5 和 iOS 26.5 模拟器各通过 4 项。读取应用的实际闲置计时器状态，覆盖首页、桌面、主屏幕往返以及下拉通知中心 3 秒、15 秒。iPad 在所有窗口退到后台后释放亮屏请求，iPhone 始终跟随系统。
+- 另在 iPad 模拟器让本地测试桌面静置 125 秒，无输入、无额外前后台切换。下拉并收起通知中心时仍保持亮屏请求。给测试命令设置 `TEST_RUNNER_HANDY_TEST_LONG_IDLE=1` 并单独运行 `testNotificationCenterReturnsWithoutParkingPairedDesktop` 可复查。
+- 屏幕实际亮度、自动锁定、手动锁屏、多窗口并用及升级后原有数据是否保留，须用实机单独确认。
 
 ## Apple 102 实机检查
 

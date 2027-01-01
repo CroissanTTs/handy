@@ -4,6 +4,8 @@ import SwiftUI
 /// Simulator-only fixture. Exercise the app's actual touch view, with a counter in place of a session.
 @main
 struct TouchFixture: App {
+    @Environment(\.scenePhase) private var appPhase
+
     private static let directory: UserDefaults = {
         let prefs = UserDefaults(suiteName: "HandyDirectoryFixture")!
         prefs.set(["home.invalid", "studio.invalid"], forKey: "devices")
@@ -45,9 +47,10 @@ struct TouchFixture: App {
     }
 
     var body: some Scene {
-        WindowGroup {
+        MobileWindowGroup(phase: appPhase) {
             if CommandLine.arguments.contains("--directory") {
                 Home(preferences: Self.directory).environment(\.tabletSamples, Self.samples)
+                    .overlay { IdleTimerProbe() }
             } else if CommandLine.arguments.contains("--session-picker") {
                 SessionPickerFixture()
             } else if CommandLine.arguments.contains("--setup") {
@@ -59,11 +62,39 @@ struct TouchFixture: App {
                 let display = CommandLine.arguments.contains("--view") ? PCMode.view : mode
                 RateFixture(mode: CommandLine.arguments.contains("--text") ? .text : display)
                     .modifier(DragObserver())
+                    .overlay { IdleTimerProbe() }
             } else if CommandLine.arguments.contains("--rotation") {
                 RotationFixture().modifier(DragObserver())
             } else {
                 TouchCounters().modifier(DragObserver())
             }
+        }
+    }
+}
+
+/// Sample UIKit after each real scene transition, including states hidden from XCTest.
+private struct IdleTimerProbe: View {
+    @Environment(\.scenePhase) private var phase
+    @State private var current = "pending"
+    @State private var covered = "-"
+    @State private var background = "-"
+
+    var body: some View {
+        if CommandLine.arguments.contains("--idle-timer") {
+            Text(verbatim: "\(current)/\(covered)/\(background)")
+                .accessibilityIdentifier("fixture.idleTimer")
+                .allowsHitTesting(false)
+                .onAppear { sample(phase) }
+                .onChange(of: phase, perform: sample)
+        }
+    }
+
+    private func sample(_ next: ScenePhase) {
+        DispatchQueue.main.async {
+            let value = UIApplication.shared.isIdleTimerDisabled ? "held" : "system"
+            current = next == .active ? value : "away"
+            if next == .inactive { covered = value }
+            if next == .background { background = value }
         }
     }
 }

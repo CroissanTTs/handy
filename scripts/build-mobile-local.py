@@ -93,12 +93,14 @@ def require_empty(target):
 
 def check_info(app, version, identifier=APP):
     info = plistlib.loads((app / "Info.plist").read_bytes())
+    # --check-devices can still inspect pre-103 exports with a numbered icon label.
+    expected_name = f"Handy {version}" if identifier == PREVIEW and int(version) < 103 else "Handy"
     if (identifier not in (APP, PREVIEW) or info.get("CFBundleIdentifier") != identifier
             or info.get("CFBundleVersion") != version
-            or (identifier == PREVIEW and info.get("CFBundleDisplayName") != f"Handy {version}")
+            or info.get("CFBundleDisplayName") != expected_name
             or info.get("UIDeviceFamily") != [1, 2] or info.get("CFBundleExecutable") != "HandyMobile"
             or info.get("CFBundleSupportedPlatforms") != ["iPhoneOS"] or info.get("MinimumOSVersion") != "15.0"):
-        raise ValueError("应用标识、构建号、系统版本或设备族不符。")
+        raise ValueError("应用名称、标识、构建号、系统版本或设备族不符。")
     # Xcode writes both records. A newer minimum in the executable would still
     # prevent launch on an original 15.0 device even with a correct plist.
     commands = subprocess.check_output(
@@ -173,7 +175,7 @@ def check_target(version):
             verify_prepared_assets(ROOT / "ipad/Sources/OfficeDisplayCore/VoiceAssets", app)
 
 
-def build_args(team, profile, derived, *, preview_version=None):
+def build_args(team, profile, derived, *, preview=False):
     # Xcode rejects an Xcode-managed profile forced into Manual signing.
     # Do not enable account updates or device registration. Verify the
     # resulting embedded profile and leaf before exporting in either mode.
@@ -181,11 +183,8 @@ def build_args(team, profile, derived, *, preview_version=None):
         signing = ["CODE_SIGN_STYLE=Automatic"]
     else:
         signing = ["CODE_SIGN_STYLE=Manual", "PROVISIONING_PROFILE_SPECIFIER=" + profile["UUID"]]
-    if preview_version is not None:
-        if not re.fullmatch(r"[1-9][0-9]*", preview_version):
-            raise ValueError("无法读取构建号。")
-        signing += ["PRODUCT_BUNDLE_IDENTIFIER=" + PREVIEW,
-                    "INFOPLIST_KEY_CFBundleDisplayName=Handy " + preview_version]
+    if preview:
+        signing.append("PRODUCT_BUNDLE_IDENTIFIER=" + PREVIEW)
     return ["/usr/bin/xcodebuild", "-quiet", "-project", "AppleApp/Handy.xcodeproj", "-scheme", "HandyMobile",
             "-configuration", "Release", "-sdk", "iphoneos", "-destination", "generic/platform=iOS",
             "-derivedDataPath", str(derived), "-jobs", "1", "-parallel-testing-enabled", "NO",
@@ -336,7 +335,7 @@ def main():
     derived = ROOT / ".tmp/AppleMobileShared"
     if derived.resolve() != derived:
         raise ValueError("构建缓存目录不能指向其他位置。")
-    subprocess.run(build_args(identity[0], profile, derived, preview_version=version if preview else None), check=True)
+    subprocess.run(build_args(identity[0], profile, derived, preview=preview), check=True)
     product = derived / "Build/Products/Release-iphoneos/HandyMobile.app"
     if product.resolve() != product or not product.is_dir():
         raise ValueError("未找到移动包。")

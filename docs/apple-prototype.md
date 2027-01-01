@@ -2,6 +2,12 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
+## Apple 103 的 iPad 亮屏
+
+打开 Handy 后，iPad 在设备列表、等待连接、远程桌面和设置等前台页面保持亮屏，无需操作。下拉通知中心但仍留在前台时也保留亮屏请求。所有 Handy 窗口退入后台后恢复系统自动锁定，再次打开时重新生效。可以随时按顶部按钮手动锁屏。长期亮屏会增加耗电，离开时请锁屏或返回主屏幕。
+
+Handy 仅在 iPad 上调整[应用的闲置计时器](https://developer.apple.com/documentation/uikit/uiapplication/isidletimerdisabled)。iPhone、Mac 和远端电脑的睡眠策略不变。主屏幕图标名称统一为「Handy」，构建号可在「设置 → 关于」里查看。见 [103 实机检查](apple-first-release.md#apple-103-实机检查)。
+
 ## Apple 102 的快捷键和切机
 
 iPhone 和 iPad 在「设置 → 快捷键设置」中编辑，也可点远控功能栏右侧第一个带铅笔的按键。轻点一行修改，左滑删除。排序时按住行内任意位置，浮起后拖到目标位置。旁白用户可选「上移」和「下移」。点「完成」继续编辑，最后点右上角「保存」。Mac 桌面端的拖动入口沿用 101。
@@ -523,7 +529,7 @@ nice -n 19 python3 -IB scripts/build-mobile-local.py
 
 ### 更新已有移动预览版
 
-标准包与预览包的应用标识不同。如果设备上已经是预览版，在标准工程中使用 `nice -n 19 python3 -I -B scripts/build-mobile-local.py --preview`。它核对同版本 Mac 开发签名、预览版专用标识或可匹配的通配描述文件、iOS 15.0 最低版本、设备族和图标下的构建号，再导出到独立的 `build/Apple-版本号-Preview/HandyMobile.app`。运行 `--check-devices preview` 可只读核对设备覆盖。更新同一设备时选与原应用标识匹配的包，不必同时安装两个版本。现有签名验证不替代升级后的配对复测。
+标准包与预览包的应用标识不同。如果设备上已经是预览版，在标准工程中使用 `nice -n 19 python3 -I -B scripts/build-mobile-local.py --preview`。它核对同版本 Mac 开发签名、预览版专用标识或可匹配的通配描述文件、iOS 15.0 最低版本、设备族、显示名称和内部构建号，再导出到独立的 `build/Apple-版本号-Preview/HandyMobile.app`。从 103 起，两种安装标识的显示名称都为「Handy」。运行 `--check-devices preview` 可只读核对设备覆盖。更新同一设备时选与原应用标识匹配的包，不必同时安装两个版本。现有签名验证不替代升级后的配对复测。
 
 `--preview` 仅用于匹配早期安装标识，内容同标准包。已安装旧离线语音包时，按原标识覆盖更新，可保留应用数据。离线模型不再随包分发。
 

@@ -16,7 +16,7 @@ async function run(){
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
   await page.goto(sheet)
   const checkDefaultSheet=async()=>{
-    assert.equal(await page.inputValue("#build"),"102")
+    assert.equal(await page.inputValue("#build"),"103")
     assert.equal(await page.inputValue("#suite"),"rc42a42")
   }
   await checkDefaultSheet()
@@ -33,7 +33,7 @@ async function run(){
   }
   const predecessors=[90,89,88,87,86,85,84,83,82,81,80,79,78,75]
   const apple92=['92',...[91,...predecessors].map(n=>'92mac'+n),...predecessors.map(n=>n+'mac92')]
-  for(const release of [102,101,100,99,98,97,96]){
+  for(const release of [103,102,101,100,99,98,97,96]){
     const flag='--apple'+release
     if(process.argv.length!==2&&!process.argv.includes(flag))continue
     const latest=String(release)
@@ -61,6 +61,7 @@ async function run(){
         assert.equal(current.ids.includes('shortcutOrder101'),viewer101,build+' '+route)
         assert.equal(current.ids.includes('macPreview41'),host&&viewer101)
         assert.equal(current.ids.includes('shortLayout42'),paired101&&route.startsWith('android'))
+        assert.equal(current.ids.includes('idleTimer103'),mobile>=103&&route.startsWith('pad'),build+' '+route)
         for(const id of ['notification102','sessions102','presets102','glyphs102']){
           assert.equal(current.ids.includes(id),mobile102,build+' '+route+' '+id)
         }
@@ -111,6 +112,7 @@ async function run(){
       }
     }
     const items=[['padpc','switch96'],['pcmac','scroll96'],['phone','switch96']]
+    if(release>=103)items.push(['pad','idleTimer103'],['padpc','idleTimer103'])
     if(release>=102)items.push(['pad','notification102'],['padpc','sessions102'],['phone','presets102'],['phonepc','glyphs102'])
     if(release>=101)items.push(['pad','shortcutName101'],['phonepc','shortcutOrder101'],['macpc','shortcutOrder101'],
       ['pcmac','shortcutName101'],['androidpc','shortcutOrder101'],['androidmac','macPreview41'],['pcmac','macPreview41'],

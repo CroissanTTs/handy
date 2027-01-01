@@ -90,9 +90,9 @@ def test_preview_build_uses_only_the_existing_preview_identifier():
     assert mobile.select(candidates, TEAM, LEAF, NOW, preview) is preview_profile
     with pytest.raises(ValueError):
         mobile.select([standard_profile], TEAM, LEAF, NOW, preview)
-    args = mobile.build_args(TEAM, preview_profile, "derived", preview_version="67")
+    args = mobile.build_args(TEAM, preview_profile, "derived", preview=True)
     assert "PRODUCT_BUNDLE_IDENTIFIER=" + preview in args
-    assert "INFOPLIST_KEY_CFBundleDisplayName=Handy 67" in args
+    assert not any("CFBundleDisplayName" in arg for arg in args)
     assert not any("allowProvisioning" in a or "install" in a or "DEPLOYMENT_TARGET" in a for a in args)
     assert args[args.index("-jobs") + 1] == "1"
     assert args[args.index("-parallel-testing-enabled") + 1] == "NO"
@@ -181,11 +181,27 @@ def test_mobile_validation_can_run_without_signing_or_devices(monkeypatch):
     assert results[0][0].name == "HandyMobile.app" and results[0][1] == "39"
 
 
+@pytest.mark.parametrize("identifier", [APP, APP + ".preview"])
+@pytest.mark.parametrize("version", ["103", "104"])
+def test_new_exports_have_a_stable_home_screen_name(tmp_path, monkeypatch, identifier, version):
+    info = dict(CFBundleIdentifier=identifier, CFBundleExecutable="HandyMobile", CFBundleVersion=version,
+                UIDeviceFamily=[1, 2], MinimumOSVersion="15.0", CFBundleSupportedPlatforms=["iPhoneOS"])
+    monkeypatch.setattr(mobile.subprocess, "check_output", lambda *a, **kw: "platform IOS\nminos 15.0\n")
+    plist = tmp_path / "Info.plist"
+    plist.write_bytes(plistlib.dumps(dict(info, CFBundleDisplayName="Handy")))
+    mobile.check_info(tmp_path, version, identifier)
+    for name in ("Handy " + version, "Handy 102", "HandyMobile", ""):
+        plist.write_bytes(plistlib.dumps(dict(info, CFBundleDisplayName=name)))
+        with pytest.raises(ValueError):
+            mobile.check_info(tmp_path, version, identifier)
+
+
 def test_ios15_universal_info_and_binary_must_agree(tmp_path, monkeypatch):
     app = tmp_path / "HandyMobile.app"
     app.mkdir()
     plist = app / "Info.plist"
     info = {"CFBundleIdentifier": APP, "CFBundleExecutable": "HandyMobile", "CFBundleVersion": "39",
+            "CFBundleDisplayName": "Handy",
             "UIDeviceFamily": [1, 2], "MinimumOSVersion": "15.0", "CFBundleSupportedPlatforms": ["iPhoneOS"]}
 
     def check_binary(args, **kwargs):

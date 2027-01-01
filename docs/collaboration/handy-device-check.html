@@ -109,6 +109,16 @@ footer{padding:20px 2px}
 <div class="title"><h1>真机功能验收</h1>
 <div class="selectors">
  <select id="build" aria-label="Apple 构建">
+ <option value="103">Apple 103</option>
+ <option value="103mac102">移动 103 · Mac 102</option><option value="102mac103">移动 102 · Mac 103</option>
+ <option value="103mac101">移动 103 · Mac 101</option><option value="101mac103">移动 101 · Mac 103</option>
+ <option value="103mac100">移动 103 · Mac 100</option><option value="100mac103">移动 100 · Mac 103</option>
+ <option value="103mac99">移动 103 · Mac 99</option><option value="99mac103">移动 99 · Mac 103</option>
+ <option value="103mac98">移动 103 · Mac 98</option><option value="98mac103">移动 98 · Mac 103</option>
+ <option value="103mac97">移动 103 · Mac 97</option><option value="97mac103">移动 97 · Mac 103</option>
+ <option value="103mac96">移动 103 · Mac 96</option><option value="96mac103">移动 96 · Mac 103</option>
+ <option value="103mac95">移动 103 · Mac 95</option><option value="95mac103">移动 95 · Mac 103</option>
+ <option value="103mac94">移动 103 · Mac 94</option><option value="94mac103">移动 94 · Mac 103</option>
  <option value="102">Apple 102</option>
  <option value="102mac101">移动 102 · Mac 101</option><option value="101mac102">移动 101 · Mac 102</option>
  <option value="102mac100">移动 102 · Mac 100</option><option value="100mac102">移动 100 · Mac 102</option>
@@ -743,6 +753,9 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
  ]:[]),
  ...(macHost&&viewer101?[
    ['macPreview41','切换时的 Mac 预览','使用无私人内容的测试桌面。切机、切回和断线恢复时不显示上一张 Mac 画面。'+(id==='pcmac'&&windowsBuild>=42?'普通会话有当前画面后查看 Alt+Tab 预览，按设备关闭后只显示图标。暂停、等待画面和临时共享时也只显示图标。启用预览时请留意锁屏画面也可能出现。':id==='pcmac'?'系统切换器仅显示图标。':'同尺寸返回保留位置和缩放。单独检查系统任务切换器。')+'确认新画面实际出现、输入获准后才可控制。',true]
+ ]:[]),
+ ...(tablet&&build>=103?[
+   ['idleTimer103','iPad 前台保持亮屏','主屏幕名称应为「Handy」，构建号在设置的「关于」中。按原有自动锁定时限，在首页和静止桌面分别等待更长时间，期间不触碰。测试下拉通知中心和分屏，保持亮屏且无远端误操作。所有窗口退到后台后应恢复系统自动锁定。手动锁屏仍有效，解锁返回后再次保持亮屏。系统原本设为永不锁定时，自动锁定项留待确认。',true]
  ]:[]),
  ...(mobile102?[
    ['notification102','下拉通知中心','桌面静止、滚动、键盘打开时，分别下拉通知中心停留 3 秒和 15 秒。在同一应用内收起后应保留位置，直接继续操作。检查无重连提示、旧输入重放或按键卡住。另测按主屏幕键后回来，系统键盘应收至功能栏。',true],

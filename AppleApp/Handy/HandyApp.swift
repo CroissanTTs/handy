@@ -22,6 +22,8 @@ struct HandyApp: App {
     #if os(macOS)
     @NSApplicationDelegateAdaptor(MacReopenDelegate.self) private var reopen
     @StateObject private var menuBar = MacMenuBar(ownsReceiver: true)
+    #else
+    @Environment(\.scenePhase) private var appPhase
     #endif
 
     var body: some Scene {
@@ -43,10 +45,36 @@ struct HandyApp: App {
             Home(controllerOnly: true).frame(minWidth: 600, minHeight: 490)
         }.defaultSize(width: 960, height: 640)
         #else
-        WindowGroup { Home() }
+        MobileWindowGroup(phase: appPhase) { Home() }
         #endif
     }
 }
+
+#if os(iOS)
+/// The idle timer belongs to the app. Use the aggregate phase from App so
+/// backgrounding one iPad window cannot turn off another window's display.
+struct MobileWindowGroup<Content: View>: Scene {
+    let phase: ScenePhase
+    @ViewBuilder let content: () -> Content
+
+    var body: some Scene {
+        WindowGroup {
+            content().onAppear { updateIdleTimer(phase) }
+        }
+        .onChange(of: phase, perform: updateIdleTimer)
+    }
+
+    private func updateIdleTimer(_ phase: ScenePhase) {
+        #if !targetEnvironment(macCatalyst)
+        guard UIDevice.current.userInterfaceIdiom == .pad, !ProcessInfo.processInfo.isiOSAppOnMac else { return }
+        // Notification Center can briefly make every window inactive but still foreground.
+        let keepAwake = phase != .background
+        let app = UIApplication.shared
+        if app.isIdleTimerDisabled != keepAwake { app.isIdleTimerDisabled = keepAwake }
+        #endif
+    }
+}
+#endif
 
 // Only the synthetic layout and touch fixtures can select an older UI on a newer OS.
 enum HandyLayout {

@@ -766,6 +766,34 @@ final class TouchUITests: XCTestCase {
 
     #if targetEnvironment(simulator)
     @MainActor
+    private func checkIdleTimer(_ app: XCUIApplication, covered: Bool = false, resumed: Bool = false,
+                                file: StaticString = #filePath, line: UInt = #line) {
+        let expected = UIDevice.current.userInterfaceIdiom == .pad ? "held" : "system"
+        let probe = app.staticTexts["fixture.idleTimer"].firstMatch
+        XCTAssertTrue(probe.waitForExistence(timeout: 5), file: file, line: line)
+        let samples = probe.label.components(separatedBy: "/")
+        XCTAssertEqual(samples.count, 3, file: file, line: line)
+        guard samples.count == 3 else { return }
+        XCTAssertEqual(samples[0], expected, "Foreground: \(samples)", file: file, line: line)
+        if covered { XCTAssertEqual(samples[1], expected, "Covered: \(samples)", file: file, line: line) }
+        XCTAssertEqual(samples[2], resumed ? "system" : "-", "Background: \(samples)", file: file, line: line)
+    }
+
+    @MainActor
+    func testIdleTimerFollowsForegroundOnDirectory() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--directory", "--idle-timer"]
+        app.launch()
+        XCTAssertTrue(app.buttons["home.settings"].firstMatch.waitForExistence(timeout: 8))
+        checkIdleTimer(app)
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
+        app.activate()
+        checkIdleTimer(app, resumed: true)
+    }
+
+    @MainActor
     func testNotificationCenterReturnsWithoutParkingPairedDesktop() async throws {
         try await checkNotificationCenter(seconds: 3, typing: false)
     }
@@ -779,10 +807,11 @@ final class TouchUITests: XCTestCase {
     private func checkNotificationCenter(seconds: Int, typing: Bool) async throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--rates", "--notification-center", "--mac-peer"]
+        app.launchArguments = ["--rates", "--notification-center", "--mac-peer", "--idle-timer"]
         app.launch()
         let bar = app.buttons["工具栏"].firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        checkIdleTimer(app)
         let finish = app.buttons["desktop.directFinish"].firstMatch
         if typing {
             bar.tap()
@@ -797,6 +826,16 @@ final class TouchUITests: XCTestCase {
         XCTAssertTrue(transitions.waitForExistence(timeout: 4))
         let initial = try XCTUnwrap(Int(transitions.label))
         print("Notification test before overlay count \(initial)")
+        // Optional unattended interval before the probe samples UIKit again at loss of focus.
+        if !typing, UIDevice.current.userInterfaceIdiom == .pad,
+           ProcessInfo.processInfo.environment["HANDY_TEST_LONG_IDLE"] == "1" {
+            let start = ProcessInfo.processInfo.systemUptime
+            try await Task.sleep(nanoseconds: 125_000_000_000)
+            XCTAssertEqual(app.state, .runningForeground)
+            XCTAssertEqual(Int(transitions.label), initial)
+            XCTAssertFalse(app.staticTexts["fixture.events"].exists)
+            print("Untouched foreground desktop: \(ProcessInfo.processInfo.systemUptime - start) s")
+        }
         // Exercise real scene notifications. The desktop, input and pairing
         // are local test doubles. Never open or inspect a notification.
         let shell = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -822,6 +861,7 @@ final class TouchUITests: XCTestCase {
         print("Notification test after overlay count \(transitions.label) duration \(duration.label) ms")
         XCTAssertGreaterThan(try XCTUnwrap(Int(transitions.label)), initial)
         XCTAssertGreaterThanOrEqual(try XCTUnwrap(Int(duration.label)), seconds * 1_000)
+        checkIdleTimer(app, covered: true)
         if typing {
             XCTAssertTrue(finish.waitForExistence(timeout: 4))
             XCTAssertEqual(finish.label, "弹出键盘")
@@ -843,7 +883,7 @@ final class TouchUITests: XCTestCase {
     func testHomeAndReopenPreservesTheDesktopAndEndsTyping() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--rates"]
+        app.launchArguments = ["--rates", "--idle-timer"]
         app.launch()
         let bar = app.buttons["工具栏"].firstMatch
         let quick = app.buttons["desktop.quickInput"].firstMatch
@@ -859,6 +899,9 @@ final class TouchUITests: XCTestCase {
         let returns = app.staticTexts["fixture.returns"].firstMatch
         XCTAssertTrue(returns.waitForExistence(timeout: 6))
         XCTAssertEqual(returns.label, "1")
+        #if targetEnvironment(simulator)
+        checkIdleTimer(app, resumed: true)
+        #endif
         XCTAssertTrue(quick.waitForExistence(timeout: 4))
         XCTAssertTrue(finish.waitForExistence(timeout: 3))
         XCTAssertEqual(finish.label, "弹出键盘")
