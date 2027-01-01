@@ -460,7 +460,7 @@ struct MacConsoleCheck {
             try first.emit()
             try await wait { loginFrames == 1 && !session.resizing }
             guard session.lastCover == nil, session.lastLoginResult == .captured, session.lastLoginCheck != nil,
-                  session.unattendedReception == .protected else { throw Failure.mismatch }
+                  session.desktopReception == .protected else { throw Failure.mismatch }
             try first.emit(0) // WindowServer delivered an opaque black replacement.
             guard session.lastLoginResult == .blank, session.lastLoginCheck != nil else { throw Failure.mismatch }
             try await wait { cards == 3 && !session.resizing }
@@ -504,7 +504,7 @@ struct MacConsoleCheck {
             guard loginStreams.count == 1, let stream = loginStreams.first else { throw Failure.unsafe }
             try stream.emit()
             try await wait { loginFrames == 1 && !session.resizing }
-            guard let check = session.lastLoginCheck, session.unattendedReception == .protected else {
+            guard let check = session.lastLoginCheck, session.desktopReception == .protected else {
                 throw Failure.mismatch
             }
             let keys: [PCInput] = [.click(90, 68, 1, true), .click(90, 68, 1, false),

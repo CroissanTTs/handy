@@ -936,8 +936,8 @@ struct MacEntryCheck {
 
     /// A login item must recover without a window becoming active.
     @available(macOS 14, *)
-    private static func checkUnattendedStartup() throws {
-        let name = "HandyUnattendedCheck-" + UUID().uuidString
+    private static func checkLoginItemStartup() throws {
+        let name = "HandyLoginItemCheck-" + UUID().uuidString
         guard let prefs = UserDefaults(suiteName: name) else { throw Failure("Startup preferences") }
         defer { prefs.removePersistentDomain(forName: name) }
         prefs.set(["display": true, "input": false, "deviceFiles": false, "fileWrite": false,
@@ -958,7 +958,7 @@ struct MacEntryCheck {
         host.launch(in: tray)
         host.consoleChanged(.initial, snapshot: awake)
         host.windowClosed()
-        guard attempts == 1, !host.listening, host.unattendedReception == .waitingForIdentity else {
+        guard attempts == 1, !host.listening, host.desktopReception == .waitingForIdentity else {
             throw Failure("Unexpected initial listener")
         }
         // Login items need not receive a foreground notification. Do not call
@@ -968,13 +968,13 @@ struct MacEntryCheck {
             RunLoop.main.run(until: Date().addingTimeInterval(0.02))
         }
         guard host.listening, attempts == 2, listener.starts == 1, listener.decisions == 0,
-              host.unattendedReception == .scope else {
+              host.desktopReception == .scope else {
             throw Failure("Login item did not recover from a temporarily unavailable keychain without activation")
         }
     }
 
     @available(macOS 14, *)
-    private static func checkUnattendedStatus() throws {
+    private static func checkDesktopReceptionStatus() throws {
         let name = "HandyReadinessCheck-" + UUID().uuidString
         guard let prefs = UserDefaults(suiteName: name) else { throw Failure("Readiness preferences") }
         defer { prefs.removePersistentDomain(forName: name) }
@@ -1003,18 +1003,18 @@ struct MacEntryCheck {
         defer { host.stop() }
         try pair(input: false)
         host.launch(in: tray)
-        guard host.unattendedReception == .starting, !host.preventingIdleSleep else {
+        guard host.desktopReception == .starting, !host.preventingIdleSleep else {
             throw Failure("Starting listener reported as established")
         }
         listener.setup?.event(.listening(OfficeWire.port))
-        guard host.unattendedReception == .noController, host.preventingIdleSleep else {
-            throw Failure("Read-only pairing qualified as unattended control")
+        guard host.desktopReception == .noController, host.preventingIdleSleep else {
+            throw Failure("Read-only pairing qualified as desktop control")
         }
         host.stop()
         try pair(input: true)
         host.start(synthetic: false, automatic: true)
         listener.setup?.event(.listening(OfficeWire.port))
-        guard host.unattendedReception == .listening, host.lastLoginResult == nil,
+        guard host.desktopReception == .listening, host.lastLoginResult == nil,
               host.startupStatus(.notRegistered) == .manual, host.startupStatus(.requiresApproval) == .pending,
               host.startupStatus(.notFound) == .unavailable, host.startupStatus(.enabled) == .automatic else {
             throw Failure("Startup, paired reception and actual lock evidence were conflated")
@@ -1026,7 +1026,7 @@ struct MacEntryCheck {
             defer { host.loginAccess = original }
             for width in [320, 520] {
                 host.loginAccess = width == 320 ? .control : .wake
-                let view = MacUnattendedSummary(sharing: host)
+                let view = MacReceptionSummary(sharing: host)
                     .frame(width: CGFloat(width)).padding()
                     .background(Color(nsColor: .windowBackgroundColor))
                     .environment(\.colorScheme, width == 320 ? .light : .dark)
@@ -1034,14 +1034,14 @@ struct MacEntryCheck {
                 renderer.scale = 2
                 guard let image = renderer.cgImage,
                       let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
-                    throw Failure("Could not render unattended summary")
+                    throw Failure("Could not render desktop reception summary")
                 }
-                try png.write(to: folder.appendingPathComponent("mac-unattended-\(width).png"),
+                try png.write(to: folder.appendingPathComponent("mac-reception-\(width).png"),
                               options: .withoutOverwriting)
             }
         }
         host.automaticReception = false
-        guard host.startupStatus(.enabled) == .manualReception, host.unattendedReception == .listening else {
+        guard host.startupStatus(.enabled) == .manualReception, host.desktopReception == .listening else {
             throw Failure("Changing next startup changed current readiness")
         }
         host.automaticReception = true
@@ -1052,35 +1052,35 @@ struct MacEntryCheck {
         powered = true
         power.refresh()
         listener.setup?.event(.sharing)
-        guard host.unattendedReception == .busy, host.preventingIdleSleep else {
+        guard host.desktopReception == .busy, host.preventingIdleSleep else {
             throw Failure("Busy desktop reported as free")
         }
         listener.setup?.event(.disconnected)
         permission.input = false
         host.checkAfterActivation()
-        guard host.unattendedReception == .input, !host.preventingIdleSleep else {
+        guard host.desktopReception == .input, !host.preventingIdleSleep else {
             throw Failure("Revoked accessibility left a ready desktop")
         }
         permission = MacSharingPermissions(screen: false, input: true)
         host.checkAfterActivation()
-        guard host.unattendedReception == .screen else { throw Failure("Missing recording permission") }
+        guard host.desktopReception == .screen else { throw Failure("Missing recording permission") }
         permission = MacSharingPermissions(screen: true, input: true)
         host.checkAfterActivation()
         listener.setup?.event(.listening(OfficeWire.port))
         host.suspend(.locked)
-        guard host.unattendedReception == .protected else { throw Failure("Lock mistook hidden pairings for removal") }
+        guard host.desktopReception == .protected else { throw Failure("Lock mistook hidden pairings for removal") }
         host.stop()
         prefs.set(true, forKey: "Handy.receiver.capturePaused.v1")
         let paused = makeHost()
         defer { paused.stop() }
         paused.launch(in: tray)
         listener.setup?.event(.listening(OfficeWire.port))
-        guard paused.unattendedReception == .capturePaused, listener.decisions == 0 else {
+        guard paused.desktopReception == .capturePaused, listener.decisions == 0 else {
             throw Failure("Capture pause was ignored or a real approval was requested")
         }
         paused.stop()
         guard !paused.preventingIdleSleep else { throw Failure("Stopped listener retained idle protection") }
-        print("Unattended readiness, login item, durable grant, power and lock boundaries passed")
+        print("Desktop reception, login item, durable grant, power and lock boundaries passed")
     }
 
     /// NWListener reports readiness asynchronously. At startup or after a
@@ -1187,7 +1187,7 @@ struct MacEntryCheck {
         while reads < limited + 4 && Date() < limit { RunLoop.main.run(until: Date().addingTimeInterval(0.04)) }
         settle()
         guard reads == limited + 4, !host.listening, host.note.contains("钥匙串授权"),
-              host.unattendedReception == .identityRequired else {
+              host.desktopReception == .identityRequired else {
             throw Failure("Wake retry budget exhausted incorrectly")
         }
         print("Delayed listener, bounded wake recovery, relock, permission, stop and identity checks passed")
@@ -1365,8 +1365,8 @@ struct MacEntryCheck {
 
     @available(macOS 14, *)
     private static func checkAppReceiver() throws {
-        try checkUnattendedStartup()
-        try checkUnattendedStatus()
+        try checkLoginItemStartup()
+        try checkDesktopReceptionStatus()
         try checkLoginEvents()
         // Exercise the privacy filter without asking any application for AX data.
         let field = CGRect(x: -20, y: 5, width: 240, height: 120)

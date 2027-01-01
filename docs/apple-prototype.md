@@ -2,13 +2,16 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
-## Apple 104 的 Mac 无人值守
+## Mac 登录后接收
 
-在 macOS 14 或更新系统上打开「共享本机 → 无人值守」。适用场景是机主已经登录 Mac，离开后希望用长期授权的设备重新接入。可以关闭 Handy 窗口，需保留应用运行。
+**Mac 重启后首次登录前，Handy 不能连接。** 机主已经登录 Mac 并开启接收后，获准长期控制的设备可在机主离开后重新接入。可以关闭窗口，需保留应用运行。
+
+在 macOS 14 或更新系统上打开「共享本机 → 登录后接收」。已导出的 104 包把这段状态误标为「无人值守」。该包与修正文案后的代码均只支持登录后的接收。
 
 | 查看哪一项 | 如何判断 |
 | --- | --- |
 | 当前接收 | 本机已监听、已允许录屏和辅助功能、已共享主屏幕和键鼠，且至少一台已配对设备具有完整桌面权限时，空闲接收器才显示可免确认接入。仍需控制端能访问这台 Mac。 |
+| 注销或重启后 | 首次登录前无法连接。即使下次登录后会自动启动 Handy，也不能从远端通过 Handy 完成首次登录。 |
 | 下次登录后 | 由 macOS 登录项状态和 Handy 自动接收设置共同决定。要自动接收，在下面的「自动接收与配对」打开「登录后自动启动 Handy」与「打开 Handy 时自动接收」。若登录项待批准，请在本机处理。 |
 | 防止闲置睡眠 | 「已请求」表示 Handy 正在持有防闲置睡眠请求。显示器可以熄灭。合盖睡眠、主动睡眠及关机期间无法接入。 |
 | 锁屏访问 | 默认仅唤醒。如需操作锁屏，由机主在本机选择「查看并操作系统锁屏」。只读、临时和未配对设备不能借此获得控制权限。 |
@@ -16,7 +19,7 @@
 
 登录或唤醒时，如果登录钥匙串暂不可用，Handy 会在首次尝试后依次等待 250 毫秒、750 毫秒和 2 秒，最多再静默尝试三次。若仍失败，请在本机点「开始接收」并检查钥匙串。停止接收、关闭自动接收或切换用户会取消待执行的重试。权限缺失和身份不符不会触发这组重试。
 
-注销或重启后仍需先登录 Mac。[系统登录项](https://support.apple.com/zh-cn/guide/mac-help/mh15189/mac)在用户登录时启动。[Tailscale 的两个 macOS 图形版本](https://tailscale.com/docs/concepts/macos-variants)也需要用户先登录。Handy 没有登录前桌面服务，不会代填系统密码。见[实机检查步骤](apple-first-release.md#apple-104-的-mac-无人值守检查)。
+[系统登录项](https://support.apple.com/zh-cn/guide/mac-help/mh15189/mac)在用户登录时启动。[Tailscale 的两个 macOS 图形版本](https://tailscale.com/docs/concepts/macos-variants)也需要用户先登录。见[登录后接收检查](apple-first-release.md#mac-登录后接收检查)和[重启后无人值守的验收条件](apple-first-release.md#mac-重启后无人值守)。
 
 ## Apple 103 的 iPad 亮屏
 

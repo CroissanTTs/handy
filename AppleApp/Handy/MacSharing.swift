@@ -458,9 +458,10 @@ final class MacSharingSession: ObservableObject {
         }
     }
 
-    // This is a local check, not a network probe or a promise that the system
-    // will expose the login window. Never read the keychain to draw this view.
-    enum UnattendedReception: String {
+    // This listener belongs to the signed-in user. Locking the desktop retains
+    // that session, but logout and reboot end it. No pre-login service exists.
+    // Never read the keychain to draw this view.
+    enum DesktopReception: String {
         case stopped = "接收未开启"
         case starting = "接收正在启动"
         case waitingForIdentity = "正在等待登录钥匙串"
@@ -472,10 +473,10 @@ final class MacSharingSession: ObservableObject {
         case capturePaused = "需在本机恢复屏幕共享"
         case noController = "尚无获准控制桌面的配对设备"
         case busy = "正在处理其他连接"
-        case listening = "正在监听，已授权设备可免确认接入"
+        case listening = "当前已开启接收，已授权设备可免确认接入"
     }
 
-    var unattendedReception: UnattendedReception {
+    var desktopReception: DesktopReception {
         guard appOwned, !synthetic else { return .stopped }
         if protected || !pauses.isEmpty { return .protected }
         if captureNeedsAttention { return .capturePaused }
@@ -2095,30 +2096,35 @@ private struct DiscoveryToggle: View {
 }
 
 @available(macOS 14, *)
-struct MacUnattendedSummary: View {
+struct MacReceptionSummary: View {
     @ObservedObject var sharing: MacSharingSession
     @ObservedObject private var login = MacLoginItem.shared
 
     var body: some View {
-        let reception = sharing.unattendedReception
+        let reception = sharing.desktopReception
         VStack(alignment: .leading, spacing: 8) {
             Label {
                 Text(reception.rawValue).font(.headline)
             } icon: {
-                Image(systemName: reception == .listening ? "checkmark.circle.fill" : "info.circle")
-                    .foregroundStyle(reception == .listening ? Color.green : Color.secondary)
+                Image(systemName: reception == .listening ? "antenna.radiowaves.left.and.right" : "info.circle")
+                    .foregroundStyle(reception == .listening ? Color.accentColor : Color.secondary)
             }
-            .accessibilityIdentifier("share.unattended.reception")
+            .accessibilityIdentifier("share.reception.current")
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+                GridRow {
+                    Text("注销或重启后").foregroundStyle(.secondary)
+                    Text("首次登录前无法连接")
+                        .accessibilityIdentifier("share.reception.beforeLogin")
+                }
                 GridRow {
                     Text("下次登录后").foregroundStyle(.secondary)
                     Text(sharing.startupStatus(login.status).rawValue)
-                        .accessibilityIdentifier("share.unattended.startup")
+                        .accessibilityIdentifier("share.reception.startup")
                 }
                 GridRow {
                     Text("防止闲置睡眠").foregroundStyle(.secondary)
                     Text(sharing.preventingIdleSleep ? "已请求" : "当前未请求")
-                        .accessibilityIdentifier("share.unattended.power")
+                        .accessibilityIdentifier("share.reception.power")
                 }
                 GridRow {
                     Text("锁屏访问").foregroundStyle(.secondary)
@@ -2138,12 +2144,12 @@ struct MacUnattendedSummary: View {
                     }
                 }
             }
-            Text("显示器可以熄灭。整机睡眠时无法接入，注销或重启后需先登录 Mac。")
+            Text("可以关窗或熄屏。退出 Handy 或整机睡眠会中断接收。")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityIdentifier("share.unattended")
+        .accessibilityIdentifier("share.reception")
     }
 }
 
@@ -2172,8 +2178,8 @@ private struct MacTrustedDevices: View {
 
     var body: some View {
         if sharing.appOwned, !sharing.synthetic {
-            Section("无人值守") {
-                MacUnattendedSummary(sharing: sharing)
+            Section("登录后接收") {
+                MacReceptionSummary(sharing: sharing)
             }
             Section("自动接收与配对") {
                 if sharing.captureNeedsAttention {
