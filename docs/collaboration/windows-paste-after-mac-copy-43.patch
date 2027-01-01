@@ -1,0 +1,580 @@
+diff --git a/tests/test_pc_sync.py b/tests/test_pc_sync.py
+index 9745bd7a8182..3cc1a51998f4 100644
+--- a/tests/test_pc_sync.py
++++ b/tests/test_pc_sync.py
+@@ -120,6 +120,79 @@ def test_ready_never_reads_old_data_and_each_new_copy_writes_once(reverse):
+         assert a not in repr(vars(side)) and b not in repr(vars(side))
+ 
+ 
++@pytest.mark.parametrize('when', ['press', 'twice', 'cancel', 'newer', 'no_press', 'error'])
++def test_remote_menu_copy_paste_during_local_publication(when):
++    """The UI may see the new counter before write() can return it to the worker."""
++    p = Pair()
++    write = p.local.copy
++
++    def publishing(value):
++        number = write(value)
++        if when != 'no_press':
++            assert not p.client.paste()
++            if when == 'twice':
++                assert not p.client.paste()
++            if when == 'cancel':
++                p.client.cancel_paste()
++            if when == 'newer':
++                write('另一次本机复制')
++            if when == 'error':
++                raise OSError()
++        return number
++
++    p.local.copy = publishing
++    notice = p.change('远端菜单复制')
++    assert p.client.rev == notice['rev']
++    if when in ('press', 'twice'):
++        assert p.client.take_paste() == p.local.number
++        assert not p.client.refused.is_set()
++    assert p.client.take_paste() is None
++    assert not p.remote.writes and not p.local.reads
++
++
++def test_new_host_change_must_not_transfer_a_pending_local_press():
++    p = Pair()
++    p.local.copy('本机复制')
++    assert not p.client.paste()
++    p.change('目标刚刚复制')
++    assert p.client.take_paste() is None and p.client.refused.is_set()
++    assert not p.local.writes and not p.remote.writes
++    assert p.client.paste()  # Only another deliberate key may paste at the host.
++
++
++def test_host_announcement_retires_prior_paste_before_slow_native_write():
++    p = Pair()
++    request = p.put('控制端')
++    assert not p.client.paste()
++    p.exchange(request)  # The matching receipt has arrived, but V is still queued.
++    prior = p.client.rev
++
++    def during_import():
++        assert p.client.take_paste() is None
++        assert p.client.rev != prior
++
++    p.local.before_write = during_import
++    p.change('目标应用复制')
++    assert p.client.take_paste() is None and p.client.paste()
++
++
++def test_press_never_samples_an_unfinished_import_counter():
++    p = Pair()
++
++    def during_import():
++        read = p.local.sequence
++        p.local.sequence = Mock(side_effect=AssertionError('unstable counter'))
++        try:
++            assert not p.client.paste()
++        finally:
++            p.local.sequence = read
++
++    p.local.before_write = during_import
++    p.change('当前目标')
++    assert p.client.take_paste() == p.local.number
++    assert p.client.take_paste() is None
++
++
+ def test_debounce_observes_only_counters_until_stable():
+     p = Pair()
+     for text in ('第', '第一', '第一行'):
+diff --git a/tests/test_pc_sync_link.py b/tests/test_pc_sync_link.py
+index 64caf1fb9022..71deaf1c9402 100644
+--- a/tests/test_pc_sync_link.py
++++ b/tests/test_pc_sync_link.py
+@@ -300,6 +300,119 @@ def packet_chords(commands, mac):
+     return combined
+ 
+ 
++@pytest.mark.parametrize('mac', [True, False])
++@pytest.mark.parametrize('retire', ['none', 'cancel', 'new-copy', 'new-host', 'inactive'])
++def test_explicit_paste_during_host_menu_import_honors_focus_and_revision(
++        tmp_path, monkeypatch, mac, retire):
++    view, _, model, board, _ = in_memory_view(tmp_path, monkeypatch, mac)
++    view.desktop._take_commands()
++    publish = board.copy
++
++    def publish_and_press(value):
++        number = publish(value)
++        modifier, scan = (91, 0x15b) if mac else (17, 0x1d)
++        for key, code, down in [(modifier, scan, True), (86, 0x2f, True),
++                                (86, 0x2f, False), (modifier, scan, False)]:
++            view.key(key, code << 16, down)
++        if retire == 'cancel':
++            view.cancel_pending_paste()
++        return number
++
++    board.copy = publish_and_press
++    model.receive(dict(type='sync_change', rev=uid(), text='菜单复制'))
++    board.copy = publish
++    if retire == 'new-copy':
++        board.copy('本机的下一次复制')
++    elif retire == 'new-host':
++        model.receive(dict(type='sync_change', rev=uid(), text='远端的下一次复制'))
++    elif retire == 'inactive':
++        view.lost_focus()
++    view.poll_sync()
++    view.poll_sync()
++    assert packet_chords(view.desktop._take_commands(), mac) == ([True] if retire == 'none' else [])
++    assert not board.reads and '未发送本次粘贴' not in (view.note.get() or '')
++
++
++@pytest.mark.parametrize('win', [91, 92])
++@pytest.mark.parametrize('phase', ['before', 'during', 'after', 'held', 'cancel', 'prior-warning'])
++def test_physical_win_v_maps_to_command_v_only_once_for_mac_menu_copy(tmp_path, monkeypatch, win, phase):
++    from tests.test_pc_win_shortcuts import FakeApi
++    from windows.pc_win_shortcuts import WinShortcuts
++    view, _, model, board, now = in_memory_view(tmp_path, monkeypatch, True)
++    api = FakeApi()
++    gate = WinShortcuts(101, [101, 103], view.key, api=api)
++    assert gate.start()
++    offer = api.filters[0]
++    publish = board.copy
++
++    def shortcut():
++        assert offer(win, True) and offer(86, True) and offer(86, True)
++        assert offer(86, False)
++        if phase != 'held':
++            assert offer(win, False)
++        # No nested Tk operations while processing a window message.
++        with monkeypatch.context() as scope:
++            scope.setattr(view.note, 'get', Mock(side_effect=AssertionError('nested Tk read')))
++            scope.setattr(view.note, 'set', Mock(side_effect=AssertionError('nested Tk write')))
++            gate.dispatch()
++
++    def importing(value):
++        n = publish(value)
++        if phase in ('during', 'held', 'cancel'):
++            shortcut()
++            if phase == 'cancel':
++                view.cancel_pending_paste()
++        return n
++
++    try:
++        if phase == 'prior-warning':
++            board.copy(None)
++            view.clipboard_shortcut(86)
++            assert not model.poll()
++            now[0] += .12
++            assert not model.poll()
++            view.poll_sync()
++            assert '本机内容' in view.note.get()
++        view.desktop._take_commands()
++        if phase == 'before':
++            shortcut()
++        board.copy = importing
++        model.receive(dict(type='sync_change', rev=uid(), text='应用按钮复制'))
++        if phase in ('after', 'prior-warning'):
++            shortcut()
++        view.poll_sync()
++        if phase == 'held':
++            assert offer(win, False)
++            gate.dispatch()
++        view.poll_sync()
++        assert packet_chords(view.desktop._take_commands(), True) == ([] if phase == 'cancel' else [True])
++        assert board.writes == ['应用按钮复制'] and not model.poll()
++        assert not model.refused.is_set() and '本机内容' not in (view.note.get() or '')
++    finally:
++        gate.stop()
++
++
++@pytest.mark.parametrize('reason,label', [('local', '本机内容'), ('conflict', '远端剪贴板已变化'),
++                                          ('failed', '远端写入失败')])
++def test_paste_notice_explains_refusal_and_expires_on_new_paste(tmp_path, monkeypatch, reason, label):
++    view, _, model, board, now = in_memory_view(tmp_path, monkeypatch, True)
++    view.desktop._take_commands()
++    board.copy(None if reason == 'local' else '候选')
++    view.clipboard_shortcut(86)
++    assert not model.poll()
++    now[0] += .12
++    request = model.poll()
++    if request:
++        model.receive(dict(type='sync_result', id=request['id'], rev=model.rev, result=reason))
++    view.poll_sync()
++    assert label in view.note.get() and not packet_chords(view.desktop._take_commands(), True)
++    model.receive(dict(type='sync_change', rev=uid(), text='目标应用的新复制'))
++    assert not view.desktop._take_commands()
++    view.clipboard_shortcut(86)
++    view.poll_sync()
++    assert label not in view.note.get() and packet_chords(view.desktop._take_commands(), True) == [True]
++
++
+ @pytest.mark.parametrize('mac', [True, False])
+ @pytest.mark.parametrize('release', [True, False])
+ @pytest.mark.parametrize('pending', [True, False])
+diff --git a/tests/test_pc_sync_native.py b/tests/test_pc_sync_native.py
+index 42d2a9a9c9cf..05116b6e9fc3 100644
+--- a/tests/test_pc_sync_native.py
++++ b/tests/test_pc_sync_native.py
+@@ -176,6 +176,76 @@ def test_mark_legacy_write_skips_only_its_exact_sequence_and_never_deduplicates_
+     assert not native.is_written(0) and not native.is_written(True)
+ 
+ 
++@pytest.mark.parametrize('owner', [7, 9, None], ids=['our-window', 'new-copy', 'unknown'])
++def test_private_host_import_close_sequence_needs_live_owner_proof(memory, owner):
++    """A counter change at close may belong to us or to some other writer."""
++    from windows import pc_sync
++    now = [0.]
++    target = pc_sync.Controller(native, lambda: None, {
++        'type': 'sync_ready', 'rev': '00000000-0000-4000-8000-000000000001'
++    }, clock=lambda: now[0])
++
++    def current_owner():
++        assert not memory.opened and not memory.user.DestroyWindow.called
++        return owner
++
++    def close():
++        memory.number = 43
++        if owner == 9:
++            memory.data = {13: encoded('另一次本机复制')}
++
++    memory.after_close = close
++    memory.user.GetClipboardOwner.side_effect = current_owner
++    target.receive(dict(type='sync_change', rev='00000000-0000-4000-8000-000000000002', text=SAMPLE))
++    assert memory.user.DestroyWindow.called
++    memory.after_close = lambda: None
++    assert not target.poll()
++    now[0] += .12
++    request = target.poll()
++    if owner == 7:
++        assert request is None and target.paste() and target.paste()
++        assert native.is_written(43) and not target.refused.is_set()
++        assert not memory.reads
++    elif owner == 9:
++        assert not native.is_written(43)
++        assert request['text'] == '另一次本机复制'
++        assert not target.paste()
++    else:
++        assert not native.is_written(43)
++        assert request is None and not target.paste() and target.refused.is_set()
++        assert not memory.reads
++    assert target.take_paste() is None
++
++
++@pytest.mark.parametrize('event', ['press', 'cancel', 'new-copy', 'failed', 'no-press'])
++def test_press_during_multi_format_publication_is_bound_to_only_that_import(memory, event):
++    from windows import pc_sync
++    target = pc_sync.Controller(native, lambda: None, {
++        'type': 'sync_ready', 'rev': '00000000-0000-4000-8000-000000000001'
++    })
++    original = memory.user.SetClipboardData.side_effect
++
++    def publish(fmt, handle):
++        memory.number += 1
++        if memory.number == 43 and event != 'no-press':
++            assert not target.paste()
++            if event == 'cancel':
++                target.cancel_paste()
++        if event == 'failed' and fmt == 13:
++            return 0
++        return original(fmt, handle)
++
++    memory.user.SetClipboardData.side_effect = publish
++    memory.user.GetClipboardOwner.return_value = 7
++    target.receive(dict(type='sync_change', rev='00000000-0000-4000-8000-000000000002', text=SAMPLE))
++    if event == 'new-copy':
++        memory.number += 1
++    if event == 'press':
++        assert memory.number > 43 and target.take_paste() == memory.number
++        assert not target.refused.is_set()
++    assert target.take_paste() is None and not memory.reads
++
++
+ def test_write_records_exact_sequence_before_unlock_and_private_formats_block_other_readers(memory):
+     memory.number = 0xffffffff
+     memory.after_close = lambda: setattr(memory, 'number', 2)
+diff --git a/windows/mobile_clipboard_win32.py b/windows/mobile_clipboard_win32.py
+index 98267b14eb1a..b175557701af 100644
+--- a/windows/mobile_clipboard_win32.py
++++ b/windows/mobile_clipboard_win32.py
+@@ -44,6 +44,7 @@ class Desktop:
+         self.probe, self.sleep = probe, sleep
+         for fn, args, result in (
+             (u.GetClipboardSequenceNumber, [], _U),
++            (u.GetClipboardOwner, [], _PTR),
+             (u.CreateWindowExW, [_U, c.c_wchar_p, c.c_wchar_p, _U, _I, _I, _I, _I,
+                                 _PTR, _PTR, _PTR, _PTR], _PTR),
+             (u.DestroyWindow, [_PTR], _I), (u.OpenClipboard, [_PTR], _I), (u.CloseClipboard, [], _I),
+@@ -73,7 +74,7 @@ class Desktop:
+         return fmt
+ 
+     @contextmanager
+-    def open(self, check, *, writing):
++    def open(self, check, *, writing, published=None):
+         u = self.user
+         check()
+         # Message-only owner for immediate writes. A reader needs no window.
+@@ -94,7 +95,11 @@ class Desktop:
+             try:
+                 yield
+             finally:
+-                u.CloseClipboard()
++                closed = u.CloseClipboard()
++            # Only after a successful publication, while the unique owner HWND
++            # is still alive. Readers and ordinary mobile writes do nothing.
++            if closed and owner and published is not None:
++                published(owner)
+         finally:
+             if owner:
+                 u.DestroyWindow(owner)
+diff --git a/windows/pc_sync.py b/windows/pc_sync.py
+index 4d31aee6525c..b05f361910e7 100644
+--- a/windows/pc_sync.py
++++ b/windows/pc_sync.py
+@@ -37,9 +37,12 @@ class _Observer:
+         self.number = self._current()
+         self._candidate = None
+ 
+-    def _current(self):
++    def _require_access(self):
+         if self.authorize() is False:
+             raise PermissionError()
++
++    def _current(self):
++        self._require_access()
+         return self.board.sequence()
+ 
+     def _stable(self):
+@@ -123,6 +126,8 @@ class Host(_Observer):
+ 
+ 
+ class Controller(_Observer):
++    _DURING_IMPORT = object()
++
+     def __init__(self, board, authorize, ready, *, clock=time.monotonic, last_active=None):
+         _message(ready, 'sync_ready', 'rev')
+         self.rev = _id(ready['rev'])
+@@ -130,19 +135,41 @@ class Controller(_Observer):
+         self._lock = threading.Lock()
+         self._clean, self._wanted, self._completed = self.number, None, None
+         self._sent = self._blocked = None
++        self._importing = False
+         # Only the prior focus of this very same canvas can provide a counter.
+         # A copy made while away is never uploaded by the idle observer.
+         self._explicit = self.number if last_active is not None and last_active != self.number else None
+         self.refused = threading.Event()
++        self._refusal = None
++
++    def _refuse(self, reason):
++        # Called under _lock. Keep no clipboard text, format names or peer IDs.
++        self._refusal = reason
++        self.refused.set()
++
++    def take_refusal(self):
++        with self._lock:
++            if self.refused.is_set():
++                self.refused.clear()
++                return self._refusal
+ 
+     def paste(self, *, expected=None):
+         """True for a native paste now. Coalesce presses waiting for one write."""
+-        number = self._current()
++        self._require_access()  # Session lock stays outside the paste lock.
+         with self._lock:
++            if self._importing and expected is None:
++                # EmptyClipboard and individual formats can expose intermediate
++                # counters. Bind this press to the open write, never to a time
++                # window or a guessed sequence. Cancel still clears _wanted.
++                self.refused.clear()
++                self._wanted = self._DURING_IMPORT
++                return False
++            number = self.board.sequence()  # Counter only, no OpenClipboard.
+             if expected is not None and expected != number:
+                 return False
+-            if number == self._blocked:
+-                self.refused.set()
++            self.refused.clear()
++            if self._blocked and number == self._blocked[0]:
++                self._refuse(self._blocked[1])
+                 return False
+             if self.board.is_written(number) or (number == self._clean and number != self._explicit):
+                 return True
+@@ -157,6 +184,7 @@ class Controller(_Observer):
+         """Called by the sole channel worker. A new proof starts a new transaction."""
+         with self._lock:
+             pending = self._wanted is not None or self._completed is not None
++            self._importing = False
+             self._wanted = self._completed = self._sent = self._explicit = self._candidate = None
+             return pending
+ 
+@@ -166,17 +194,22 @@ class Controller(_Observer):
+         if number is not None and self._current() == number:
+             return number
+ 
+-    def _settle(self, number, *, confirmed=False, blocked=False):
++    def _settle(self, number, *, confirmed=False, blocked=False, imported=False):
+         self.number = number
+         with self._lock:
+             self._clean, self._explicit = number, None
+-            self._blocked = number if blocked else None
+-            if confirmed:
++            self._blocked = (number, 'local') if blocked else None
++            self._importing = False
++            # Only a successful local import can complete a press made during
++            # it. take_paste and Link recheck its final counter and session.
++            if imported and self._wanted is self._DURING_IMPORT:
++                self._completed, self._wanted = number, None
++            elif confirmed:
+                 if self._wanted == number:
+                     self._completed, self._wanted = number, None
+             else:
+                 if self._wanted is not None:
+-                    self.refused.set()
++                    self._refuse('local' if blocked else 'conflict')
+                 self._wanted = self._completed = None
+ 
+     def _check(self):
+@@ -228,17 +261,25 @@ class Controller(_Observer):
+             if rev == self.rev:
+                 raise ValueError('Repeated clipboard revision')
+             current = self._check()
+-            if not self._sent and current == self.number and 'text' in packet:
++            imported = False
++            publish = not self._sent and current == self.number and 'text' in packet
++            with self._lock:
++                # Invalidate already queued keys before a native write can stall.
++                self.rev, self._completed = rev, None
++                self._importing = publish
++            if publish:
+                 try:
+                     current = self.board.write(packet['text'], current, authorize=self.authorize)
++                    imported = current != self.number
+                 except PermissionError:
++                    with self._lock:
++                        self._importing = False
+                     raise
+                 except (OSError, ValueError):
+                     current = self._current()
+             # Simultaneous copies keep their local values. Never rebase an
+             # unsent change or replay it on another connection.
+-            self.rev = rev
+-            self._settle(current)
++            self._settle(current, imported=imported)
+             return
+         _message(packet, 'sync_result', 'id', 'rev', 'result')
+         token, rev, result = _id(packet['id']), _id(packet['rev']), packet['result']
+@@ -256,8 +297,8 @@ class Controller(_Observer):
+             # made since the last host change is still a new user action.
+             with self._lock:
+                 self._clean, self._explicit = self.number, None
+-                self._blocked = number if result == 'failed' else None
++                self._blocked = (number, result) if result == 'failed' else None
+                 if self._wanted == number:
+-                    self.refused.set()
++                    self._refuse(result)
+                     self._wanted = None
+                 self._completed = None
+diff --git a/windows/pc_sync_native.py b/windows/pc_sync_native.py
+index d5b5a7be0c42..4c3889f813f5 100644
+--- a/windows/pc_sync_native.py
++++ b/windows/pc_sync_native.py
+@@ -29,7 +29,7 @@ def sequence():
+ 
+ 
+ def mark_written(number):
+-    """Record only the latest programmatic write, under the native clipboard lock."""
++    """Record only a proven programmatic write, never the next arbitrary counter."""
+     global _written
+     if not _valid(number):
+         raise OSError('Clipboard counter unavailable')
+@@ -108,7 +108,7 @@ def read(expected, *, authorize):
+ 
+ 
+ def write(text, expected, *, authorize):
+-    """Publish private, unmodified CF_UNICODETEXT and capture its sequence before close."""
++    """Record the locked counter and reconcile a proven same-owner close."""
+     if type(text) is not str or len(text) > _MAX_TEXT:
+         raise ValueError('Invalid clipboard text')
+     raw = pc_clipboard.text_value(text).encode('utf-16-le') + b'\0\0'
+@@ -127,7 +127,18 @@ def write(text, expected, *, authorize):
+         else:
+             _permission(authorize)
+ 
+-    with board._publisher(), desktop.open(check, writing=True):
++    def published(owner):
++        nonlocal written
++        # Sample first, then prove ownership, before DestroyWindow. An
++        # intervening writer gets a different owner (or none). Never read
++        # the text back, guess a counter offset or use a time window.
++        final = desktop.sequence()
++        if (_valid(final) and final not in (expected, written)
++                and desktop.user.GetClipboardOwner() == owner):
++            written = final
++            mark_written(written)
++
++    with board._publisher(), desktop.open(check, writing=True, published=published):
+         check()
+         formats = [(desktop._format(name), bytes(4)) for name in
+                    ('ExcludeClipboardContentFromMonitorProcessing', *_HISTORY_FLAGS)]
+diff --git a/windows/pc_viewer.py b/windows/pc_viewer.py
+index f86695f73ef2..03e4ce583bb9 100644
+--- a/windows/pc_viewer.py
++++ b/windows/pc_viewer.py
+@@ -196,7 +196,8 @@ class Viewer:
+     _surface_revision = 0
+     _return_generation = _return_clipboard = None
+     _clipboard_sequence = _sync_link = None
+-    _sync_warning = None
++    _sync_warning = _paste_warning = None
++    _clear_paste_warning = False
+     ime_anchor = None
+     _binding = _last_presented = _still = _recovery = None
+     _next_preview_check = 0
+@@ -1284,7 +1285,18 @@ class Viewer:
+         if link is not None:
+             link.close()
+ 
++    def _sync_paste(self, link):
++        # Never enter Tk from a native key dispatch. Retire any old warning
++        # in the ordinary UI loop, without swallowing a more recent status.
++        self._clear_paste_warning = True
++        return link.paste()
++
+     def poll_sync(self):
++        if self._clear_paste_warning:
++            self._clear_paste_warning = False
++            if self._paste_warning and self.note.get() == self._paste_warning:
++                self.note.set('')
++            self._paste_warning = None
+         if (not self.cross_keys or not self.desktop.receiver.supports(pc_pairing.CLIPBOARD_SYNC)
+                 or self.temporary or not self.current() or not self.foreground or not self.interactive
+                 or not self.engaged or self.clip_job or not self.native.enabled or self.resume_wait
+@@ -1323,8 +1335,14 @@ class Viewer:
+                 self.note.set('自动同步已恢复  ·  仅同步新复制的纯文字')
+             self._sync_warning = None
+         if link.ready.is_set() and link.model.refused.is_set():
+-            link.model.refused.clear()
+-            self.note.set('未发送本次粘贴  ·  请重新复制纯文字，或选择「远端粘贴」')
++            reason = link.model.take_refusal()
++            if reason:
++                self._paste_warning = {
++                    'local': '本机内容无法同步  ·  请复制纯文字，或选择「剪贴板 → 远端粘贴」',
++                    'conflict': '远端剪贴板已变化  ·  本次未粘贴，请确认后再按粘贴',
++                    'failed': '远端写入失败  ·  本次未粘贴，请重新复制后再试',
++                }[reason]
++                self.note.set(self._paste_warning)
+         guard = link.take_paste()
+         if guard is not None:
+             # This belongs to one explicit press waiting on the matching change.
+@@ -1386,7 +1404,7 @@ class Viewer:
+             if self.desktop.receiver.supports(pc_pairing.CLIPBOARD_SYNC) and not self.temporary:
+                 # Preserve physical modifier ownership across repeated C/V.
+                 # Consume only V awaiting its write. Its unpaired up is ignored.
+-                if action == 86 and self._sync_link and not self._sync_link.paste():
++                if action == 86 and self._sync_link and not self._sync_paste(self._sync_link):
+                     return
+             else:
+                 revision = pc_clipboard.sequence()
+@@ -1439,7 +1457,7 @@ class Viewer:
+         if self.desktop.receiver.supports(pc_pairing.CLIPBOARD_SYNC) and not self.temporary:
+             # Sync is independent of key presses, including copies from menus.
+             link = self._sync_link
+-            if action == 67 or link is None or link.paste():
++            if action == 67 or link is None or self._sync_paste(link):
+                 self.chord((self.controls.shortcut_modifier, action))
+             return
+         revision = pc_clipboard.sequence()

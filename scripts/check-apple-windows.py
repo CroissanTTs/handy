@@ -1,6 +1,7 @@
 """Serial Mac checks against reviewed Windows endpoints. No real devices."""
 import argparse
 from contextlib import contextmanager
+import hashlib
 import io
 import os
 from pathlib import Path
@@ -57,6 +58,8 @@ REVIEWED_015_RC38 = "8b882c861baacb807a3a0d91f9fdf4a2b4fae6fb"
 REVIEWED_015_RC40 = "7e2e6fa25ec5d787ecaed3f36a1add7b2236fa29"
 REVIEWED_015_RC41 = "103f8d186344376b3f4258682cb0a59c3c24bb1a"
 REVIEWED_015_RC42 = "8d14bcf36b6fe93d834b272762c8f3bfc70a51b1"
+REVIEWED_015_RC43 = "3779dd891d6442996c51a65683ba5275e475f167"
+WIN_PASTE_PATCH = "988331cd49bc2184acb926a639808f7c31c48c6439758d644cbb090618230af4"
 REVIEWED_MENU_FIX = "71364838631e0af13cfa1a422ba46152e693df16"
 # Only explicitly reviewed pins can be selected, even if new RCs appear remotely.
 REVIEWED_HOSTS = {
@@ -81,6 +84,7 @@ REVIEWED_HOSTS = {
     40: (REVIEWED_015_RC40, "ordinary desktop, protected Mac viewer, mobile link, paste, synthetic page changes and hidden mobile video"),
     41: (REVIEWED_015_RC41, "ordinary Swift tabs, shortcuts, protected Mac viewer or synthetic login refusal"),
     42: (REVIEWED_015_RC42, "ordinary mobile link, foreground overlays and background resume"),
+    43: (REVIEWED_015_RC43, "ordinary desktop clipboard only, optionally with the reviewed Win+V patch"),
 }
 REVIEWED_015_DISPLAY_PHASE = "cfbee367b9953d2fc1c2904776246363d657d993"
 ROOT = Path(__file__).resolve().parents[1]
@@ -272,17 +276,22 @@ def main():
                         help="exercise the Windows keyboard and shortcut bar during RC 40 hidden playback")
     parser.add_argument("--preview-clipboard-sync", action="store_true",
                         help="use only the reviewed RC 32 private copy with the proposed A-067 text extension")
+    parser.add_argument("--preview-win-paste", action="store_true",
+                        help="apply the A-083 candidate to a temporary RC 43 desktop clipboard fixture")
     parser.add_argument("--clipboard-menu-fix", action="store_true",
                         help="test legacy paste with the post-RC 32 fix or RC 33–35/37 without independent sync")
     parser.add_argument("--preload-decoder", action="store_true",
                         help="measure a single PyAV import during the release onset idle interval")
     args = parser.parse_args()
     host_rc = args.host_rc or 0
+    if (host_rc == 43 or args.preview_win_paste) and not (
+            host_rc == 43 and args.rc15 and args.sessions_only == "clipboard"):
+        parser.error("RC 43 and --preview-win-paste require --rc15 --rc15-43 --sessions-only clipboard")
     if host_rc == 42 and not (args.rc15_link and args.low_load_interop and not args.paste_only):
         parser.error("--rc15-42 requires --rc15-link --low-load-interop without --paste-only")
     if host_rc == 41 and not (args.rc15 and args.sessions_only in ("keys", "lock", "login-guard", "swift")):
         parser.error("--rc15-41 requires --rc15 --sessions-only keys, lock, login-guard or swift")
-    product_clipboard = host_rc in (33, 34, 35, 37) and args.sessions_only == "clipboard"
+    product_clipboard = host_rc in (33, 34, 35, 37, 43) and args.sessions_only == "clipboard"
     mobile_paste = args.rc15_link and args.paste_only and not args.sessions_only
     film = args.rc15_video or args.rc15_video_mobile
     # Prepared video exercises the Windows sender. The motion sessions below
@@ -497,7 +506,7 @@ def main():
     os.nice(15)
     os.environ["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
     os.environ.pop("PYTEST_ADDOPTS", None)
-    for key in ("HANDY_TEST_SIMULATOR", "HANDY_TEST_DISPLAY_SIMULATOR", "HANDY_SYNC_HOST",
+    for key in ("HANDY_TEST_SIMULATOR", "HANDY_TEST_DISPLAY_SIMULATOR", "HANDY_SYNC_HOST", "HANDY_WIN_PASTE_CHECK",
                 "HANDY_SYNC_PREVIEW", "HANDY_TEST_MENU_PASTE", "HANDY_SYNC_RC33", "HANDY_TEST_SYNC_VIEWER"):
         os.environ.pop(key, None)
     for key in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
@@ -520,6 +529,15 @@ def main():
                 if not entry.isfile() or not (entry.name.endswith(".py") or entry.name in design):
                     raise ValueError("Unexpected receiver archive entry")
                 archive.extract(entry, peer, filter="data")
+        if args.preview_win_paste:
+            patch = (ROOT / "docs/collaboration/windows-paste-after-mac-copy-43.patch").read_bytes()
+            if reviewed != REVIEWED_015_RC43 or hashlib.sha256(patch).hexdigest() != WIN_PASTE_PATCH:
+                raise ValueError("Unexpected Win+V candidate or Windows base")
+            # Apply only to the disposable source archive, never a checkout.
+            subprocess.run(["git", "apply", "--no-index", "--whitespace=error", "-"],
+                           cwd=peer, input=patch, check=True)
+            print("A-083 candidate applied to private RC 43 sources only.", flush=True)
+            os.environ["HANDY_WIN_PASTE_CHECK"] = "1"
         if protected_mac or login_guard or page_shift or prepared_sender or switch_tabs or shortcut_keys or (mobile_paste and host_rc in REVIEWED_HOSTS) or (
                 host_rc == 32 and args.sessions_only in ("swift", "windows", "lock")):
             limit_interop_codecs(peer, reviewed)
@@ -588,11 +606,14 @@ def main():
         from windows import office_server
 
         modules = [pc_synthetic_host, test_office_server, test_office_session_v3, office_server]
-        if reviewed in (REVIEWED_015_RC38, REVIEWED_015_RC40, REVIEWED_015_RC41, REVIEWED_015_RC42):
+        if reviewed == REVIEWED_015_RC43:
+            from windows import mobile_clipboard_win32, pc_sync, pc_sync_link, pc_sync_native, pc_win_shortcuts
+            modules.extend([mobile_clipboard_win32, pc_sync, pc_sync_link, pc_sync_native, pc_win_shortcuts])
+        if reviewed in (REVIEWED_015_RC38, REVIEWED_015_RC40, REVIEWED_015_RC41, REVIEWED_015_RC42, REVIEWED_015_RC43):
             from windows import unattended
             modules.append(unattended)
             if office_server.OfficeReceiver.login_only is not False or office_server.OfficeReceiver.restart is not None:
-                raise RuntimeError("RC 38/40/41/42 tests require the ordinary synthetic desktop with no restart handler")
+                raise RuntimeError("RC 38/40/41/42/43 tests require the ordinary synthetic desktop with no restart handler")
         if local_files:
             from windows import file_permissions, file_grants, file_transfer
             modules.extend([file_permissions, file_grants, file_transfer])
@@ -778,6 +799,8 @@ def main():
                 if product_clipboard:
                     sessions.append("scripts/test_apple_clipboard_preview.py::test_windows_sync_viewer")
                     sessions.append("scripts/test_apple_clipboard_preview.py::test_mac_sync_viewer")
+                if args.preview_win_paste:
+                    sessions.append("scripts/test_apple_clipboard_preview.py::test_win_v_during_mac_menu_import")
             elif args.sessions_only == "clipboard":
                 sessions = ["scripts/test_apple_diagnostics.py::" + name for name in (
                     "test_stages_and_temporary_identity[permanent]",

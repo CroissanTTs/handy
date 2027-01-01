@@ -428,6 +428,10 @@ final class MacPairingTests: XCTestCase {
             // Observe the exact board at V-down. The test input sink never
             // posts a key, reads the system board or captures a real window.
             let expected = [sample, "menu B", "menu B", sample]
+            let quickWin = Int(ProcessInfo.processInfo.environment["HANDY_TEST_QUICK_WIN"] ?? "0") ?? -1
+            guard quickWin == 0 || (viewer && [91, 92].contains(quickWin)) else {
+                return XCTFail("Unexpected physical shortcut fixture")
+            }
             var pastes = 0
             h.observeInput = { input in
                 guard input == .key(86, true) else { return }
@@ -435,18 +439,24 @@ final class MacPairingTests: XCTestCase {
                 XCTAssertTrue(board.text?.utf8.elementsEqual(expected[pastes].utf8) == true)
                 pastes += 1
             }
+            var offset = 0
             for index in expected.indices {
-                let offset = index * 4
-                try await h.waitUntil(seconds: 8) { h.incoming.count >= offset + 4 }
-                XCTAssertEqual(Array(h.incoming[offset..<(offset + 4)]),
-                               [.key(91, true), .key(86, true), .key(86, false), .key(91, false)])
+                // A quick Win+V releases the physical modifier before the
+                // confirmed paste. Only that modifier pair may precede Cmd+V.
+                let physical: [PCInput] = index == 1 && quickWin != 0
+                    ? [.key(quickWin, true), .key(quickWin, false)] : []
+                let edges = physical + [.key(91, true), .key(86, true), .key(86, false), .key(91, false)]
+                let end = offset + edges.count
+                try await h.waitUntil(seconds: 8) { h.incoming.count >= end }
+                XCTAssertEqual(Array(h.incoming[offset..<end]), edges)
+                offset = end
                 XCTAssertEqual(pastes, index + 1)
                 XCTAssertEqual(board.writes, index == 3 ? 2 : 1)
                 if index == 0 { board.copy("menu B") }
                 try Data().write(to: root.appendingPathComponent("pasted-\(index)"))
             }
             try await h.waitUntil(seconds: 8) { FileManager.default.fileExists(atPath: root.appendingPathComponent("done").path) }
-            XCTAssertEqual(h.incoming.count, 16)
+            XCTAssertEqual(h.incoming.count, offset)
             XCTAssertEqual(board.reads, viewer ? 1 : 0)
             XCTAssertEqual(h.reviews, 1)
             return

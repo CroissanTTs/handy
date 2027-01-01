@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 import os
+import threading
 import time
 from unittest.mock import Mock
 from uuid import UUID, uuid4
@@ -21,7 +22,7 @@ SYNC = "clipboard-sync-v1"
 
 
 @contextmanager
-def windows_desktop(tmp_path, monkeypatch, *, live_viewer=False):
+def windows_desktop(tmp_path, monkeypatch, *, live_viewer=False, quick_win=0):
     from windows import pc_pairing
     from windows.pc_client import Peer
     from windows.pc_desktop import Desktop, configuration
@@ -30,6 +31,7 @@ def windows_desktop(tmp_path, monkeypatch, *, live_viewer=False):
     with ExitStack() as stack:
         wait = stack.enter_context(verified_child("MacPairingTests.testClipboardSyncPeer",
                                                   HANDY_SYNC_HOST=str(tmp_path),
+                                                  HANDY_TEST_QUICK_WIN=str(quick_win),
                                                   HANDY_TEST_SYNC_VIEWER=str(int(live_viewer))))
         wait("listener", lambda: (tmp_path / "port").is_file())
         port = int((tmp_path / "port").read_text())
@@ -187,22 +189,64 @@ def test_windows_controls_mac(tmp_path, monkeypatch):
 @pytest.mark.parametrize("immediate", [False, True])
 def test_windows_sync_viewer(tmp_path, monkeypatch, immediate):
     """Drive RC 33's actual viewer, sync worker and shortcuts against a Swift host."""
+    _sync_viewer(tmp_path, monkeypatch, immediate)
+
+
+@pytest.mark.skipif(os.environ.get("HANDY_WIN_PASTE_CHECK") != "1", reason="Requires A-083 on RC 43")
+@pytest.mark.parametrize("win", [91, 92])
+def test_win_v_during_mac_menu_import(tmp_path, monkeypatch, win):
+    """Release a physical Win+V while the in-memory Windows write is still open."""
+    _sync_viewer(tmp_path, monkeypatch, True, quick_win=win)
+
+
+def _sync_viewer(tmp_path, monkeypatch, immediate, *, quick_win=0):
     from tests.test_pc_sync import Memory
     from windows import pc_clipboard, pc_sync_link
 
     board = Memory("preexisting")
+    publishing, release = threading.Event(), threading.Event()
+    if quick_win:
+        from tests.test_pc_win_shortcuts import FakeApi
+        from windows.pc_win_shortcuts import WinShortcuts
+
+        copy = board.copy
+
+        def pause_menu_write(value):
+            number = copy(value)
+            if value == "menu B":
+                publishing.set()
+                if not release.wait(4):
+                    raise OSError("No simulated shortcut during publication")
+            return number
+
+        board.copy = pause_menu_write
     monkeypatch.setattr(pc_sync_link, "pc_sync_native", board)
     monkeypatch.setattr(pc_sync_link, "available", lambda: board.live)
     for name in ("clipboard", "sequence"):
         monkeypatch.setattr(pc_clipboard, name, Mock(side_effect=AssertionError("Unexpected legacy access")))
-    with windows_desktop(tmp_path, monkeypatch, live_viewer=True) as (peer, viewer, _, wait, frame):
+    with windows_desktop(tmp_path, monkeypatch, live_viewer=True, quick_win=quick_win) as (peer, viewer, _, wait, frame):
         assert viewer.receiver.platform == "macos" and viewer.receiver.supports(SYNC)
         view = _attach_window(tmp_path, peer, viewer)
 
         def paste(index):
-            view.clipboard_shortcut(86)
+            if index == 1 and quick_win:
+                api = FakeApi()
+                gate = WinShortcuts(101, [101, 103], view.key, api=api)
+                try:
+                    assert gate.start()
+                    for key, down in [(quick_win, True), (86, True), (86, False), (quick_win, False)]:
+                        assert api.filters[0](key, down)
+                    gate.dispatch()
+                    assert not view.controls.keys
+                finally:
+                    gate.stop()
+                    release.set()
+            else:
+                view.clipboard_shortcut(86)
 
             def observed():
+                if quick_win and view._sync_link.ready.is_set():
+                    assert not view._sync_link.model.refused.is_set()
                 view.poll_sync()
                 assert view._sync_link and not view._sync_link.failed.is_set()
                 return (tmp_path / f"pasted-{index}").exists()
@@ -219,7 +263,7 @@ def test_windows_sync_viewer(tmp_path, monkeypatch, immediate):
             first = board.copy(TEXT)
             wait("automatic write and receipt", lambda: board.reads == [first] and link.model._sent is None)
             paste(0)
-            wait("Mac menu copy in Windows", lambda: board.writes == ["menu B"])
+            wait("Mac menu copy in Windows", publishing.is_set if quick_win else lambda: board.writes == ["menu B"])
             assert board.value == "menu B"
             paste(1)
             paste(2)
@@ -239,6 +283,7 @@ def test_windows_sync_viewer(tmp_path, monkeypatch, immediate):
             assert board.reads == [first, again] and board.writes == ["menu B"]
             assert not pc_clipboard.clipboard.called and not pc_clipboard.sequence.called
         finally:
+            release.set()
             view.lost_focus()
 
 

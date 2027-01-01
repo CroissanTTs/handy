@@ -35,6 +35,12 @@ def select(monkeypatch, arguments, *, inherited=None):
     return selected.value.args[0]
 
 
+@pytest.mark.parametrize('extra', [[], ['--preview-win-paste']])
+def test_windows_menu_import_selects_only_reviewed_rc43(monkeypatch, extra):
+    args = ['--rc15', '--rc15-43', '--sessions-only', 'clipboard', *extra]
+    assert select(monkeypatch, args) == '3779dd891d6442996c51a65683ba5275e475f167'
+
+
 @pytest.mark.parametrize('rc', range(20, 33))
 def test_reviewed_host_keeps_its_release_and_capabilities(monkeypatch, rc):
     chosen = select(monkeypatch, ['--rc15', f'--rc15-{rc}', '--low-load-interop'])
@@ -336,6 +342,11 @@ def test_synthetic_video_source_stays_on_the_reviewed_peer(monkeypatch, rc, sour
     ['--rc15-link', '--rc15-42', '--low-load-interop', '--paste-only'],
     ['--rc15', '--rc15-42', '--sessions-only', 'swift'],
     ['--rc15', '--rc15-42', '--low-load-interop'],
+    ['--rc15', '--rc15-43'],
+    ['--rc15', '--rc15-43', '--sessions-only', 'swift'],
+    ['--rc15-link', '--rc15-43', '--paste-only'],
+    ['--rc15', '--rc15-37', '--sessions-only', 'clipboard', '--preview-win-paste'],
+    ['--rc15', '--rc15-43', '--sessions-only', 'clipboard', '--clipboard-menu-fix'],
     ['--rc15', '--rc15-38', '--sessions-only', 'scroll'],
     ['--rc15-video-mobile', 'LAB', 'auto', '--rc15-40', '--prepared-motion'],
     ['--rc15-video-mobile', 'LAB', 'auto', '--rc15-40', '--prepared-motion', '--hidden-phone', '--hidden-pad'],
