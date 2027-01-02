@@ -7,6 +7,14 @@ final class PCMicrophoneTests: XCTestCase {
     private let silence = Data([0xf8, 0xff, 0xfe])
 
     func testSharedMicrophoneVectors() throws {
+        try checkMicrophoneVectors(file: "mic-opus-v1.json")
+    }
+
+    func testWindowsRC45MicrophoneVectors() throws {
+        try checkMicrophoneVectors(file: "mic-opus-windows-v1.json")
+    }
+
+    private func checkMicrophoneVectors(file: String) throws {
         struct Packet: Decodable {
             let sequence: UInt32
             let m_base64, r_base64: Data
@@ -23,11 +31,11 @@ final class PCMicrophoneTests: XCTestCase {
         }
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let data = try Data(contentsOf: root.appendingPathComponent("docs/protocol/mic-opus-v1.json"))
+        let data = try Data(contentsOf: root.appendingPathComponent("docs/protocol/" + file))
         let fixture = try JSONDecoder().decode(Vectors.self, from: data)
         XCTAssertEqual(fixture.capability, PCChannel.microphone.rawValue)
         XCTAssertEqual([fixture.schema, fixture.rate_hz, fixture.channels, fixture.samples, fixture.frame_ms,
-                        fixture.silent_frames, fixture.probe_hz], [1, 48_000, 1, 960, 20, 3, 400])
+                        fixture.silent_frames, fixture.probe_hz], [1, 48_000, 1, 960, 20, 3, 400], file)
         func parse(_ packet: Data) throws -> (sequence: UInt32, packet: Data) {
             let bodySize = try PCMicWire.payloadSize(packet.prefix(5))
             guard bodySize == packet.count - 5 else { throw PCMicWire.Failure.invalid }
@@ -46,6 +54,7 @@ final class PCMicrophoneTests: XCTestCase {
             XCTAssertEqual(pcm.count, fixture.samples)
             let rms = sqrt(pcm.reduce(Float.zero) { $0 + $1 * $1 } / Float(pcm.count))
             if index < fixture.silent_frames { XCTAssertLessThan(rms, 0.003) }
+            else { XCTAssertGreaterThan(rms, 0.02, "Missing tone in \(file) frame \(index)") }
             if index >= 5 {
                 let crossings = zip(pcm, pcm.dropFirst()).filter { $0 <= 0 && $1 > 0 }.count
                 XCTAssertTrue((6...10).contains(crossings))
