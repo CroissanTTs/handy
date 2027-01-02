@@ -62,6 +62,62 @@ final class TransferPermissionTests: XCTestCase {
         XCTAssertFalse(ended)
     }
 
+    func testMicrophoneRequiresBoundInputFirstAckAndExclusiveCurrentParent() async throws {
+        let picture = try MacTestPicture.draw(128, 64)
+        let sink = MicTestOutput()
+        var confirmed = false, moved = false, changes = [Bool]()
+        let (host, _, key, port, pin) = try await fixture(
+            folder: nil, display: true, remember: true, capture: { picture },
+            input: { if $0 == .relative(3, 2) { moved = true } },
+            observe: { if case .metrics(let metrics) = $0 { confirmed = metrics.firstAckMS != nil } })
+        defer { host.stop() }
+        host.setMicrophone(MacMicDevice { sink })
+        host.onMicrophoneActivity = { changes.append($0) }
+        func denied(_ session: String, _ identity: Curve25519.Signing.PrivateKey, split: Bool = true) async throws {
+            let (link, _) = try await authenticated(.microphone, key: identity, port: port, pin: pin,
+                                                    session: session, offer: split)
+            defer { link.link.cancel() }
+            _ = try await controllerReply(link, "error")
+        }
+        let (display, parent) = try await authenticated(.splitDesktop, key: key, port: port, pin: pin)
+        defer { display.link.cancel() }
+        try await display.send(PCMode.desktop.configuration(split: true))
+        let offer = try await controllerReply(display, "ready")
+        XCTAssertTrue((offer["capabilities"] as? [String])?.contains("mic-opus-v1") == true)
+        try await denied(parent, key)
+        let (input, _) = try await authenticated(.splitInput, key: key, port: port, pin: pin, session: parent)
+        defer { input.link.cancel() }
+        _ = try await controllerReply(input, "input_ready")
+        _ = try await controllerReply(display, "state")
+        let header = try OfficeWire.header(await display.read(5, timeout: 3))
+        _ = try await display.read(header.payloadBytes, timeout: 3)
+        try await denied(parent, key)
+        try await display.message(["type": "ack", "sequence": 1])
+        try await waitForHost { confirmed }
+        try await denied(String(repeating: "z", count: 43), key)
+        try await denied(parent, .init())
+        try await denied(parent, key, split: false)
+        XCTAssertEqual(sink.opens, 0)
+
+        let (mic, _) = try await authenticated(.microphone, key: key, port: port, pin: pin,
+                                               session: parent, offer: true)
+        defer { mic.link.cancel() }
+        _ = try await controllerReply(mic, "mic_ready")
+        try await denied(parent, key)
+        XCTAssertEqual(sink.opens, 1)
+        let silence = try PCMicWire.frame(0, packet: Data([0xf8, 0xff, 0xfe]))
+        try await mic.send(silence)
+        let receipt = try await mic.read(9, timeout: 2)
+        XCTAssertEqual(receipt, PCMicWire.ack(0))
+        // A duplicate sequence ends the microphone only. No second write or stale receipt.
+        try await mic.send(silence)
+        try await waitForHost { changes == [true, false] && sink.ends == 1 }
+        XCTAssertEqual(sink.packets, 1)
+        XCTAssertFalse(sink.hasAudio)
+        try await input.send(PCInput.relative(3, 2).packet(.desktop))
+        try await waitForHost { moved }
+    }
+
     func testMicrophoneSustainsAudioAlongsideInteractiveDesktop() async throws {
         let picture = try MacTestPicture.draw(128, 64)
         let source = MicTestInput(), sink = MicTestOutput()

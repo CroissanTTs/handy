@@ -84,17 +84,24 @@ struct PCMicWindow {
 struct PCMicClock {
     private var last: UInt32?
     private var arrived: TimeInterval = 0
+    private var delivered: TimeInterval = 0
     private var expected: TimeInterval = 0
 
     mutating func accept(_ number: UInt32, now: TimeInterval) throws -> Bool {
         let delta = try PCMicWire.step(number, after: last)
         let due = last == nil ? now : expected + Double(delta) * 0.020
+        let fresh = now - due <= 0.060
+        // A route change can deliver an unbroken stream of expired frames.
+        // Do not let receipts keep the UI live while the device gets only silence.
         guard now.isFinite, now >= arrived, last == nil || now - arrived <= 0.160,
-              now >= due - 0.060 else { throw PCMicWire.Failure.stale }
+              now >= due - 0.060, fresh || now - delivered <= 0.160 else {
+            throw PCMicWire.Failure.stale
+        }
         // Follow slow clock drift, never retime a burst of delayed speech to "now".
         expected = due + min(0.00002, max(-0.00002, now - due))
         last = number
         arrived = now
-        return now - due <= 0.060
+        if fresh { delivered = now }
+        return fresh
     }
 }

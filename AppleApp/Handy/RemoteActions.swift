@@ -211,7 +211,7 @@ struct RemoteMicrophoneControl: View {
                         case .starting: Text("正在准备麦克风…")
                         case .live: Text("正在向这台电脑发送声音。切换电脑、离开前台或断开后会自动静音。")
                         case .denied: Text("麦克风未开启。请在系统隐私设置中允许 Handy 使用麦克风。")
-                        case .interrupted: Text("声音发送已停止。请检查本机麦克风和对方的「Handy 麦克风」，然后重试。")
+                        case .interrupted: Text("声音发送已停止。请检查网络、本机麦克风和对方的「Handy 麦克风」，然后重试。")
                         }
                     }
                 }

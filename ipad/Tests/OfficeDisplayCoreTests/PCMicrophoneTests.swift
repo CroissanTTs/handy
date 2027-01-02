@@ -86,6 +86,33 @@ final class PCMicrophoneTests: XCTestCase {
         XCTAssertThrowsError(try flood.accept(6, now: 0.001))
     }
 
+    func testSustainedLateAudioEndsTheChannelInsteadOfAcknowledgingSilence() throws {
+        // A route change adds 80 ms one way. Packets keep coming on time relative
+        // to each other, so a timeout based only on the previous arrival never fires.
+        var clock = PCMicClock()
+        XCTAssertTrue(try clock.accept(0, now: 1))
+        XCTAssertTrue(try clock.accept(1, now: 1.020))
+        for number: UInt32 in 2...4 {
+            XCTAssertFalse(try clock.accept(number, now: 1.080 + Double(number) * 0.020))
+        }
+        XCTAssertThrowsError(try clock.accept(6, now: 1.200))
+    }
+
+    func testBoundedJitterAndClockDriftKeepDeliveringRecentAudio() throws {
+        var clock = PCMicClock()
+        // Model a ten-minute call without playing or recording anything.
+        for number: UInt32 in 0..<30_000 {
+            let jitter = number % 71 == 6 ? 0.009 : 0
+            let now = 60 + Double(number) * 0.020004 + jitter
+            XCTAssertTrue(try clock.accept(number, now: now))
+        }
+        let t = 60 + 30_000 * 0.020004
+        XCTAssertFalse(try clock.accept(30_000, now: t + 0.080))
+        XCTAssertFalse(try clock.accept(30_001, now: t + 0.082))
+        XCTAssertTrue(try clock.accept(30_002, now: t + 0.084))
+        XCTAssertTrue(try clock.accept(30_005, now: t + 0.100))
+    }
+
     func testSystemCodecInterpretsOneOpusPacketAtATime() throws {
         let decoder = try PCMicDecoder()
         let zero = try decoder.decode(silence)

@@ -3,6 +3,18 @@ import CoreAudio
 import Foundation
 import Security
 
+/// Only the built-in Core Audio implementation is constructible outside this module.
+public final class MacMicDevice: Sendable {
+    let open: @Sendable () throws -> MacMicOutput
+    init(_ open: @escaping @Sendable () throws -> MacMicOutput) { self.open = open }
+}
+
+protocol MacMicOutput: AnyObject, Sendable {
+    func begin() throws
+    func append(_ pcm: [Float]) throws
+    func end()
+}
+
 enum MacMicPacket {
     enum Operation: UInt8 { case begin = 1, samples, end }
 

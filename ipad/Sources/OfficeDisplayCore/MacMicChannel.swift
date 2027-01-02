@@ -2,18 +2,6 @@
 import Foundation
 import Network
 
-/// Only the built-in Core Audio implementation is constructible outside this module.
-public final class MacMicDevice: Sendable {
-    let open: @Sendable () throws -> MacMicOutput
-    init(_ open: @escaping @Sendable () throws -> MacMicOutput) { self.open = open }
-}
-
-protocol MacMicOutput: AnyObject, Sendable {
-    func begin() throws
-    func append(_ pcm: [Float]) throws
-    func end()
-}
-
 /// Keep decoder and HAL calls off the UI, desktop and realtime input queues.
 private actor MacMicWriter {
     private var decoder: PCMicDecoder?
