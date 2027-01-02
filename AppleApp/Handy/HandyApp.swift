@@ -2095,6 +2095,10 @@ struct Desktop: View {
                         if showsKeyboardMenu {
                             keyboardMenu
                         }
+                        if remote.offersMicrophone && !remote.microphone.active {
+                            RemoteMicrophoneControl(remote: remote, compact: true)
+                                .help("向当前电脑的 Handy 麦克风发送声音，切换电脑后自动静音")
+                        }
                         if remote.canExchangeClipboard {
                             Button { remote.beginActions(at: .clipboard, generation: generation) } label: {
                                 Label("剪贴板", systemImage: "doc.on.clipboard")
@@ -2258,6 +2262,24 @@ struct Desktop: View {
                 } message: { Text(notice.help) }
             }
         }
+        .overlay(alignment: .top) {
+            if remote.microphone.active {
+                Button { remote.muteMicrophone() } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "mic.fill").foregroundStyle(.orange)
+                        Text(verbatim: remote.deviceLabel()).lineLimit(1).truncationMode(.middle)
+                            .frame(maxWidth: 112).privacySensitive()
+                        Text(remote.microphone == .live ? "静音" : "取消").bold()
+                    }
+                    .font(.caption).foregroundStyle(.white)
+                    .padding(.horizontal, 12).frame(minHeight: 44)
+                    .background(.black.opacity(0.84), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("desktop.muteMicrophone")
+                .padding(.top, (signal?.minY ?? 100) < 56 ? 60 : 8)
+            }
+        }
         .allowsHitTesting(remote.actionToken == nil)
         .overlay {
             if let token = remote.actionToken {
@@ -2278,6 +2300,7 @@ struct Desktop: View {
             }
         }
         .onDisappear {
+            if remote.microphone.active { remote.muteMicrophone() }
             #if os(iOS)
             // A compact-height settings sheet can cover the entire desktop.
             // Its input route is already suspended until dismissal.

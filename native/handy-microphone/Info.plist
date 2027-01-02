@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>org.lanremote.handy.microphone</string>
+    <key>CFBundleName</key>
+    <string>Handy 麦克风</string>
+    <key>CFBundleDisplayName</key>
+    <string>Handy 麦克风</string>
+    <key>CFBundleExecutable</key>
+    <string>HandyMicrophone</string>
+    <key>CFBundlePackageType</key>
+    <string>BNDL</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+    <key>CFPlugInDynamicRegistration</key>
+    <false/>
+    <key>CFPlugInFactories</key>
+    <dict>
+        <key>E20EBC4E-CB1B-4065-900D-DC42C89A18F1</key>
+        <string>HandyMicFactory</string>
+    </dict>
+    <key>CFPlugInTypes</key>
+    <dict>
+        <key>443ABAB8-E7B3-491A-B985-BEB9187030DB</key>
+        <array>
+            <string>E20EBC4E-CB1B-4065-900D-DC42C89A18F1</string>
+        </array>
+    </dict>
+</dict>
+</plist>

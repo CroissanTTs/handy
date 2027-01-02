@@ -439,6 +439,10 @@ struct TabletSignalDetails<Diagnostics: View>: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
+                    if remote.offersMicrophone {
+                        RemoteMicrophoneControl(remote: remote)
+                        Divider()
+                    }
                     metric("TCP 往返", rtt, icon: "arrow.left.arrow.right")
                     metric("下载", remote.activeRateLabels?.download ?? "—", icon: "arrow.down")
                     metric("接收帧率", remote.activeRateLabels?.pictureRate ?? "—", icon: "rectangle.stack")

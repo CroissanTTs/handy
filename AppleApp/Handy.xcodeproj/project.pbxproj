@@ -550,7 +550,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 104;
+				CURRENT_PROJECT_VERSION = 105;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -572,7 +572,7 @@
 				INFOPLIST_FILE = "Handy-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Handy;
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "按你的选择查找或显示局域网中的 Handy 电脑，传输桌面画面和操作。";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "点按录音时在本机识别语音，核对后仅发送文字。";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "开启远程麦克风时，声音将发送到当前已配对的电脑。本机听写仅用于转成文字。";
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
 				MARKETING_VERSION = 0.1;
@@ -620,7 +620,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 104;
+				CURRENT_PROJECT_VERSION = 105;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -636,7 +636,7 @@
 				INFOPLIST_FILE = "Handy-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Handy;
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "按你的选择查找或显示局域网中的 Handy 电脑，传输桌面画面和操作。";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "点按录音时在本机识别语音，核对后仅发送文字。";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "开启远程麦克风时，声音将发送到当前已配对的电脑。本机听写仅用于转成文字。";
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
 				MARKETING_VERSION = 0.1;

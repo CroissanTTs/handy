@@ -48,6 +48,7 @@ private actor VoiceWorker {
 @MainActor
 private final class ActionVoiceRecorder: ObservableObject {
     private static weak var current: ActionVoiceRecorder?
+    static var recordingLocally: Bool { current != nil }
     private var engine: AVAudioEngine?
     private var buffer: MicrophoneBuffer?
     private var deadline: Task<Void, Never>?
@@ -62,6 +63,7 @@ private final class ActionVoiceRecorder: ObservableObject {
 
     func begin() {
         guard OfflineSpeech.available, !recording, !decoding else { return }
+        guard !PCConnection.isSharingMicrophone else { hint = "请先关闭远程麦克风"; return }
         guard Self.current == nil else { hint = "另一窗口正在使用麦克风"; return }
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .notDetermined:
@@ -167,6 +169,59 @@ private final class ActionVoiceRecorder: ObservableObject {
 }
 
 @MainActor
+struct RemoteMicrophoneControl: View {
+    @ObservedObject var remote: Remote
+    var compact = false
+    private var title: String {
+        switch remote.microphone {
+        case .muted: return "开启麦克风"
+        case .starting: return "取消开启"
+        case .live: return "静音"
+        case .denied, .interrupted: return "重试麦克风"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Button {
+                if remote.microphone.active || !ActionVoiceRecorder.recordingLocally { remote.toggleMicrophone() }
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: remote.microphone.active ? "mic.fill" : "mic.slash")
+                        .foregroundStyle(remote.microphone.active ? Color.orange : Color.secondary)
+                    if !compact {
+                        Text(verbatim: remote.deviceLabel()).lineLimit(1).truncationMode(.middle)
+                            .privacySensitive()
+                        Spacer(minLength: 8)
+                    }
+                    Text(title).fontWeight(.semibold).fixedSize()
+                }
+                .frame(minHeight: compact ? 26 : 44).contentShape(Rectangle())
+            }
+            .disabled(!remote.microphone.active && ActionVoiceRecorder.recordingLocally)
+            .accessibilityIdentifier("desktop.remoteMicrophone")
+            .accessibilityHint("向当前电脑的 Handy 麦克风发送声音")
+            if !compact {
+                Group {
+                    if ActionVoiceRecorder.recordingLocally {
+                        Text("请先结束本机听写。")
+                    } else {
+                        switch remote.microphone {
+                        case .muted: Text("在这台电脑的会议或录音软件中选择「Handy 麦克风」。开启后才发送声音。")
+                        case .starting: Text("正在准备麦克风…")
+                        case .live: Text("正在向这台电脑发送声音。切换电脑、离开前台或断开后会自动静音。")
+                        case .denied: Text("麦克风未开启。请在系统隐私设置中允许 Handy 使用麦克风。")
+                        case .interrupted: Text("声音发送已停止。请检查本机麦克风和对方的「Handy 麦克风」，然后重试。")
+                        }
+                    }
+                }
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+@MainActor
 struct RemoteActions: View {
     @ObservedObject var remote: Remote
     let token: UUID
@@ -235,6 +290,9 @@ struct RemoteActions: View {
                     }
                 }
                 Spacer()
+                if !editingOnly && remote.microphone.active && page != .voice {
+                    RemoteMicrophoneControl(remote: remote, compact: true)
+                }
                 if editingOnly {
                     Button { editingButton = true } label: {
                         Label("快捷键设置", systemImage: "keyboard")
@@ -363,6 +421,12 @@ struct RemoteActions: View {
 
     private var dictation: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if remote.offersMicrophone {
+                RemoteMicrophoneControl(remote: remote)
+                    .disabled(!valid || voice.recording || voice.decoding)
+                Divider()
+                Text("本机听写与文字").font(.subheadline.bold())
+            }
             if OfflineSpeech.available {
                 Text("Whisper Base · 本机识别").font(.subheadline.bold())
                 Picker("中文输出", selection: $voice.script) {
@@ -380,7 +444,7 @@ struct RemoteActions: View {
                     } else if voice.decoding {
                         ProgressView().controlSize(.small)
                     } else {
-                        Button("开始录音") { note = ""; voice.begin() }.disabled(!valid)
+                        Button("开始录音") { note = ""; voice.begin() }.disabled(!valid || remote.microphone.active)
                     }
                     if voice.recording || voice.decoding {
                         Button("取消") { voice.cancel() }

@@ -41,7 +41,7 @@ derived="$(mktemp -d ".tmp/HandyMacLocal-${version}.XXXXXXXX")"
 # one object per source. Request that output with a single compiler thread.
 nice -n 15 xcodebuild -project AppleApp/Handy.xcodeproj -scheme HandyMac \
     -configuration Release -sdk macosx -destination "platform=macOS,arch=$(uname -m)" \
-    -derivedDataPath "$derived" -jobs 1 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
+    -derivedDataPath "$derived" -jobs 1 -parallel-testing-enabled NO ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
     SWIFT_USE_PARALLEL_WHOLE_MODULE_OPTIMIZATION=NO SWIFT_USE_PARALLEL_WMO_TARGETS=NO \
     SWIFT_COMPILATION_MODE=wholemodule 'OTHER_SWIFT_FLAGS=$(inherited) -j1 -num-threads 1' build
 app="$derived/Build/Products/Release/HandyMac.app"
@@ -56,6 +56,10 @@ if [[ "$(plutil -extract CFBundleIconFile raw "$app/Contents/Info.plist")" != Ha
     echo "Handy 图标未正确写入应用，已中止导出。" >&2
     exit 1
 fi
+codesign --force --options runtime --entitlements AppleApp/HandyMac.entitlements --timestamp=none --sign "$identity" "$app"
+team="$(codesign -dvv "$app" 2>&1 | awk -F= '/^TeamIdentifier=/ { print $2 }')"
+bash scripts/build-mac-microphone.sh "$derived/Microphone" "$version" "$identity" "$team"
+cp "$derived/Microphone/HandyMicrophone.pkg" "$app/Contents/Resources/"
 codesign --force --options runtime --entitlements AppleApp/HandyMac.entitlements --timestamp=none --sign "$identity" "$app"
 codesign --verify --deep --strict "$app"
 requirement="$(codesign -d -r- "$app" 2>&1)"

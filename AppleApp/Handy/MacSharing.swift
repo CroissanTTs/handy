@@ -2,6 +2,7 @@
 import ApplicationServices
 import OfficeDisplayCore
 import ScreenCaptureKit
+import Security
 import ServiceManagement
 import SwiftUI
 
@@ -45,6 +46,72 @@ protocol MacListener: AnyObject {
 }
 
 extension MacReceiver: MacListener {}
+
+private enum HandyMicPackage {
+    /// Trust only the fixed, sealed resource inside this signed app. Never open a download,
+    /// a peer-supplied path or a replacement file reached through a symlink.
+    static func verified() async -> URL? {
+        let flags = SecCSFlags(rawValue: 0)
+        var code: SecCode?, app: SecStaticCode?, requirement: SecRequirement?
+        let rule = "anchor apple generic and identifier \"org.lanremote.handy.mac\""
+        guard let resources = Bundle.main.resourceURL,
+              let package = Bundle.main.url(forResource: "HandyMicrophone", withExtension: "pkg"),
+              package.resolvingSymlinksInPath() == resources.resolvingSymlinksInPath()
+                .appendingPathComponent("HandyMicrophone.pkg"),
+              (try? package.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
+              SecCodeCopySelf(flags, &code) == errSecSuccess, let code,
+              SecCodeCopyStaticCode(code, flags, &app) == errSecSuccess, let app,
+              SecRequirementCreateWithString(rule as CFString, flags, &requirement) == errSecSuccess, let requirement,
+              SecStaticCodeCheckValidity(app, SecCSFlags(rawValue: kSecCSStrictValidate), requirement) == errSecSuccess
+        else { return nil }
+        return package
+    }
+}
+
+@available(macOS 14, *)
+private struct HandyMicSettings: View {
+    @ObservedObject var sharing: MacSharingSession
+    @State private var confirm = false
+    var body: some View {
+        Section("Handy 麦克风") {
+            Toggle("接收已配对控制端的声音", isOn: Binding(
+                get: { sharing.microphone != nil }, set: sharing.enableMicrophone
+            ))
+            .disabled(sharing.checkingMicrophone || (!sharing.canRegisterMicrophone && sharing.microphone == nil))
+            .accessibilityIdentifier("share.microphone")
+            if sharing.receivingMicrophone {
+                Label("正在接收，关闭上方开关可立即停止", systemImage: "mic.fill").foregroundStyle(.orange)
+            } else if !sharing.canRegisterMicrophone && !sharing.checkingMicrophone && sharing.microphone == nil {
+                Text("请在本机解锁且没有远控会话时启用。").font(.caption)
+            }
+            Text("在会议或录音软件里选择「Handy 麦克风」。每次连接都从静音开始，不会播放声音或更换本机默认设备。")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if sharing.checkingMicrophone { ProgressView().controlSize(.small) }
+            if let hint = sharing.microphoneHint {
+                Text(hint).font(.callout).fixedSize(horizontal: false, vertical: true)
+                if sharing.microphone == nil {
+                    HStack {
+                        if sharing.needsMicrophoneRegistration {
+                            Button("注册内置设备…") { confirm = true }.disabled(!sharing.canRegisterMicrophone)
+                                .accessibilityIdentifier("share.registerMicrophone")
+                        }
+                        Button("重新检测") { sharing.enableMicrophone(true) }
+                            .disabled(!sharing.canRegisterMicrophone)
+                    }
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            sharing.returnedFromInstaller()
+        }
+        .alert("注册 Handy 麦克风？", isPresented: $confirm) {
+            Button("取消", role: .cancel) {}
+            Button("打开系统安装器") { sharing.registerMicrophone() }
+        } message: {
+            Text("组件已内置，无需下载。安装器会请求管理员批准，将输入设备注册到这台 Mac。关闭接收会停止声音，设备仍会保留。")
+        }
+    }
+}
 
 /// The same session policy controls the picture and hit testing. Never
 /// forward input into a window hidden from the current viewer.
@@ -385,6 +452,97 @@ final class MacSharingSession: ObservableObject {
     @Published private(set) var resizing = false
     @Published var control = false
     @Published var clipboard = false
+    private static let microphoneKey = "Handy.receiver.microphone.v1"
+    @Published private(set) var microphone: MacMicDevice?
+    @Published private(set) var receivingMicrophone = false
+    @Published private(set) var checkingMicrophone = false
+    @Published private(set) var microphoneHint: String?
+    @Published private(set) var needsMicrophoneRegistration = false
+    private var installerPending = false
+    private var microphoneCheck: UUID?
+
+    var canRegisterMicrophone: Bool {
+        appOwned && !synthetic && !protected && !opening && !checkingMicrophone &&
+            (receiver == nil || idleListener)
+    }
+
+    func enableMicrophone(_ value: Bool) {
+        guard appOwned, !synthetic, !value || canRegisterMicrophone else { return }
+        configureMicrophone(value, restoring: false)
+    }
+
+    private func configureMicrophone(_ value: Bool, restoring: Bool) {
+        installerPending = false
+        needsMicrophoneRegistration = false
+        microphoneCheck = nil
+        checkingMicrophone = false
+        microphoneHint = nil
+        if !value {
+            microphone = nil
+            preferences.removeObject(forKey: Self.microphoneKey)
+            (receiver as? MacReceiver)?.setMicrophone(nil)
+            receivingMicrophone = false
+            return
+        }
+        guard display, control, !protected else { return }
+        let token = UUID()
+        microphoneCheck = token
+        checkingMicrophone = true
+        Task { [weak self] in
+            let result = await MacMicDevice.discover()
+            guard let self, self.microphoneCheck == token else { return }
+            self.checkingMicrophone = false
+            guard self.appOwned, !self.synthetic, self.display, self.control, !self.protected else { return }
+            guard restoring || self.canRegisterMicrophone else { return }
+            switch result {
+            case .missing:
+                self.needsMicrophoneRegistration = true
+                self.microphoneHint = "首次使用请注册内置设备。完成后返回 Handy 检测。"
+            case .invalidSignature:
+                self.microphoneHint = "无法验证已安装设备的来源，接收已关闭。请检查 Handy 与组件的签名。"
+            case .notLoaded:
+                self.microphoneHint = "设备已注册，系统尚未加载。请稍后重新检测，或在方便时重新启动 Mac。"
+            case .unavailable:
+                self.microphoneHint = "设备已加载，但暂不能写入声音。请确认没有其他 Handy 正在使用，稍后重新检测。"
+            case .ready(let device):
+                self.microphone = device
+                self.preferences.set(true, forKey: Self.microphoneKey)
+                (self.receiver as? MacReceiver)?.setMicrophone(device)
+                if self.streaming { self.microphoneHint = "已启用。控制端下次连接时可选择麦克风。" }
+            }
+        }
+    }
+
+    func returnedFromInstaller() {
+        guard installerPending, canRegisterMicrophone else { return }
+        installerPending = false
+        enableMicrophone(true)
+    }
+
+    func registerMicrophone() {
+        guard canRegisterMicrophone, needsMicrophoneRegistration else { return }
+        checkingMicrophone = true
+        Task { [weak self] in
+            let package = await HandyMicPackage.verified()
+            guard let self else { return }
+            self.checkingMicrophone = false
+            guard self.canRegisterMicrophone else { return }
+            guard let package else {
+                self.microphoneHint = "此构建未包含可验证的内置麦克风组件。"
+                return
+            }
+            let installer = URL(fileURLWithPath: "/System/Library/CoreServices/Installer.app")
+            NSWorkspace.shared.open([package], withApplicationAt: installer, configuration: .init()) {
+                [weak self] _, error in
+                Task { @MainActor in
+                    self?.installerPending = error == nil
+                    self?.microphoneHint = error == nil
+                        ? "请在系统安装器中确认，完成后点「重新检测」。若仍未识别，可在方便时重新启动 Mac。"
+                        : "未能打开系统安装器，麦克风保持关闭。"
+                }
+            }
+        }
+    }
     @Published var display = true
     @Published var folder: URL?
     @Published var deviceFiles = false
@@ -531,6 +689,9 @@ final class MacSharingSession: ObservableObject {
         deviceFiles = scope?["deviceFiles"] as? Bool ?? useDefaults
         fileWrite = deviceFiles && (scope?["fileWrite"] as? Bool ?? useDefaults)
         clipboard = display && control && (scope?["clipboard"] as? Bool ?? useDefaults)
+        if appOwned, !synthetic, microphone == nil, !checkingMicrophone, preferences.bool(forKey: Self.microphoneKey) {
+            configureMicrophone(true, restoring: true)
+        }
     }
 
     func allowAll() {
@@ -1378,6 +1539,13 @@ final class MacSharingSession: ObservableObject {
             let server = try open(setup)
             guard !cancelledStart, pauses.isEmpty else { server.stop(); return }
             receiver = server
+            if !synthetic, let host = server as? MacReceiver {
+                host.setMicrophone(microphone)
+                host.onMicrophoneActivity = { [weak self, weak host] live in
+                    guard let self, let host, self.receiver === host else { return }
+                    self.receivingMicrophone = live
+                }
+            }
             if let book = server.pairings {
                 savedPairings = book
                 paired = book.peers
@@ -1411,6 +1579,7 @@ final class MacSharingSession: ObservableObject {
     }
 
     private func resetSharing() {
+        receivingMicrophone = false
         stopLogin()
         cancelledStart = true
         cancelStartupRetry()
@@ -2413,6 +2582,9 @@ private struct ActiveSharing: View {
                !sharing.resizing || sharing.companion != .closed {
                 CompanionControls(sharing: sharing)
             }
+            if !sharing.synthetic && sharing.display && sharing.control && sharing.temporaryAccess == nil {
+                HandyMicSettings(sharing: sharing)
+            }
             Section {
                 if sharing.clipboard && sharing.temporaryAccess == nil {
                     Button("立即撤销剪贴板权限") { sharing.revokeClipboard() }
@@ -2680,6 +2852,9 @@ struct HostPermissions: View {
                 if !sharing.display {
                     Text("只需控制时请勾选键鼠和文字输入。对方能操作此 Mac，收不到屏幕画面。").font(.caption)
                 }
+            }
+            if !sharing.synthetic && sharing.display && sharing.control {
+                HandyMicSettings(sharing: sharing)
             }
             Section("文件传输") {
                 Text("本地卷权限可记住。手选传输文件夹仅限本轮接收，停止后需重新选择。")

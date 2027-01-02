@@ -1417,6 +1417,10 @@ struct MacEntryCheck {
         var host = make()
         host.launch(in: tray)
         host.launch(in: tray)
+        guard host.microphone == nil, !host.receivingMicrophone, !host.checkingMicrophone,
+              host.microphoneHint == nil, !PCConnection.isSharingMicrophone else {
+            throw Failure("A new receiver must not register, probe or use any microphone")
+        }
         guard host.automaticReception, host.appOwned, tray.state == .waiting, listener.starts == 1,
               let first = listener.setup, first.automatic, first.allowDisplay, first.allowInput,
               first.sharedFolder == nil, first.deviceFiles, first.fileWrite, first.clipboard != nil,
@@ -1429,6 +1433,13 @@ struct MacEntryCheck {
         for name in [PCProof.appleGuestName, "Handy Windows Guest", "Handy Android Guest"] {
             let ticket = UUID()
             first.event(.review(ticket, name, "TEST CODE"))
+            guard !host.canRegisterMicrophone else {
+                throw Failure("A pairing review must block device registration")
+            }
+            host.enableMicrophone(true)
+            guard !host.checkingMicrophone, host.microphone == nil else {
+                throw Failure("A pending review must not enable a remote input")
+            }
             host.approvePrimary(ticket)
             guard !host.canRemember, listener.decisions == 0, host.temporaryChoices.contains(.view) else {
                 throw Failure("Visitor was offered a permanent grant")

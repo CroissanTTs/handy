@@ -68,6 +68,7 @@ public struct PCFeatures {
     public let fileBrowser: Bool
     public let clipboard, styledClipboard: Bool
     public let clipboardSync: Bool
+    public let microphone: Bool
     let inputClipboard: Bool
     let clipboardRead: PCClipboardRead?
     public var canReadClipboardText: Bool { clipboardRead != nil }
@@ -126,6 +127,7 @@ public struct PCFeatures {
         }
         clipboardSync = splitInput && clipboard && clipboardRead != nil &&
             capabilities?.contains(PCChannel.clipboardSync.rawValue) == true
+        microphone = splitInput && selectedMode == nil && capabilities?.contains(PCChannel.microphone.rawValue) == true
         fileBrowser = selectedMode != .view && capabilities?.contains("files-v2") == true
         files = fileBrowser || (selectedMode == nil && (capabilities?.contains("files-v1") ?? !splitDesktop))
         canReconfigure = capabilities?.contains("reconfigure")
@@ -294,8 +296,9 @@ public final class PCSession {
     private let queue = DispatchQueue(label: "handy.pc.session", qos: .userInitiated)
     var names: DeviceNameClient?
     var clipboardDidBind: ((String?) -> Void)?
-    private var macClipboard = false
-    private var clipboardNeedsFence = false
+    var microphoneDidBind: ((String?) -> Void)?
+    private var hasMacSideChannels = false
+    private var sideChannelsNeedFence = false
     private var firstAckSent = false
     private let identity: Curve25519.Signing.PrivateKey
     private let mode: PCMode
@@ -611,7 +614,8 @@ public final class PCSession {
             let publish = self.metrics.feedback.acknowledge(sequence, at: accepted)
             do {
                 self.write(try OfficeWire.displayAck(sequence, refreshUS: self.reportsDisplayPhase ? refreshUS : nil),
-                           firstAck: !self.firstAckSent && (self.names != nil || self.clipboardDidBind != nil))
+                           firstAck: !self.firstAckSent && (self.names != nil || self.clipboardDidBind != nil ||
+                                                           self.microphoneDidBind != nil))
                 self.firstAckSent = true
                 if self.inputResume.presented() {
                     let limit = DispatchTime.now() + .seconds(15)
@@ -759,7 +763,7 @@ public final class PCSession {
     }
 
     private func write(_ data: Data, lane: Lane = .desktop, firstAck: Bool = false,
-                       clipboardFence: Bool = false) {
+                       sideChannelFence: Bool = false) {
         guard stage != .ended, stage != .closing else { return }
         guard let link = channel(lane) else { return finish("连接未就绪，已停止发送") }
         guard metrics.pendingWrites < 128 else { return finish("发送积压，已断开以释放按键") }
@@ -775,8 +779,11 @@ public final class PCSession {
                 self.startSampling()
                 self.metrics.sent += data.count
                 if firstAck, self.stage == .streaming { self.names?.ready() }
-                if firstAck || clipboardFence, self.stage == .streaming, !self.clipboardNeedsFence {
-                    if let parent = self.desktopNonce { self.clipboardDidBind?(parent) }
+                if firstAck || sideChannelFence, self.stage == .streaming, !self.sideChannelsNeedFence {
+                    if let parent = self.desktopNonce {
+                        self.clipboardDidBind?(parent)
+                        self.microphoneDidBind?(parent)
+                    }
                 }
             }
         })
@@ -920,7 +927,8 @@ public final class PCSession {
 
     private func accept(_ features: PCFeatures) {
         if !features.clipboardSync || mode != .desktop || visit != .regular || pair { clipboardDidBind = nil }
-        macClipboard = features.macOS && clipboardDidBind != nil
+        if !features.microphone || mode != .desktop || visit != .regular || pair { microphoneDidBind = nil }
+        hasMacSideChannels = features.macOS && (clipboardDidBind != nil || microphoneDidBind != nil)
         inputAvailable = features.input
         inputClipboard = features.inputClipboard && mode == .desktop && visit == .regular && !pair
         legacyMacKeyboard = features.legacyMacKeyboard
@@ -1011,9 +1019,9 @@ public final class PCSession {
             case "ping":
                 // The same serial queue submits all input. A resize response must follow the
                 // last old-canvas command already submitted on this TLS connection.
-                let rebind = session.clipboardNeedsFence && message.fence != nil
-                if rebind { session.clipboardNeedsFence = false }
-                session.write(try OfficeWire.inputPong(data), lane: .input, clipboardFence: rebind)
+                let rebind = session.sideChannelsNeedFence && message.fence != nil
+                if rebind { session.sideChannelsNeedFence = false }
+                session.write(try OfficeWire.inputPong(data), lane: .input, sideChannelFence: rebind)
                 // Pong is now ahead of every subsequent input on this lane.
                 if message.fence != nil, session.inputResume.fence() {
                     session.fenceDeadline = nil
@@ -1124,9 +1132,10 @@ public final class PCSession {
             let updated = try size()
             // A Mac source replacement, including lock/unlock at unchanged dimensions,
             // needs an acknowledged new picture and its ordered input pong.
-            if macClipboard, stage == .streaming, !displayPause.blocksMedia {
-                clipboardNeedsFence = true
+            if hasMacSideChannels, stage == .streaming, !displayPause.blocksMedia {
+                sideChannelsNeedFence = true
                 clipboardDidBind?(nil)
+                microphoneDidBind?(nil)
             }
             if mode.displays, !displayPause.blocksMedia, let geometry, geometry != updated {
                 try invalidateDisplay()

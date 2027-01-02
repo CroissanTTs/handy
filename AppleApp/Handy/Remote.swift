@@ -372,6 +372,24 @@ final class Remote: ObservableObject {
     @Published var autoReconnect = true
     @Published var recovery: PCRecoveryReport?
     @Published var features: PCFeatures?
+    @Published private(set) var microphone = PCMicrophoneStatus.muted
+    var offersMicrophone: Bool {
+        features?.microphone == true && savesBinding && mode == .desktop && !isTemporary && !isGuest
+    }
+
+    func toggleMicrophone() {
+        guard !microphone.active else { return muteMicrophone() }
+        guard offersMicrophone, currentTarget, supportsInput, !inputPaused,
+              let desktop = session as? PCConnection, desktop.startMicrophone() else {
+            microphone = .interrupted
+            return
+        }
+    }
+
+    func muteMicrophone() {
+        (session as? PCConnection)?.stopMicrophone()
+        microphone = .muted
+    }
     @Published private(set) var sessionDevice: SessionDevice?
     @Published private var recentIllustrations: [String: PCDeviceLook] = [:]
     #if os(iOS)
@@ -1572,6 +1590,11 @@ final class Remote: ObservableObject {
             guard let self, self.connectionID == id else { return }
             self.accept(event)
         }
+        microphone = .muted
+        link.onMicrophoneChange = { [weak self] status in
+            guard let self, self.connectionID == id else { return }
+            self.microphone = status
+        }
         link.onInterruption = { [weak self] reason in
             guard let self, self.connectionID == id, !self.fileIntent, self.target == host else { return }
             let trusted = self.savesBinding && self.invitation == nil
@@ -1788,6 +1811,7 @@ final class Remote: ObservableObject {
         }
         connectionID = UUID()
         session?.stop()
+        microphone = .muted
         session = nil
         self.pending = nil
         pendingAsGuest = false
@@ -1863,6 +1887,7 @@ final class Remote: ObservableObject {
         certificateChange = nil
         routing.reset()
         session?.stop()
+        microphone = .muted
         session = nil
         code = nil
         pending = nil

@@ -8,13 +8,15 @@ extension Sequence where Element == UInt8 {
 public enum PCChannel: String, Codable {
     case pair, desktop = "adaptive-v3", files = "files-v1", fileBrowser = "files-v2", clipboard = "clipboard-v1"
     case clipboardSync = "clipboard-sync-v1"
+    case microphone = "mic-opus-v1"
     case deviceName = "device-name-v1"
     case splitDesktop = "adaptive-v4", splitInput = "input-v1"
     case desktopRelease = "desktop-release-v1"
     case desktopStatus = "desktop-status-v1", desktopOwner = "desktop-owner-v1"
 
     var needsSession: Bool {
-        self == .splitInput || self == .clipboardSync || self == .desktopRelease || self == .desktopOwner
+        self == .splitInput || self == .clipboardSync || self == .microphone ||
+            self == .desktopRelease || self == .desktopOwner
     }
     var isDesktopQuery: Bool { self == .desktopStatus || self == .desktopOwner }
 }
@@ -100,6 +102,9 @@ public struct PCProof: Codable {
             (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
         }), selected || validName(name) else { throw OfficeWire.Failure.invalidIdentity }
         var fields = ["LRPC1", host, nonce, channel.rawValue, name]
+        if channel == .microphone, session == nonce || isVisitor(name) {
+            throw OfficeWire.Failure.invalidIdentity
+        }
         if channel.needsSession {
             guard let session, session.utf8.count == 43, session.utf8.allSatisfy({
                 (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95

@@ -1,8 +1,6 @@
 import CryptoKit
 import Foundation
-#if os(macOS)
 import Network
-#endif
 
 /// One user-initiated connection, including a temporary stay in the background. Each retry creates a new PCSession
 /// with its own TLS verification, signed challenge, decoder, input state and ACK sequence.
@@ -29,6 +27,56 @@ public final class PCConnection {
     private var rate: PCDisplayRate
     private var supportsRateChanges = false
     private var inputClipboard = false
+    private var waitingForInput = false
+    private var microphoneParent: String?
+    private var microphoneChannel: PCMicChannel?
+    private var microphoneTask: Task<Void, Never>?
+    private static weak var microphoneOwner: PCConnection?
+    public static var isSharingMicrophone: Bool { microphoneOwner?.microphoneStatus.active == true }
+    public var onMicrophoneChange: ((PCMicrophoneStatus) -> Void)?
+    public private(set) var microphoneStatus = PCMicrophoneStatus.muted {
+        didSet { if oldValue != microphoneStatus { onMicrophoneChange?(microphoneStatus) } }
+    }
+    public var canUseMicrophone: Bool {
+        microphoneParent != nil && ready && !stopped && !pair && !inputPaused && !waitingForInput &&
+            backgroundSince == nil && mode == .desktop && visit == .regular && validateBinding != nil
+    }
+
+    @discardableResult
+    func startMicrophone(_ source: PCMicInput) -> Bool {
+        guard canUseMicrophone, microphoneChannel == nil, let parent = microphoneParent,
+              let pin, let port = NWEndpoint.Port(rawValue: port),
+              let validateBinding, validateBinding() else { return false }
+        Self.microphoneOwner?.stopMicrophone()
+        Self.microphoneOwner = self
+        let token = generation
+        let channel = PCMicChannel(input: source, current: { [weak self] in
+            guard let self else { return false }
+            return self.generation == token && self.canUseMicrophone && self.microphoneParent == parent &&
+                Self.microphoneOwner === self
+        }, status: { [weak self] state in
+            guard let self, self.generation == token, Self.microphoneOwner === self else { return }
+            if !state.active {
+                self.microphoneChannel = nil
+                self.microphoneTask = nil
+                Self.microphoneOwner = nil
+            }
+            self.microphoneStatus = state
+        })
+        microphoneChannel = channel
+        microphoneTask = Task { [host, preference, identity] in
+            await channel.connect(host: host, port: port, pin: pin, preference: preference,
+                                  parent: parent, key: identity, validate: validateBinding)
+        }
+        microphoneStatus = .starting
+        return true
+    }
+
+    public func stopMicrophone() {
+        microphoneTask?.cancel()
+        microphoneChannel?.close()
+        microphoneStatus = .muted
+    }
     #if os(macOS)
     public var clipboardSource: MacClipboardSource? {
         didSet {
@@ -44,7 +92,6 @@ public final class PCConnection {
     private var legacyWrite: Task<Void, Never>?
     private var clipboardParent: String?
     private var clipboardNegotiated = false
-    private var waitingForInput = false
     private var clipboardChannel: MacClipboardChannel?
     private var clipboardWorker: Task<Void, Never>?
     public var synchronizingClipboard: Bool { clipboardChannel?.ready == true }
@@ -327,6 +374,7 @@ public final class PCConnection {
     public func setSystemOverlay(_ covered: Bool) {
         guard started, !stopped, mode.displays, presentation.systemOverlay != covered else { return }
         presentation.systemOverlay = covered
+        if covered && microphoneStatus == .live { stopMicrophone() }
         guard nextPicture != nil else { return }
         nextPicture?.cancel()
         nextPicture = nil
@@ -339,6 +387,7 @@ public final class PCConnection {
     public func enterBackground() {
         guard started, !stopped, backgroundSince == nil else { return }
         backgroundSince = now
+        stopMicrophone()
         parkedVerifiedDisplay = ready && supportsDisplayPause && autoReconnect &&
             !pair && visit == .regular && pin != nil && validateBinding != nil
         #if os(macOS)
@@ -403,6 +452,8 @@ public final class PCConnection {
     }
 
     deinit {
+        microphoneTask?.cancel()
+        if let channel = microphoneChannel { Task { @MainActor in channel.close() } }
         #if os(macOS)
         legacyWrite?.cancel()
         clipboardWorker?.cancel()
@@ -421,13 +472,15 @@ public final class PCConnection {
     }
 
     private func clearAttempt() {
+        stopMicrophone()
+        microphoneParent = nil
+        waitingForInput = false
         #if os(macOS)
         revisionBeforePause = nil
         legacyRevision = nil
         clipboardGranted = false
         clipboardNegotiated = false
         clipboardParent = nil
-        waitingForInput = false
         closeClipboard()
         #endif
         cancelPicture()
@@ -481,6 +534,13 @@ public final class PCConnection {
         if let deviceNames, let pin {
             link.names = DeviceNameClient(book: deviceNames, host: host, port: port, pin: pin,
                                           identity: identity, preference: preference)
+        }
+        link.microphoneDidBind = { [weak self] parent in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.generation == token else { return }
+                if parent != self.microphoneParent { self.stopMicrophone() }
+                self.microphoneParent = parent
+            }
         }
         #if os(macOS)
         link.clipboardDidBind = { [weak self] parent in
@@ -545,17 +605,19 @@ public final class PCConnection {
             event(value)
         case .displayPending:
             ready = false
+            stopMicrophone()
             #if os(macOS)
             closeClipboard()
             #endif
             event(value)
-        #if os(macOS)
         case .waitingForInput(let waiting):
             waitingForInput = waiting
+            if waiting { stopMicrophone() }
+            #if os(macOS)
             if waiting { closeClipboard() }
             else { startClipboardIfReady() }
+            #endif
             event(value)
-        #endif
         case .frame, .controlsReady:
             if backgroundSince != nil { pendingControls = true; return }
             interruptedOpening = false

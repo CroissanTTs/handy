@@ -89,6 +89,31 @@ public final class MacReceiver {
     private var clipboard: MacClipboardAccess?
     private var clipboardLink: NWConnection?
     private var clipboardSync: MacClipboardChannel?
+    private var microphone: MacMicDevice?
+    private var microphoneChannel: MacMicChannel?
+    private weak var offeredToDesktop: NWConnection?
+    public var onMicrophoneActivity: ((Bool) -> Void)?
+
+    /// Changes are local. Removing or replacing the approved device revokes a live writer immediately.
+    public func setMicrophone(_ device: MacMicDevice?) {
+        guard microphone !== device else { return }
+        stopMicrophone()
+        offeredToDesktop = nil
+        microphone = allowDisplay && allowInput && !stopped ? device : nil
+    }
+
+    private func stopMicrophone() {
+        guard let channel = microphoneChannel else { return }
+        microphoneChannel = nil
+        channel.close()
+        onMicrophoneActivity?(false)
+    }
+
+    private var pairedMicrophone: MacMicDevice? {
+        guard lockedKeys == nil, primaryHasPairedControl, reviewName == nil, companion?.review == nil,
+              primary.protectedSource == nil, !primary.coverBlocksInput else { return nil }
+        return microphone
+    }
 
     private func stopClipboardSync() {
         clipboardSync?.close()
@@ -119,10 +144,17 @@ public final class MacReceiver {
         return clipboard
     }
 
+    private func offerMicrophone() -> Bool {
+        guard pairedMicrophone != nil, let display = primary.active else { return false }
+        offeredToDesktop = display
+        return true
+    }
+
     private lazy var primary = MacPeer(
         allowDisplay: allowDisplay, allowInput: allowInput, files: shared?.legacy == true, fileBrowser: shared != nil,
         clipboard: clipboard != nil, clipboardCopy: clipboard?.supportsCopy == true,
-        inputClipboard: { [weak self] in self?.pairedClipboard() }, cadence: cadence,
+        inputClipboard: { [weak self] in self?.pairedClipboard() },
+        offersMicrophone: { [weak self] in self?.offerMicrophone() == true }, cadence: cadence,
         controllerSize: controllerSize, readCursor: readCursor,
         caretSource: { [weak self] in
             guard let self, self.primaryHasPairedControl, self.reviewName == nil else { return nil }
@@ -132,6 +164,7 @@ public final class MacReceiver {
         pauseChanged: { [weak self] paused in
             guard let self else { return }
             if paused {
+                self.stopMicrophone()
                 self.stopClipboardSync()
                 self.clipboardLink?.cancel()
                 self.clipboardLink = nil
@@ -259,6 +292,8 @@ public final class MacReceiver {
         // Bind the challenge itself to this display. A stale channel cannot
         // regain clipboard permission after a new session with the same key.
         let display = primary.clipboardDisplay
+        let microphoneDisplay = primary.controlDisplay
+        let microphoneOffer = microphone
         let address = MacNameWindow.source(link)
         let primaryNames = primary.nameSession
         let secondNames = companion?.nameSession
@@ -370,6 +405,25 @@ public final class MacReceiver {
                temporaryAccess == nil || allowed != proof.key {
                 return try await channel.message(["type": "error", "code": -4])
             }
+            if proof.codec == .microphone {
+                // A secondary socket cannot restore a grant or displace the current desktop.
+                guard proof.key == allowed, PCTransport.isSplit(link), !PCProof.isVisitor(proof.name),
+                      let parent = proof.session, parent != nonce, primary.boundDesktopParent == parent,
+                      let microphoneDisplay, primary.controlDisplay === microphoneDisplay,
+                      offeredToDesktop === microphoneDisplay,
+                      let device = microphoneOffer, pairedMicrophone === device, microphoneChannel == nil else {
+                    throw TransferError.permission
+                }
+                let worker = MacMicChannel(stream: channel) { [weak self, weak microphoneDisplay] in
+                    guard let self, let microphoneDisplay else { return false }
+                    return self.allowed == proof.key && self.primary.controlDisplay === microphoneDisplay &&
+                        self.primary.boundDesktopParent == parent && self.pairedMicrophone === device
+                }
+                microphoneChannel = worker
+                await worker.serve(device) { [weak self] in self?.onMicrophoneActivity?(true) }
+                if microphoneChannel === worker { stopMicrophone() }
+                return
+            }
             if proof.codec == .splitInput {
                 guard proof.key == allowed, PCTransport.isSplit(link), admission?.input == true, let parent = proof.session
                 else { throw TransferError.permission }
@@ -429,7 +483,7 @@ public final class MacReceiver {
                 }
                 if proof.codec == .clipboardSync {
                     guard PCTransport.isSplit(link), !PCProof.isVisitor(proof.name), let parent = proof.session,
-                          parent != nonce, primary.clipboardParent == parent,
+                          parent != nonce, primary.boundDesktopParent == parent,
                           let display, primary.clipboardDisplay === display, clipboardSync == nil,
                           let source = pairedClipboard(requireIdle: false)?.sync, source.permitted() else {
                         return try await channel.message(["type": "error", "code": -8])
@@ -437,7 +491,7 @@ public final class MacReceiver {
                     let worker = MacClipboardChannel(stream: channel, sync: MacClipboardSync(host: source),
                         current: { [weak self, weak display] in
                             guard let self, let display else { return false }
-                            return self.primary.clipboardDisplay === display && self.primary.clipboardParent == parent &&
+                            return self.primary.clipboardDisplay === display && self.primary.boundDesktopParent == parent &&
                                 self.allowed == proof.key && self.pairedClipboard(requireIdle: false)?.sync != nil &&
                                 source.permitted()
                         })
@@ -624,6 +678,7 @@ public final class MacReceiver {
     }
 
     private func clearAdmission() {
+        stopMicrophone()
         stopClipboardSync()
         primaryUnderstandsRelease = false
         releases.removeAll()
@@ -795,6 +850,8 @@ public final class MacReceiver {
 
     private func primaryEvent(_ update: MacHostEvent) {
         if case .disconnected = update {
+            offeredToDesktop = nil
+            stopMicrophone()
             stopClipboardSync()
             primaryUnderstandsRelease = false
             releases.removeAll()
@@ -803,6 +860,7 @@ public final class MacReceiver {
         // one-session desktop grant after the actual desktop was opened.
         if case .disconnected = update, temporaryDesktopStarted { clearAdmission() }
         if case .resizing(true) = update {
+            stopMicrophone()
             stopClipboardSync()
             for up in ownership.release() { input(up) }
             // The display ACK cannot order input still in flight on a separate TCP link.
@@ -848,6 +906,7 @@ public final class MacReceiver {
                 input(accepted)
             }
         } else if owner == .primary {
+            stopMicrophone()
             stopClipboardSync()
             clipboardLink?.cancel()
             clipboardLink = nil
@@ -873,6 +932,7 @@ public final class MacReceiver {
     /// Require a new base and input fence, even for identical output sizes.
     public func refreshDesktop() {
         guard !stopped else { return }
+        stopMicrophone()
         // Waking a display invalidates the waiting card too. A refresh can
         // only re-sample the current source, never lift console protection.
         primary.replaceSource(primary.protectedSource)
@@ -921,6 +981,7 @@ public final class MacReceiver {
     }
 
     private func cancelSecondaryAccess() {
+        stopMicrophone()
         stopClipboardSync()
         reviewName = nil
         revokeController()
@@ -947,6 +1008,8 @@ public final class MacReceiver {
     }
 
     public func stop() {
+        stopMicrophone()
+        microphone = nil
         guard !stopped else { return }
         stopped = true
         listener.cancel()
@@ -1030,6 +1093,7 @@ private final class MacPeer {
     var clipboard: Bool
     private let clipboardCopy: Bool
     private let inputClipboard: () -> MacClipboardAccess?
+    private let offersMicrophone: () -> Bool
     private let controllerSize: MacReceiver.ControllerSize?
     private let readCursor: MacReceiver.ReadCursor?
     private let caretSource: () -> MacCaretSource?
@@ -1101,6 +1165,7 @@ private final class MacPeer {
 
     init(allowDisplay: Bool, allowInput: Bool, files: Bool, fileBrowser: Bool = false, clipboard: Bool = false,
          clipboardCopy: Bool = false, inputClipboard: @escaping () -> MacClipboardAccess? = { nil },
+         offersMicrophone: @escaping () -> Bool = { false },
          cadence: MacStreamCadence = .standard, controllerSize: MacReceiver.ControllerSize?,
          readCursor: MacReceiver.ReadCursor? = nil,
          caretSource: @escaping () -> MacCaretSource? = { nil },
@@ -1114,6 +1179,7 @@ private final class MacPeer {
         self.clipboard = clipboard
         self.clipboardCopy = clipboardCopy
         self.inputClipboard = inputClipboard
+        self.offersMicrophone = offersMicrophone
         self.cadence = cadence
         self.controllerSize = controllerSize
         self.readCursor = readCursor
@@ -1141,10 +1207,12 @@ private final class MacPeer {
         nameSession = nil
     }
 
-    var clipboardParent: String? { split.boundParent }
+    var boundDesktopParent: String? { split.boundParent }
 
-    var clipboardDisplay: NWConnection? {
-        guard clipboard, !coverBlocksInput, protectedSource == nil, !displayPaused, !needsResumeAck, allowInput, displayedSize != nil,
+    var clipboardDisplay: NWConnection? { clipboard ? controlDisplay : nil }
+
+    var controlDisplay: NWConnection? {
+        guard !coverBlocksInput, protectedSource == nil, !displayPaused, !needsResumeAck, allowInput, displayedSize != nil,
               !split.enabled || (split.control && inputLink != nil) else { return nil }
         return active
     }
@@ -1715,6 +1783,9 @@ private final class MacPeer {
             result.append("input")
             if caret != nil { result.append("ime-caret-v1") }
             if split.enabled { result.append("input-v1") }
+            if stage == .stream, split.control, offersMicrophone() {
+                result.append(PCChannel.microphone.rawValue)
+            }
             if stage == .stream { result.append(contentsOf: [PCKeys.fullCapability, PCKeys.regionalCapability]) }
             if stage == .stream && clipboard {
                 result.append(contentsOf: ["clipboard-v1", "clipboard-runs-v1"])

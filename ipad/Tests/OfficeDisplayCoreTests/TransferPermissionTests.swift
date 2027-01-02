@@ -7,6 +7,214 @@ import XCTest
 /// Only binds the loopback interface on a system-assigned port. No screen or system input paths.
 @MainActor
 final class TransferPermissionTests: XCTestCase {
+    // No OS devices involved. The desktop, input and mic all use independent pinned TLS sockets.
+    func testMicrophoneRequiresActivePairedControlAndDoesNotResume() async throws {
+        let picture = try MacTestPicture.draw(128, 64)
+        let source = MicTestInput(), sink = MicTestOutput()
+        var inputs = [PCInput]()
+        let (host, _, key, port, pin) = try await fixture(folder: nil, display: true, remember: true,
+            capture: { picture }, input: { if let event = $0 { inputs.append(event) } })
+        host.setMicrophone(MacMicDevice { sink })
+        defer { host.stop() }
+        var ended = false
+        let desktop = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+                                   mode: .desktop, pair: false, validateBinding: { true }) {
+            if case .closed = $0 { ended = true }
+        }
+        defer { desktop.stop() }
+        XCTAssertFalse(desktop.startMicrophone(source))
+        desktop.start()
+        try await waitForHost { desktop.canUseMicrophone }
+        XCTAssertEqual(source.authorizations, 0)
+        XCTAssertEqual(sink.opens, 0)
+        XCTAssertTrue(desktop.startMicrophone(source))
+        XCTAssertFalse(desktop.startMicrophone(source))
+        try await waitForHost { desktop.microphoneStatus == .live && sink.hasAudio }
+        XCTAssertEqual(source.starts, 1)
+        desktop.stopMicrophone()
+        XCTAssertEqual(source.stops, 1)
+        try await waitForHost { sink.ends == 1 }
+        desktop.input(.relative(1, 2))
+        try await waitForHost { inputs.contains(.relative(1, 2)) }
+        XCTAssertTrue(desktop.startMicrophone(source))
+        try await waitForHost { desktop.microphoneStatus == .live && sink.opens == 2 }
+        desktop.enterBackground()
+        XCTAssertEqual(desktop.microphoneStatus, .muted)
+        try await waitForHost { sink.ends == 2 }
+        XCTAssertFalse(desktop.startMicrophone(source))
+        desktop.enterForeground()
+        try await waitForHost { desktop.canUseMicrophone }
+        XCTAssertEqual(source.starts, 2)
+        XCTAssertEqual(desktop.microphoneStatus, .muted)
+        XCTAssertTrue(desktop.startMicrophone(source))
+        try await waitForHost { desktop.microphoneStatus == .live && sink.opens == 3 }
+        host.setMicrophone(nil)
+        try await waitForHost { sink.ends == 3 && source.stops == 3 }
+        // A newly registered input was never offered to this desktop. It needs a fresh ready.
+        host.setMicrophone(MacMicDevice { sink })
+        XCTAssertTrue(desktop.startMicrophone(source))
+        try await waitForHost { desktop.microphoneStatus != .starting }
+        XCTAssertEqual(desktop.microphoneStatus, .interrupted)
+        XCTAssertEqual(sink.opens, 3)
+        XCTAssertEqual(source.starts, 3)
+        desktop.input(.relative(3, 2))
+        try await waitForHost { inputs.contains(.relative(3, 2)) }
+        XCTAssertFalse(ended)
+    }
+
+    func testMicrophoneSustainsAudioAlongsideInteractiveDesktop() async throws {
+        let picture = try MacTestPicture.draw(128, 64)
+        let source = MicTestInput(), sink = MicTestOutput()
+        source.hardwareFrames = 1024
+        var inputs = 0, changes = [Bool]()
+        let (host, _, key, port, pin) = try await fixture(folder: nil, display: true, remember: true,
+            capture: { picture }, input: { if $0 != nil { inputs += 1 } })
+        host.setMicrophone(MacMicDevice { sink })
+        host.onMicrophoneActivity = { changes.append($0) }
+        defer { host.stop() }
+        let client = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+            mode: .desktop, pair: false, validateBinding: { true }) { _ in }
+        defer { client.stop() }
+        client.start()
+        try await waitForHost { client.canUseMicrophone }
+        XCTAssertTrue(client.startMicrophone(source))
+        for second in 1...5 {
+            client.input(.relative(3, 3))
+            try await waitForHost { sink.packets >= 50 * second || !client.microphoneStatus.active }
+            XCTAssertEqual(client.microphoneStatus, .live)
+        }
+        XCTAssertEqual(inputs, 5)
+        let expected = source.generated / PCMicWire.samples
+        let received = sink.packets
+        XCTAssertGreaterThanOrEqual(received, expected - 4)
+        XCTAssertGreaterThanOrEqual(received, 250)
+        print("Synthetic microphone, 1024-sample callbacks: \(received)/\(expected) packets delivered before mute")
+        client.stopMicrophone()
+        try await waitForHost { sink.ends == 1 && changes.last == false }
+        XCTAssertEqual(changes, [true, false])
+    }
+
+    func testMicrophoneDoesNotBlockInteractivePixels() async throws {
+        // Measure a decoded marker, not a ping. Same two pictures and TLS desktop in both arms.
+        let pictures = try [0, 1].map { line in
+            try MacTestPicture.draw(320, 240) { context in
+                context.setFillColor(gray: 1, alpha: 1)
+                context.fill(CGRect(x: 100, y: 50 + line * 40, width: 120, height: 8))
+            }
+        }
+        var current = 0, visible: Int?, arrival: TimeInterval = 0
+        let source = MicTestInput(), sink = MicTestOutput()
+        let (host, _, key, port, pin) = try await fixture(folder: nil, display: true, remember: true,
+            cadence: .smooth, capture: { pictures[current] }, input: { input in
+                if case .scrollAt(140, 90, _, 0) = input { current = 1 - current }
+            })
+        defer { host.stop() }
+        host.setMicrophone(MacMicDevice { sink })
+        func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
+        let client = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+            mode: .desktop, pair: false, validateBinding: { true }) { event in
+            if case .closed(let reason) = event { XCTFail(reason) }
+            guard case .frame(let frame) = event else { return }
+            let delivery = now()
+            guard let rgba = try? MacTestPicture.rgba(frame.image),
+                  frame.image.width == 320, frame.image.height == 240 else { return XCTFail("Invalid frame") }
+            let first = rgba[(54 * 320 + 140) * 4] > 200
+            let second = rgba[(94 * 320 + 140) * 4] > 200
+            guard first != second else { return XCTFail("Invalid marker") }
+            let mark = first ? 0 : 1
+            if mark != visible { visible = mark; arrival = delivery }
+        }
+        defer { client.stop() }
+        client.start()
+        try await waitForHost { client.canUseMicrophone && visible == 0 }
+        var results = [false: [Double](), true: [Double]()]
+        for live in [false, true, true, false] {
+            if live && !client.microphoneStatus.active {
+                XCTAssertTrue(client.startMicrophone(source))
+                try await waitForHost { sink.hasAudio }
+            } else if !live && client.microphoneStatus.active {
+                client.stopMicrophone()
+                try await waitForHost { sink.ends == 1 }
+            }
+            let initialCount = sink.packets
+            for i in 1...12 {
+                let before = now()
+                client.input(.scrollAt(x: 140, y: 90, vertical: i.isMultiple(of: 2) ? -40 : 40, horizontal: 0))
+                try await waitForHost { visible == i % 2 }
+                XCTAssertTrue(arrival >= before)
+                results[live]?.append((arrival - before) * 1000)
+                try await Task.sleep(for: .milliseconds(36))
+            }
+            XCTAssertEqual(client.microphoneStatus, live ? .live : .muted)
+            if live { XCTAssertGreaterThan(sink.packets, initialCount) }
+            else { XCTAssertEqual(sink.packets, initialCount) }
+        }
+        for live in [false,true] {
+            let values = try XCTUnwrap(results[live]).sorted()
+            XCTAssertEqual(values.count, 24)
+            print(String(format: "Synthetic scroll mic=%d n=24 decoded_ms p50=%.2f p95=%.2f max=%.2f",
+                         live ? 1 : 0, values[11], values[22], values[23]))
+        }
+    }
+
+    func testMicrophoneDenialInterruptAndLockedHostAreFailClosed() async throws {
+        let picture = try MacTestPicture.draw(128, 64)
+        let source = MicTestInput(), sink = MicTestOutput()
+        let (host, _, key, port, pin) = try await fixture(folder: nil, display: true, remember: true,
+            capture: { picture }, input: { _ in })
+        host.setMicrophone(MacMicDevice { sink })
+        defer { host.stop() }
+        var trusted = true
+        let client = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+            mode: .desktop, pair: false, validateBinding: { trusted }) { _ in }
+        defer { client.stop() }
+        client.start()
+        try await waitForHost { client.canUseMicrophone }
+        source.permission = { throw PCMicPermission.denied }
+        XCTAssertTrue(client.startMicrophone(source))
+        try await waitForHost { client.microphoneStatus == .denied }
+        XCTAssertEqual(sink.opens, 0)
+        source.permission = { trusted = false }
+        XCTAssertTrue(client.startMicrophone(source))
+        try await waitForHost { client.microphoneStatus == .interrupted }
+        XCTAssertEqual(sink.opens, 0)
+        XCTAssertEqual(source.starts, 0)
+        trusted = true
+        source.permission = nil
+        XCTAssertTrue(client.startMicrophone(source))
+        try await waitForHost { sink.hasAudio }
+        source.interrupt?()
+        try await waitForHost { sink.ends == 1 }
+        XCTAssertEqual(client.microphoneStatus, .interrupted)
+        XCTAssertTrue(client.startMicrophone(source))
+        try await waitForHost { client.microphoneStatus == .live }
+        XCTAssertTrue(host.protectDesktop(capture: { picture }))
+        try await waitForHost { sink.ends == 2 && source.stops == 2 }
+        XCTAssertFalse(client.microphoneStatus.active)
+    }
+
+    func testMicrophoneNeverOffersTemporaryOrViewOnlyAccess() async throws {
+        let picture = try MacTestPicture.draw(128, 64)
+        for paired in [false,true] {
+            let (host, _, key, port, pin) = try await fixture(folder: nil, display: true, remember: paired,
+                capture: { picture }, input: { _ in })
+            host.setMicrophone(MacMicDevice { XCTFail("Unexpected device open"); return MicTestOutput() })
+            defer { host.stop() }
+            var ready = false
+            let client = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+                mode: paired ? .view : .desktop, pair: false, validateBinding: { true }) {
+                if case .features(let features) = $0 { XCTAssertFalse(features.microphone) }
+                if case .frame = $0 { ready = true }
+            }
+            defer { client.stop() }
+            client.start()
+            try await waitForHost { ready }
+            let source = MicTestInput()
+            XCTAssertFalse(client.startMicrophone(source))
+            XCTAssertEqual(source.authorizations, 0)
+        }
+    }
+
     func testFileOnlyRejectsDesktopAndRevokesConnections() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
