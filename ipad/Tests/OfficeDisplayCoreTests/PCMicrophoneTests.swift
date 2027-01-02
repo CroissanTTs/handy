@@ -6,6 +6,60 @@ import XCTest
 final class PCMicrophoneTests: XCTestCase {
     private let silence = Data([0xf8, 0xff, 0xfe])
 
+    func testSharedMicrophoneVectors() throws {
+        struct Packet: Decodable {
+            let sequence: UInt32
+            let m_base64, r_base64: Data
+        }
+        struct Invalid: Decodable {
+            let reason: String
+            let m_base64, r_base64: Data?
+        }
+        struct Vectors: Decodable {
+            let schema, rate_hz, channels, samples, frame_ms, silent_frames, probe_hz: Int
+            let capability: String
+            let packets: [Packet]
+            let reject: [Invalid]
+        }
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("docs/protocol/mic-opus-v1.json"))
+        let fixture = try JSONDecoder().decode(Vectors.self, from: data)
+        XCTAssertEqual(fixture.capability, PCChannel.microphone.rawValue)
+        XCTAssertEqual([fixture.schema, fixture.rate_hz, fixture.channels, fixture.samples, fixture.frame_ms,
+                        fixture.silent_frames, fixture.probe_hz], [1, 48_000, 1, 960, 20, 3, 400])
+        func parse(_ packet: Data) throws -> (sequence: UInt32, packet: Data) {
+            let bodySize = try PCMicWire.payloadSize(packet.prefix(5))
+            guard bodySize == packet.count - 5 else { throw PCMicWire.Failure.invalid }
+            return try PCMicWire.decodeBody(packet.dropFirst(5))
+        }
+        let decoder = try PCMicDecoder()
+        XCTAssertEqual(fixture.packets.count, 9)
+        for (index, vector) in fixture.packets.enumerated() {
+            let (number, raw) = try parse(vector.m_base64)
+            XCTAssertEqual(vector.sequence, UInt32(index))
+            XCTAssertEqual(number, vector.sequence)
+            XCTAssertEqual(try PCMicWire.frame(number, packet: raw), vector.m_base64)
+            XCTAssertEqual(try PCMicWire.decodeAck(vector.r_base64), number)
+            XCTAssertEqual(PCMicWire.ack(number), vector.r_base64)
+            let pcm = try decoder.decode(raw)
+            XCTAssertEqual(pcm.count, fixture.samples)
+            let rms = sqrt(pcm.reduce(Float.zero) { $0 + $1 * $1 } / Float(pcm.count))
+            if index < fixture.silent_frames { XCTAssertLessThan(rms, 0.003) }
+            if index >= 5 {
+                let crossings = zip(pcm, pcm.dropFirst()).filter { $0 <= 0 && $1 > 0 }.count
+                XCTAssertTrue((6...10).contains(crossings))
+                XCTAssertTrue((0.09...0.32).contains(rms))
+            }
+        }
+        XCTAssertEqual(fixture.reject.count, 9)
+        for invalid in fixture.reject {
+            XCTAssertNotEqual(invalid.m_base64 == nil, invalid.r_base64 == nil)
+            if let m = invalid.m_base64 { XCTAssertThrowsError(try parse(m), invalid.reason) }
+            if let r = invalid.r_base64 { XCTAssertThrowsError(try PCMicWire.decodeAck(r), invalid.reason) }
+        }
+    }
+
     func testSeparateChannelRequiresAPinnedLiveDesktop() throws {
         let identity = Curve25519.Signing.PrivateKey()
         let host = String(repeating: "a", count: 64)
