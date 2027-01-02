@@ -197,6 +197,7 @@ docs/release-0.15.0-rc.39.md
 docs/release-0.15.0-rc.40.md
 docs/release-0.15.0-rc.41.md
 docs/release-0.15.0-rc.42.md
+docs/release-0.15.0-rc.43.md
 docs/release-android-0.15.0-rc.40.md
 docs/release-android-0.15.0-rc.42.md
 docs/release-android-0.15.0-rc.43.md
@@ -418,6 +419,7 @@ tests/pc_display_phase_probe.py
 tests/pc_guest_emulator.py
 tests/pc_guest_window_smoke.py
 tests/pc_hub_smoke.py
+tests/pc_controller_smoke.py
 tests/pc_keymap_smoke.py
 tests/picture_ui_smoke.py
 tests/recovery_ui_smoke.py
@@ -519,6 +521,7 @@ tests/test_pc_viewer_detail.py
 tests/test_pc_viewer_pause.py
 tests/test_pc_viewer_pause_tls.py
 tests/test_pc_viewer_tabs.py
+tests/test_pc_window_layout.py
 tests/test_pc_win_shortcuts.py
 tests/test_office_input.py
 tests/test_office_input_queue.py
@@ -752,6 +755,7 @@ windows/device_profiles.py
 windows/devices_ui.py
 windows/files_ui.py
 windows/look_editor.py
+windows/viewer_bar.py
 windows/visuals.py
 windows/workspace_pages.py
 windows/device_directory.py

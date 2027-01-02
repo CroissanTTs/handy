@@ -270,7 +270,7 @@ def main():
         viewer = hub.viewers[peer.address]
         root.update()
         menus = [control for bar in viewer.window.winfo_children()
-                 for control in bar.winfo_children() if isinstance(control, tk.Menubutton)]
+                 for control in bar.winfo_children() if isinstance(control, (tk.Menubutton, ttk.Menubutton))]
         picture = menus[0].nametowidget(menus[0]['menu'])
         labels = [picture.entrycget(i, 'label') for i in range(picture.index('end') + 1)
                   if picture.type(i) == 'radiobutton']

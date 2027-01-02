@@ -114,7 +114,7 @@ def session_layout(hub, screen, suffix):
                 viewer.window.update()
                 bar = viewer.toolbar
                 controls = [c for c in bar.winfo_children()
-                            if isinstance(c, (tk.Menubutton, ttk.Button)) and c.winfo_manager()]
+                            if isinstance(c, (tk.Menubutton, ttk.Menubutton, ttk.Button)) and c.winfo_manager()]
                 for c in controls:
                     assert c.winfo_ismapped(), c['text']
                     assert c.winfo_width() >= c.winfo_reqwidth(), (w, c['text'], c.winfo_geometry(), c.winfo_reqwidth())
@@ -129,7 +129,7 @@ def session_layout(hub, screen, suffix):
                 file_button, = [c for c in left if c['text'].startswith('文件')]
                 assert file_button.instate(['disabled']) == (not control)
                 for c in left:
-                    if isinstance(c, tk.Menubutton):
+                    if isinstance(c, (tk.Menubutton, ttk.Menubutton)):
                         assert isinstance(c.nametowidget(c['menu']), tk.Menu)
                 assert viewer.canvas.itemcget(viewer.marker, 'state') == 'normal'
                 bounds = viewer.bounds()

@@ -9,7 +9,7 @@ import time
 import tkinter as tk
 from unittest.mock import Mock, patch
 
-from tests.host_home_smoke import invisible
+from tests.host_home_smoke import PrivateDialog, invisible
 from tests.test_office_server import service
 from tests.test_temporary_share import session
 from windows import device_profiles, devices_ui, host, host_ui, network_access, pc_pairing, pc_share, pc_ui
@@ -49,7 +49,8 @@ def workspace():
             (socket.socket, 'bind', loopback), (socket.socket, 'connect', dial), (socket.socket, 'sendto', forbidden),
             (host, 'TrayIcon', Mock()), (host, 'local_addresses', lambda: [local]),
             (host.HostRuntime, 'start', forbidden), (host.HostRuntime, 'probe_local_address', lambda *_: None),
-            (tk.Tk, 'readprofile', lambda *_: None), (pc_share, 'TemporaryRule', forbidden),
+            (tk.Tk, 'readprofile', lambda *_: None), (tk, 'Toplevel', PrivateDialog),
+            (pc_share, 'TemporaryRule', forbidden),
             (device_profiles, 'local_kind', lambda:'laptop'), (device_profiles, 'warm_up', lambda:None),
             (devices_ui.Devices, 'discover_once', lambda *_:None), (pc_share, 'pad_bounds', lambda *_:None),
             (host.messagebox, 'askyesno', lambda *a, **kw: True), (network_access, 'packaged', lambda: False),
@@ -146,7 +147,9 @@ def run(files_only=False, *, capture=None):
             assert viewer.temporary and viewer.interactive and viewer.desktop.split_input
             assert '临时' in viewer.window.title() and '临时' in hub.details(remote)[-1]
             assert not viewer.reconnect_option.get()
-            viewer.open_files()
+            files, = [w for w, title, *_ in viewer.toolbar.buttons if title == '文件传输']
+            assert not files.instate(['disabled'])
+            files.invoke()
         assert remote in hub.transfers
         panel = hub.transfers[remote]
         visit = panel.visit
@@ -157,8 +160,16 @@ def run(files_only=False, *, capture=None):
             assert viewer.job.peer.visit is visit
             panel.close()
             assert not visit.borrow().cancelled.is_set()
-            viewer.open_files()
+            assert hub.current_viewer is viewer and viewer.foreground
+            if viewer._recovery is not None:
+                assert files.instate(['disabled'])
+                files.invoke()
+                assert remote not in hub.transfers
+            until(lambda: viewer.frame and not viewer.desktop.waiting_for_frame and viewer._recovery is None)
+            assert not files.instate(['disabled'])
+            files.invoke()
             panel = hub.transfers[remote]
+            assert panel.visit is visit
             until(lambda: panel.job is None)
             viewer.close()
             assert not panel.page and not hub.retries and not hub.viewers

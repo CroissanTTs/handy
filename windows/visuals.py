@@ -8,7 +8,7 @@ import os
 import tempfile
 import unicodedata
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
 DESIGN = ROOT / 'docs/handy-design'
@@ -120,6 +120,22 @@ def masks():
 
 
 def symbol(name, color, size):
+    if name.startswith('tool-'):
+        # Transparent spacing keeps the underlying text intact for native
+        # menus, screen readers and keyboard navigation.
+        icon = symbol(name[5:], color, size)
+        image = Image.new('RGBA', (size + round(size * .37), size))
+        image.paste(icon)
+        return image
+    if name in ('expand', 'shrink'):
+        image = Image.new('RGBA', (72, 72))
+        pen = ImageDraw.Draw(image)
+        corner, side = (26, 10) if name == 'expand' else (10, 26)
+        for dx in (-1, 1):
+            for dy in (-1, 1):
+                x, y = 36 + dx*corner, 36 + dy*corner
+                pen.line([(x, 36 + dy*side), (x, y), (36 + dx*side, y)], fill=str(color), width=6)
+        return image.resize((size, size), Image.Resampling.LANCZOS)
     if name == 'brand':
         with Image.open(ASSETS / 'brand/windows/Handy.ico') as bitmap:
             return bitmap.convert('RGBA').resize((size, size), Image.Resampling.LANCZOS)

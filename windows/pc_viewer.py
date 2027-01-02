@@ -16,6 +16,7 @@ from windows.host_ui import FONT, LINE, SOFT, TINT
 from windows.pc_ui import BG, CARD, MINT, TEXT, Job, Reconnect, _theme
 from windows import visuals as v
 from windows import pc_login_view, pc_notice_ui as notices, pc_recovery, window_caption
+from windows.viewer_bar import SessionBar
 
 EXIT_IMMERSIVE = object()
 
@@ -69,6 +70,15 @@ def traffic_size(value):
             number = f'{value:.2f}'.rstrip('0').rstrip('.')
             return f'{number} {unit}'
         value /= 1000
+
+
+def session_summary(size, codec, stats, detail=''):
+    width, height = size
+    rates = stats.get('rates')
+    speed = ''
+    if rates:
+        speed = f"    下行 {traffic_size(rates['down'])}/s    上行 {traffic_size(rates['up'])}/s"
+    return f"{width} × {height}    {codec.upper()}    {stats['fps']} fps{speed}{detail}"
 
 
 def performance_text(status, stats, rate):
@@ -133,54 +143,6 @@ def pointer_image(scale):
     return texture.resize(size, Image.Resampling.LANCZOS), origin
 
 
-class SessionBar(tk.Frame):
-    """Keep the commands, their keyboard bindings and menu state across resizes."""
-    def __init__(self, window, close, fullscreen):
-        super().__init__(window, bg=CARD, padx=6, pady=5)
-        self.theme = theme = _theme(window)
-        self.buttons = []
-        self.density = None
-        for style in ('Warning.TButton', 'TButton', 'Quiet.TButton'):
-            theme.style.configure('Dense.' + style, font=(FONT, -14))
-        self.button('断开', close, style='Warning.TButton', side='right', gap=10)
-        self.full = self.button('全屏', fullscreen, style='TButton', side='right')
-        self.bind('<Configure>', self._fit)
-
-    def menu(self, title):
-        widget = tk.Menubutton(self, text=title + ' ▾', bg=CARD, fg=TEXT, activebackground=LINE,
-                               activeforeground=MINT, disabledforeground=v.MUTED, borderwidth=0,
-                               relief='flat', cursor='hand2', takefocus=True, highlightthickness=1,
-                               highlightbackground=CARD, highlightcolor=MINT, pady=6)
-        widget.pack(side='left', padx=1)
-        self.buttons.append((widget, title, '', None))
-        dropdown = tk.Menu(widget, tearoff=False, font=(FONT, 10),bg=v.MENU,fg=TEXT,
-                           activebackground=v.TINT,activeforeground=MINT,disabledforeground=v.MUTED)
-        widget.configure(menu=dropdown)
-        return dropdown
-
-    def button(self, title, command, *, short=None, style='Quiet.TButton', side='left', gap=1):
-        widget = self.theme.button(self, title, command, style)
-        widget.pack(side=side, padx=(gap, 1))
-        self.buttons.append((widget, title, short, style))
-        return widget
-
-    def _fit(self, event):
-        # 480 px windows still fit all actions, even when the desktop UI is at 125%.
-        size = 2 if event.width >= self.theme.u(750) else int(event.width >= self.theme.u(595))
-        if size == self.density:
-            return
-        self.density = size
-        font = self.theme.font(14) if size else (FONT, -14)
-        pad = (4, self.theme.u(6), self.theme.u(10))[size]
-        for widget, title, short, style in self.buttons:
-            if style is None:
-                widget.configure(padx=pad, font=font, text=title + (' ▾' if size else '▾'))
-            else:
-                widget.configure(style=style if size else 'Dense.'+style, padding=(pad+1, 6))
-                if short:
-                    widget.configure(text=title if size == 2 else short)
-
-
 class Viewer:
     foreground = True
     interruption = None
@@ -237,23 +199,44 @@ class Viewer:
     def temporary(self):
         return getattr(self.job.peer, 'temporary', False) is True
 
+    def prepare_window(self, resume):
+        """Size only the local viewer. A retry without a first paint has no saved placement."""
+        window = self.window
+        saved = getattr(resume, 'geometry', '')
+        width = max(480, min(1280, window.winfo_screenwidth() - 60))
+        height = max(270, min(820, window.winfo_screenheight() - 100))
+        self._windowed = saved or f'{width}x{height}'
+        window.geometry(self._windowed)
+        window.minsize(480, 270)
+        self._maximized = not saved or bool(getattr(resume, 'maximized', False))
+        # Set the native state before the first map. Do not open a withdrawn surface.
+        if self._maximized and window.state() != 'withdrawn':
+            window.state('zoomed')
+        window.bind('<Configure>', self.remember_window, add='+')
+
+    def remember_window(self, event=None):
+        if ((event is not None and event.widget is not self.window)
+                or self.full or self.closed or not self.foreground):
+            return
+        state = self.window.state()
+        if state == 'normal':
+            self._windowed = self.window.geometry()
+            self._maximized = False
+        elif state == 'zoomed':
+            self._maximized = True
+
     def __init__(self, hub, desktop, job, config):
         self.hub, self.desktop, self.job = hub, desktop, job
         self.address, self.config = job.peer.address, dict(config)
         self.window = tk.Toplevel(hub.window)
         window_caption.private_preview(self.window)
         self.refresh_title()
-        self.window.geometry(f'{min(1280, self.window.winfo_screenwidth()-60)}x{min(820, self.window.winfo_screenheight()-100)}')
-        self.window.minsize(480, 270)
         self.window.config(bg=BG)
         self.window.protocol('WM_DELETE_WINDOW', self.close)
         self.closed = self.full = False
         features = self.desktop.receiver
         resume = getattr(job, 'resume', None)
-        if resume and resume.geometry:
-            self.window.geometry(resume.geometry)
-        if getattr(resume, 'maximized', False):
-            self.window.state('zoomed')
+        self.prepare_window(resume)
         self.reconnect_option = tk.BooleanVar(self.window, resume is not None and getattr(resume, 'auto_retry', True))
         self.connected_at = time.monotonic()
         self.interactive = features.supports('input')
@@ -295,11 +278,10 @@ class Viewer:
         self.paint_ack = None
         self.active_until = self.last_move = 0
         self.frame = self.photo = self.rendered = self.pending_move = None
+        self.toolbar = header = SessionBar(self.window, self.close, self.fullscreen)
         make_tabs = getattr(hub, 'viewer_tabs', None)
         if callable(make_tabs):
-            self.tab_bar = make_tabs(self.window, self)
-            self.tab_bar.pack(fill='x')
-        self.toolbar = header = SessionBar(self.window, self.close, self.fullscreen)
+            self.tab_bar = make_tabs(header, self)
         header.pack(fill='x')
         self.full_button = header.full
         picture = self.picture_menu = header.menu('画面')
@@ -355,15 +337,8 @@ class Viewer:
             self.desktop_tools(header, keys, target, features)
         self.computers = header.menu('电脑')
         self.computers.configure(postcommand=self.computer_menu)
-        self.footer = footer = tk.Frame(self.window, bg=CARD, padx=10, pady=5)
+        self.footer = footer = header.attach(self)
         footer.pack(side='bottom', fill='x')
-        summary = tk.Checkbutton(footer, textvariable=self.info, variable=self.diagnostics, indicatoron=False,
-                                 highlightcolor=MINT, highlightbackground=CARD, highlightthickness=1,
-                                 relief='flat', offrelief='flat', borderwidth=0, fg=MINT, bg=CARD, cursor='hand2',
-                                 activebackground=LINE, activeforeground=MINT, selectcolor=TINT, padx=6, pady=3)
-        summary.pack(side='right')
-        notice = header.theme.label(footer, color=SOFT, textvariable=self.note)
-        notice.pack(side='left', fill='x', expand=True)
         self.canvas = tk.Canvas(self.window, bg='#101113', highlightthickness=0, takefocus=True)
         self.canvas.pack(fill='both', expand=True)
         if self.tab_bar is not None and not self.pause_supported:
@@ -375,18 +350,7 @@ class Viewer:
                 header.theme.button(prompt, '重新连接', self.reconnect_legacy, 'Primary.TButton').pack(pady=(8, 0))
         # Details sit over the picture. Text reflow must not resize the desktop
         # or change the mapping between local and remote pointer coordinates.
-        self.metrics = tk.Label(self.canvas, bg=CARD, fg=TEXT, justify='left', anchor='w', padx=12, pady=8,
-                                highlightbackground=LINE, highlightthickness=1, cursor='hand2')
-        self.metrics.bind('<Button-1>', lambda event: self.diagnostics.set(False))
-
-        def fit_footer(event):
-            width = max(300, event.width - 40)
-            font = header.theme.font(13) if width >= header.theme.u(600) else (FONT, -12)
-            summary.configure(wraplength=width // 2, font=font)
-            notice.configure(wraplength=width // 2, font=font)
-            self.metrics.configure(wraplength=min(header.theme.u(640), width-18), font=font)
-
-        footer.bind('<Configure>', fit_footer)
+        self.metrics = header.details(self)
         self.diagnostics.trace_add('write', self.show_metrics)
         self.background = self.canvas.create_image(0, 0, anchor='nw')
         pointer, self.tip = pointer_image(header.theme.scale)
@@ -473,8 +437,8 @@ class Viewer:
         clip.add_separator()
         clip.add_command(label='取消传输', command=self.cancel_clip)
         if self.interactive:
-            header.button('快捷操作', self.open_actions, short='操作')
-        file_button = header.button('文件传输', self.open_files, short='文件')
+            header.button('快捷操作', self.open_actions, short='操作', needs_frame=True)
+        file_button = header.button('文件传输', self.open_files, short='文件', needs_frame=True)
         if not self.interactive:
             keys.master.configure(state='disabled')
             self.note.set(self.view_only_note())
@@ -641,12 +605,15 @@ class Viewer:
             self._still = self._last_presented = None
         self.hide_focus_tip()
         self._recovery = pc_recovery.resuming(self, self._still)
+        if self._recovery is not None:
+            self.toolbar.recovering(True)
         self._next_preview_check = time.monotonic() + 1
 
     def _hide_recovery(self):
         if self._recovery is not None:
             self._recovery.close()
             self._recovery = None
+            self.toolbar.recovering(False)
 
     def clear_recovery(self):
         """Called only after an actual frame was painted and accepted by this desktop."""
@@ -705,6 +672,8 @@ class Viewer:
             return
         if active and not self._revalidate_recovery():
             return
+        if not active:
+            self.remember_window()
         self.foreground = active
         if not active:
             self._set_preview()
@@ -755,6 +724,10 @@ class Viewer:
             self.show_focus_tip()
         if self.desktop.legacy_wait and self.legacy_prompt is not None:
             self.legacy_prompt.place(relx=.5, rely=.5, anchor='center')
+        # Tk forgets the zoom state on withdraw/deiconify. Remap only after
+        # clearing the previous frame and preparing the recovery cover.
+        if self._maximized and not self.full and self.window.state() == 'withdrawn':
+            self.window.state('zoomed')
 
     def reconnect_plan(self, attempts=0):
         config = dict(self.config)
@@ -763,12 +736,13 @@ class Viewer:
             config.update(width=1920, height=1080, adapt=False)
         if not self.interactive:
             config.update(input=False, adapt=False)
+        self.remember_window()
         return Reconnect(self.address, self.job.peer.fingerprint, config,
                          self.keyboard.get(), self.mac_keys.get(), attempts,
-                         self._windowed if self.full else self.window.geometry(), self.job.peer.public_id,
+                         self._windowed or self.window.geometry(), self.job.peer.public_id,
                          win_shortcuts=self.win_option is None or self.win_option.get(),
                          cross_keys=self.cross_keys, full=self.full, immersive=self.immersive,
-                         maximized=self._maximized if self.full else self.window.state() == 'zoomed',
+                         maximized=self._maximized,
                          diagnostics=bool(getattr(self, 'diagnostics', None) and self.diagnostics.get()),
                          text_detail=self.desktop.text_detail,
                          task_preview=self._task_preview,
@@ -785,8 +759,7 @@ class Viewer:
         if not self.diagnostics.get():
             self.metrics.place_forget()
             return
-        self.metrics.configure(text=performance_text(self.desktop.status, self.desktop.metrics(), self.rate.get()))
-        self.metrics.place(relx=1, rely=1, x=-8, y=-8, anchor='se')
+        self.metrics.show(performance_text(self.desktop.status, self.desktop.metrics(), self.rate.get()))
 
     def computer_menu(self):
         menu = self.computers
@@ -875,18 +848,14 @@ class Viewer:
         self.lost_focus()
         self.hide_focus_tip()
         self.chrome_height = 0
-        for bar in (self.tab_bar, self.toolbar):
-            if bar is not None:
-                bar.place(x=0, y=self.chrome_height, relwidth=1)
-                bar.lift()
-                self.chrome_height += bar.winfo_reqheight()
+        self.toolbar.place(x=0, y=0, relwidth=1)
+        self.toolbar.lift()
+        self.chrome_height = self.toolbar.winfo_reqheight()
         self.chrome_visible = True
 
     def hide_chrome(self):
         if self.chrome_visible:
-            for bar in (self.tab_bar, self.toolbar):
-                if bar is not None:
-                    bar.place_forget()
+            self.toolbar.place_forget()
             self.chrome_visible = False
 
     def over_chrome(self, event):
@@ -911,9 +880,7 @@ class Viewer:
     def fullscreen(self, *, immersive=False):
         if not self.foreground or self.closed:
             return
-        if not self.full:
-            self._windowed = self.window.geometry()
-            self._maximized = self.window.state() == 'zoomed'
+        self.remember_window()
         if self.immersive or immersive:
             self.lost_focus()
         else:
@@ -923,21 +890,26 @@ class Viewer:
             self.hide_focus_tip()
             self.hide_chrome()
         if immersive:
-            for bar in (self.tab_bar, self.toolbar, self.footer):
-                if bar is not None:
-                    bar.pack_forget()
+            self.toolbar.pack_forget()
+            self.footer.pack_forget()
         elif self.immersive:
-            for bar in (self.tab_bar, self.toolbar):
-                if bar is not None:
-                    bar.pack(fill='x', before=self.canvas)
+            self.toolbar.pack(fill='x', before=self.canvas)
             self.footer.pack(side='bottom', fill='x', before=self.canvas)
         self.immersive = immersive
-        self.full = immersive or not self.full
-        self.window.attributes('-fullscreen', self.full)
+        entering = immersive or not self.full
+        # Leaving Tk fullscreen while zoomed otherwise overwrites Windows'
+        # normal restore bounds with the dimensions of the whole monitor.
+        if not entering and self._maximized:
+            self.window.state('normal')
+        self.window.attributes('-fullscreen', entering)
+        if not entering and self._maximized:
+            self.window.geometry(self._windowed)
+            self.window.state('zoomed')
+        self.full = entering
         self.window.update_idletasks()
         self._set_preview(self._live_preview, remap=True)
         self.install_native()
-        self.full_button.config(text='退出全屏' if self.full else '全屏')
+        self.toolbar.toggle_full(self.full)
         self.canvas.focus_set()
         self.route()
         if self.immersive:
@@ -1817,17 +1789,15 @@ class Viewer:
             status = self.desktop.status
             width, height = self.frame[1].size
             detail = resolution_status(self.config, self.desktop.display_result, (width, height))
-            if self.desktop.receiver.platform == 'macos' and time.monotonic() - self.connected_at < 8:
-                detail += '  ·  画面 › 专注全屏'
             if self.tab_bar is not None and not self.pause_supported:
                 detail += '  ·  兼容模式，切换后需重连'
             limit = self.desktop.receiver.fps_limit
             if limit and limit < 30:
                 detail += f'  ·  对端上限 {limit} fps'
             stats = self.desktop.metrics()
-            self.info.set(f"{width} × {height}    {self.desktop.codec.upper()}    显示 {stats['fps']} fps{detail}  ▴")
+            self.info.set(session_summary((width, height), self.desktop.codec, stats, detail))
             if self.diagnostics.get():
-                self.metrics.configure(text=performance_text(status, stats, self.rate.get()))
+                self.metrics.show(performance_text(status, stats, self.rate.get()))
             self.last_status = time.monotonic()
         # On Windows a short multi-ms wait commonly rounds up to 15.6 ms.
         # Poll quickly only during activity; an idle desktop uses a longer wait.

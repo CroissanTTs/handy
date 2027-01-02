@@ -41,6 +41,29 @@ def fit(label, limit):
     return label[:max(1, limit - 6)] + '…' + label[-5:]
 
 
+def fit_title(label, width, measure):
+    """Keep distinguishing suffixes and use the measured width for mixed scripts."""
+    if measure(label) <= width:
+        return label
+    name, _, suffix = label.rpartition(' · ')
+    tail = '…'
+    if name and len(suffix.strip()) >= 4 and all(c in '0123456789ABCDEF' for c in suffix.strip()):
+        tail += suffix.strip()
+        if measure(tail) > width:
+            return suffix.strip() if measure(suffix.strip()) <= width else ''
+        label = name
+    if measure(tail) > width:
+        return ''
+    lo, hi = 0, len(label)
+    while lo < hi:
+        n = (lo+hi+1)//2
+        if measure(label[:n] + tail) <= width:
+            lo = n
+        else:
+            hi = n-1
+    return label[:lo] + tail
+
+
 class SessionTabs(tk.Frame):
     """Use a bounded tab row with overflow, not live thumbnail previews."""
     def __init__(self, parent, hub, viewer=None):
@@ -56,11 +79,14 @@ class SessionTabs(tk.Frame):
             return
         t, u = self.hub.t, self.hub.t.u
         width = width if width is not None else self.winfo_width()
-        if width < u(125):
+        if width < (1 if self.owner is not None else u(125)):
             return
         titles = [(w, self.hub.device_label(ip)) for ip, w in self.hub.viewers.items() if not w.closed]
         titles.extend((notice, '中断 · ' + notice.caption) for notice in self.hub.interruptions.values())
         active = self.owner
+        if active is not None:
+            self._controller(width, titles)
+            return
         count = max(1, (width - u(167)) // max(1, u(132)))
         size = min(u(216), max(u(74), (width - u(116 if len(titles)<=count else 164)) // max(1, min(count, len(titles)))))
         signature = (v.MODE, tuple(titles), size, count)
@@ -107,6 +133,98 @@ class SessionTabs(tk.Frame):
             label = fit(name, max(7, (size-u(37)) // max(1,u(13))))
             item(tab, label, lambda w=viewer, fn=show: fn(w),
                  selected=selected).pack(fill='both', expand=True)
+
+
+    def _controller(self, width, titles):
+        """Reserve the left side of a viewer toolbar for navigation only."""
+        t, u = self.hub.t, self.hub.t.u
+        owner = self.owner
+        if not any(view is owner for view, _ in titles):
+            titles.insert(0, (owner, owner.display_name))
+        self.master.reserve_tabs(len(titles))
+        width -= width % max(1, u(4))
+        signature = (v.MODE, tuple(titles), width)
+        if self.signature == signature:
+            return
+        self.signature = signature
+        for child in self.winfo_children():
+            child.destroy()
+        self.configure(bg=v.PANEL)
+        multiple = len(titles) > 1
+        # Save space for a second named session before collapsing to overflow.
+        step = u(4)
+        overflow = u(32)
+        pair = 2*u(127) + 2*step + (overflow if len(titles) > 2 else 0)
+        show_label = width >= (pair + u(70) + u(32) if multiple else u(276))
+        home_width = u(70 if show_label else 34)
+        add_width = u(32) if width >= u(208) else 0
+        if multiple and width-home_width >= pair > width-home_width-add_width:
+            add_width = 0
+        room = width - home_width - add_width - step*2
+        count = max(1, room // u(127))
+        if count < len(titles):
+            room -= overflow
+            count = max(1, room // u(127))
+        visible = titles[:count]
+        if all(view is not owner for view, _ in visible):
+            visible[-1] = next(pair for pair in titles if pair[0] is owner)
+
+        def button(parent, text, title, command, icon=None, *, selected=False, symbol=False):
+            color = v.ACCENT if selected else v.TEXT
+            image = t.icon(('' if symbol else 'tool-')+icon, color, 16) if icon else ''
+            control = tk.Button(parent, text=text, command=command, image=image,
+                                compound='none' if symbol else 'left', cursor='hand2',
+                                bg=v.PANEL, fg=v.INK if selected else v.TEXT, relief='flat',
+                                activebackground=v.HOVER, activeforeground=v.ACCENT, takefocus=True,
+                                font=t.font(13, selected), bd=0, highlightthickness=1,
+                                highlightbackground=v.PANEL, highlightcolor=v.ACCENT, padx=0, pady=0)
+            self.master.hint(control, title)
+            return control
+
+        def place(control, x, size):
+            control.place(x=x, y=u(7), width=max(1, size), height=u(33))
+
+        place(button(self, '设备', '返回设备列表', self.hub.show, 'monitor-smartphone',
+                     symbol=not show_label), 0, home_width)
+        x = home_width + step
+        if room >= u(44):
+            size = min(u(192), room//len(visible))
+            for view, name in visible:
+                selected = view is owner
+                failed = isinstance(view, pc_notice_ui.Interruption)
+                show = self.hub.show_interruption if failed else self.hub.switch
+                end = self.hub.dismiss_interruption if failed else self.hub.end_viewer
+                tab = tk.Frame(self, bg=v.PANEL)
+                tab.place(x=x, y=0, width=size-step, relheight=1)
+                close = u(24) if multiple and size >= u(100) else 0
+                if close:
+                    place(button(tab, '关闭', '关闭 '+name, lambda w=view, fn=end: fn(w),
+                                 'x', symbol=True), size-step-close, close)
+                receiver = getattr(getattr(view, 'desktop', None), 'receiver', None)
+                icon = 'laptop' if getattr(receiver, 'platform', '') == 'macos' else 'monitor'
+                if failed:
+                    icon = 'shield-alert'
+                font = t.font(13, selected)
+                def measure(value):
+                    return self.tk.call('font', 'measure', font, value)
+                budget = size-step-close-u(5)
+                if budget < u(79) or u(22)+measure(name) > budget >= measure(name):
+                    icon = None
+                label = fit_title(name, budget-(u(22) if icon else 0), measure)
+                place(button(tab, label, name, lambda w=view, fn=show: fn(w), icon,
+                             selected=selected), 0, size-step-close)
+                if selected:
+                    tk.Frame(tab, bg=v.ACCENT).place(x=u(4), rely=1, relwidth=1, width=-u(8),
+                                                    height=u(2), anchor='sw')
+                x += size
+        if len(visible) < len(titles) and width-x >= overflow:
+            place(button(self, '更多', '查看所有连接', self.hub.session_menu,
+                         'ellipsis', symbol=True), x, overflow)
+            x += overflow
+        if add_width:
+            place(button(self, '添加', '连接其他电脑', self.hub.add_session, 'plus', symbol=True),
+                  x, add_width)
+
 
 
 class SessionNavigation:
