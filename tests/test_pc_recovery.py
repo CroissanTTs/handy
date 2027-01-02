@@ -3,7 +3,7 @@
 from contextlib import nullcontext
 from types import SimpleNamespace
 import threading
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 from PIL import Image
@@ -24,6 +24,9 @@ def resources(monkeypatch):
 def displayed(tmp_path, *, platform='windows', control=True):
     hub, view, other = session(tmp_path)
     view.diagnostics = Value(False)
+    # session() constructs a Viewer without Tk. Model the same toolbar that
+    # Viewer.__init__ attaches before showing a recovery curtain.
+    view.toolbar = Mock(spec=pc_viewer.SessionBar)
     peer, desk = view.job.peer, view.desktop
     peer.public_id = pc_pairing.public_id(pc_pairing.identity(tmp_path))
     pc_pairing.write_map(peer.book, {peer.address: peer.fingerprint})
@@ -57,6 +60,7 @@ def test_resume_shows_only_confirmed_pixels_until_a_new_real_paint(tmp_path, mon
     desk._display_paused(PAUSED)
     v.set_foreground(True)
     assert desk._take_commands() == [RESUME] and v._recovery is screen
+    v.toolbar.recovering.assert_called_once_with(True)
     desk._display_paused(RESUMED)
     v.confirm_paint(2, 0)
     v.click(SimpleNamespace(x=8, y=8), 1, True)
@@ -74,9 +78,11 @@ def test_resume_shows_only_confirmed_pixels_until_a_new_real_paint(tmp_path, mon
     monkeypatch.setattr(pc_viewer.ImageTk, 'PhotoImage', Mock())
     v.paint()
     assert v.frame[1] is fresh and not screen.close.called
+    v.toolbar.recovering.assert_called_once_with(True)
     v.canvas.coords.assert_called_with(v.background, 0, 20)
     v.confirm_paint(3, v._epoch)
     screen.close.assert_called_once()
+    assert v.toolbar.recovering.call_args_list == [call(True), call(False)]
     assert v._still is v._recovery is None
     assert v._last_presented is (fresh if platform=='windows' else None)
     assert desk.metrics()['presented_frames'] == 2
@@ -99,6 +105,7 @@ def test_quick_switch_carries_one_picture_but_close_and_late_callbacks_cannot_re
     assert v._recovery is screens[1]
     v.close()
     v.confirm_paint(1, 0)
+    assert v.toolbar.recovering.call_args_list == [call(True), call(False)] * 2
     assert screens[1].close.called and v._still is v._recovery is v._last_presented is None
     assert v.frame is v.photo is v.rendered is None
     assert not hub.retries and other.current()
