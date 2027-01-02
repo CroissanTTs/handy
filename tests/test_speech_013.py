@@ -399,6 +399,7 @@ def test_speech_panel_focus_and_streaming(tmp_path):
             public static final int VISIBLE=0,GONE=8, IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS=8,
                  IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS=8;
             public boolean focused=true,enabled=true;
+            public android.widget.LinearLayout.LayoutParams layoutParams;
             public int visibility;
             public void setSaveEnabled(boolean value){} public void setImportantForAutofill(int v){}
             public void setImportantForContentCapture(int v){if(android.os.Build.VERSION.SDK_INT<30)throw new AssertionError();}
@@ -410,6 +411,11 @@ def test_speech_panel_focus_and_streaming(tmp_path):
             protected void onDetachedFromWindow(){}
         }""",
         "android.widget.LinearLayout": """public class LinearLayout extends android.view.View {
+            public static class LayoutParams {
+                public final int width, height;
+                public LayoutParams(int width, int height){this.width=width;this.height=height;}
+            }
+            public void addView(android.view.View view, LayoutParams params){view.layoutParams=params;}
             public void addView(android.view.View view){} public void removeView(android.view.View view){}
         }""",
         "android.widget.ScrollView": """public class ScrollView extends LinearLayout {

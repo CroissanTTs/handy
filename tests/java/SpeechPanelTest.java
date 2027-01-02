@@ -13,8 +13,10 @@ public final class SpeechPanelTest implements SpeechPanel.Host {
     int requested, confirmations;
     boolean active = true;
     String value;
+    View remoteMic;
 
     public boolean active() { return active; }
+    public View microphoneAction() { return remoteMic; }
     public void requestMicrophone() { requested++; }
     public void confirm(String text) { confirmations++; value = text; }
     public void dismiss() {}
@@ -49,8 +51,11 @@ public final class SpeechPanelTest implements SpeechPanel.Host {
 
         Activity owner = new Activity();
         SpeechPanelTest host = new SpeechPanelTest();
+        host.remoteMic = new View();
         android.os.Build.VERSION.SDK_INT = 29;
         SpeechPanel panel = new SpeechPanel(owner, "目标", "起稿", "确认", host, secrets);
+        assert host.remoteMic.layoutParams.width == -1 && host.remoteMic.layoutParams.height == -2;
+        assert host.remoteMic.visibility == View.VISIBLE;
         owner.permission = -1;
         tap("开始录音");
         assert host.requested == 1 && SpeechRecognizer.last == null;
@@ -61,6 +66,8 @@ public final class SpeechPanelTest implements SpeechPanel.Host {
         SpeechRecognizer.local = true;
         tap("开始录音");
         SpeechRecognizer rec = SpeechRecognizer.last;
+        assert host.remoteMic.visibility == View.GONE;
+        assert !SpeechPanel.reserveRemoteMic();
         assert Boolean.TRUE.equals(rec.requested.extras.get("partial"));
         assert Boolean.TRUE.equals(rec.requested.extras.get("offline"));
         rec.callback.onPartialResults(new Bundle("你"));
@@ -71,6 +78,9 @@ public final class SpeechPanelTest implements SpeechPanel.Host {
         assert rec.stopped && !rec.destroyed;
         rec.callback.onResults(new Bundle("你好。"));
         assert rec.destroyed && host.confirmations == 0;
+        assert host.remoteMic.visibility == View.VISIBLE;
+        assert SpeechPanel.reserveRemoteMic();
+        SpeechPanel.freeRemoteMic();
         assert "手工编辑\n你好。".equals(SpeechUi.draft.value);
         String original = SpeechUi.draft.value;
         tap("开始录音");
@@ -121,6 +131,7 @@ public final class SpeechPanelTest implements SpeechPanel.Host {
         // A new panel picks up an explicit settings selection at open time.
         panel.close();
         SpeechUi.buttons.clear();
+        host.remoteMic = null;
         panel = new SpeechPanel(owner, "目标", original, "确认", host, secrets);
         int captureStarts = SpeechCapture.starts;
         tap("准备实时语音");
