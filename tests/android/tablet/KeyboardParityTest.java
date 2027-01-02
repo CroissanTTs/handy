@@ -86,22 +86,22 @@ public class KeyboardParityTest {
         ViewGroup plate=(ViewGroup)((ViewGroup)v).getChildAt(0);
         assertEquals(36,plate.getWidth());assertEquals(34,plate.getHeight());
         assertNotNull(((ImageView)plate.getChildAt(0)).getDrawable());
-        int edge=name.equals("快捷键设置")?20:name.equals("语音输入")?21:23;
+        int edge=24;
         assertEquals(name,edge,plate.getChildAt(0).getWidth());
         assertEquals(name,edge,plate.getChildAt(0).getHeight());
-        assertEquals(badge?View.VISIBLE:View.GONE,plate.getChildAt(1).getVisibility());
-        if(badge)assertNotNull(((ImageView)plate.getChildAt(1)).getDrawable());
+        // Integrated V and chevrons must scale with the keyboard, never overlay a second badge.
+        assertEquals(View.GONE,plate.getChildAt(1).getVisibility());
+        assertEquals(badge,name.equals("打开电脑键盘")||name.equals("收起电脑键盘")||name.equals("弹出键盘"));
         // The selected V toggles the physical layout. Only the end button hides input.
         int face=switch(name) {
-            case "快捷键设置" -> com.limelight.R.drawable.handy77_sliders;
-            case "语音输入" -> com.limelight.R.drawable.handy77_mic;
-            case "收起键盘","收起虚拟键盘" -> com.limelight.R.drawable.handy77_keyboard_hide;
-            case "打开电脑键盘","收起电脑键盘","弹出键盘" -> com.limelight.R.drawable.handy77_keyboard;
+            case "快捷键设置" -> com.limelight.R.drawable.handy102_shortcuts;
+            case "语音输入" -> com.limelight.R.drawable.handy102_voice;
+            case "收起键盘","收起虚拟键盘" -> com.limelight.R.drawable.handy102_hide_keyboard;
+            case "弹出键盘" -> com.limelight.R.drawable.handy102_show_keyboard;
+            case "打开电脑键盘","收起电脑键盘" -> com.limelight.R.drawable.handy102_virtual_keyboard;
             default -> throw new AssertionError("Missing icon reference for "+name);
         };
         MobileActionChecks.checkIcon(name,(ImageView)plate.getChildAt(0),face);
-        if(badge)MobileActionChecks.checkIcon(name,(ImageView)plate.getChildAt(1),name.equals("弹出键盘")
-                ?com.limelight.R.drawable.handy77_badge_show:com.limelight.R.drawable.handy77_badge_v);
     }
 
     private static final class Commands implements InputDock.Host {

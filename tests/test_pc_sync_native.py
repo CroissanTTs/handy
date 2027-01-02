@@ -176,6 +176,76 @@ def test_mark_legacy_write_skips_only_its_exact_sequence_and_never_deduplicates_
     assert not native.is_written(0) and not native.is_written(True)
 
 
+@pytest.mark.parametrize('owner', [7, 9, None], ids=['our-window', 'new-copy', 'unknown'])
+def test_private_host_import_close_sequence_needs_live_owner_proof(memory, owner):
+    """A counter change at close may belong to us or to some other writer."""
+    from windows import pc_sync
+    now = [0.]
+    target = pc_sync.Controller(native, lambda: None, {
+        'type': 'sync_ready', 'rev': '00000000-0000-4000-8000-000000000001'
+    }, clock=lambda: now[0])
+
+    def current_owner():
+        assert not memory.opened and not memory.user.DestroyWindow.called
+        return owner
+
+    def close():
+        memory.number = 43
+        if owner == 9:
+            memory.data = {13: encoded('另一次本机复制')}
+
+    memory.after_close = close
+    memory.user.GetClipboardOwner.side_effect = current_owner
+    target.receive(dict(type='sync_change', rev='00000000-0000-4000-8000-000000000002', text=SAMPLE))
+    assert memory.user.DestroyWindow.called
+    memory.after_close = lambda: None
+    assert not target.poll()
+    now[0] += .12
+    request = target.poll()
+    if owner == 7:
+        assert request is None and target.paste() and target.paste()
+        assert native.is_written(43) and not target.refused.is_set()
+        assert not memory.reads
+    elif owner == 9:
+        assert not native.is_written(43)
+        assert request['text'] == '另一次本机复制'
+        assert not target.paste()
+    else:
+        assert not native.is_written(43)
+        assert request is None and not target.paste() and target.refused.is_set()
+        assert not memory.reads
+    assert target.take_paste() is None
+
+
+@pytest.mark.parametrize('event', ['press', 'cancel', 'new-copy', 'failed', 'no-press'])
+def test_press_during_multi_format_publication_is_bound_to_only_that_import(memory, event):
+    from windows import pc_sync
+    target = pc_sync.Controller(native, lambda: None, {
+        'type': 'sync_ready', 'rev': '00000000-0000-4000-8000-000000000001'
+    })
+    original = memory.user.SetClipboardData.side_effect
+
+    def publish(fmt, handle):
+        memory.number += 1
+        if memory.number == 43 and event != 'no-press':
+            assert not target.paste()
+            if event == 'cancel':
+                target.cancel_paste()
+        if event == 'failed' and fmt == 13:
+            return 0
+        return original(fmt, handle)
+
+    memory.user.SetClipboardData.side_effect = publish
+    memory.user.GetClipboardOwner.return_value = 7
+    target.receive(dict(type='sync_change', rev='00000000-0000-4000-8000-000000000002', text=SAMPLE))
+    if event == 'new-copy':
+        memory.number += 1
+    if event == 'press':
+        assert memory.number > 43 and target.take_paste() == memory.number
+        assert not target.refused.is_set()
+    assert target.take_paste() is None and not memory.reads
+
+
 def test_write_records_exact_sequence_before_unlock_and_private_formats_block_other_readers(memory):
     memory.number = 0xffffffff
     memory.after_close = lambda: setattr(memory, 'number', 2)

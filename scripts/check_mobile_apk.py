@@ -21,7 +21,7 @@ from PIL import Image
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ICON = r"handy(?:77|_ui)_[a-z0-9_]+"
+ICON = r"handy(?:77|102|_ui)_[a-z0-9_]+|handy_mic_off"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 DENSITIES = dict(ldpi=.75, mdpi=1, hdpi=1.5, xhdpi=2, xxhdpi=3, xxxhdpi=4)
 

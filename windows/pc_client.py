@@ -423,11 +423,17 @@ class Channel:
         length, = LENGTH.unpack(self.exact(4))
         limit = 32769 if self.codec in ('files-v1', 'files-v2', device_names.CODEC, pc_pairing.CLIPBOARD_SYNC,
                                         pc_pairing.DESKTOP_RELEASE, *pc_pairing.DESKTOP_QUERIES) else MAX_FRAME + 1
+        if self.codec == pc_pairing.MICROPHONE:
+            limit = 129 if self.nonce is not None else 1025
         if not 2 <= length <= limit:
             raise PeerError('远端数据长度异常')
         # The desktop codec is set only after the pinned hello. The first
         # response to the signed display request is the only conflict offer.
         raw = self.exact(length)
+        if self.codec == pc_pairing.MICROPHONE:
+            if raw[:1] != b'J' or b'\0' in raw:
+                raise PeerError('麦克风握手消息无效')
+            raw[1:].decode('utf-8')
         if self.codec == pc_pairing.CLIPBOARD_SYNC:
             if raw[:1] != b'J' or b'\0' in raw:
                 raise PeerError('剪贴板消息无效')
@@ -762,6 +768,16 @@ class Peer:
             side.cancel()
         return side.connect('input-v1', session=session, traffic=traffic)
 
+    def microphone_peer(self):
+        """Separate TLS owner. Muting never tears down video, clipboard or input."""
+        if (self.cancelled.is_set() or self.temporary or self.visit or self._explicit_guest
+                or not self.fingerprint or not self.public_id or self.input_peer is None
+                or self.input_peer.cancelled.is_set()):
+            raise PeerError('麦克风需要已配对的桌面和键鼠权限')
+        side = Peer(self.data, self.address, self.port)
+        side.expected_pin, side.expected_public_id = self.fingerprint, self.public_id
+        return side
+
     def _check_binding(self, endpoint, pin, public_id):
         with pc_pairing.LOCK:
             try:
@@ -896,8 +912,16 @@ class Peer:
         if (codec in (pc_pairing.DESKTOP_RELEASE, pc_pairing.DESKTOP_OWNER)) != (release is not None):
             raise PeerError('桌面断开需要当前授权和确认')
         syncing = codec == pc_pairing.CLIPBOARD_SYNC
-        if (codec == 'input-v1' or syncing) != (session is not None):
+        mic = codec == pc_pairing.MICROPHONE
+        if (codec == 'input-v1' or syncing or mic) != (session is not None):
             raise PeerError('输入通道缺少有效的画面绑定')
+        if mic:
+            if (not self.expected_pin or not self.expected_public_id or self.temporary or self.visit
+                    or self.phase or self.sock is not None or self._approval or self.renewal or self.resume_pin
+                    or self._explicit_guest or not ssl.HAS_ALPN or not isinstance(session, str)
+                    or not re.fullmatch('[A-Za-z0-9_-]{43}', session)):
+                raise PeerError('麦克风需要已绑定的常规桌面')
+            deadline = time.monotonic() + 6
         if syncing and (not self.expected_pin or not self.expected_public_id or self.temporary or self.visit
                         or self.phase or self.sock is not None or self._approval or self.renewal or self.resume_pin):
             raise PeerError('剪贴板同步需要已绑定的常规桌面')
@@ -994,7 +1018,7 @@ class Peer:
             if device_hints:
                 offers.append(device_profiles.PC_TILES)
             offers.append(PC_TILES_ALPN)
-        if split or syncing or codec in ('adaptive-v4', 'input-v1'):
+        if split or syncing or mic or codec in ('adaptive-v4', 'input-v1'):
             if device_hints:
                 offers.append(device_profiles.PC_SPLIT)
             offers.append(PC_SPLIT_ALPN)
@@ -1022,7 +1046,7 @@ class Peer:
                     if target == targets[-1]:
                         raise
         else:
-            raw = socket.create_connection(endpoint, timeout=8)
+            raw = socket.create_connection(endpoint, timeout=_remaining(deadline) if mic else 8)
         with raw:
             raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             sock = self.sock = context.wrap_socket(raw, do_handshake_on_connect=False)
@@ -1030,7 +1054,7 @@ class Peer:
             if self.cancelled.is_set():
                 raise PeerError('已取消')
             self.stage('tls')
-            if _query:
+            if _query or mic:
                 sock.settimeout(_remaining(deadline))
             try:
                 sock.do_handshake()
@@ -1047,9 +1071,13 @@ class Peer:
             local = self.data / 'credentials' / 'cert.pem'
             if local.exists() and hashlib.sha256(ssl.PEM_cert_to_DER_cert(local.read_text())).hexdigest() == fingerprint:
                 raise PeerError('无法连接本机，请选择另一台电脑')
-            channel = Channel(sock, traffic=traffic if syncing or codec in ('adaptive-v3', 'adaptive-v4', 'input-v1') else None)
+            channel = Channel(sock, traffic=traffic if syncing or mic or codec in ('adaptive-v3', 'adaptive-v4', 'input-v1') else None)
             if syncing:
                 channel.codec = codec
+            if mic:
+                if sock.selected_alpn_protocol() != PC_SPLIT_ALPN:
+                    raise PeerError('麦克风通道协商失败')
+                channel.codec, channel.deadline = codec, deadline
             if _query:
                 if sock.selected_alpn_protocol() != pc_pairing.DESKTOP_STATUS_ALPN:
                     raise _QueryUnsupported()
@@ -1065,9 +1093,10 @@ class Peer:
             hello = channel.receive('hello')
             if self.cancelled.is_set() or hello.get('host') != fingerprint:
                 raise PeerError('接收端身份验证失败或连接已取消')
-            if (_query or release is not None) and (set(hello) != {'type', 'host', 'nonce'}
+            if (_query or mic or release is not None) and (set(hello) != {'type', 'host', 'nonce'}
                     or not isinstance(hello.get('nonce'), str)
                     or not re.fullmatch('[A-Za-z0-9_-]{43}', hello['nonce'])
+                    or mic and hello['nonce'] == session
                     or release is not None and hello['nonce'] in (session, release.nonce)):
                 raise PeerError('无效的主机验证消息')
             if offers:
@@ -1085,7 +1114,7 @@ class Peer:
             channel.codec, channel.nonce = codec, hello['nonce']
             verify_context()
             name = None
-            if _query:
+            if _query or mic:
                 name = 'Handy Windows'
             elif self._explicit_guest or visit is not None:
                 name = pc_pairing.WINDOWS_GUEST
@@ -1103,12 +1132,21 @@ class Peer:
                 sock.settimeout(5)
                 verify_context()
                 release.validate(self)
+            elif mic:
+                verify_context()
             elif syncing or codec in ('input-v1', device_names.CODEC):
                 sock.settimeout(8)
             else:
                 sock.settimeout(100 if codec == 'pair' else 35)
             channel.send(auth)
-            if codec == 'input-v1':
+            if mic:
+                if channel.receive('mic_ready') != {'type': 'mic_ready'}:
+                    raise PeerError('麦克风通道确认无效')
+                verify_context()
+                _remaining(deadline)
+                channel.deadline = None
+                sock.settimeout(.06)
+            elif codec == 'input-v1':
                 if channel.receive('input_ready') != {'type': 'input_ready'}:
                     raise PeerError('独立输入通道确认无效')
             elif codec == 'pair':

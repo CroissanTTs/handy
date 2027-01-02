@@ -27,9 +27,10 @@ DESKTOP_STATUS = 'desktop-status-v1'
 DESKTOP_OWNER = 'desktop-owner-v1'
 DESKTOP_QUERIES = (DESKTOP_STATUS, DESKTOP_OWNER)
 CLIPBOARD_SYNC = 'clipboard-sync-v1'
-_SESSION_CHANNELS = ('input-v1', CLIPBOARD_SYNC, DESKTOP_RELEASE, DESKTOP_OWNER)
+MICROPHONE = 'mic-opus-v1'
+_SESSION_CHANNELS = ('input-v1', CLIPBOARD_SYNC, MICROPHONE, DESKTOP_RELEASE, DESKTOP_OWNER)
 CHANNELS = ('pair', 'adaptive-v3', 'adaptive-v4', 'input-v1', 'files-v1', 'files-v2', 'clipboard-v1', 'device-name-v1',
-            CLIPBOARD_SYNC, DESKTOP_RELEASE, *DESKTOP_QUERIES)
+            CLIPBOARD_SYNC, MICROPHONE, DESKTOP_RELEASE, *DESKTOP_QUERIES)
 PC_SPLIT_ALPN = 'handy-pc-v4'
 PC_TILES_ALPN = 'handy-pc-tiles-v1'
 WINDOWS_NAME_PREFIX = 'Handy Windows - '
@@ -191,7 +192,8 @@ def challenge(host, nonce, codec, name, *, session=None, allow_selected=False):
     fields = ['LRPC1', host, nonce, codec, name]
     if codec in _SESSION_CHANNELS:
         if (not isinstance(session, str) or not re.fullmatch('[A-Za-z0-9_-]{43}', session)
-                or codec in (DESKTOP_OWNER, CLIPBOARD_SYNC) and session == nonce):
+                or codec in (DESKTOP_OWNER, CLIPBOARD_SYNC, MICROPHONE) and session == nonce
+                or codec == MICROPHONE and name in _GUEST_NAMES):
             raise ValueError('缺少有效的画面连接标识')
         fields.append(session)
     elif session is not None:

@@ -22,7 +22,7 @@ from windows.visuals import (
     symbol as glyph,
 )
 
-BUILD = '0.15.0-rc.44'
+BUILD = '0.15.0-rc.45'
 VERSION = BUILD.replace('-rc.', ' RC ')
 FONT = 'Microsoft YaHei UI'
 
@@ -118,6 +118,15 @@ class Theme:
         self.frame_style('Code', DARK, LINE, 13)
         self.frame_style('Ready', TINT, TINT, 13)
         self.frame_style('Idle', v.SOFT, v.SOFT, 13)
+        self.frame_style('DeviceSearch', v.SOFT, v.THIN, 10)
+        self.frame_style('DeviceFocus', v.SOFT, MINT, 10)
+        self.frame_style('DeviceRow', v.ACTIVE, v.CONTROL, 11)
+        self.frame_style('DeviceHover', v.HOVER, v.HOVER, 11)
+        self.frame_style('DeviceField', INK, v.CONTROL, 10)
+        self.frame_style('DeviceFieldFocus', INK, MINT, 10)
+        for surface in ('DeviceField', 'DeviceFieldFocus'):
+            style.configure(surface + '.TFrame', background=PANEL)
+        self.rate_style()
         self.switch_style()
         self.button_style('TButton', v.SOFT, v.ACTIVE, WHITE, edge=v.CONTROL)
         self.button_style('Accent.TButton', MINT, v.ACCENT_HOVER, v.ON_ACCENT)
@@ -128,6 +137,21 @@ class Theme:
         self.button_style('Warning.TButton', PANEL, v.ACTIVE, WARN, edge=LINE)
         self.button_style('Tab.TButton', DARK, v.HOVER, SOFT, compact=True)
         self.button_style('Selected.TButton', TINT, TINT, MINT, compact=True)
+        self.button_style('DeviceRow.TButton', v.ACTIVE, v.HOVER, SOFT, compact=True)
+        self.button_style('DeviceHover.TButton', v.HOVER, v.ACTIVE, SOFT, compact=True)
+        self.button_style('DeviceSearch.TButton', v.SOFT, v.HOVER, SOFT, compact=True)
+        for key, surface in (('DeviceRow', v.ACTIVE), ('DeviceHover', v.HOVER), ('DeviceSearch', v.SOFT)):
+            name = key + '.TButton'
+            style.configure(name, background=surface, padding=(self.u(7), self.u(7)))
+            style.map(name, background=[('active', surface), ('pressed', surface)])
+        self.button_style('DeviceAction.TButton', PANEL, v.HOVER, WHITE, edge=v.CONTROL)
+        self.button_style('DeviceTool.TButton', PANEL, v.HOVER, SOFT, compact=True)
+        self.button_style('ListTool.TButton', INK, v.HOVER, SOFT, compact=True)
+        self.button_style('RailTool.TButton', DARK, v.HOVER, SOFT, compact=True)
+        style.configure('RailTool.TButton', background=DARK, padding=(self.u(8), self.u(8)))
+        style.map('RailTool.TButton', background=[('active', DARK), ('pressed', DARK)])
+        for name in ('DeviceTool.TButton', 'ListTool.TButton'):
+            style.configure(name, padding=(self.u(7), self.u(7)))
         for nav in ('Tab.TButton', 'Selected.TButton'):
             style.configure(nav, anchor='w', padding=(self.u(14), self.u(11)))
         style.configure(
@@ -291,6 +315,22 @@ class Theme:
         self.style.configure(
             name + '.TFrame', background=PANEL if name in ('Tile', 'Code') else INK, padding=0
         )
+
+    def rate_style(self):
+        """Keep the combobox's built-in selection and keyboard navigation."""
+        self.element('DeviceRate.surface', 'image', self.skin(INK, v.CONTROL, 9),
+                     ('focus', self.skin(INK, MINT, 9)), ('active', self.skin(INK, SOFT, 9)),
+                     width=1, height=1, border=self.u(10), sticky='nsew')
+        self.element('DeviceRate.downarrow', 'image', self.icon('chevron-down', SOFT, 15),
+                     ('active', self.icon('chevron-down', MINT, 15)), sticky='')
+        self.style.layout('DeviceRate.TCombobox', [
+            ('DeviceRate.surface', {'sticky': 'nsew', 'children': [
+                ('DeviceRate.downarrow', {'side': 'right', 'sticky': 'ns'}),
+                ('Combobox.padding', {'sticky': 'nsew', 'children': [
+                    ('Combobox.textarea', {'sticky': 'nsew'})]})]})])
+        self.style.configure('DeviceRate.TCombobox', background=PANEL, padding=(self.u(3), 0))
+        self.style.map('DeviceRate.TCombobox', background=[('active', PANEL)],
+                       fieldbackground=[('readonly', INK)], selectbackground=[('readonly', INK)])
 
     def switch_style(self):
         def track(on, focus=False, surface=PANEL):
@@ -573,7 +613,10 @@ class Home(ReceiverWindow):
         narrow = self.root.winfo_width() < u(942)
         self.rail.configure(width=u(169 if narrow else 210))
         for page in self.pages:
-            page.configure(padx=16 if narrow else u(36), pady=12 if compact else u(21))
+            if page is self.pages[3]:
+                page.configure(padx=u(16 if narrow else 32), pady=u(14 if compact else 26))
+            else:
+                page.configure(padx=16 if narrow else u(36), pady=12 if compact else u(21))
         for heading in self.headings:
             heading.pack_configure(pady=(0, 10 if compact else u(18)))
         for row in self.rows:
@@ -602,6 +645,8 @@ class Home(ReceiverWindow):
             self._density(self.compact)
         if self.current == 'access':
             self.access.resize(self.canvas.winfo_width())
+        if self.current == 'devices' and hasattr(self, 'hub'):
+            self.hub.fit_picture()
         if self.current == 'share':
             self._update_case()
 
@@ -678,6 +723,7 @@ class Home(ReceiverWindow):
 
     def _header(self):
         from windows.devices_ui import clickable
+        from windows.look_editor import tool
 
         t, root, u = self.theme, self.root, self.theme.u
         root.iconphoto(True, t.icon('brand', MINT, 48))
@@ -707,11 +753,20 @@ class Home(ReceiverWindow):
         clickable(local, show_device)
         tk.Frame(rail, bg=LINE, height=1).pack(side='bottom', fill='x', padx=u(18))
         self.heading_titles = list(titles)
+        bottom = tk.Frame(rail, bg=DARK)
+        bottom.pack(side='bottom', fill='x', padx=u(13), pady=u(12))
+        self.quick_theme = tool(bottom, t, 'sun-moon', '切换深浅配色',
+                                lambda: self.change_mode('light' if v.MODE == 'dark' else 'dark'))
+        self.quick_theme.configure(style='RailTool.TButton')
+        self.quick_theme.pack(side='right', padx=(u(2), 0))
         for index in self.order:
-            button = t.button(rail, '', lambda i=index: self.select(i), 'Tab.TButton')
-            button.pack(
-                side='bottom' if index == 2 else 'top', fill='x', padx=u(13), pady=u(12 if index == 2 else 3)
-            )
+            if index == 4:
+                tk.Frame(rail, bg=v.THIN, height=1).pack(fill='x', padx=u(25), pady=u(12))
+            button = t.button(bottom if index == 2 else rail, '', lambda i=index: self.select(i), 'Tab.TButton')
+            if index == 2:
+                button.pack(side='left', fill='x', expand=True)
+            else:
+                button.pack(fill='x', padx=u(13), pady=u(3))
             self.tabs[index] = button
             for key, delta in (('Up', -1), ('Left', -1), ('Down', 1), ('Right', 1)):
                 button.bind('<' + key + '>', lambda _, i=index, d=delta: self._navigate(i, d))
@@ -727,6 +782,7 @@ class Home(ReceiverWindow):
             return 'break'
 
     def _nav_state(self):
+        self.quick_theme.configure(image=self.theme.icon('sun' if v.MODE == 'dark' else 'moon', SOFT, 18))
         for idx, b in enumerate(self.tabs):
             selected = idx == self.tab
             b.configure(

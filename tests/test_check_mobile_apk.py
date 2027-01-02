@@ -21,7 +21,8 @@ def sources():
 
 def test_reader_keeps_the_whole_vector_family_and_rejects_partial_hunks():
     drawables = sources()
-    assert len(drawables) == 109
+    assert len(drawables) == 134
+    assert {"handy102_voice", "handy102_input", "handy102_virtual_keyboard", "handy_mic_off"} <= drawables.keys()
     assert {KEY, HIDE, "handy77_badge_v", "handy77_badge_show", DESKTOP} <= drawables.keys()
     assert drawables[HIDE] != drawables[KEY]
     with pytest.raises(ValueError):

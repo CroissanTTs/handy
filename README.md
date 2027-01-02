@@ -2,9 +2,9 @@
 
 用手机操作电脑，在平板上看桌面，或在另一台电脑上切换多个已连接的桌面。Handy 直接连接双方设备，局域网内无需注册账号或搭建中转服务器。已有虚拟局域网也可使用，链路是否经过中继由该网络决定。
 
-**Windows 0.15.0-rc.44 · Android 0.15.0-rc.43**　Windows 主程序为 `Handy.exe`。新电脑通过安全码首次常规配对时，预选画面、键鼠、文件和剪贴板。文件默认可读写本机账户有权访问的磁盘，允许上传新文件。请先核对设备和范围，按需改为只读、仅传输目录或关闭。升级本身不扩大已有设备的权限。
+**Windows 0.15.0-rc.45 · Android 0.15.0-rc.45**　Windows 主程序为 `Handy.exe`。新电脑通过安全码首次常规配对时，预选画面、键鼠、文件和剪贴板。文件默认可读写本机账户有权访问的磁盘，允许上传新文件。请先核对设备和范围，按需改为只读、仅传输目录或关闭。升级本身不扩大已有设备的权限。
 
-**[Windows 远程窗口](docs/release-0.15.0-rc.44.md)**　连接后默认最大化，保留标题栏和任务栏。顶部一排可以切换电脑、调画面、发快捷键或传文件。点击底部的网速和帧率，查看本次流量与绘制耗时。
+**[Windows 我的电脑](docs/release-0.15.0-rc.45.md)**　左侧搜索或选择电脑，右侧查看状态、打开桌面和传文件。需要调整带宽或临时访问时，点「连接选项」。连接后的窗口默认最大化，保留标题栏和任务栏。
 
 **[手机电脑键盘](docs/collaboration/keyboard-portrait-43.html)**　安卓窄屏默认显示三排字母，Tab 在左下角，Enter 在右方向键正上方，空格占底行一半。功能键、数字与小键盘分开放。可下载交互稿在浏览器试按。[Windows 画面优化、实测与 Apple 接入说明](docs/collaboration/windows-android-portrait-43.md)包含 iOS 和 iPadOS 待集成的改动。
 
@@ -32,7 +32,7 @@
 
 **[Windows 控制 Mac](docs/collaboration/windows-apple-rc23.md)**　请在被控 Mac 使用构建 78 或后续版本。早期 Mac 接收端会把双击当成两次单击。无需更换 Windows 鼠标映射。
 
-**[Android](docs/release-android-0.15.0-rc.43.md)**　快捷键列表适配短横屏，分平台保存顺序，空名称显示组合键。同名设备按地址顺序编号。短暂遮挡时保留电脑键盘的滚动位置，清除已选修饰键。Mac 实时显示，切机和断线不留图。切回视频桌面时会丢弃已过期的帧，新画面确认后开放输入。刷新只核对已配对电脑，新设备从「添加电脑 → 查找附近电脑」发现。双指先后起步也能滚动，明确捏合只缩放本机画面。普通桌面与仅显示使用同一指针。放大后箭头尖端仍指向目标像素中心。窄屏和大字号下，右上角工具栏可展开输入、画面和统计。点带 V 的键盘切换电脑键盘，点键盘下箭头收起。配列、地区、特效和颜色在同一页调整，试按只在本机生效。更改修饰键组合后，「取消」和「单独发送」只作用于当前组合。授权后可直接粘贴或打开剪贴板，切换电脑后原按钮失效。普通配对时在被控电脑核对设备和安全码，电脑同意后手机自动继续。会话中点「切换电脑」只切换，右上角电源键只断开当前桌面。回到「我的电脑」可用顶部标签切回或关闭指定会话。同名电脑按序号区分。长按侧栏「画面」打开本机选项，旋转、临时放大、平移与定位光标在「仅显示」下也能用。放大后单指平移，双指缩放。「完成」保留位置，「还原」回到初始大小。
+**[Android](docs/release-android-0.15.0-rc.45.md)**　手机与平板共用控制图标。可按系统补齐常用预设，长按整行排序，点按修改图标和组合键。窄屏电脑键盘分页显示字母、功能和数字。会话列表按完整行显示，重新打开时保留当前项。系统通知遮挡前台时保留画面并释放输入。
 
 在「设置 → 输入与操作 → 虚拟键盘」中切换 Windows 或 Mac 配列并试按。试按只在本机预览。Windows 有 6 套配色，Mac 有 9 套，按键下沉特效默认关闭。键盘下折图标收起键盘并保留快捷键。应用图标与默认桌面方向在「设置 → Android 选项」。
 
@@ -56,7 +56,7 @@
 
 **手机与平板**　Android 从「我的电脑」选择设备，进入桌面、控制器或文件。设置中可分别编辑快捷键和多步操作，进入[画质与流量](docs/release-android-0.15.0-rc.22.md)设置下次连接的画面。iPhone 与 iPad 的最低部署目标为 15.0。Apple 端的独立开发进度见 [Apple 协作状态](https://github.com/CroissanTTs/handy/blob/codex/apple/docs/collaboration/apple-status.json)。[工作台与手势](docs/release-0.15.0-rc.2.md) · [iPad 直连 Windows](docs/ipad-handoff.md)
 
-[Windows RC 44](docs/release-0.15.0-rc.44.md) · [Android RC 43](docs/release-android-0.15.0-rc.43.md) · [移动端控件核对](docs/collaboration/windows-apple-android-rc43.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
+[Windows RC 45](docs/release-0.15.0-rc.45.md) · [Android RC 45](docs/release-android-0.15.0-rc.45.md) · [Apple 105 对接](docs/collaboration/windows-apple-105.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
 
 在 0.12 的 1080p 合成代码页中，固定光标，图标每秒变化 30 次，Windows 到 Android 模拟器的加密下行由 **55.98 降至 24.51 kB/s**。另一次混合测试中，小窗和全屏视频每秒确认 29.89 和 29.67 次，媒体流量约为 407 和 427 kB/s。这些是[特定负载下的实测值](docs/performance-012.md)，实际用量取决于内容、链路和设备。
 
@@ -208,7 +208,7 @@ $python = ".\.venv\Scripts\python.exe"
 .\scripts\package.ps1 -Python $python -WindowsOnly
 ```
 
-构建脚本会校验或下载内置控制台原件及对应 GPL 源码。已准备好缓存时可离线构建。Windows 只生成 `dist\Handy-Windows-0.15.0-rc.44.zip` 及其解压目录。需要 Windows 离线语音时，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再为打包命令增加 `-Voice`。旧脚本 `package-handy-pc.py` 也会构建同一份 Windows 包，已有同版本产物时会停止，避免覆盖。
+构建脚本会校验或下载内置控制台原件及对应 GPL 源码。已准备好缓存时可离线构建。Windows 只生成 `dist\Handy-Windows-0.15.0-rc.45.zip` 及其解压目录。需要 Windows 离线语音时，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再为打包命令增加 `-Voice`。旧脚本 `package-handy-pc.py` 也会构建同一份 Windows 包，已有同版本产物时会停止，避免覆盖。
 
 </details>
 

@@ -29,7 +29,7 @@ def sequence():
 
 
 def mark_written(number):
-    """Record only the latest programmatic write, under the native clipboard lock."""
+    """Record only a proven programmatic write, never the next arbitrary counter."""
     global _written
     if not _valid(number):
         raise OSError('Clipboard counter unavailable')
@@ -108,7 +108,7 @@ def read(expected, *, authorize):
 
 
 def write(text, expected, *, authorize):
-    """Publish private, unmodified CF_UNICODETEXT and capture its sequence before close."""
+    """Record the locked counter and reconcile a proven same-owner close."""
     if type(text) is not str or len(text) > _MAX_TEXT:
         raise ValueError('Invalid clipboard text')
     raw = pc_clipboard.text_value(text).encode('utf-16-le') + b'\0\0'
@@ -127,7 +127,18 @@ def write(text, expected, *, authorize):
         else:
             _permission(authorize)
 
-    with board._publisher(), desktop.open(check, writing=True):
+    def published(owner):
+        nonlocal written
+        # Sample first, then prove ownership, before DestroyWindow. An
+        # intervening writer gets a different owner (or none). Never read
+        # the text back, guess a counter offset or use a time window.
+        final = desktop.sequence()
+        if (_valid(final) and final not in (expected, written)
+                and desktop.user.GetClipboardOwner() == owner):
+            written = final
+            mark_written(written)
+
+    with board._publisher(), desktop.open(check, writing=True, published=published):
         check()
         formats = [(desktop._format(name), bytes(4)) for name in
                    ('ExcludeClipboardContentFromMonitorProcessing', *_HISTORY_FLAGS)]

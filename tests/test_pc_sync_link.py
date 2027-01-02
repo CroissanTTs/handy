@@ -301,6 +301,119 @@ def packet_chords(commands, mac):
 
 
 @pytest.mark.parametrize('mac', [True, False])
+@pytest.mark.parametrize('retire', ['none', 'cancel', 'new-copy', 'new-host', 'inactive'])
+def test_explicit_paste_during_host_menu_import_honors_focus_and_revision(
+        tmp_path, monkeypatch, mac, retire):
+    view, _, model, board, _ = in_memory_view(tmp_path, monkeypatch, mac)
+    view.desktop._take_commands()
+    publish = board.copy
+
+    def publish_and_press(value):
+        number = publish(value)
+        modifier, scan = (91, 0x15b) if mac else (17, 0x1d)
+        for key, code, down in [(modifier, scan, True), (86, 0x2f, True),
+                                (86, 0x2f, False), (modifier, scan, False)]:
+            view.key(key, code << 16, down)
+        if retire == 'cancel':
+            view.cancel_pending_paste()
+        return number
+
+    board.copy = publish_and_press
+    model.receive(dict(type='sync_change', rev=uid(), text='菜单复制'))
+    board.copy = publish
+    if retire == 'new-copy':
+        board.copy('本机的下一次复制')
+    elif retire == 'new-host':
+        model.receive(dict(type='sync_change', rev=uid(), text='远端的下一次复制'))
+    elif retire == 'inactive':
+        view.lost_focus()
+    view.poll_sync()
+    view.poll_sync()
+    assert packet_chords(view.desktop._take_commands(), mac) == ([True] if retire == 'none' else [])
+    assert not board.reads and '未发送本次粘贴' not in (view.note.get() or '')
+
+
+@pytest.mark.parametrize('win', [91, 92])
+@pytest.mark.parametrize('phase', ['before', 'during', 'after', 'held', 'cancel', 'prior-warning'])
+def test_physical_win_v_maps_to_command_v_only_once_for_mac_menu_copy(tmp_path, monkeypatch, win, phase):
+    from tests.test_pc_win_shortcuts import FakeApi
+    from windows.pc_win_shortcuts import WinShortcuts
+    view, _, model, board, now = in_memory_view(tmp_path, monkeypatch, True)
+    api = FakeApi()
+    gate = WinShortcuts(101, [101, 103], view.key, api=api)
+    assert gate.start()
+    offer = api.filters[0]
+    publish = board.copy
+
+    def shortcut():
+        assert offer(win, True) and offer(86, True) and offer(86, True)
+        assert offer(86, False)
+        if phase != 'held':
+            assert offer(win, False)
+        # No nested Tk operations while processing a window message.
+        with monkeypatch.context() as scope:
+            scope.setattr(view.note, 'get', Mock(side_effect=AssertionError('nested Tk read')))
+            scope.setattr(view.note, 'set', Mock(side_effect=AssertionError('nested Tk write')))
+            gate.dispatch()
+
+    def importing(value):
+        n = publish(value)
+        if phase in ('during', 'held', 'cancel'):
+            shortcut()
+            if phase == 'cancel':
+                view.cancel_pending_paste()
+        return n
+
+    try:
+        if phase == 'prior-warning':
+            board.copy(None)
+            view.clipboard_shortcut(86)
+            assert not model.poll()
+            now[0] += .12
+            assert not model.poll()
+            view.poll_sync()
+            assert '本机内容' in view.note.get()
+        view.desktop._take_commands()
+        if phase == 'before':
+            shortcut()
+        board.copy = importing
+        model.receive(dict(type='sync_change', rev=uid(), text='应用按钮复制'))
+        if phase in ('after', 'prior-warning'):
+            shortcut()
+        view.poll_sync()
+        if phase == 'held':
+            assert offer(win, False)
+            gate.dispatch()
+        view.poll_sync()
+        assert packet_chords(view.desktop._take_commands(), True) == ([] if phase == 'cancel' else [True])
+        assert board.writes == ['应用按钮复制'] and not model.poll()
+        assert not model.refused.is_set() and '本机内容' not in (view.note.get() or '')
+    finally:
+        gate.stop()
+
+
+@pytest.mark.parametrize('reason,label', [('local', '本机内容'), ('conflict', '远端剪贴板已变化'),
+                                          ('failed', '远端写入失败')])
+def test_paste_notice_explains_refusal_and_expires_on_new_paste(tmp_path, monkeypatch, reason, label):
+    view, _, model, board, now = in_memory_view(tmp_path, monkeypatch, True)
+    view.desktop._take_commands()
+    board.copy(None if reason == 'local' else '候选')
+    view.clipboard_shortcut(86)
+    assert not model.poll()
+    now[0] += .12
+    request = model.poll()
+    if request:
+        model.receive(dict(type='sync_result', id=request['id'], rev=model.rev, result=reason))
+    view.poll_sync()
+    assert label in view.note.get() and not packet_chords(view.desktop._take_commands(), True)
+    model.receive(dict(type='sync_change', rev=uid(), text='目标应用的新复制'))
+    assert not view.desktop._take_commands()
+    view.clipboard_shortcut(86)
+    view.poll_sync()
+    assert label not in view.note.get() and packet_chords(view.desktop._take_commands(), True) == [True]
+
+
+@pytest.mark.parametrize('mac', [True, False])
 @pytest.mark.parametrize('release', [True, False])
 @pytest.mark.parametrize('pending', [True, False])
 def test_held_modifier_never_sends_a_bare_v_or_loses_two_physical_pastes(

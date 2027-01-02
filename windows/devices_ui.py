@@ -76,14 +76,17 @@ class Devices(session_tabs.SessionNavigation, Hub):
         self._detail_open = False
         self._directory_width = 0
         self._row_spec = None
+        self._form = None
+        self._filter_empty = False
+        self._picture_slot = None
         self.labels = {}
         self.names = name_ui.NameSync(self)
         self.ip_filter = '全部'
         self.compact = None
         self.look_dialog = None
+        self.directory = tk.Frame(page, bg=v.BASE)
         self._header(page)
         self.tab_row = session_tabs.SessionTabs(page, self)
-        self.directory = tk.Frame(page, bg=v.BASE)
         self.directory.pack(fill='both', expand=True)
         self.list_panel = tk.Frame(self.directory, bg=v.BASE)
         self._hero(self.directory)
@@ -153,186 +156,335 @@ class Devices(session_tabs.SessionNavigation, Hub):
 
     def _header(self, page):
         t, u = self.t, self.t.u
-        row = tk.Frame(page, bg=v.BASE)
-        row.pack(fill='x', pady=(0, u(15)))
-        t.label(row, '我的电脑', 22, v.INK, v.BASE, True).pack(side='left')
-        self.add = t.button(row, '添加电脑', self.add_address, 'Outline.TButton', 'plus')
+        row = self.heading = tk.Frame(page, bg=v.BASE)
+        row.pack(fill='x', pady=(0, u(24)))
+        t.label(row, '我的电脑', 25, v.INK, v.BASE, True).pack(side='left')
+        self.add = t.button(row, '添加电脑', self.add_address, 'Outline.TButton', 'plus', v.INK)
         self.add.pack(side='right')
         self.discovered = t.button(row, '共享发现', self.discovery, 'Ghost.TButton', 'network')
-        self.discovered.pack(side='right', padx=u(6))
-        self.options = tk.Frame(page, bg=v.BASE)
-        self.location = tk.Frame(self.options, bg=v.BASE)
-        self.location.pack(fill='x')
-        self.entry = ttk.Entry(
-            self.location, textvariable=self.address, width=14, font=t.font(16, False, 'Consolas')
-        )
-        self.entry.pack(side='left', fill='x', expand=True)
-        self.entry.bind('<Return>', lambda _: self.start('desktop'))
-        self.entry.bind('<Escape>', lambda _: self.collapse())
-        self.direct = t.button(self.location, '连接桌面', lambda: self.start('desktop'), 'Primary.TButton')
-        notices.press_feedback(self.direct, t)
-        self.direct.pack(side='left', padx=u(8))
-        self.guest_button = t.button(self.location, '临时访问', self.guest_menu, 'Outline.TButton')
-        self.guest_button.pack(side='left', padx=(0, u(5)))
-        t.button(self.location, '收起', self.collapse, 'Ghost.TButton').pack(side='right')
-        self.settings = tk.Frame(self.options, bg=v.BASE)
-        self.settings.pack(fill='x', pady=(u(7), 0))
-        t.label(self.settings, '画面限速', 13, v.MUTED, v.BASE).pack(side='left', padx=(0, u(8)))
-        self.rate_box = ttk.Combobox(
-            self.settings,
-            textvariable=self.rate,
-            values=ALLOWED_RATES,
-            state='readonly',
-            width=6,
-            font=t.font(13, False, 'Consolas'),
-        )
-        self.rate_box.pack(side='left')
-        self.rate_box.bind('<MouseWheel>', self.home._wheel)
-        t.label(self.settings, 'kbps', 13, v.MUTED, v.BASE).pack(side='left', padx=u(6))
-        self.adapt_box = ttk.Checkbutton(
-            self.settings,
-            text='临时适配 1080p    ',
-            variable=self.adapt,
-            style='PageSwitch.TCheckbutton',
-            cursor='hand2',
-        )
-        self.adapt_box.pack(side='right')
-        t.label(self.options, '检测、连接和重试优先直连当前地址，不更改系统代理。使用虚拟局域网时请保持连接。',
-                12, v.MUTED, v.BASE, wraplength=u(475)).pack(anchor='w', pady=(u(7), 0))
-        self.feedback = tk.Frame(page, bg=v.BASE)
+        self.discovered.pack(side='right', padx=(u(4), u(12)))
+        self.scan = t.button(row, '搜索局域网', self.search, 'Ghost.TButton', 'wifi')
+        self.scan.pack(side='right')
+        self._icon_hint(self.scan, '搜索局域网')
+        self._icon_hint(self.discovered, '共享发现')
+        self._address_page()
+        self.feedback = ttk.Frame(page, style='DeviceSearch.TFrame', padding=(u(12), u(6), u(7), u(6)))
+        t.label(self.feedback, image=t.icon('info', v.MUTED, 16), bg=v.SOFT).pack(side='left', padx=(0, u(9)))
         self.cancel_button = t.button(self.feedback, '取消连接', self.cancel, 'Outline.TButton')
         self.cancel_button.pack(side='right')
         self.cancel_button.state(['disabled'])
         self.recover_button = t.button(self.feedback, '核对指纹', self.recover, 'Accent.TButton')
-        self.status = t.label(self.feedback, '', 13, v.TEXT, v.BASE, textvariable=self.note, width=1)
+        self.dismiss_feedback = tool(self.feedback, t, 'x', '关闭提示', self._dismiss_note)
+        self.dismiss_feedback.configure(style='DeviceSearch.TButton')
+        self.status = t.label(self.feedback, '', 13, v.TEXT, v.SOFT, textvariable=self.note, width=1)
         self.status.pack(side='left', fill='x', expand=True, padx=(0, u(8)))
         self.status.bind('<Configure>', lambda e: self.status.configure(wraplength=max(20, e.width)))
         self._note_trace = self.note.trace_add('write', lambda *_: self.feedback_state())
 
+    def _icon_hint(self, button, title):
+        def reveal(_event):
+            if not button.cget('text'):
+                look_editor._hint(button, title, self.t)
+        for event in ('<Enter>', '<FocusIn>'):
+            button.bind(event, reveal, add='+')
+
+    def _field(self, parent, variable, *, search=False):
+        """A real entry retains selection, IME, caret and keyboard accessibility."""
+        t, u = self.t, self.t.u
+        normal, focus, bg = (('DeviceSearch', 'DeviceFocus', v.SOFT) if search else
+                             ('DeviceField', 'DeviceFieldFocus', v.BASE))
+        field = ttk.Frame(parent, style=normal + '.TFrame', padding=(u(13), u(1), u(5), u(1)))
+        field.pack(fill='x')
+        field.columnconfigure(1, weight=1)
+        field.rowconfigure(0, minsize=u(38 if search else 42))
+        icon = t.label(field, image=t.icon('search' if search else 'monitor', v.MUTED, 16), bg=bg)
+        icon.grid(row=0, column=0, padx=(0, u(9)))
+        inner = tk.Frame(field, bg=bg)
+        inner.grid(row=0, column=1, sticky='ew')
+        entry = tk.Entry(inner, textvariable=variable, width=1, bg=bg, fg=v.INK,
+                         disabledbackground=bg, disabledforeground=v.MUTED,
+                         selectbackground=v.ACCENT, selectforeground=v.ON_ACCENT,
+                         font=t.font(14 if search else 16), insertbackground=v.ACCENT,
+                         bd=0, highlightthickness=0, relief='flat')
+        entry.pack(fill='x')
+        hint = t.label(inner, '搜索名称或地址' if search else '输入电脑的 IP 地址或主机名',
+                       13 if search else 14, v.MUTED, bg)
+        clear = tool(field, t, 'x', '清空', lambda: (variable.set(''), entry.focus_set()))
+        clear.configure(style='DeviceSearch.TButton' if search else 'ListTool.TButton')
+        clear.grid(row=0, column=2, padx=(u(2), 0))
+        for widget in (icon, hint, field):
+            widget.bind('<Button-1>', lambda _: entry.focus_set())
+        def draw(*_):
+            active = str(self.window.tk.call('focus')) == str(entry)
+            field.configure(style=(focus if active else normal) + '.TFrame')
+            if variable.get():
+                clear.grid()
+            else:
+                clear.grid_remove()
+            if active or variable.get():
+                hint.place_forget()
+            else:
+                hint.place(x=0, rely=.5, anchor='w', relwidth=1)
+        entry.bind('<FocusIn>', draw)
+        entry.bind('<FocusOut>', draw)
+        entry.field_trace = variable.trace_add('write', draw)
+        draw()
+        return entry
+
+    def _address_page(self):
+        t, u = self.t, self.t.u
+        pane = self.options = ttk.Frame(self.directory, style='Panel.TFrame', padding=u(24))
+        top = tk.Frame(pane, bg=v.PANEL)
+        top.pack(fill='x')
+        self.form_title = t.label(top, '添加电脑', 20, v.INK, v.PANEL, True)
+        self.form_title.pack(side='left')
+        back = tool(top, t, 'x', '关闭连接选项', self.collapse, panel=True)
+        back.configure(style='DeviceTool.TButton')
+        back.pack(side='right')
+        label = t.label(pane, '电脑地址', 14, v.TEXT)
+        label.pack(anchor='w')
+        self.entry = self._field(pane, self.address)
+        self.entry.bind('<Return>', lambda _: self.start('desktop'))
+        self.entry.bind('<Escape>', lambda _: self.collapse())
+        caption = t.label(pane, '优先直连，不更改系统代理。使用虚拟局域网时请保持连接。', 13, v.MUTED, width=1)
+        caption.pack(fill='x')
+        caption.bind('<Configure>', lambda e: caption.configure(wraplength=max(30, e.width)))
+        tk.Frame(pane, height=1, bg=v.LINE).pack(fill='x')
+        settings = self.settings = tk.Frame(pane, bg=v.PANEL)
+        settings.pack(fill='x')
+        t.label(settings, '画面限速', 14, v.INK).pack(side='left')
+        t.label(settings, 'kbps', 13, v.MUTED).pack(side='right', padx=(u(8), 0))
+        self.rate_box = ttk.Combobox(settings, textvariable=self.rate, values=ALLOWED_RATES,
+                                     state='readonly', style='DeviceRate.TCombobox', cursor='hand2',
+                                     width=7, font=t.font(14))
+        self.rate_box.pack(side='right')
+        self.rate_box.bind('<MouseWheel>', self.home._wheel)
+        fit = tk.Frame(pane, bg=v.PANEL)
+        fit.pack(fill='x')
+        self.adapt_box = ttk.Checkbutton(fit, variable=self.adapt, style='Switch.TCheckbutton', cursor='hand2')
+        self.adapt_box.pack(side='right')
+        fit_label = t.label(fit, '临时适配 1080p', 14, v.INK, cursor='hand2')
+        fit_label.pack(side='left')
+        fit_label.bind('<Button-1>', lambda _: self.adapt_box.invoke())
+        restore = t.label(pane, '断开后恢复电脑原有分辨率', 12, v.MUTED)
+        restore.pack(anchor='w')
+        tk.Frame(pane, height=1, bg=v.LINE).pack(fill='x')
+        bar = self.location = tk.Frame(pane, bg=v.PANEL)
+        bar.pack(fill='x')
+        # Only the white space changes. Entry, switch and button hit areas stay full-size.
+        self._short_form = None
+        self._form_spacing = ((label, (22, 9), (12, 7)), (caption, (9, 19), (6, 10)),
+                              (settings, (16, 16), (10, 9)), (restore, (5, 23), (4, 13)),
+                              (bar, (19, 0), (12, 0)))
+        self.direct = t.button(bar, '连接桌面', lambda: self.start('desktop'), 'Primary.TButton',
+                               'monitor', v.ON_ACCENT)
+        notices.press_feedback(self.direct, t)
+        self.direct.pack(side='right')
+        self.guest_button = t.button(bar, '临时访问', self.guest_menu, 'DeviceAction.TButton')
+        self.guest_button.pack(side='right', padx=(0, u(10)))
+
+    def _dismissible(self):
+        return self.note.get() and not (
+            self.job or self._owner_job or self.renewal or self.changed or self.busy_offer
+            or self.selected() in self.retries or self.recover_button.winfo_manager())
+
+    def _dismiss_note(self):
+        if self._dismissible():
+            self.note.set('')
+
     def feedback_state(self):
-        if not self.note.get() and not self.job:
+        if not self.note.get() and not (self.job or self._owner_job or self.recover_button.winfo_manager()):
             self.feedback.pack_forget()
         elif not self.feedback.winfo_manager():
-            self.feedback.pack(before=self.directory, fill='x', pady=(0, self.t.u(9)))
+            self.feedback.pack(before=self.directory, fill='x', pady=(0, self.t.u(14)))
+        if self._dismissible():
+            if not self.dismiss_feedback.winfo_manager():
+                self.dismiss_feedback.pack(side='right', before=self.status)
+        else:
+            self.dismiss_feedback.pack_forget()
 
     def _hero(self, page):
         t, u = self.t, self.t.u
-        self.hero = ttk.Frame(page, style='Hero.TFrame', padding=(u(18), u(19)))
-        self.back = t.button(self.hero, '返回设备列表', self._back_to_list, 'Quiet.TButton')
-        self.art = tk.Frame(self.hero, bg=v.SOFT, width=u(348), height=u(222))
+        self.no_result = tk.Frame(page, bg=v.BASE)
+        t.label(self.no_result, bg=v.BASE, image=t.icon('search', v.MUTED, 32)).pack(pady=(u(92), u(14)))
+        t.label(self.no_result, '没有匹配的电脑', 17, v.INK, v.BASE, True).pack()
+        t.label(self.no_result, '试试其他名称、地址或筛选条件', 13, v.MUTED, v.BASE).pack(pady=(u(7), u(16)))
+        self.reset_search = t.button(self.no_result, '清除筛选', self.reset_filter, 'Outline.TButton')
+        self.reset_search.pack()
+        self.hero = ttk.Frame(page, style='Panel.TFrame', padding=(u(25), u(23)))
+        self.hero_text = head = tk.Frame(self.hero, bg=v.PANEL)
+        head.pack(fill='x')
+        line = tk.Frame(head, bg=v.PANEL)
+        line.pack(fill='x')
+        self.back = tool(line, t, 'chevron-left', '返回设备列表', self._back_to_list, panel=True)
+        self.back.configure(style='DeviceTool.TButton')
+        self.more_button = tool(line, t, 'ellipsis', '更多操作', self.more, panel=True)
+        self.more_button.configure(style='DeviceTool.TButton')
+        self.more_button.pack(side='right')
+        self.rename_button = tool(line, t, 'pencil-line', '修改设备名称', self.rename, panel=True)
+        self.rename_button.configure(style='DeviceTool.TButton')
+        self.title = t.label(line, '', 23, v.INK, v.PANEL, True, width=1)
+        self.title.pack(side='left', fill='x', expand=True)
+        meta = tk.Frame(head, bg=v.PANEL)
+        meta.pack(fill='x', pady=(u(7), 0))
+        self.state = t.label(meta, '', 13, v.MUTED)
+        self.state.pack(side='left')
+        self.subtitle = t.label(meta, '', 13, v.MUTED, width=1)
+        self.subtitle.pack(side='left', fill='x', expand=True, padx=(u(12), 0))
+        self.art = tk.Frame(self.hero, bg=v.PANEL, width=1, height=u(256))
         self.art.pack_propagate(False)
-        self.art.pack(pady=(u(8), u(12)))
-        self.image = t.label(self.art, bg=v.SOFT)
+        self.art.pack(fill='x', pady=(u(22), u(23)))
+        self.image = t.label(self.art, bg=v.PANEL)
         self.image.configure(anchor='center')
         self.image.pack(fill='both', expand=True)
         clickable(self.art, self.edit_look)
-        self.hero_text = tk.Frame(self.hero, bg=v.SOFT)
-        self.hero_text.pack(fill='x', expand=True)
-        line = tk.Frame(self.hero_text, bg=v.SOFT)
-        line.pack(fill='x', pady=(u(11), u(7)))
-        self.rename_button = t.button(line, '改名', self.rename, 'Quiet.TButton', 'pencil-line', v.TEXT)
-        self.title = t.label(line, '', 26, v.INK, v.SOFT, True, width=1)
-        self.title.configure(anchor='center')
-        self.title.pack(side='left', fill='x', expand=True)
-        self.state = t.label(self.hero_text, '', 14, v.MUTED, v.SOFT, True)
-        self.state.pack(pady=(0, u(7)))
-        self.subtitle = t.label(self.hero_text, '', 14, v.TEXT, v.SOFT, width=1)
-        self.subtitle.configure(anchor='center')
-        self.subtitle.pack(fill='x')
-        bar = self.actions = tk.Frame(self.hero_text, bg=v.SOFT)
-        bar.pack(pady=(u(19), u(9)))
-        self.connect_button = t.button(
-            bar, '连接桌面', lambda: self.start('desktop'), 'Primary.TButton', 'monitor', v.ON_ACCENT
-        )
+        tk.Frame(self.hero, bg=v.LINE, height=1).pack(fill='x')
+        bar = self.actions = tk.Frame(self.hero, bg=v.PANEL)
+        bar.pack(fill='x', pady=(u(19), 0))
+        self.connect_button = t.button(bar, '连接桌面', lambda: self.start('desktop'),
+                                      'Primary.TButton', 'monitor', v.ON_ACCENT)
         notices.press_feedback(self.connect_button, t)
-        self.connect_button.pack(side='left')
-        self.more_button = t.button(
-            bar, '', self.more, 'Outline.TButton', image=t.icon('chevron-down', v.INK, 17)
-        )
-        self.more_button.pack(side='left', padx=(u(3), u(11)))
-        self.files_button = t.button(bar, '文件传输', lambda: self.start('files'), 'TButton', 'folder', v.INK)
-        self.files_button.pack(side='left')
-        self.find_nearby = t.button(bar, '搜索局域网', self.search, 'TButton', 'refresh-cw', v.INK)
+        self.connect_button.pack(side='right')
+        self.files_button = t.button(bar, '文件传输', lambda: self.start('files'),
+                                    'DeviceAction.TButton', 'folder', v.INK)
+        self.options_button = t.button(bar, '连接选项', lambda: self.add_address(existing=True),
+                                       'DeviceTool.TButton', 'sliders-horizontal')
+        self._icon_hint(self.options_button, '连接选项')
+        self.find_nearby = t.button(bar, '搜索局域网', self.search, 'DeviceAction.TButton', 'wifi', v.INK)
         self.hero.bind('<Configure>', lambda e: self._resize_art(e.width))
 
     def _list(self, page):
         t, u = self.t, self.t.u
+        self.find = self._field(page, self.query, search=True)
+        self.find.bind('<Escape>', lambda _: self.query.set(''))
         bar = self.list_head = tk.Frame(page, bg=v.BASE)
-        bar.pack(fill='x', pady=(0, u(6)))
-        self.count = t.label(bar, '', 14, v.TEXT, v.BASE, True)
-        self.count.pack(side='left', padx=u(8))
+        bar.pack(fill='x', pady=(u(14), u(7)))
+        self.count = t.label(bar, '', 13, v.TEXT, v.BASE, True)
+        self.count.pack(side='left', padx=u(6))
         self.filter_button = tool(bar, t, 'list-filter', '筛选设备', self.filter)
+        self.filter_button.configure(style='ListTool.TButton')
         self.filter_button.pack(side='right')
         self.check = tool(bar, t, 'refresh-cw', '刷新设备状态', self.refresh_status)
+        self.check.configure(style='ListTool.TButton')
         self.check.pack(side='right', padx=u(3))
-        search = tk.Frame(page, bg=v.BASE)
-        search.pack(fill='x', pady=(0, u(11)))
-        self.scan = t.button(search, '搜索局域网', self.search, 'Ghost.TButton', 'network')
-        self.scan.pack(side='right', padx=(u(6), 0))
-        self.prompt = t.label(search, '搜索', 13, v.MUTED, v.BASE)
-        self.prompt.pack(side='left', padx=u(6))
-        self.find = ttk.Entry(search, textvariable=self.query, width=6, font=t.font(13))
-        self.find.pack(side='left', fill='x', expand=True)
-        self.find.bind('<Escape>', lambda _: self.query.set(''))
         self.listing = tk.Frame(page, bg=v.BASE)
         self.listing.pack(fill='both', expand=True)
 
     def resize(self, width):
-        t, u = self.t, self.t.u
+        u = self.t.u
         if width <= 1:
             return
         self._directory_width = width
-        if width < u(500):
-            self.entry.pack_configure(side='top', pady=(0, u(8)))
-        else:
-            self.entry.pack_configure(side='left', pady=0)
-        self.compact = width < u(736)
+        # Minimum list, gutter and detail widths. The latter still has room for
+        # both full-size actions and the icon-only connection settings button.
+        self.compact = width < u(244) + u(26) + u(378)
+        self.discovered.configure(text='' if width < u(504) else '  共享发现')
+        self._scan_state()
         self.directory.columnconfigure(0, weight=int(self.compact),
-                                       minsize=0 if self.compact else min(u(356), max(u(270), round(width * .31))))
+                                       minsize=0 if self.compact else min(u(358), max(u(244), round(width * .32))))
         self.directory.columnconfigure(1, weight=int(not self.compact))
-        if not self.compact or not self._detail_open:
+        form = self._form is not None
+        if not self.compact or not (self._detail_open or form):
             self.list_panel.grid(row=0, column=0, sticky='new')
         else:
             self.list_panel.grid_remove()
-        if not self.compact or self._detail_open:
-            self.hero.grid(row=0, column=int(not self.compact), sticky='new',
-                           padx=(0 if self.compact else u(20), 0))
-        else:
-            self.hero.grid_remove()
-        if self.compact and self._detail_open:
-            self.back.pack(before=self.art, anchor='w')
+        if self._filter_empty and not self.compact and not form:
+            self.listing.pack_forget()
+        elif not self.listing.winfo_manager():
+            self.listing.pack(fill='both', expand=True)
+        visible = self.options if form else self.no_result if self._filter_empty else self.hero
+        for panel in (self.hero, self.options, self.no_result):
+            if panel is visible and (not self.compact or self._detail_open or form):
+                panel.grid(row=0, column=int(not self.compact), sticky='new',
+                           padx=(0 if self.compact else u(26), 0))
+            else:
+                panel.grid_remove()
+        if self.compact and self._detail_open and not form:
+            self.back.pack(side='left', before=self.title, padx=(0, u(6)))
         else:
             self.back.pack_forget()
+        for row in self.rows.values():
+            if self.compact:
+                row.quick.grid()
+            else:
+                row.quick.grid_remove()
+        self.fit_picture()
+
+    def _scan_state(self):
+        icon_only = 0 < self._directory_width < self.t.u(504)
+        label = '  搜索中…' if self.searching else '  搜索局域网'
+        self.scan.configure(text='' if icon_only else label)
+        self.find_nearby.configure(text=label)
+        for button in (self.scan, self.find_nearby):
+            button.state(['disabled' if self.searching else '!disabled'])
+
+    def fit_picture(self):
+        if self.options.winfo_manager():
+            height = self.home.canvas.winfo_height()
+            u = self.t.u
+            short = isinstance(height, int) and height < u(568)
+            if self._short_form != short:
+                self._short_form = short
+                self.options.configure(padding=(u(22 if short else 24), u(16 if short else 24)))
+                for widget, regular, compact in self._form_spacing:
+                    above, below = compact if short else regular
+                    widget.pack_configure(pady=(u(above), u(below)))
+        if self.hero.winfo_manager():
+            self._resize_art(self.hero.winfo_width())
 
     def _resize_art(self, width):
         if width < 2 or not hasattr(self, 'selected_look'):
             return
         u = self.t.u
-        if width < u(350):
-            self.files_button.configure(text='文件传输', image='')
-        else:
-            self.files_button.configure(text='  文件传输', image=self.t.icon('folder', v.INK, 17))
-        w = min(u(328), max(u(100), width - u(86)))
-        h = round(w * .58)
-        self.art.config(width=w, height=h)
-        artwork(self.image, self.selected_look, w, h)
+        # Fit the art to the viewport, independent of the number of saved computers.
+        height = self.home.canvas.winfo_height()
+        extra = sum(part.winfo_reqheight() + u(10) for part in (self.feedback, self.tab_row)
+                    if part.winfo_manager())
+        room = height - u(328) - extra if isinstance(height, int) else u(275)
+        h = max(u(118), min(u(356), round(width * .51), room))
+        w = max(u(100), min(u(454), width - u(94)))
+        spec = (self.selected_look, w, h, width < u(452))
+        if self._picture_slot == spec:
+            return
+        self._picture_slot = spec
+        self.options_button.configure(text='' if spec[-1] else '  连接选项')
+        self.art.configure(height=h)
+        artwork(self.image, self.selected_look, w, h-u(22))
 
     def _back_to_list(self):
         self._detail_open = False
         self.resize(self._directory_width)
         self.home.canvas.yview_moveto(0)
 
-    def add_address(self):
-        if self.job:
+    def add_address(self, *, existing=False):
+        if self.job or self._owner_job:
             self.note.set('请先取消正在进行的连接')
             return
-        self.options.pack(before=self.directory, fill='x', pady=(0, self.t.u(14)))
+        if self._form is not None:
+            self.entry.focus_set()
+            return
+        self._form = (self.address.get(), self._detail_open, self.rate.get(), self.adapt.get())
+        self.form_title.configure(text='连接选项' if existing else '添加电脑')
+        if not existing:
+            self.address.set('')
+        self.resize(self._directory_width)
         self.entry.focus_set()
         self.entry.selection_range(0, 'end')
         self.home.canvas.yview_moveto(0)
 
-    def collapse(self):
-        self.options.pack_forget()
+    def collapse(self, *, keep=False):
+        previous, self._form = self._form, None
+        if previous is None:
+            return
+        if not keep:
+            address, self._detail_open, rate, adapt = previous
+            if self.address.get() != address:
+                self.address.set(address)
+            self.rate.set(rate)
+            self.adapt.set(adapt)
+            if self.query.get().strip() or self.ip_filter != '全部':
+                self.render_list()
+        self.resize(self._directory_width)
         self.add.focus_set()
 
     def show(self):
@@ -345,6 +497,8 @@ class Devices(session_tabs.SessionNavigation, Hub):
         if self.job and self.job.peer.address != ip:
             self.note.set('请先取消正在进行的连接')
             return
+        if self._form is not None:
+            self.collapse()
         if self.address.get() != ip:
             self.address.set(ip)
         if detail:
@@ -527,7 +681,7 @@ class Devices(session_tabs.SessionNavigation, Hub):
             ('切换到现有桌面' if active else '显示与控制', lambda: self.start('desktop')),
             ('仅显示', None if active else lambda: self.start('desktop', control=False)),
             ('临时访问…', None if active else lambda: self.guest_menu(anchor or self.more_button)),
-            ('连接选项', self.add_address),
+            ('连接选项', lambda: self.add_address(existing=True)),
             ('画面', self.edit_picture if verified_key(pin) else None),
             ('修改设备名称', self.rename if verified_key(pin) else None),
             ('本地备注与外观', self.edit_look if verified_key(pin) else None),
@@ -541,10 +695,16 @@ class Devices(session_tabs.SessionNavigation, Hub):
             options.insert(1, ('当前仅查看，需断开后重新连接才能控制', None))
         menu_at(anchor or self.more_button, [(name, guarded(action)) for name, action in options])
 
+    def reset_filter(self):
+        self.ip_filter = '全部'
+        self.filter_button.configure(style='ListTool.TButton')
+        self.query.set('')
+        self.find.focus_set()
+
     def filter(self):
         def set_filter(name):
             self.ip_filter = name
-            self.filter_button.configure(style='Ghost.TButton' if name == '全部' else 'Selected.TButton')
+            self.filter_button.configure(style='ListTool.TButton' if name == '全部' else 'Selected.TButton')
             self.render_list()
 
         menu_at(
@@ -561,15 +721,16 @@ class Devices(session_tabs.SessionNavigation, Hub):
 
     def update_selection(self):
         ip = self.selected()
+        self.feedback_state()
         key, detected, self.selected_look, caption, state = self.details(ip)
         has = bool(ip)
         if has:
             self._paint_status((ip,))
         else:
-            notices.status(self.state, '从这里开始', v.MUTED)
+            notices.status(self.state, '', v.MUTED)
         self.title.config(text=self.device_label(ip) if has else '连接另一台电脑')
         if key:
-            self.rename_button.pack(side='right')
+            self.rename_button.pack(side='right', padx=(0, self.t.u(4)))
             self.rename_button.state(['disabled' if self.job else '!disabled'])
         else:
             self.rename_button.pack_forget()
@@ -577,7 +738,9 @@ class Devices(session_tabs.SessionNavigation, Hub):
         note = self.prefs.label(key)
         seen = self.prefs.devices.get(key, {}).get('seen', '') if key else ''
         details = dict.fromkeys(s for s in (model, note, '上次连接 ' + seen if seen else '') if s and s != caption)
-        self.subtitle.config(text='    ·    '.join(details) if has else '搜索局域网，或输入电脑的 IP 地址。')
+        self.subtitle.config(text='   ·   '.join(details) if has else '在对方电脑上打开「共享本机」，再搜索或输入地址')
+        self.subtitle.pack_configure(padx=(self.t.u(12) if has else 0, 0))
+        self.image.configure(cursor='hand2' if key else 'arrow')
         self.connect_button.config(
             text='  ' + ('切换到桌面' if ip in self.viewers else '连接桌面' if has else '输入地址'),
             image=self.t.icon('monitor' if has else 'plus', v.ON_ACCENT, 17),
@@ -585,13 +748,16 @@ class Devices(session_tabs.SessionNavigation, Hub):
         if has:
             self.find_nearby.pack_forget()
             if not self.more_button.winfo_manager():
-                self.more_button.pack(side='left', padx=(self.t.u(3), self.t.u(11)))
-                self.files_button.pack(side='left')
+                self.more_button.pack(side='right', before=self.title)
+            if not self.files_button.winfo_manager():
+                self.files_button.pack(side='right', padx=(0, self.t.u(10)))
+                self.options_button.pack(side='left')
         else:
             self.more_button.pack_forget()
             self.files_button.pack_forget()
-            self.find_nearby.pack(side='left', padx=self.t.u(9))
-        for control in (self.more_button, self.files_button):
+            self.options_button.pack_forget()
+            self.find_nearby.pack(side='right', padx=(0, self.t.u(10)))
+        for control in (self.more_button, self.files_button, self.options_button):
             control.state(['!disabled' if has and not self.job and not self._owner_job else 'disabled'])
         self.connect_button.state(['disabled' if self.job or self._owner_job else '!disabled'])
         self.cancel_button.state(['!disabled' if self.job or self._owner_job or ip in self.retries else 'disabled'])
@@ -602,24 +768,32 @@ class Devices(session_tabs.SessionNavigation, Hub):
             self.cancel_button.pack_forget()
         self._resize_art(self.hero.winfo_width())
         for address, row in self.rows.items():
+            row.quick.state(['disabled' if self.job or self._owner_job else '!disabled'])
+            row.quick.configure(text='切换' if address in self.viewers else '连接')
             selected = ip == address
             if row.selected == selected:
                 continue
             row.selected = selected
-            row.option.configure(style='Quiet.TButton' if selected else 'Ghost.TButton')
-            target = v.TINT if selected else v.BASE
-            old = row.cget('bg')
-            def paint(p, frame=row, start=old, end=target, active=selected):
-                bg = notices.mix(start, end, p)
-                frame.configure(bg=bg)
-                frame.stripe.configure(bg=v.ACCENT if active else bg)
-                for child in frame.winfo_children():
-                    if isinstance(child, tk.Label):
-                        child.configure(bg=bg)
-            notices.animate(row, 140, paint)
+            self._row_style(row)
+
+    @staticmethod
+    def _row_style(row, hover=False):
+        if row.selected:
+            style, bg, cmd = 'DeviceRow.TFrame', v.ACTIVE, 'DeviceRow.TButton'
+        elif hover:
+            style, bg, cmd = 'DeviceHover.TFrame', v.HOVER, 'DeviceHover.TButton'
+        else:
+            style, bg, cmd = 'Plain.TFrame', v.BASE, 'ListTool.TButton'
+        row.configure(style=style)
+        row.option.configure(style=cmd)
+        row.quick.configure(style=cmd)
+        for child in row.winfo_children():
+            if isinstance(child, tk.Label):
+                child.configure(bg=bg)
 
     def start(self, mode, **kw):
-        if not kw.get('file_address') and not self.selected() and not self.address.get().strip():
+        if (self._form is None and not kw.get('file_address') and not self.selected()
+                and not self.address.get().strip()):
             self.add_address()
             return
         if self.closed or self.job:
@@ -628,7 +802,7 @@ class Devices(session_tabs.SessionNavigation, Hub):
             self.home.files.requested_from = 'files' if kw.get('file_address') else 'devices'
         super().start(mode, **kw)
         if self.job:
-            self.collapse()
+            self.collapse(keep=True)
             self.note.set(self.progress_text(self.job))
             if self._connecting is not None:
                 self._connecting.stop.focus_set()
@@ -663,6 +837,8 @@ class Devices(session_tabs.SessionNavigation, Hub):
         self.names.close()
         self.address.trace_remove('write', self._address_trace)
         self.query.trace_remove('write', self._query_trace)
+        self.query.trace_remove('write', self.find.field_trace)
+        self.address.trace_remove('write', self.entry.field_trace)
         self.note.trace_remove('write', self._note_trace)
         if self.auto_discover:
             self.window.after_cancel(self.auto_discover)
@@ -711,6 +887,7 @@ class Devices(session_tabs.SessionNavigation, Hub):
             self.refresh()
 
     def refresh(self):
+        self._scan_state()
         try:
             self.known = pc_pairing.read_map(self.book)
         except (ValueError, OSError) as exc:
@@ -749,6 +926,19 @@ class Devices(session_tabs.SessionNavigation, Hub):
             items.append((address, look, self.device_label(address)))
         caption = '全部设备' if self.ip_filter == '全部' else '已配对' if self.ip_filter == '已保存' else self.ip_filter
         self.count.config(text=f'{caption}  {len(items)}')
+        # Never offer a primary action for a computer hidden by a search. Editing
+        # and pending connections must retain their original target.
+        if (items and (needle or self.ip_filter != '全部') and self._form is None
+                and not (self.job or self._owner_job or self.renewal or self.changed or self.busy_offer)
+                and not any(item[0] == ip for item in items)):
+            ip = items[0][0]
+            self.address.set(ip)
+        empty = bool(addresses and not items)
+        if self._filter_empty != empty:
+            self._filter_empty = empty
+            if empty:
+                self._detail_open = False
+            self.resize(self._directory_width)
         self._presence_changed()
         spec = v.MODE, items, bool(addresses)
         if self._row_spec == spec:
@@ -760,28 +950,34 @@ class Devices(session_tabs.SessionNavigation, Hub):
         self.rows = {}
         for address, look, name in items:
             selected = ip == address
-            bg = v.TINT if selected else v.BASE
-            frame = tk.Frame(self.listing, bg=bg, height=u(75), width=1)
+            bg = v.ACTIVE if selected else v.BASE
+            frame = ttk.Frame(self.listing, style='DeviceRow.TFrame' if selected else 'Plain.TFrame',
+                              height=u(75), width=1)
             frame.pack(fill='x', pady=u(2))
             frame.grid_propagate(False)
             frame.columnconfigure(2, weight=1)
             frame.rowconfigure((0, 1), weight=1)
             frame.selected = selected
             self.rows[address] = frame
-            frame.stripe = tk.Frame(frame, width=u(3), height=u(28), bg=v.ACCENT if selected else bg)
-            frame.stripe.grid(row=0, column=0, rowspan=2)
             art = t.label(frame, bg=bg)
             art.configure(anchor='center')
             artwork(art, look, u(50), u(39), small=True)
-            art.grid(row=0, column=1, rowspan=2, padx=u(11), sticky='nsew')
+            art.grid(row=0, column=1, rowspan=2, padx=u(11), sticky='ew')
             t.label(frame, name, 15, v.INK, bg, True, width=1).grid(
                 row=0, column=2, sticky='sew', pady=(u(11), u(2)))
             frame.status = t.label(frame, '', 13, v.MUTED, bg, width=1)
             frame.status.grid(row=1, column=2, sticky='new', pady=(u(2), u(11)))
+            frame.quick = t.button(frame, '切换' if address in self.viewers else '连接',
+                                   lambda a=address: self._open_address(a), 'ListTool.TButton')
+            frame.quick.grid(row=0, column=3, rowspan=2, padx=(0, u(7)))
+            if not self.compact:
+                frame.quick.grid_remove()
             option = frame.option = tool(frame, t, 'ellipsis', '设备操作', lambda: None)
-            option.configure(command=lambda b=option, a=address: self.more(b, a),
-                             style='Quiet.TButton' if selected else 'Ghost.TButton')
-            option.grid(row=0, column=3, rowspan=2, padx=(0, u(6)))
+            option.configure(command=lambda b=option, a=address: self.more(b, a))
+            self._row_style(frame)
+            frame.bind('<Enter>', lambda e, r=frame: self._row_style(r, True))
+            frame.bind('<Leave>', lambda e, r=frame: self._row_style(r))
+            option.grid(row=0, column=4, rowspan=2, padx=(0, u(6)))
             clickable(frame, lambda a=address: self.choose(a), lambda a=address: self._open_address(a))
             frame.bind('<Return>', lambda _, a=address: self._open_address(a))
         self._paint_status(self.rows)
@@ -790,13 +986,9 @@ class Devices(session_tabs.SessionNavigation, Hub):
                             15, v.TEXT, v.BASE)
             empty.pack(pady=(u(26), u(10)))
             if addresses:
-                def reset():
-                    self.ip_filter = '全部'
-                    self.filter_button.configure(style='Ghost.TButton')
-                    self.query.set('')
-                t.button(self.listing, '清除筛选', reset, 'Outline.TButton', 'x').pack()
+                t.button(self.listing, '清除筛选', self.reset_filter, 'Outline.TButton', 'x').pack()
             else:
-                t.label(self.listing, '在另一台电脑打开「共享本机」，连接成功后会显示在这里。',
+                t.label(self.listing, '配对后就能从这里快速连接',
                         13, v.MUTED, v.BASE, wraplength=u(235)).pack()
 
     def _open_address(self, ip):
@@ -811,3 +1003,4 @@ class Devices(session_tabs.SessionNavigation, Hub):
                 self.window.after_cancel(self.auto_discover)
                 self.auto_discover = None
             super().search()
+            self._scan_state()

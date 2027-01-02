@@ -37,7 +37,7 @@ LOGIN_FEATURES = frozenset(('login-v1', 'input', 'input-v1', 'display-pause-v1')
 LOGIN_INPUTS = frozenset(('key', 'button', 'move', 'move_abs', 'wheel', 'pointer_button', 'pointer_wheel'))
 CONTROL_FEATURES = frozenset(('input', 'input-v1', 'display-mode', 'viewport', 'clipboard-v1', 'ime-caret-v1',
                               'clipboard-text-read-v1', 'clipboard-runs-v1', 'clipboard-input-v1',
-                              pc_pairing.CLIPBOARD_SYNC,
+                              pc_pairing.CLIPBOARD_SYNC, pc_pairing.MICROPHONE,
                               pc_keymap.EXTENDED_MAC, pc_keymap.REGIONAL_MAC))
 
 
@@ -248,6 +248,10 @@ class ReceiverFeatures:
             self.features = frozenset(features)
         else:
             self.features = None
+        # A sign-in offer must never fall back to an ordinary desktop.
+        self.login = 'login-v1' in (self.features or ())
+        if self.login and self.platform != 'windows':
+            raise PeerError('当前版本不支持此设备的登录界面')
         self.split = ready.get('codec') == 'adaptive-v4'
         if self.split:
             if self.platform not in ('windows', 'macos'):
@@ -255,12 +259,13 @@ class ReceiverFeatures:
             self.features = self.features or frozenset()
             if not {'input', 'input-v1'} <= self.features:
                 self.features = self.features.difference(CONTROL_FEATURES)
-        self.login = self.platform == 'windows' and 'login-v1' in (self.features or ())
         if self.login:
             # A contradictory ready must never enable restart or a side channel at sign-in.
             self.features = self.features.intersection(LOGIN_FEATURES)
         elif self.features and self.platform != 'windows':
-            self.features = self.features.difference(('login-v1', 'restart-v1'))
+            self.features = self.features.difference(('restart-v1',))
+        if not self.split and self.features:
+            self.features = self.features.difference((pc_pairing.MICROPHONE,))
         if self.features and pc_pairing.CLIPBOARD_SYNC in self.features:
             if ready.get('codec') != 'adaptive-v4' or not {'input', 'input-v1', 'clipboard-v1'} <= self.features:
                 self.features = self.features.difference((pc_pairing.CLIPBOARD_SYNC,))
@@ -654,7 +659,7 @@ class Desktop:
         self.device_hints = device_hints
         self.dict_tiles = False
         self.split_input = False
-        self._sync_parent = self._painted_generation = None
+        self._sync_parent = self._mic_parent = self._painted_generation = None
         self._paste_epoch = self._paste_queued = 0
         self._restart_queued = False
         self._restart_submitted = False
@@ -859,6 +864,17 @@ class Desktop:
     def input_generation(self):
         with self._lock:
             return self._generation
+
+    def mic_session(self, generation):
+        """A foreground, painted PC desktop with a live independent input channel."""
+        with self._lock:
+            if (generation == self._generation == self._painted_generation and self._mic_parent
+                    and self.ack_on_paint and self.split_input and not self._opening and not self._suspended()
+                    and not self._local_stop.is_set() and not self.waiting_for_frame
+                    and not self.peer.cancelled.is_set() and not self.peer.temporary and not self.peer.visit
+                    and self.peer.fingerprint and self.peer.public_id and self.peer.input_peer is not None
+                    and not self.peer.input_peer.cancelled.is_set() and self.receiver.supports(pc_pairing.MICROPHONE)):
+                return self._mic_parent
 
     def sync_session(self, generation):
         """Only the acknowledged foreground presentation owns a clipboard side link."""
@@ -1525,6 +1541,8 @@ class Desktop:
                                                     name='Handy desktop input', daemon=True)
                     input_worker.start()
                     self.split_input = True
+                    if split and control and self.receiver.supports(pc_pairing.MICROPHONE):
+                        self._mic_parent = channel.nonce
                     if split and self.receiver.supports(pc_pairing.CLIPBOARD_SYNC):
                         self._sync_parent = channel.nonce
                 self._opening = False

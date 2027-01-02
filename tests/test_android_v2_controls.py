@@ -8,15 +8,15 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 PATCH = (ROOT / "patches" / "android.patch").read_text("utf-8")
-PAGES = (5, 5, 8, 6, 4, 5, 5, 8, 4, 4, 5, 9, 4, 5, 5, 8, 7, 8, 9, 6, 4, 5, 4, 8, 5, 20, 9)
+PAGES = (5, 5, 8, 6, 4, 5, 5, 8, 4, 4, 5, 9, 4, 5, 5, 8, 7, 8, 11, 6, 4, 5, 7, 8, 5, 20, 9)
 
 
 def test_each_apple_control_has_a_review_and_a_stable_address():
     audit = json.loads((ROOT / "docs/collaboration/android-v2-controls.json").read_text("utf-8"))
-    assert audit["reference"]["sha256"] == "b7a26055a17e8168c7fb8caa0c76bebe57407db4bae7ce0a0ecec95589e9276a"
-    assert audit["reference"]["build"] == 101
-    assert audit["reference"]["revision"] == "9035715d1d8cef23dfe3f0ae12896649e6faf0d0"
-    assert audit["reference"]["mobileSource"] == "155522780597df095a87d4d2862a7e16e4f2041a"
+    assert audit["reference"]["sha256"] == "e914835b21c35668a124e0113a964c21d5ace783d4e9c18cf15ab7197566fe76"
+    assert audit["reference"]["build"] == 105
+    assert audit["reference"]["revision"] == "b304b83e1116f1545973fdf77c243552da8a40ea"
+    assert audit["reference"]["mobileSource"] == "1613e917aa9843216c27552f31c1df0add2be10a"
     assert f'versionName "{audit["android"]}"' in PATCH
     pages = [(f"M{i:02}", count) for i, count in enumerate(PAGES, start=1)]
     assert [(p["page"], p["items"]) for p in audit["pages"]] == pages
@@ -65,17 +65,21 @@ def test_each_apple_control_has_a_review_and_a_stable_address():
     assert "拖动排序" in by_id["M19", 3]["evidence"]
     assert "440 dp" in by_id["M19", 1]["evidence"]
     assert "完整键位" in by_id["M19", 3]["evidence"]
-    assert "160 dp" in by_id["M19", 4]["evidence"]
+    assert "226 dp" in by_id["M19", 4]["evidence"]
+    assert "全部添加" in by_id["M19", 10]["control"]
+    assert "图标" in by_id["M19", 11]["control"]
+    assert "重新" in by_id["M23", 5]["evidence"] or "再次" in by_id["M23", 5]["evidence"]
+    assert "44 dp" in by_id["M26", 4]["evidence"]
     assert "40 个 UTF-16" in by_id["M19", 6]["evidence"]
     assert "保存顺序" in by_id["M16", 2]["evidence"]
     assert "Mac 只保留视口" in by_id["M27", 8]["evidence"]
-    assert "2 秒" in by_id["M27", 8]["evidence"]
+    assert all(delay in by_id["M27", 8]["evidence"] for delay in ("3 秒", "15 秒"))
     assert "名称 · 序号" in by_id["M01", 2]["evidence"]
     assert "120 秒" in by_id["M02", 3]["evidence"]
     assert "双向滚动位置" in by_id["M16", 4]["evidence"]
     assert "从读屏隐藏" in by_id["M17", 7]["evidence"]
     assert "OfficeStill.dropPixels" in PATCH and "presence.covered(windowCovered)" in PATCH
-    assert "foreground.removeCallbacksAndMessages(focusTimer)" in PATCH
+    assert "focusTimer" not in PATCH and "pauseInBackground(session)" in PATCH
     assert "首帧前" in by_id["M27", 9]["evidence"]
     assert by_id["M27", 9]["control"] == "恢复失败、返回"
     for page, first, last, exceptions in [("M26", 13, 20, {17, 19}), ("M27", 1, 9, {4})]:
@@ -156,6 +160,27 @@ def test_every_action_points_to_real_vector_artwork():
             assert len(points) == 6
             x1, y1, x2, y2, x3, y3 = points
             assert 0 < x1 < x2 < x3 < 24 and 16 < y1 == y3 < y2 < 24
+
+
+def test_mobile_artwork_matches_the_apple_svg_including_the_hollow_v():
+    svg = ET.parse(ROOT / "docs/collaboration/handy-design-v2-icons.svg")
+    symbols = {node.attrib["id"]: node for node in svg.findall(".//{*}symbol")}
+    assert len(symbols) == 20
+    android = "{http://schemas.android.com/apk/res/android}"
+    for name, symbol in symbols.items():
+        key = re.sub("[A-Z]", lambda m: "_" + m[0].lower(), name)
+        marker = f"+++ b/app/src/main/res/drawable/handy102_{key}.xml\n"
+        assert PATCH.count(marker) == 1, name
+        part = PATCH.split(marker, 1)[1].split("\ndiff --git ", 1)[0]
+        icon = ET.fromstring("\n".join(line[1:] for line in part.splitlines() if line.startswith("+")))
+        assert icon.attrib[android + "viewportWidth"] == icon.attrib[android + "viewportHeight"] == "24"
+        actual = [path.attrib[android + "pathData"] for path in icon.iter("path")]
+        expected = [path.attrib["d"] for path in symbol.iterfind(".//{*}path")]
+        assert actual == expected and len(actual) >= 1, name
+        if name == "virtualKeyboard":
+            cut = list(icon.iter("path"))[-1]
+            assert cut.attrib[android + "fillType"] == "evenOdd"
+            assert actual[-1].count("M") == 2
 
 
 def test_v2_keyboard_srgb_including_dark_monochrome():

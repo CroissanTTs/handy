@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw, ImageTk
 
 from windows import pc_clipboard, pc_keymap, pc_pairing, pc_picture, pc_sync_link
 from windows.office_budget import ALLOWED_RATES
-from windows.pc_client import Peer
+from windows.pc_client import Peer, PeerError
 from windows.pc_controls import Controls, WindowMessages, fallback_key_data, fit, map_point
 from windows.pc_desktop import scale_canvas, update_box
 from windows.pc_ime import CaretAnchor
@@ -158,7 +158,10 @@ class Viewer:
     _surface_revision = 0
     _return_generation = _return_clipboard = None
     _clipboard_sequence = _sync_link = None
-    _sync_warning = None
+    _sync_warning = _paste_warning = None
+    _mic = _mic_badge = _mic_label = None
+    _mic_retry = False
+    _clear_paste_warning = False
     ime_anchor = None
     _binding = _last_presented = _still = _recovery = None
     _next_preview_check = 0
@@ -366,6 +369,9 @@ class Viewer:
         self.window.update_idletasks()
         self.install_native()
         self.window.bind('<Escape>', self.escape_immersive, add='+')
+        if features.supports(pc_pairing.MICROPHONE):
+            self.window.bind('<FocusOut>', self.mic_focus_out, add='+')
+            self.window.bind('<Unmap>', self.mic_focus_out, add='+')
         if features.supports('restart-v1'):
             self.window.bind('<FocusOut>', self.restart_focus_out, add='+')
         if self.tab_bar is not None or self.pause_supported:
@@ -673,6 +679,7 @@ class Viewer:
         if active and not self._revalidate_recovery():
             return
         if not active:
+            self.stop_mic()
             self.remember_window()
         self.foreground = active
         if not active:
@@ -764,6 +771,11 @@ class Viewer:
     def computer_menu(self):
         menu = self.computers
         menu.delete(0, 'end')
+        if self._mic is not None or self.can_use_mic():
+            title = ('静音' if self._mic.live.is_set() else '取消开启麦克风') if self._mic else (
+                '重试麦克风' if self._mic_retry else '开启麦克风')
+            menu.add_command(label=title, command=self.toggle_mic)
+            menu.add_separator()
         menu.add_command(label='连接其他电脑…', command=self.hub.show)
         if self.tab_bar is None:
             menu.add_command(label='并排显示', command=self.hub.tile,
@@ -775,6 +787,67 @@ class Viewer:
                              command=lambda v=viewer: self.hub.switch(v),
                              state='disabled' if here else 'normal')
         pc_login_view.add_restart(self, menu)
+
+    def can_use_mic(self):
+        return (self.desktop.receiver.supports(pc_pairing.MICROPHONE) is True and not self.login
+                and not self.temporary and self.foreground and self.interactive and self.current()
+                and not self.frame_wait and not self.resume_wait and self._recovery is None
+                and self.desktop.mic_session(self.desktop.input_generation) is not None)
+
+    def mic_focus_out(self, event):
+        if event.widget is self.window:
+            self.stop_mic()
+
+    def stop_mic(self):
+        sender, self._mic = self._mic, None
+        if sender is not None:
+            sender.stop()
+        if self._mic_badge is not None and self._mic_label is not None:
+            self._mic_badge.place_forget()
+            self._mic_label = None
+
+    def toggle_mic(self):
+        from windows import pc_mic
+        if self._mic is not None:
+            self.stop_mic()
+            self.note.set('麦克风已静音')
+            return
+        if not self.can_use_mic():
+            return
+        try:
+            sender = pc_mic.Sender(self.desktop, pc_mic.foreground_check(self.window))
+            sender.start()
+        except (OSError, ValueError, RuntimeError, PeerError) as exc:
+            self.note.set(str(exc) if isinstance(exc, ValueError) else '无法开启麦克风，请重新连接后再试')
+            self._mic_retry = True
+            return
+        self._mic, self._mic_retry = sender, False
+        self.hide_focus_tip()
+        self.poll_mic()
+
+    def poll_mic(self):
+        sender = self._mic
+        if sender is None:
+            return
+        if sender.done.is_set() or not self.can_use_mic():
+            self.stop_mic()
+            self._mic_retry = bool(sender.error)
+            if self._mic_retry:
+                self.note.set(sender.error)
+            return
+        label = sender.live.is_set(), self.display_name, self.chrome_height if self.chrome_visible else 0
+        if self._mic_label == label:
+            return
+        live, target, dy = self._mic_label = label
+        if len(target) > 18:
+            target = target[:9] + '…' + target[-7:]
+        theme = self.toolbar.theme
+        if self._mic_badge is None:
+            self._mic_badge = theme.button(self.canvas, '', self.toggle_mic, 'Primary.TButton',
+                                           'mic', v.ON_ACCENT, takefocus=False)
+        self._mic_badge.configure(text='  ' + target + ('  ·  静音' if live else '  ·  正在开启，取消'))
+        self._mic_badge.place(relx=.5, y=dy+theme.u(12), anchor='n')
+        self._mic_badge.lift()
 
     def restart_focus_out(self, event):
         if event.widget is self.window:
@@ -823,7 +896,7 @@ class Viewer:
 
     def show_focus_tip(self):
         self.hide_focus_tip()
-        if self._recovery is not None:
+        if self._recovery is not None or self._mic is not None:
             return
         if self.focus_tip is None:
             self.focus_tip = self.toolbar.theme.label(
@@ -1256,7 +1329,18 @@ class Viewer:
         if link is not None:
             link.close()
 
+    def _sync_paste(self, link):
+        # Never enter Tk from a native key dispatch. Retire any old warning
+        # in the ordinary UI loop, without swallowing a more recent status.
+        self._clear_paste_warning = True
+        return link.paste()
+
     def poll_sync(self):
+        if self._clear_paste_warning:
+            self._clear_paste_warning = False
+            if self._paste_warning and self.note.get() == self._paste_warning:
+                self.note.set('')
+            self._paste_warning = None
         if (not self.cross_keys or not self.desktop.receiver.supports(pc_pairing.CLIPBOARD_SYNC)
                 or self.temporary or not self.current() or not self.foreground or not self.interactive
                 or not self.engaged or self.clip_job or not self.native.enabled or self.resume_wait
@@ -1295,8 +1379,14 @@ class Viewer:
                 self.note.set('自动同步已恢复  ·  仅同步新复制的纯文字')
             self._sync_warning = None
         if link.ready.is_set() and link.model.refused.is_set():
-            link.model.refused.clear()
-            self.note.set('未发送本次粘贴  ·  请重新复制纯文字，或选择「远端粘贴」')
+            reason = link.model.take_refusal()
+            if reason:
+                self._paste_warning = {
+                    'local': '本机内容无法同步  ·  请复制纯文字，或选择「剪贴板 → 远端粘贴」',
+                    'conflict': '远端剪贴板已变化  ·  本次未粘贴，请确认后再按粘贴',
+                    'failed': '远端写入失败  ·  本次未粘贴，请重新复制后再试',
+                }[reason]
+                self.note.set(self._paste_warning)
         guard = link.take_paste()
         if guard is not None:
             # This belongs to one explicit press waiting on the matching change.
@@ -1358,7 +1448,7 @@ class Viewer:
             if self.desktop.receiver.supports(pc_pairing.CLIPBOARD_SYNC) and not self.temporary:
                 # Preserve physical modifier ownership across repeated C/V.
                 # Consume only V awaiting its write. Its unpaired up is ignored.
-                if action == 86 and self._sync_link and not self._sync_link.paste():
+                if action == 86 and self._sync_link and not self._sync_paste(self._sync_link):
                     return
             else:
                 revision = pc_clipboard.sequence()
@@ -1411,7 +1501,7 @@ class Viewer:
         if self.desktop.receiver.supports(pc_pairing.CLIPBOARD_SYNC) and not self.temporary:
             # Sync is independent of key presses, including copies from menus.
             link = self._sync_link
-            if action == 67 or link is None or link.paste():
+            if action == 67 or link is None or self._sync_paste(link):
                 self.chord((self.controls.shortcut_modifier, action))
             return
         revision = pc_clipboard.sequence()
@@ -1740,6 +1830,8 @@ class Viewer:
             self.cursor()
             self._set_preview(True)  # A split-input fence can clear after the frame ACK.
         self.wait_for_display()
+        if self._mic is not None:
+            self.poll_mic()
         self.poll_sync()
         self.dispatch_win_shortcuts()
         while not self.events.empty():
@@ -1810,6 +1902,7 @@ class Viewer:
         if self.closed:
             return
         self.closed = True
+        self.stop_mic()
         self._set_preview()
         self._restart_pending = None
         if self._restart_prompt is not None:

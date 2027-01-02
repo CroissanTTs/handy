@@ -154,6 +154,14 @@ def test_reused_runtime_skips_stale_assets_and_private_state(tmp_path):
 
 def test_reviewed_source_list_matches_product_inputs():
     wanted = set(release.source_paths(release.ROOT, release.BUILD))
+    assert {'docs/release-0.15.0-rc.45.md', 'docs/release-android-0.15.0-rc.45.md',
+            'docs/collaboration/windows-apple-105.md', 'tests/test_device_workspace.py',
+            'windows/pc_mic.py', 'windows/pc_mic_host.py', 'windows/pc_mic_wire.py',
+            'tests/test_pc_mic_ui.py', 'tests/test_pc_mic_session.py', 'tests/test_pc_mic_sender.py',
+            'tests/test_pc_mic_wire.py', 'tests/java/OfficeMicTest.java', 'tests/test_android_mic.py',
+            'docs/collaboration/windows-apple-android-rc45.md',
+            'docs/collaboration/handy-design-v2-icons.svg', 'tests/android/tablet/Apple105Test.java',
+            'docs/protocol/mic-opus-v1.json', 'docs/protocol/mic-opus-windows-v1.json'} <= wanted
     assert {'scripts/check_mobile_key_parity.py', 'docs/release-0.15.0-rc.43.md',
             'docs/release-0.15.0-rc.44.md', 'windows/viewer_bar.py',
             'tests/test_pc_window_layout.py', 'tests/pc_controller_smoke.py',
@@ -349,10 +357,10 @@ def test_names_and_transport_compatibility():
     assert release.EXECUTABLE in intro
     assert release.product_name(release.BUILD, True)+'.zip' in intro
     assert release.android_filename(release.BUILD) in intro
-    assert release.BUILD == '0.15.0-rc.44'
-    assert release.ANDROID_BUILD == '0.15.0-rc.43'
-    assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.44'
-    assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.44'
+    assert release.BUILD == '0.15.0-rc.45'
+    assert release.ANDROID_BUILD == '0.15.0-rc.45'
+    assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.45'
+    assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.45'
     with pytest.raises(TypeError):
         release.package(pc=True)
     for path in ('windows/start.cmd', 'windows/rtsp-10s-baseline.cmd', 'windows/rtsp-60s-test.cmd',

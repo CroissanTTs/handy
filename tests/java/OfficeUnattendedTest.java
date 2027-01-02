@@ -86,6 +86,7 @@ public final class OfficeUnattendedTest implements OfficeConnection.Listener {
             }
             boolean login=mode.endsWith("Login");
             check(session.isWindowsLogin()==login);
+            if(mode.contains("Matrix")&&!login)check(session.canUseFiles()&&session.canUseInput());
             if(login) {
                 denied();
                 check(!session.canUseFiles()&&!session.canOutput()&&!session.canSync()&&!session.canPasteLocal());

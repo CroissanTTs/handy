@@ -37,9 +37,12 @@ class _Observer:
         self.number = self._current()
         self._candidate = None
 
-    def _current(self):
+    def _require_access(self):
         if self.authorize() is False:
             raise PermissionError()
+
+    def _current(self):
+        self._require_access()
         return self.board.sequence()
 
     def _stable(self):
@@ -123,6 +126,8 @@ class Host(_Observer):
 
 
 class Controller(_Observer):
+    _DURING_IMPORT = object()
+
     def __init__(self, board, authorize, ready, *, clock=time.monotonic, last_active=None):
         _message(ready, 'sync_ready', 'rev')
         self.rev = _id(ready['rev'])
@@ -130,19 +135,41 @@ class Controller(_Observer):
         self._lock = threading.Lock()
         self._clean, self._wanted, self._completed = self.number, None, None
         self._sent = self._blocked = None
+        self._importing = False
         # Only the prior focus of this very same canvas can provide a counter.
         # A copy made while away is never uploaded by the idle observer.
         self._explicit = self.number if last_active is not None and last_active != self.number else None
         self.refused = threading.Event()
+        self._refusal = None
+
+    def _refuse(self, reason):
+        # Called under _lock. Keep no clipboard text, format names or peer IDs.
+        self._refusal = reason
+        self.refused.set()
+
+    def take_refusal(self):
+        with self._lock:
+            if self.refused.is_set():
+                self.refused.clear()
+                return self._refusal
 
     def paste(self, *, expected=None):
         """True for a native paste now. Coalesce presses waiting for one write."""
-        number = self._current()
+        self._require_access()  # Session lock stays outside the paste lock.
         with self._lock:
+            if self._importing and expected is None:
+                # EmptyClipboard and individual formats can expose intermediate
+                # counters. Bind this press to the open write, never to a time
+                # window or a guessed sequence. Cancel still clears _wanted.
+                self.refused.clear()
+                self._wanted = self._DURING_IMPORT
+                return False
+            number = self.board.sequence()  # Counter only, no OpenClipboard.
             if expected is not None and expected != number:
                 return False
-            if number == self._blocked:
-                self.refused.set()
+            self.refused.clear()
+            if self._blocked and number == self._blocked[0]:
+                self._refuse(self._blocked[1])
                 return False
             if self.board.is_written(number) or (number == self._clean and number != self._explicit):
                 return True
@@ -157,6 +184,7 @@ class Controller(_Observer):
         """Called by the sole channel worker. A new proof starts a new transaction."""
         with self._lock:
             pending = self._wanted is not None or self._completed is not None
+            self._importing = False
             self._wanted = self._completed = self._sent = self._explicit = self._candidate = None
             return pending
 
@@ -166,17 +194,22 @@ class Controller(_Observer):
         if number is not None and self._current() == number:
             return number
 
-    def _settle(self, number, *, confirmed=False, blocked=False):
+    def _settle(self, number, *, confirmed=False, blocked=False, imported=False):
         self.number = number
         with self._lock:
             self._clean, self._explicit = number, None
-            self._blocked = number if blocked else None
-            if confirmed:
+            self._blocked = (number, 'local') if blocked else None
+            self._importing = False
+            # Only a successful local import can complete a press made during
+            # it. take_paste and Link recheck its final counter and session.
+            if imported and self._wanted is self._DURING_IMPORT:
+                self._completed, self._wanted = number, None
+            elif confirmed:
                 if self._wanted == number:
                     self._completed, self._wanted = number, None
             else:
                 if self._wanted is not None:
-                    self.refused.set()
+                    self._refuse('local' if blocked else 'conflict')
                 self._wanted = self._completed = None
 
     def _check(self):
@@ -228,17 +261,25 @@ class Controller(_Observer):
             if rev == self.rev:
                 raise ValueError('Repeated clipboard revision')
             current = self._check()
-            if not self._sent and current == self.number and 'text' in packet:
+            imported = False
+            publish = not self._sent and current == self.number and 'text' in packet
+            with self._lock:
+                # Invalidate already queued keys before a native write can stall.
+                self.rev, self._completed = rev, None
+                self._importing = publish
+            if publish:
                 try:
                     current = self.board.write(packet['text'], current, authorize=self.authorize)
+                    imported = current != self.number
                 except PermissionError:
+                    with self._lock:
+                        self._importing = False
                     raise
                 except (OSError, ValueError):
                     current = self._current()
             # Simultaneous copies keep their local values. Never rebase an
             # unsent change or replay it on another connection.
-            self.rev = rev
-            self._settle(current)
+            self._settle(current, imported=imported)
             return
         _message(packet, 'sync_result', 'id', 'rev', 'result')
         token, rev, result = _id(packet['id']), _id(packet['rev']), packet['result']
@@ -256,8 +297,8 @@ class Controller(_Observer):
             # made since the last host change is still a new user action.
             with self._lock:
                 self._clean, self._explicit = self.number, None
-                self._blocked = number if result == 'failed' else None
+                self._blocked = (number, result) if result == 'failed' else None
                 if self._wanted == number:
-                    self.refused.set()
+                    self._refuse(result)
                     self._wanted = None
                 self._completed = None

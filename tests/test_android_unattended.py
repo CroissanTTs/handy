@@ -35,7 +35,14 @@ def event(sock):
     pytest.fail('no event received')
 
 
-@pytest.mark.parametrize('mode', [
+LOGIN_MATRIX = [
+    lane + 'Matrix' + platform + kind + ('Rejected' if platform == 'Mac' and kind != 'Desktop' else '')
+    for lane in ('pc', 'split') for platform in ('Mac', 'Windows')
+    for kind in ('Desktop', 'PureLogin', 'MixedLogin')
+]
+
+
+@pytest.mark.parametrize('mode', LOGIN_MATRIX + [
     'pcRestart', 'splitRestart', 'rsaRestart', 'controller', 'viewer', 'guest', 'unverified',
     'old', 'rsaOld', 'mac', 'hidden', 'forgotten', 'rsaForgotten', 'noInput', 'splitNoLane',
     'pcLogin', 'splitLogin', 'rsaLogin', 'mixedRejected', 'guestLoginRejected', 'macLoginRejected',
@@ -91,6 +98,13 @@ def test_android_unattended(unattended, tmp_path, mode):
                 features.append('input')
             if split and inputs:
                 features.append('input-v1')
+        if 'Matrix' in mode:
+            packet['platform'] = 'macos' if 'MatrixMac' in mode else 'windows'
+            features = ['input', 'display-pause-v1'] + (['input-v1'] if split else [])
+            if 'PureLogin' not in mode:
+                features.extend(['clipboard-v1', 'files-v1', 'files-v2'])
+            if 'Login' in mode:
+                features.append('login-v1')
         if mode != 'rsaOld':
             packet['capabilities'] = features
         send(peer, packet)

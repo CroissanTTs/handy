@@ -44,6 +44,7 @@ class Desktop:
         self.probe, self.sleep = probe, sleep
         for fn, args, result in (
             (u.GetClipboardSequenceNumber, [], _U),
+            (u.GetClipboardOwner, [], _PTR),
             (u.CreateWindowExW, [_U, c.c_wchar_p, c.c_wchar_p, _U, _I, _I, _I, _I,
                                 _PTR, _PTR, _PTR, _PTR], _PTR),
             (u.DestroyWindow, [_PTR], _I), (u.OpenClipboard, [_PTR], _I), (u.CloseClipboard, [], _I),
@@ -73,7 +74,7 @@ class Desktop:
         return fmt
 
     @contextmanager
-    def open(self, check, *, writing):
+    def open(self, check, *, writing, published=None):
         u = self.user
         check()
         # Message-only owner for immediate writes. A reader needs no window.
@@ -94,7 +95,11 @@ class Desktop:
             try:
                 yield
             finally:
-                u.CloseClipboard()
+                closed = u.CloseClipboard()
+            # Only after a successful publication, while the unique owner HWND
+            # is still alive. Readers and ordinary mobile writes do nothing.
+            if closed and owner and published is not None:
+                published(owner)
         finally:
             if owner:
                 u.DestroyWindow(owner)

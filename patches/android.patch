@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..958b11a09ca48d95ab288cee7b63f22c7a003e0a 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..10a579fda377fd49d567942197d7ba3390719fd8 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,47 @@
@@ -58,8 +58,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..958b11a09ca48d95ab288cee7b63f22c
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.15.0-rc.43"
-+        versionCode = 82
++        versionName "0.15.0-rc.45"
++        versionCode = 83
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -3975,10 +3975,10 @@ index 0000000000000000000000000000000000000000..e1c5da3f541fddfcba6be4595d18fd6e
 +}
 diff --git a/app/src/main/java/com/limelight/control/ComboEditor.java b/app/src/main/java/com/limelight/control/ComboEditor.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..0bc4ff7f786bde4d59f0915441a96c3881926152
+index 0000000000000000000000000000000000000000..e9866cea49e2e0479a2eac8c76e8a19eb1a7f0da
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/ComboEditor.java
-@@ -0,0 +1,744 @@
+@@ -0,0 +1,752 @@
 +package com.limelight.control;
 +
 +import com.limelight.ui.HandyUi;
@@ -4013,6 +4013,9 @@ index 0000000000000000000000000000000000000000..0bc4ff7f786bde4d59f0915441a96c38
 +final class ComboEditor extends ScrollView {
 +    private final Context activity;
 +    private final boolean macPeer,single;
++    private ShortcutArt.Picker icon;
++    void icon(String id) {if(icon!=null)icon.choose(id);}
++    String icon() {return icon==null?"":icon.choice();}
 +    private final Macro.Draft draft;
 +    private final EditText name,value;
 +    private final TextView summary;
@@ -4042,6 +4045,11 @@ index 0000000000000000000000000000000000000000..0bc4ff7f786bde4d59f0915441a96c38
 +        fields.setFocusableInTouchMode(true);fields.requestFocus();
 +        board=column();fields.addView(board);
 +        form=column();board.addView(form);
++        if(single) {
++            icon=new ShortcutArt.Picker(activity);
++            form.addView(icon,ui.box(-1,44));
++            ui.gap(form,10);
++        }
 +        LinearLayout nameRow=ui.row();
 +        nameRow.setBackground(ui.shape(ui.panel,12,ui.border));
 +        nameRow.setMinimumHeight(dp(50));
@@ -4725,10 +4733,10 @@ index 0000000000000000000000000000000000000000..0bc4ff7f786bde4d59f0915441a96c38
 +}
 diff --git a/app/src/main/java/com/limelight/control/ComboLibrary.java b/app/src/main/java/com/limelight/control/ComboLibrary.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..0ca0c13a6e684a0e8d8163a5da4fc5b6a9a25113
+index 0000000000000000000000000000000000000000..25ff22ae94b45065ea432b3fccb09ebcb4751475
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/ComboLibrary.java
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,90 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -4741,8 +4749,37 @@ index 0000000000000000000000000000000000000000..0ca0c13a6e684a0e8d8163a5da4fc5b6
 +    private ComboLibrary() {}
 +    static String store(boolean mac) { return mac ? "remote_panel_mac" : "remote_panel"; }
 +    static JSONArray read(Context context,boolean mac) throws JSONException {
-+        // Empty until the user saves. Never synthesize an action with a user-visible name.
-+        return parse(context.getSharedPreferences(store(mac),Context.MODE_PRIVATE).getString("layout_v1","[]"));
++        android.content.SharedPreferences prefs=context.getSharedPreferences(store(mac),Context.MODE_PRIVATE);
++        // Missing and explicitly empty are different. Never write a preset during a read.
++        return prefs.contains("layout_v1")?parse(prefs.getString("layout_v1","[]")):presets(mac);
++    }
++    static JSONArray presets(boolean mac) throws JSONException {
++        return new JSONArray()
++                .put(entry(mac?"Spotlight":"系统搜索",mac?"key CMD+SPACE":"key WIN+S",mac).put("icon","search"))
++                .put(entry("","key CTRL+U",mac))
++                .put(entry("复制",mac?"key CMD+C":"key CTRL+C",mac).put("icon","copy"))
++                .put(entry("粘贴",mac?"key CMD+V":"key CTRL+V",mac).put("icon","paste"))
++                .put(entry("","key TAB",mac))
++                .put(entry("","key ENTER",mac));
++    }
++    static boolean hasPreset(JSONArray draft,JSONObject preset,boolean mac) {
++        String label=title(preset,mac);
++        int[] codes=PanelInput.combo(chord(Macro.parse(preset.optString("macro"))));
++        for(int i=0;i<draft.length();i++) {
++            JSONObject saved=draft.optJSONObject(i);
++            if(label.equals(title(saved,mac)))return true;
++            String keys=chord(Macro.parse(saved.optString("macro")));
++            if(keys!=null&&java.util.Arrays.equals(codes,PanelInput.combo(keys)))return true;
++        }
++        return false;
++    }
++    static JSONArray withPresets(JSONArray draft,boolean mac,int which) throws JSONException {
++        JSONArray next=new JSONArray(draft.toString()),all=presets(mac);
++        for(int i=0;i<all.length();i++) {
++            JSONObject preset=all.getJSONObject(i);
++            if((which==-1||which==i)&&!hasPreset(next,preset,mac))next.put(preset);
++        }
++        return parse(next.toString());
 +    }
 +    static void write(Context context,boolean mac,JSONArray actions) {
 +        context.getSharedPreferences(store(mac),Context.MODE_PRIVATE).edit()
@@ -5565,10 +5602,10 @@ index 0000000000000000000000000000000000000000..8f651477e45c5e66b922cc706abfc325
 +}
 diff --git a/app/src/main/java/com/limelight/control/ControlPanel.java b/app/src/main/java/com/limelight/control/ControlPanel.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..1c8130e044406575068dc645563849fa5060340b
+index 0000000000000000000000000000000000000000..25eb4497dbcaa7f7727e2fabfaab59dc14e3f17e
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/ControlPanel.java
-@@ -0,0 +1,1452 @@
+@@ -0,0 +1,1479 @@
 +package com.limelight.control;
 +
 +import com.limelight.ui.HandyUi;
@@ -5989,6 +6026,14 @@ index 0000000000000000000000000000000000000000..1c8130e044406575068dc645563849fa
 +                header=Math.max(dp(34),Math.min(bar,room-2*padding-minimum));
 +            }
 +        }
++        if(customRow!=null&&pages[2].getVisibility()==View.VISIBLE) {
++            // The normal two rows include 4 dp of vertical gutters apiece.
++            // Reserve the first action row before sizing the saved shortcuts.
++            int normal=bar+dp(4);
++            boolean narrow=room-header-2*padding<normal*2;
++            if(narrow)padding=Math.min(padding,Math.max(dp(2),(room-header-normal-dp(44))/2));
++            fitFavorites(narrow);
++        }
 +        if(tray.getPaddingTop()!=padding)
 +            tray.setPadding(tray.getPaddingLeft(),padding,tray.getPaddingRight(),padding);
 +        if(tabsRow.getLayoutParams().height!=header)
@@ -6006,6 +6051,19 @@ index 0000000000000000000000000000000000000000..1c8130e044406575068dc645563849fa
 +                    cell.height=key;cell.width=base;
 +                    b.setLayoutParams(cell);
 +                }
++            }
++        }
++    }
++    private void fitFavorites(boolean compact) {
++        HorizontalScrollView strip=(HorizontalScrollView)customRow.getParent();
++        int edge=compact?0:dp(2), target=compact?dp(44):LinearLayout.LayoutParams.WRAP_CONTENT;
++        if(strip.getPaddingTop()!=edge)strip.setPadding(0,edge,0,edge);
++        for(int i=1;i<customRow.getChildCount();i++) {
++            View key=customRow.getChildAt(i);
++            LinearLayout.LayoutParams cell=(LinearLayout.LayoutParams)key.getLayoutParams();
++            if(cell.height!=target) {
++                cell.height=target;
++                key.setLayoutParams(cell);
 +            }
 +        }
 +    }
@@ -6682,6 +6740,10 @@ index 0000000000000000000000000000000000000000..1c8130e044406575068dc645563849fa
 +        String initial=composeDraft?draft.text.toString():voiceRetry;
 +        if(composeDraft)afterDismiss=this::textDialog;
 +        SpeechPanel.Host host=new SpeechPanel.Host(){
++            public View microphoneAction(){
++                return !composeDraft&&activity instanceof OfficeActivity?
++                        ((OfficeActivity)activity).microphoneAction(this::dismiss):null;
++            }
 +            public boolean active(){return usable()&&voice!=null&&dialog!=null&&dialog.isShowing();}
 +            public void requestMicrophone(){microphone();}
 +            public void confirm(String value){
@@ -6949,10 +7011,11 @@ index 0000000000000000000000000000000000000000..1c8130e044406575068dc645563849fa
 +                refreshModifiers();
 +            }, true);
 +            // A real user action named 保存 is still a saved action.
-+            dock.favorite(title,item.optString("macro"),b::performClick);
++            dock.favorite(title,item.optString("macro"),item,b::performClick);
 +            b.setContentDescription("执行 "+title+"，长按编辑");
 +            b.setOnLongClickListener(v -> { edit(index); return true; });
 +        }
++        if(pages[2].getVisibility()==View.VISIBLE)sizeViewport();
 +    }
 +    private void chooseFavorite() {
 +        cancel();
@@ -6999,6 +7062,7 @@ index 0000000000000000000000000000000000000000..1c8130e044406575068dc645563849fa
 +            String source=editor.source();if(source==null)return;
 +            try {
 +                JSONObject item=ComboLibrary.entry(editor.label(),source,macPeer);
++                if(old!=null&&old.opt("icon") instanceof String)item.put("icon",old.optString("icon"));
 +                JSONArray candidate=new JSONArray(actions.toString());
 +                if(index<0)candidate.put(item);else candidate.put(index,item);
 +                actions=parseActions(candidate.toString());save();own.dismiss();
@@ -16872,10 +16936,10 @@ index 0000000000000000000000000000000000000000..e2b9802a4376c8a435cbe1e56452f494
 +}
 diff --git a/app/src/main/java/com/limelight/control/InputDock.java b/app/src/main/java/com/limelight/control/InputDock.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..f90c2fef58ca982b79cf3cba682a51b98d698002
+index 0000000000000000000000000000000000000000..1240e8ef8bd8cc21f0ff7d7045dc117f41c8012a
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/InputDock.java
-@@ -0,0 +1,871 @@
+@@ -0,0 +1,875 @@
 +package com.limelight.control;
 +
 +import com.limelight.R;
@@ -17028,24 +17092,24 @@ index 0000000000000000000000000000000000000000..f90c2fef58ca982b79cf3cba682a51b9
 +        controls=row();
 +        if(office) {
 +            HandyUi ui=HandyUi.of(activity);
-+            controls.addView(new SessionArt77.Tool(activity,R.drawable.handy77_sliders,0,
++            controls.addView(new SessionArt77.Tool(activity,R.drawable.handy102_shortcuts,0,
 +                "快捷键设置",false,()->{
 +                    openPanel(host::editShortcuts);
 +                }),ui.box(44,44));
-+            launcher=new SessionArt77.Tool(activity,R.drawable.handy77_keyboard,R.drawable.handy77_badge_v,
++            launcher=new SessionArt77.Tool(activity,R.drawable.handy102_virtual_keyboard,0,
 +                "打开电脑键盘",false,this::toggleComputer);
 +            controls.addView(launcher,ui.box(44,44));
-+            controls.addView(new SessionArt77.Tool(activity,R.drawable.handy77_mic,0,
++            controls.addView(new SessionArt77.Tool(activity,R.drawable.handy102_voice,0,
 +                "语音输入",false,()->{
 +                    openPanel(host::voice);
 +                }),ui.box(44,44));
-+            done=new SessionArt77.Tool(activity,R.drawable.handy77_keyboard_hide,0,
++            done=new SessionArt77.Tool(activity,R.drawable.handy102_hide_keyboard,0,
 +                "收起键盘",false,()->{
 +                    if(!toolsActive())return;
 +                    if(parked&&!physical)keyboard();else park();
 +                });
 +            controls.addView(done,ui.box(44,44));
-+            minimize=new SessionArt77.Tool(activity,R.drawable.handy77_collapse_left,0,
++            minimize=new SessionArt77.Tool(activity,R.drawable.handy102_point_left,0,
 +                "收起功能栏",true,()->{
 +                    if(!available||!host.active()||!parked||physical||!tabletRail)return;
 +                    // Keep the exact parked viewport. Only the contents change.
@@ -17054,7 +17118,7 @@ index 0000000000000000000000000000000000000000..f90c2fef58ca982b79cf3cba682a51b9
 +                    render();
 +                });
 +            strip.addView(minimize,0,ui.box(44,44));
-+            restore=new SessionArt77.Tool(activity,R.drawable.handy77_expand_right,0,
++            restore=new SessionArt77.Tool(activity,R.drawable.handy102_point_right,0,
 +                "展开功能栏",true,()->{
 +                    if(!available||!host.active()||!hiddenStrip||!tabletRail)return;
 +                    hiddenStrip=false;parked=true;render();
@@ -17065,7 +17129,7 @@ index 0000000000000000000000000000000000000000..f90c2fef58ca982b79cf3cba682a51b9
 +            restore=null;
 +            // The streaming and standalone controller paths share the keyboard artwork
 +            // and hit target with a Handy desktop. They have no parked actions rail.
-+            controls.addView(new SessionArt77.Tool(activity,R.drawable.handy77_keyboard_hide,0,
++            controls.addView(new SessionArt77.Tool(activity,R.drawable.handy102_hide_keyboard,0,
 +                    "收起虚拟键盘",false,()->{if(toolsActive())fold();}),
 +                    new LinearLayout.LayoutParams(dp(44),dp(44)));
 +        }
@@ -17384,6 +17448,9 @@ index 0000000000000000000000000000000000000000..f90c2fef58ca982b79cf3cba682a51b9
 +        favorite(name,null,action);
 +    }
 +    void favorite(String name,String macro,Runnable action) {
++        favorite(name,macro,null,action);
++    }
++    void favorite(String name,String macro,org.json.JSONObject item,Runnable action) {
 +        int owner=favoriteGeneration;
 +        boolean extended=macPeer&&needsExtendedKeys(macro);
 +        Button b=button(name,false,()->{
@@ -17397,6 +17464,7 @@ index 0000000000000000000000000000000000000000..f90c2fef58ca982b79cf3cba682a51b9
 +        b.setContentDescription("执行快捷键，"+name);
 +        b.setFocusable(true);
 +        styleFavorite(b);
++        ShortcutArt.favorite(b,item,macPeer);
 +        if(extended) {
 +            extendedFavorites.add(b);
 +            favoriteSupport(b,host.fullKeyboard());
@@ -17631,10 +17699,10 @@ index 0000000000000000000000000000000000000000..f90c2fef58ca982b79cf3cba682a51b9
 +        if(office) {
 +            computer.setVisibility(physical?View.VISIBLE:View.GONE);
 +            restore.setVisibility(hiddenStrip?View.VISIBLE:View.GONE);
-+            launcher.update(R.drawable.handy77_keyboard,R.drawable.handy77_badge_v,
++            launcher.update(R.drawable.handy102_virtual_keyboard,0,
 +                    physical?"收起电脑键盘":"打开电脑键盘",physical);
-+            done.update(resting?R.drawable.handy77_keyboard:R.drawable.handy77_keyboard_hide,
-+                    resting?R.drawable.handy77_badge_show:0,resting?"弹出键盘":"收起键盘",false);
++            done.update(resting?R.drawable.handy102_show_keyboard:R.drawable.handy102_hide_keyboard,
++                    0,resting?"弹出键盘":"收起键盘",false);
 +            minimize.setVisibility(resting?View.VISIBLE:View.GONE);
 +            computer.actionPage(extensions,actionPage,this::toggleActionPage);
 +            refreshPaste();
@@ -22452,10 +22520,10 @@ index 0000000000000000000000000000000000000000..90c0e5a18f0cd6fefffee32f3cb60983
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeActivity.java b/app/src/main/java/com/limelight/control/OfficeActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..7723085861e3f37057efc23da76a1030ef8aa2ae
+index 0000000000000000000000000000000000000000..2f71dc127ca68b7444e97b1c484ff9c773b4e3bf
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeActivity.java
-@@ -0,0 +1,2925 @@
+@@ -0,0 +1,2912 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -22503,6 +22571,7 @@ index 0000000000000000000000000000000000000000..7723085861e3f37057efc23da76a1030
 +    public static final String EXTRA_DISPLAY_ONLY = "DisplayOnly";
 +    private FrameLayout root;
 +    private FrameLayout chrome;
++    private final OfficeMicrophone microphone=new OfficeMicrophone(this);
 +    private FrameLayout mediaViewport;
 +    private ConnectionScreen connectionScreen;
 +    private OfficeDesktopView desktop;
@@ -22615,8 +22684,7 @@ index 0000000000000000000000000000000000000000..7723085861e3f37057efc23da76a1030
 +    private OfficePicture picture;
 +    private final OfficeRecovery recovery=new OfficeRecovery();
 +    private final Handler foreground=new Handler(Looper.getMainLooper());
-+    private final Object focusTimer=new Object();
-+    private boolean covered,focusPaused,localSheet;
++    private boolean covered;
 +    private int recoveryGeneration;
 +    private boolean backgroundPaused,restoringDesktop;
 +    private OfficeStill continuation;
@@ -23042,18 +23110,26 @@ index 0000000000000000000000000000000000000000..7723085861e3f37057efc23da76a1030
 +        Session current=session;
 +        if(current!=null&&resumed&&!current.closed&&!current.failed.get()&&switchTarget==null) {
 +            cancelInput();
-+            localSheet=true;
 +            OfficeSessionMenu.show(this,current);
 +        }
 +    }
 +    boolean canRestart(Session current) {
++        return eligibleDesktop(current)&&current.connection.canRestartWindows();
++    }
++    boolean canShowMicrophone(Session current) {
++        return eligibleDesktop(current)&&current.connection.canUseMicrophone();
++    }
++    View microphoneAction(Runnable close) {
++        return microphone.action(session,chrome,close);
++    }
++    private boolean eligibleDesktop(Session current) {
 +        return current!=null&&current==session&&current.owner.get()==this&&current.temporary==null&&
 +                !temporaryRoute&&!controllerOnly&&!displayOnly&&purpose==Purpose.DISPLAY&&
 +                resumed&&!isFinishing()&&!isDestroyed()&&!backgroundPaused&&!permissionPause&&
 +                !openingFiles&&!visitingFiles&&switchTarget==null&&localZoom==null&&
 +                !current.closed&&!current.failed.get()&&current.controlsEnabled&&current.display&&
 +                current.firstRendered&&!current.awaitingPicture&&!current.awaitingState&&!current.pcRecovering&&
-+                chrome!=null&&chrome.isShown()&&current.connection.canRestartWindows();
++                chrome!=null&&chrome.isShown();
 +    }
 +    private void dismissRestart() {
 +        if(restartDialog!=null)restartDialog.dismiss();
@@ -23221,6 +23297,7 @@ index 0000000000000000000000000000000000000000..7723085861e3f37057efc23da76a1030
 +    }
 +
 +    private void pauseForNavigation(Session current) {
++        microphone.stop();
 +        rememberPicture(current);
 +        overlay.setInfo("正在暂停桌面…");
 +        if(!current.connection.setDisplayPaused(true)) {
@@ -24045,11 +24122,12 @@ index 0000000000000000000000000000000000000000..7723085861e3f37057efc23da76a1030
 +        } else configureDesktop(current);
 +    }
 +    private void controlsReady(Session current, boolean ready) {
-+        if(!ready&&current==session){closeLocalZoom();dismissRestart();}
++        if(!ready&&current==session){microphone.stop();closeLocalZoom();dismissRestart();}
 +        if (displayOnly || session != current || current.closed) return;
 +        current.controlsRequested=ready;
 +        ready=ready&&switchTarget==null&&!current.pcRecovering&&!current.awaitingState&&!current.awaitingPicture&&
 +                !backgroundPaused&&!openingFiles&&!visitingFiles&&!permissionPause&&current.connection.isInputChannelReady();
++        if(!ready&&current.controlsEnabled)microphone.stop();
 +        if (current.controlsEnabled==ready) return;
 +        if(ready&&applySavedResolution(current)) {
 +            if(chrome.getVisibility()!=View.VISIBLE)
@@ -24159,7 +24237,7 @@ index 0000000000000000000000000000000000000000..7723085861e3f37057efc23da76a1030
 +            help+="\n\n鼠标模式下滑动移动指针，轻点左击，双指轻点右击，双指上下滑动滚屏。";
 +            if(!controllerOnly)help+="按住再移动开始拖拽。关闭「悬停」后，点击、拖拽和滚动才同步位置。点「输入」打开键盘。";
 +        }
-+        String traffic="仅统计本次桌面与键鼠通道的数据，含消息头。文件、剪贴板独立通道和 TLS、IP 开销不计入。码率上限只作用于画面。";
++        String traffic="统计本次桌面、键鼠和麦克风通道的数据，含消息头。文件、剪贴板独立通道和 TLS、IP 开销不计入。码率上限只作用于画面。";
 +        if(!controllerOnly)traffic+="\n更新次数只统计本机近一秒实际呈现的远程画面。静止时可为零，恢复静帧不计入。";
 +        if(pcClient==null&&session.connection.isVersion4())traffic+="\n往返时间是所示通道的应用心跳耗时，含排队，不含点击后电脑绘制新画面的时间。";
 +        if(!temporaryRoute&&pcClient!=null&&session.connection.canUseFiles()&&!session.connection.canReconfigure())
@@ -24172,6 +24250,8 @@ index 0000000000000000000000000000000000000000..7723085861e3f37057efc23da76a1030
 +                    if(overlay!=null)overlay.setStatsVisible(!overlay.areStatsVisible());
 +                })
 +                .setPositiveButton("知道了",null);
++        View route=microphoneAction(this::dismissStatus);
++        if(route!=null)builder.setView(route);
 +        boolean showTiming=session.display&&session.videoAllowed&&!controllerOnly;
 +        if(showTiming)builder.setNeutralButton("详细诊断",null);
 +        AlertDialog dialog=builder.show();
@@ -24316,8 +24396,8 @@ index 0000000000000000000000000000000000000000..7723085861e3f37057efc23da76a1030
 +        initialError="临时访问已结束，请返回电脑列表重新核对。";
 +    }
 +    private void releaseSession() {
-+        foreground.removeCallbacksAndMessages(focusTimer);
-+        focusPaused=localSheet=false;
++        microphone.detach();
++        covered=false;
 +        closeLocalZoom();
 +        dismissRestart();
 +        dismissStatus();
@@ -24383,46 +24463,25 @@ index 0000000000000000000000000000000000000000..7723085861e3f37057efc23da76a1030
 +        return source.editShortcut(event,false);
 +    }
 +    private AlertDialog.Builder desktopDialog() {
-+        localSheet=true;
 +        return new AlertDialog.Builder(this);
-+    }
-+    private boolean mayPauseForFocus(Session current) {
-+        return resumed&&covered&&!backgroundPaused&&!localSheet&&!permissionPause&&
-+                current==session&&mayRetain(current)&&current.connection.supportsDisplayPause()&&
-+                current.owner.get()==this&&localZoom==null&&restartDialog==null&&statusDialog==null&&
-+                (toolbarScroll==null||!toolbarScroll.popupVisible())&&
-+                (panel==null||!panel.hasLocalSheet());
 +    }
 +    @Override public void onWindowFocusChanged(boolean hasFocus) {
 +        super.onWindowFocusChanged(hasFocus);windowFocused=hasFocus;
 +        if(!hasFocus) {
-+            boolean first=!covered;
-+            // Release held buttons first. A delayed gesture from the covered surface
-+            // cannot drive the host. An explicit action inside a local editor still can.
++            microphone.stop();
++            // A foreground notification shade is not a background transition.
++            // Release gestures now. Only onPause or explicit navigation pauses video.
 +            stopTilt();cancelInput();covered=true;
 +            if(panel!=null)panel.onHostBlur();
-+            Session current=session;
-+            if(first&&mayPauseForFocus(current)) {
-+                long generation=current.inputGeneration;
-+                foreground.postAtTime(()->{
-+                    if(generation!=current.inputGeneration||!mayPauseForFocus(current))return;
-+                    focusPaused=true;
-+                    pauseInBackground(current);
-+                },focusTimer,SystemClock.uptimeMillis()+2000);
-+            }
 +            return;
 +        }
-+        foreground.removeCallbacksAndMessages(focusTimer);
-+        covered=localSheet=false;
-+        if(focusPaused&&backgroundPaused&&resumed&&session!=null) {
-+            resumeBackground(session);
-+            return;
-+        }
++        covered=false;
 +        if(panel!=null)panel.onHostFocus();
 +        if(session!=null)restoreKeyboard(session);
 +        updateTilt();
 +    }
 +    @Override public void onRequestPermissionsResult(int code,String[] names,int[] grants) {
++        if(microphone.permissionResult(code,grants))return;
 +        if(panel!=null&&panel.onPermissionsResult(code,names,grants))return;
 +        super.onRequestPermissionsResult(code,names,grants);
 +    }
@@ -24464,7 +24523,7 @@ index 0000000000000000000000000000000000000000..7723085861e3f37057efc23da76a1030
 +                purpose==Purpose.DISPLAY&&current.connection.isInputChannelReady())panel.restoreKeyboard(mode);
 +    }
 +    private void resumeBackground(Session current) {
-+        focusPaused=backgroundPaused=false;
++        backgroundPaused=false;
 +        ++recoveryGeneration;foreground.removeCallbacksAndMessages(this);
 +        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 +        if(panel!=null)panel.resume();
@@ -24481,7 +24540,7 @@ index 0000000000000000000000000000000000000000..7723085861e3f37057efc23da76a1030
 +        pauseForNavigation(current);
 +        current.awaitingPicture=true;
 +        connectionScreen.begin();
-+        if(!focusPaused)expireBackground(current);
++        expireBackground(current);
 +    }
 +    private void expireBackground(Session current) {
 +        // Keep the authenticated transport only for a short return to this Activity.
@@ -24496,20 +24555,16 @@ index 0000000000000000000000000000000000000000..7723085861e3f37057efc23da76a1030
 +        },this,SystemClock.uptimeMillis()+OfficeSessions.BACKGROUND_MS);
 +    }
 +    @Override protected void onPause() {
-+        foreground.removeCallbacksAndMessages(focusTimer);
-+        localSheet=false;
++        microphone.stop();
 +        resumed = false;windowFocused=false;
 +        dismissRestart();
 +        closeLocalZoom();
 +        dismissStatus();
 +        explicitAttempt=false;cancelRelease();
 +        if(session!=null&&(session.failed.get()||session.connection.remoteEnded()))manualRetry=true;
-+        if(focusPaused&&backgroundPaused&&session!=null&&!isFinishing()) {
-+            focusPaused=false;
-+            expireBackground(session);
-+        } else if(visitingFiles&&session!=null&&!isFinishing()) {
++        if(visitingFiles&&session!=null&&!isFinishing()) {
 +            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);stopTilt();cancelInput();
-+        } else if(panel!=null&&session!=null&&panel.isRequestingVoicePermission()&&!isFinishing()) {
++        } else if(panel!=null&&session!=null&&(microphone.requesting()||panel.isRequestingVoicePermission())&&!isFinishing()) {
 +            permissionPause=true;stopTilt();cancelInput();session.connection.suspendInput(true);
 +            panel.pause();overlay.pause();
 +        } else if(mayRetain(session)&&session.connection.supportsDisplayPause()) {
@@ -25381,6 +25436,132 @@ index 0000000000000000000000000000000000000000..7723085861e3f37057efc23da76a1030
 +        }
 +    }
 +}
+diff --git a/app/src/main/java/com/limelight/control/OfficeAudioCapture.java b/app/src/main/java/com/limelight/control/OfficeAudioCapture.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..8fa6ce63a528e79616bc0b9665fe1e50810848cc
+--- /dev/null
++++ b/app/src/main/java/com/limelight/control/OfficeAudioCapture.java
+@@ -0,0 +1,120 @@
++package com.limelight.control;
++
++import android.Manifest;
++import android.app.KeyguardManager;
++import android.content.Context;
++import android.content.pm.PackageManager;
++import android.media.AudioDeviceInfo;
++import android.media.AudioFormat;
++import android.media.AudioManager;
++import android.media.AudioRecord;
++import android.media.AudioRecordingConfiguration;
++import android.media.AudioTimestamp;
++import android.media.MediaRecorder;
++import android.os.PowerManager;
++
++import java.io.IOException;
++import java.util.Arrays;
++import java.util.Locale;
++
++/** Foreground, one-shot, ready-bound microphone. All work runs on the microphone worker. */
++@android.annotation.TargetApi(29)
++final class OfficeAudioCapture implements OfficeConnection.MicCapture {
++    private final Context context;
++    private final PowerManager power;
++    private final KeyguardManager keyguard;
++    private final AudioManager audio;
++    private int route=-1;
++
++    OfficeAudioCapture(Context app) {
++        context=app.getApplicationContext();
++        power=context.getSystemService(PowerManager.class);
++        keyguard=context.getSystemService(KeyguardManager.class);
++        audio=context.getSystemService(AudioManager.class);
++    }
++
++    private boolean allowed(OfficeConnection.MicStream stream) {
++        return stream.active()&&power!=null&&power.isInteractive()&&keyguard!=null&&!keyguard.isKeyguardLocked()&&
++                audio!=null&&!audio.isMicrophoneMute()&&
++                context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED;
++    }
++
++    private void checkRoute(AudioRecord input) throws IOException {
++        AudioRecordingConfiguration active=input.getActiveRecordingConfiguration();
++        AudioDeviceInfo device=input.getRoutedDevice();
++        if(input.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING||device==null||!device.isSource()||
++                (active!=null&&active.isClientSilenced())||(route!=-1&&device.getId()!=route))
++            throw new IOException("mic_route");
++        if(route==-1) {
++            if(device.getType()==AudioDeviceInfo.TYPE_REMOTE_SUBMIX||
++                    String.valueOf(device.getProductName()).toLowerCase(Locale.ROOT).contains("handy 麦克风"))
++                throw new IOException("mic_loop");
++            route=device.getId();
++        }
++    }
++
++    @Override public void run(OfficeConnection.MicStream stream) throws Exception {
++        if(!allowed(stream))return;
++        int mono=AudioFormat.CHANNEL_IN_MONO,pcm=AudioFormat.ENCODING_PCM_16BIT;
++        int minimum=AudioRecord.getMinBufferSize(OfficeMicWire.RATE,mono,pcm);
++        if(minimum<=0)throw new IOException("mic_format");
++        short[] frame=new short[OfficeMicWire.SAMPLES];
++        try(OfficeOpus opus=new OfficeOpus()) {
++            if(!allowed(stream))return;
++            AudioRecord input=new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,OfficeMicWire.RATE,
++                    mono,pcm,Math.max(minimum,frame.length*2*3));
++            try {
++                if(input.getState()!=AudioRecord.STATE_INITIALIZED||input.getSampleRate()!=OfficeMicWire.RATE||
++                        input.getChannelCount()!=1||!allowed(stream))return;
++                input.startRecording();
++                capture(stream,input,opus,frame);
++            } finally {
++                Arrays.fill(frame,(short)0);
++                try {
++                    if(input.getRecordingState()==AudioRecord.RECORDSTATE_RECORDING)input.stop();
++                } finally {input.release();}
++            }
++        }
++    }
++
++    private void capture(OfficeConnection.MicStream stream,AudioRecord input,OfficeOpus opus,short[] frame)
++            throws IOException,InterruptedException {
++        OfficeOpus.Sink sink=(number,data,captured)->{
++            if(!allowed(stream))throw new IOException("mic_paused");
++            checkRoute(input);
++            stream.send(number,data,captured);
++        };
++        AudioTimestamp stamp=new AudioTimestamp();
++        long last=0,samples=0,started=System.nanoTime();
++        int used=0;
++        while(stream.active()) {
++            long now=System.nanoTime();
++            if(last==0?now-started>1_500_000_000L:now-last>OfficeMicWire.MAX_AGE)
++                throw new IOException("mic_no_data");
++            int count=input.read(frame,used,frame.length-used,AudioRecord.READ_NON_BLOCKING);
++            if(count<0)throw new IOException("mic_read");
++            if(count==0) {
++                opus.drain(sink,0);
++                Thread.sleep(3);
++                continue;
++            }
++            used+=count;
++            if(used<frame.length)continue;
++            if(!allowed(stream))return;
++            checkRoute(input);
++            samples+=frame.length;
++            long end=System.nanoTime();
++            if(input.getTimestamp(stamp,AudioTimestamp.TIMEBASE_MONOTONIC)==AudioRecord.SUCCESS&&stamp.framePosition>0) {
++                long age=stamp.framePosition-samples;
++                if(age>3L*frame.length)throw new IOException("mic_stale");
++                end=Math.min(end,stamp.nanoTime-age*1_000_000_000L/OfficeMicWire.RATE);
++            }
++            if(last!=0&&end-last>OfficeMicWire.MAX_AGE)throw new IOException("mic_gap");
++            if(!stream.active())return;
++            opus.write(frame,end,sink);
++            Arrays.fill(frame,(short)0);
++            used=0;
++            last=end;
++        }
++    }
++}
 diff --git a/app/src/main/java/com/limelight/control/OfficeAuth.java b/app/src/main/java/com/limelight/control/OfficeAuth.java
 new file mode 100644
 index 0000000000000000000000000000000000000000..27e1841b836f8745978bb6f2214182e33c334c0e
@@ -25665,10 +25846,10 @@ index 0000000000000000000000000000000000000000..27e1841b836f8745978bb6f2214182e3
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeChannel.java b/app/src/main/java/com/limelight/control/OfficeChannel.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..b3ebb32284057f4c681c47b9173fa1ca9d42b11a
+index 0000000000000000000000000000000000000000..90e01556d94893de74959868246fe89fe819ba10
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeChannel.java
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,194 @@
 +package com.limelight.control;
 +
 +import java.io.Closeable;
@@ -25846,6 +26027,11 @@ index 0000000000000000000000000000000000000000..b3ebb32284057f4c681c47b9173fa1ca
 +        writeDeadline=end;
 +        try {output.write(packet);sent+=packet.length;output.flush();} finally {writeDeadline=0;}
 +    }
++    void writeMic(byte[] packet,long end) throws IOException {
++        if(closed||!pcSplit||System.nanoTime()>=end)throw new IOException("mic_closed");
++        writeDeadline=end;
++        try {output.write(packet);sent+=packet.length;output.flush();} finally {writeDeadline=0;}
++    }
 +    @Override public void close() {
 +        synchronized(this) {
 +            if(closed)return;
@@ -25860,10 +26046,10 @@ index 0000000000000000000000000000000000000000..b3ebb32284057f4c681c47b9173fa1ca
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeCompactTools.java b/app/src/main/java/com/limelight/control/OfficeCompactTools.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..1c972b59f02fdba42ffb42aa6dd4a8427119b6d9
+index 0000000000000000000000000000000000000000..74c9613f4488026f75d44b0dcf02062c99e65e82
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeCompactTools.java
-@@ -0,0 +1,477 @@
+@@ -0,0 +1,479 @@
 +package com.limelight.control;
 +
 +import android.graphics.Typeface;
@@ -26125,6 +26311,8 @@ index 0000000000000000000000000000000000000000..1c972b59f02fdba42ffb42aa6dd4a842
 +            }
 +        }
 +        if(details) {
++            View microphone=page.microphoneAction(this::dismiss);
++            if(microphone!=null)content.addView(microphone,ui.box(MATCH,WRAP));
 +            stats=ui.label("",12,ui.ink,false);
 +            stats.setGravity(Gravity.END);
 +            stats.setTypeface(Typeface.MONOSPACE);
@@ -26343,10 +26531,10 @@ index 0000000000000000000000000000000000000000..1c972b59f02fdba42ffb42aa6dd4a842
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeConnection.java b/app/src/main/java/com/limelight/control/OfficeConnection.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..c3d9ece273e50086a73fec4fb04d293df1bb5982
+index 0000000000000000000000000000000000000000..3f16908340c3a78ffad8904159cee89e2a4588f1
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeConnection.java
-@@ -0,0 +1,1714 @@
+@@ -0,0 +1,1863 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -26468,6 +26656,8 @@ index 0000000000000000000000000000000000000000..c3d9ece273e50086a73fec4fb04d293d
 +            if(primary==null||closed.get())return -1;
 +            long value=download?primary.receivedBytes():primary.sentBytes();
 +            if(secondary!=null)value+=download?secondary.receivedBytes():secondary.sentBytes();
++            value+=download?micDown:micUp;
++            if(activeMic!=null)value+=download?activeMic.channel.receivedBytes():activeMic.channel.sentBytes();
 +            return value;
 +        }
 +    }
@@ -26593,6 +26783,7 @@ index 0000000000000000000000000000000000000000..c3d9ece273e50086a73fec4fb04d293d
 +            if(!closed.compareAndSet(false,true))return;
 +            lifecycle.notifyAll();
 +            inputReady=false;inputBound=false;authenticatedVersion2=false;
++            clearMicPicture();
 +            requestedWidth=requestedHeight=0;stateDeadline=fenceDeadline=0;resizing=waitingResizeFence=false;
 +            pauseRequest=null;resumeTiles=null;
 +            stopClipboard();
@@ -26628,6 +26819,7 @@ index 0000000000000000000000000000000000000000..c3d9ece273e50086a73fec4fb04d293d
 +                ending=new Failure(stage,code,message,retryable);
 +                endDeadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(180);
 +                suspended=true;inputReady=false;inputBound=false;
++                clearMicPicture();
 +                inputs.clear();feedback.clear();heldInputs.clear();
 +                stopClipboard();
 +                if(activePaste!=null)daemon("Handy stop paste",activePaste::abort);
@@ -26736,6 +26928,7 @@ index 0000000000000000000000000000000000000000..c3d9ece273e50086a73fec4fb04d293d
 +                synchronized(lifecycle) {
 +                    if(primary!=channel||closed.get())return; // A retired retry owns neither deadline.
 +                    checkDeadline(channel);checkDeadline(secondary);
++                    if(activeMic!=null)activeMic.watchdog();
 +                    if(pauseDeadline!=0&&System.nanoTime()>pauseDeadline)
 +                        fail("frame",-1,"电脑未确认画面切换 [display_pause_timeout]");
 +                    if(stateDeadline!=0&&acceptsDisplayFrames()&&System.nanoTime()>stateDeadline)
@@ -26811,6 +27004,8 @@ index 0000000000000000000000000000000000000000..c3d9ece273e50086a73fec4fb04d293d
 +            if(requestedVersion>=3&&(pcPeer!=null||channel.mobilePause)&&features instanceof java.util.Set) {
 +                java.util.Set<?> offered=(java.util.Set<?>)features;
 +                acceptWindowsFeatures(offered);
++                if(pcPeer!=null&&savedPcPeer&&!temporaryPcPeer&&!windowsLogin&&!controllerOnly&&!displayOnly&&
++                        requestedVersion==4&&pcInput&&offered.contains(OfficeMicWire.CODEC))micParent=session;
 +                if(savedPcPeer&&!windowsLogin&&!controllerOnly&&offered.contains("desktop-end-v1")) {
 +                    // Exclusive handshake writer, before either regular writer exists.
 +                    channel.write(OfficeAuth.utf8("{\"type\":\"desktop_end_support\"}",32768),deadline());
@@ -27190,6 +27385,7 @@ index 0000000000000000000000000000000000000000..c3d9ece273e50086a73fec4fb04d293d
 +    }
 +    boolean isWindowsLogin() {return windowsLogin;}
 +    private void clearRestartPicture() {
++        clearMicPicture();
 +        firstRestartFrame=-1;
 +        restartVisible=restartPending=false;
 +    }
@@ -27352,6 +27548,10 @@ index 0000000000000000000000000000000000000000..c3d9ece273e50086a73fec4fb04d293d
 +                needBase=false;resumeTiles=null;
 +                setPcSize(width,height);
 +                inputReady=true;
++                if(micParent!=null&&displayStage&&!micPainted) {
++                    if(firstMicFrame<0)firstMicFrame=sequence;
++                    lastMicFrame=sequence;
++                }
 +                if(restartOffered&&displayStage&&!restartVisible) {
 +                    if(firstRestartFrame<0)firstRestartFrame=sequence;
 +                    lastRestartFrame=sequence;
@@ -27613,6 +27813,7 @@ index 0000000000000000000000000000000000000000..c3d9ece273e50086a73fec4fb04d293d
 +    }
 +    void suspendInput(boolean value) {
 +        synchronized(lifecycle) {
++            if(value)stopMicrophone();
 +            if(value)restartPending=false;
 +            if(value)releaseHeldInputs();
 +            suspended=value;
@@ -27678,6 +27879,11 @@ index 0000000000000000000000000000000000000000..c3d9ece273e50086a73fec4fb04d293d
 +                    return;
 +                }
 +                if(displayed)sourceNeedsPaint=false;
++                if(firstMicFrame>=0&&((sequence-firstMicFrame)&0xffffffffL)<=
++                        ((lastMicFrame-firstMicFrame)&0xffffffffL)) {
++                    micPainted=displayed;
++                    firstMicFrame=displayed||sequence==lastMicFrame?-1:(sequence+1)&0xffffffffL;
++                }
 +                // A preview, decode, dropped frame or stale ACK is not a visible desktop.
 +                if(firstRestartFrame>=0&&
 +                        ((sequence-firstRestartFrame)&0xffffffffL)<=((lastRestartFrame-firstRestartFrame)&0xffffffffL)) {
@@ -27976,6 +28182,137 @@ index 0000000000000000000000000000000000000000..c3d9ece273e50086a73fec4fb04d293d
 +            return link;
 +        }
 +    }
++    // Microphone transport deliberately has no reference to Activity, AudioRecord or the desktop queues.
++    interface MicCapture { void run(MicStream stream) throws Exception; }
++    interface MicStream {
++        boolean active();
++        void send(long number,byte[] opus,long captured) throws IOException;
++    }
++    interface MicEnd { void closed(String message); }
++    private String micParent;
++    private long firstMicFrame=-1,lastMicFrame;
++    private boolean micPainted;
++    private Mic activeMic;
++    private long micUp,micDown;
++
++    private boolean micAllowed() {
++        return micParent!=null&&android.os.Build.VERSION.SDK_INT>=29&&savedPcPeer&&!temporaryPcPeer&&
++                !windowsLogin&&!displayOnly&&!controllerOnly&&version4&&pcInput&&authenticatedVersion2&&
++                inputBound&&secondary!=null&&desiredDisplay&&displayStage&&micPainted&&!pauseWanted&&
++                !suspended&&inputReady&&isInputChannelReady()&&retainedPairing!=null&&retainedPairing.getAsBoolean();
++    }
++    boolean canUseMicrophone() {
++        synchronized(lifecycle){return micAllowed();}
++    }
++    boolean openMicrophone(MicCapture source,Runnable live,MicEnd finish) {
++        synchronized(lifecycle) {
++            if(source==null||live==null||finish==null||!micAllowed()||activeMic!=null)return false;
++            Mic owner=activeMic=new Mic(micParent,source,live,finish);
++            daemon("Office microphone",owner::run);
++            return true;
++        }
++    }
++    void stopMicrophone() {
++        synchronized(lifecycle) {if(activeMic!=null)activeMic.cancel(false);}
++    }
++    private void clearMicPicture() {
++        micPainted=false;firstMicFrame=-1;
++        stopMicrophone();
++    }
++    private final class Mic implements MicStream {
++        private final String parent;
++        private final MicCapture source;
++        private final Runnable live;
++        private final MicEnd finish;
++        private final OfficeChannel channel=new OfficeChannel();
++        private final OfficeMicWire.Window window=new OfficeMicWire.Window();
++        private final AtomicBoolean stopped=new AtomicBoolean();
++        private volatile boolean failure;
++        private volatile long startup=System.nanoTime()+6_000_000_000L;
++        private volatile long lastFrame;
++        private boolean announced;
++        Mic(String parent,MicCapture source,Runnable live,MicEnd finish) {
++            this.parent=parent;this.source=source;this.live=live;this.finish=finish;
++        }
++        @Override public boolean active() {
++            synchronized(lifecycle) {
++                return !stopped.get()&&activeMic==this&&parent.equals(micParent)&&micAllowed();
++            }
++        }
++        void cancel(boolean error) {
++            if(stopped.compareAndSet(false,true)) {
++                failure=error;
++                // Abort the raw transport first. A blocked TLS write cannot hold up UI or input.
++                daemon("Office microphone close",channel::close);
++            }
++        }
++        void watchdog() {
++            long now=System.nanoTime(),deadline=channel.writeDeadline,boot=startup,last=lastFrame;
++            if(!active())cancel(false);
++            else if((deadline!=0&&now>deadline)||(boot!=0&&now>boot)||window.expired(now)||
++                    (last!=0&&now-last>OfficeMicWire.GAP))cancel(true);
++        }
++        @Override public void send(long number,byte[] opus,long captured) throws IOException {
++            long now=System.nanoTime();
++            if(!active()||now<captured||now-captured>OfficeMicWire.MAX_AGE||window.expired(now))
++                throw new IOException("mic_stale");
++            OfficeMicWire.validate(opus);
++            if(!window.admit(number))return;
++            byte[] packet=OfficeMicWire.frame(number,opus);
++            try {
++                if(!active())return;
++                channel.writeMic(packet,captured+OfficeMicWire.MAX_AGE);
++            } finally {java.util.Arrays.fill(packet,(byte)0);}
++            lastFrame=System.nanoTime();
++            startup=0;
++            if(!announced&&active()) {announced=true;live.run();}
++        }
++        private void confirmations() {
++            try {
++                while(active())window.confirm(OfficeMicWire.receipt(channel.packets.readMicReceipt(3000)));
++            } catch(IOException|RuntimeException failure) {cancel(true);}
++        }
++        void run() {
++            String reason="麦克风未连接，请检查对方的输入设备";
++            try {
++                if(!active())return;
++                channel.offerPcSplit=true;
++                connector.connect(channel,host,pin,()->{});
++                if(!active())return;
++                if(!channel.pcSplit||channel.pcTiles||channel.deviceHints)throw new GeneralSecurityException();
++                long end=startup;
++                Map<String,Object> hello=json(channel.packets.readMicJson(remainingMillis(end),1024),'J');
++                exact(hello,"type","host","nonce");
++                if(!"hello".equals(string(hello,"type")))throw new GeneralSecurityException();
++                String proof=pcProof(string(hello,"host"),string(hello,"nonce"),OfficeMicWire.CODEC,parent);
++                if(!active())return;
++                channel.write(OfficeAuth.utf8(proof,32768),end);
++                Map<String,Object> ready=json(channel.packets.readMicJson(remainingMillis(end),128),'J');
++                exact(ready,"type");
++                if(!"mic_ready".equals(string(ready,"type")))throw new GeneralSecurityException();
++                if(!active())return;
++                startup=System.nanoTime()+3_000_000_000L;
++                daemon("Office microphone receipts",this::confirmations);
++                reason="麦克风已停止，请检查系统权限、输入设备和网络";
++                if(active())source.run(this);
++                if(active())failure=true;
++            } catch(Exception|LinkageError failed) {
++                if(!stopped.get())failure=true;
++            } finally {
++                stopped.set(true);
++                channel.close();
++                synchronized(lifecycle) {
++                    if(activeMic==this) {
++                        micUp+=channel.sentBytes();
++                        micDown+=channel.receivedBytes();
++                        activeMic=null;
++                    }
++                }
++                finish.closed(failure?reason:"");
++            }
++        }
++    }
++
 +    void stopClipboard() {stopClipboard(false);}
 +    private void stopClipboard(boolean suspend) {
 +        synchronized(lifecycle) {
@@ -29431,12 +29768,378 @@ index 0000000000000000000000000000000000000000..a48846ae680bb56569954aaada0858a7
 +        return Collections.unmodifiableList(copy).iterator();
 +    }
 +}
+diff --git a/app/src/main/java/com/limelight/control/OfficeMicWire.java b/app/src/main/java/com/limelight/control/OfficeMicWire.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..8fd99d8b159436bb26343e7e55540e84bb5087f2
+--- /dev/null
++++ b/app/src/main/java/com/limelight/control/OfficeMicWire.java
+@@ -0,0 +1,58 @@
++package com.limelight.control;
++
++import java.io.IOException;
++import java.nio.ByteBuffer;
++import java.util.Arrays;
++
++/** A-085. A single 20 ms mono Opus packet, never admitted by the desktop reader. */
++final class OfficeMicWire {
++    static final String CODEC="mic-opus-v1";
++    static final int SAMPLES=960, RATE=48000, LIMIT=512;
++    static final long MAX_AGE=60_000_000L, GAP=160_000_000L;
++
++    static void validate(byte[] opus) throws IOException {
++        if(opus==null||opus.length<1||opus.length>LIMIT||(opus[0]&7)!=0)throw new IOException("mic_packet");
++        int config=(opus[0]&255)>>3;
++        if(!(config<12?config%4==1:config<16?config%2==1:config%4==3))throw new IOException("mic_duration");
++    }
++    static byte[] frame(long number,byte[] opus) throws IOException {
++        validate(opus);
++        if(number<0||number>0xffffffffL)throw new IOException("mic_sequence");
++        return ByteBuffer.allocate(9+opus.length).putInt(5+opus.length).put((byte)'M')
++                .putInt((int)number).put(opus).array();
++    }
++    static byte[] payload(byte[] packet) throws IOException {
++        if(packet.length<10||packet.length>LIMIT+9||packet[4]!='M'||
++                ByteBuffer.wrap(packet).getInt()!=packet.length-4)throw new IOException("mic_frame");
++        byte[] opus=Arrays.copyOfRange(packet,9,packet.length);
++        validate(opus);
++        return opus;
++    }
++    static long receipt(byte[] packet) throws IOException {
++        if(packet.length!=9||packet[4]!='R'||ByteBuffer.wrap(packet).getInt()!=5)throw new IOException("mic_ack");
++        return ByteBuffer.wrap(packet).getInt(5)&0xffffffffL;
++    }
++
++    static final class Window {
++        private final long[] numbers=new long[6];
++        private int next,count;
++        private long last=-1,progress;
++        synchronized boolean admit(long n) throws IOException {
++            if(n<0||n>0xffffffffL||(last<0?n!=0:n<=last||n-last>numbers.length))
++                throw new IOException("mic_sequence");
++            if(count==numbers.length)return false;
++            if(count==0)progress=System.nanoTime();
++            numbers[(next+count)%numbers.length]=last=n;
++            count++;
++            return true;
++        }
++        synchronized void confirm(long n) throws IOException {
++            if(count==0||numbers[next]!=n)throw new IOException("mic_order");
++            count--;
++            next=(next+1)%numbers.length;
++            progress=System.nanoTime();
++        }
++        synchronized boolean expired(long now){return count>0&&now-progress>GAP;}
++    }
++    private OfficeMicWire() {}
++}
+diff --git a/app/src/main/java/com/limelight/control/OfficeMicrophone.java b/app/src/main/java/com/limelight/control/OfficeMicrophone.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..fde971c536273d1dec6769dc9fbdefa4ad7574e6
+--- /dev/null
++++ b/app/src/main/java/com/limelight/control/OfficeMicrophone.java
+@@ -0,0 +1,200 @@
++package com.limelight.control;
++
++import android.Manifest;
++import android.content.pm.PackageManager;
++import android.graphics.drawable.Drawable;
++import android.os.Build;
++import android.text.TextUtils;
++import android.view.Gravity;
++import android.view.View;
++import android.view.ViewGroup;
++import android.widget.FrameLayout;
++import android.widget.LinearLayout;
++import android.widget.TextView;
++import android.widget.Toast;
++
++import com.limelight.R;
++import com.limelight.ui.HandyUi;
++
++/** Local foreground control for one explicitly requested audio route. No persistent state. */
++final class OfficeMicrophone {
++    private static final int PERMISSION=21945;
++    private final OfficeActivity page;
++    private OfficeActivity.Session active,retry,permission;
++    private String reason="";
++    private LinearLayout badge;
++    private TextView state;
++    private long generation;
++    private boolean live;
++
++    OfficeMicrophone(OfficeActivity page) {this.page=page;}
++
++    boolean requesting() {return permission!=null;}
++    boolean permissionResult(int code,int[] grants) {
++        if(code!=PERMISSION)return false;
++        boolean asked=permission!=null;
++        permission=null;
++        if(asked&&!page.isFinishing()&&!page.isDestroyed())
++            notice(grants.length==1&&grants[0]==PackageManager.PERMISSION_GRANTED?
++                    "已授权，请再次点「开启麦克风」":"麦克风权限未开启，桌面仍可使用");
++        return true;
++    }
++
++    private void notice(String message) {
++        Toast.makeText(page,message,Toast.LENGTH_SHORT).show();
++    }
++
++    private void icon(HandyUi ui,TextView text,boolean open,int color) {
++        Drawable mic=page.getDrawable(open?R.drawable.handy77_mic:R.drawable.handy_mic_off).mutate();
++        mic.setBounds(0,0,ui.dp(18),ui.dp(18));
++        mic.setTint(color);
++        text.setCompoundDrawablesRelative(mic,null,null,null);
++        text.setCompoundDrawablePadding(ui.dp(6));
++    }
++
++    View action(OfficeActivity.Session owner,FrameLayout chrome,Runnable close) {
++        if(Build.VERSION.SDK_INT<29||!page.canShowMicrophone(owner))return null;
++        HandyUi ui=HandyUi.of(page);
++        LinearLayout row=ui.row();
++        row.setGravity(Gravity.CENTER_VERTICAL);
++        row.setMinimumHeight(ui.dp(48));
++        row.setBackground(ui.touch(ui.actionFill(),12,0));
++        ui.pad(row,12,6);
++        String name=page.compactTarget();
++        boolean stopping=owner==active;
++        String label=stopping?(live?"静音":"取消"):owner==retry?"重试麦克风":"开启麦克风";
++        TextView button=ui.single(label,14,ui.ink,true);
++        icon(ui,button,owner==active&&live,ui.ink);
++        row.addView(button,ui.box(HandyUi.WRAP,HandyUi.WRAP));
++        ui.gap(row,8);
++        TextView target=ui.single(name,13,ui.second,false);
++        target.setGravity(Gravity.END);
++        target.setEllipsize(TextUtils.TruncateAt.MIDDLE);
++        row.addView(target,ui.weight(1,HandyUi.WRAP));
++        long input=owner.inputGeneration;
++        ui.click(row,label+" · "+name,()->{
++            if(stopping) {if(owner==active)stop();return;}
++            if(active!=null)return;
++            if(!page.canShowMicrophone(owner)||input!=owner.inputGeneration)return;
++            // A local sheet may still own window focus until dismissal completes.
++            long request=++generation;
++            close.run();
++            chrome.postDelayed(()->{
++                if(request==generation&&owner.inputGeneration==input&&page.canShowMicrophone(owner)
++                        &&chrome.isAttachedToWindow()&&page.hasWindowFocus())start(owner,chrome,name);
++            },120);
++        });
++        if(retry!=owner||reason.isEmpty())return row;
++        LinearLayout column=ui.column();
++        column.addView(row,ui.box(HandyUi.FILL,HandyUi.WRAP));
++        ui.gap(column,5);
++        column.addView(ui.label(reason,12,ui.second,false),ui.box(HandyUi.FILL,HandyUi.WRAP));
++        return column;
++    }
++
++    @android.annotation.TargetApi(29)
++    private void start(OfficeActivity.Session owner,FrameLayout chrome,String name) {
++        if(active!=null||permission!=null||!page.canShowMicrophone(owner))return;
++        if(page.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) {
++            permission=owner;
++            try {page.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},PERMISSION);}
++            catch(RuntimeException denied) {permission=null;notice("请在系统设置中检查麦克风权限");}
++            return;
++        }
++        if(!SpeechPanel.reserveRemoteMic()) {notice("正在使用麦克风，请先结束听写或录音");return;}
++        active=owner;
++        retry=null;
++        reason="";
++        live=false;
++        long request=++generation;
++        boolean started=false;
++        try {
++            showBadge(chrome,name);
++            OfficeAudioCapture source=new OfficeAudioCapture(page);
++            started=owner.connection.openMicrophone(source,
++                    ()->page.runOnUiThread(()->{
++                        if(active!=owner||request!=generation)return;
++                        if(!page.hasWindowFocus()||!page.canShowMicrophone(owner)) {stop();return;}
++                        live=true;
++                        updateBadge(HandyUi.of(page),name);
++                    }),message->{
++                        SpeechPanel.freeRemoteMic();
++                        page.runOnUiThread(()->{
++                            if(active!=owner||request!=generation)return;
++                            clear();
++                            if(!message.isEmpty()&&page.canShowMicrophone(owner)) {
++                                retry=owner;reason=message;notice(message);
++                            }
++                        });
++                    });
++        } catch(RuntimeException|LinkageError unavailable) {
++            // An unavailable Android audio service must not end the desktop.
++        } finally {
++            if(!started) {
++                SpeechPanel.freeRemoteMic();
++                clear();
++                retry=owner;
++                reason="暂时无法使用麦克风，请检查连接和系统权限";
++                notice(reason);
++            }
++        }
++    }
++
++    private void showBadge(FrameLayout chrome,String name) {
++        HandyUi ui=HandyUi.of(page);
++        badge=ui.row();
++        badge.setGravity(Gravity.CENTER_VERTICAL);
++        badge.setBackground(ui.touch(ui.accent,22,0));
++        badge.setMinimumHeight(ui.dp(44));
++        badge.setElevation(ui.dp(12));
++        ui.pad(badge,14,6);
++        TextView target=ui.single(name,13,ui.onAccent,true);
++        target.setEllipsize(TextUtils.TruncateAt.MIDDLE);
++        target.setSingleLine(true);
++        badge.addView(target,ui.weight(1,HandyUi.WRAP));
++        ui.gap(badge,12);
++        state=ui.single("",14,ui.onAccent,true);
++        badge.addView(state,ui.box(HandyUi.WRAP,HandyUi.WRAP));
++        ui.click(badge,"取消连接麦克风 · "+name,this::stop);
++        updateBadge(ui,name);
++        FrameLayout.LayoutParams bounds=new FrameLayout.LayoutParams(
++                Math.min(ui.dp(280),Math.max(1,chrome.getWidth()-ui.dp(24))),HandyUi.WRAP,
++                Gravity.TOP|Gravity.CENTER_HORIZONTAL);
++        bounds.topMargin=ui.dp(ConnectionScreen.barDp(page)+8);
++        chrome.addView(badge,bounds);
++        badge.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
++            @Override public void onViewAttachedToWindow(View v) {}
++            @Override public void onViewDetachedFromWindow(View v) {if(badge==v)stop();}
++        });
++    }
++
++    private void updateBadge(HandyUi ui,String name) {
++        state.setText(live?"静音":"连接中 · 取消");
++        icon(ui,(TextView)badge.getChildAt(0),live,ui.onAccent);
++        String text=live?"麦克风已开启 · "+name+" · 点击静音":"连接麦克风中 · "+name+" · 点击取消";
++        badge.setContentDescription(text);
++        badge.setTooltipText(text);
++    }
++
++    private void clear() {
++        active=null;
++        live=false;
++        LinearLayout old=badge;
++        badge=null;
++        state=null;
++        if(old!=null&&old.getParent() instanceof ViewGroup)((ViewGroup)old.getParent()).removeView(old);
++    }
++
++    void stop() {
++        ++generation;
++        if(active==null)return;
++        active.connection.stopMicrophone();
++        clear();
++    }
++
++    void detach() {
++        stop();
++        retry=permission=null;
++        reason="";
++    }
++}
+diff --git a/app/src/main/java/com/limelight/control/OfficeOpus.java b/app/src/main/java/com/limelight/control/OfficeOpus.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..6459f672bca9adcd318833eb3031efcd85c15171
+--- /dev/null
++++ b/app/src/main/java/com/limelight/control/OfficeOpus.java
+@@ -0,0 +1,90 @@
++package com.limelight.control;
++
++import android.media.AudioFormat;
++import android.media.MediaCodec;
++import android.media.MediaFormat;
++
++import java.io.IOException;
++import java.nio.ByteBuffer;
++import java.nio.ByteOrder;
++import java.util.Arrays;
++
++/** Worker-only Android Opus encoder. No microphone, transport or disk dependencies. */
++@android.annotation.TargetApi(29)
++final class OfficeOpus implements AutoCloseable {
++    interface Sink { void packet(long number,byte[] opus,long captured) throws IOException; }
++
++    private final MediaCodec encoder;
++    private final MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
++    // Match codec output to capture time, not to the time an output buffer happens to arrive.
++    private final long[] stamps=new long[3];
++    private long submitted,consumed;
++    private boolean closed;
++
++    OfficeOpus() throws IOException {
++        MediaFormat format=MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS,OfficeMicWire.RATE,1);
++        format.setInteger(MediaFormat.KEY_BIT_RATE,28000);
++        format.setInteger(MediaFormat.KEY_PCM_ENCODING,AudioFormat.ENCODING_PCM_16BIT);
++        format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE,2*OfficeMicWire.SAMPLES);
++        encoder=MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS);
++        try {
++            encoder.configure(format,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
++            encoder.start();
++        } catch(RuntimeException failed) {
++            encoder.release();
++            throw failed;
++        }
++    }
++
++    void write(short[] mono,long captured,Sink sink) throws IOException {
++        drain(sink,0);
++        if(mono.length!=OfficeMicWire.SAMPLES||submitted-consumed>=stamps.length)
++            throw new IOException("mic_backlog");
++        int slot=encoder.dequeueInputBuffer(4000);
++        if(slot<0)throw new IOException("mic_input");
++        ByteBuffer pcm=encoder.getInputBuffer(slot);
++        if(pcm==null||pcm.capacity()<2*mono.length)throw new IOException("mic_pcm");
++        pcm.clear();
++        pcm.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(mono);
++        stamps[(int)(submitted%stamps.length)]=captured;
++        encoder.queueInputBuffer(slot,0,mono.length*2,submitted*20_000L,0);
++        submitted++;
++        drain(sink,3000);
++    }
++
++    void drain(Sink sink,long timeoutUs) throws IOException {
++        // Ignore codec configuration (OpusHead etc.). It is never an M packet.
++        for(int changes=0;changes<12;changes++) {
++            int slot=encoder.dequeueOutputBuffer(info,timeoutUs);
++            timeoutUs=0;
++            if(slot==MediaCodec.INFO_TRY_AGAIN_LATER)return;
++            if(slot==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED||slot==MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED)continue;
++            if(slot<0)throw new IOException("mic_output");
++            byte[] packet=null;
++            try {
++                if((info.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0)throw new IOException("mic_ended");
++                if((info.flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)!=0||info.size==0)continue;
++                if(consumed>=submitted||info.size<0||info.size>OfficeMicWire.LIMIT||info.offset<0)
++                    throw new IOException("mic_size");
++                ByteBuffer out=encoder.getOutputBuffer(slot);
++                if(out==null||info.offset>out.limit()-info.size)throw new IOException("mic_bounds");
++                out.position(info.offset);
++                packet=new byte[info.size];
++                out.get(packet);
++            } finally {encoder.releaseOutputBuffer(slot,false);}
++            try {
++                OfficeMicWire.validate(packet);
++                sink.packet(consumed,packet,stamps[(int)(consumed%stamps.length)]);
++                consumed++;
++            } finally {Arrays.fill(packet,(byte)0);}
++        }
++        throw new IOException("mic_config");
++    }
++
++    @Override public void close() {
++        if(closed)return;
++        closed=true;
++        Arrays.fill(stamps,0);
++        try {encoder.stop();} finally {encoder.release();}
++    }
++}
 diff --git a/app/src/main/java/com/limelight/control/OfficePacketReader.java b/app/src/main/java/com/limelight/control/OfficePacketReader.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..1b68726528d617039b8c703f3bf56772b6018964
+index 0000000000000000000000000000000000000000..8d374f5e38cb6fd28cfaeb1e31b695bd623ecebd
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficePacketReader.java
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,107 @@
 +package com.limelight.control;
 +
 +import java.io.EOFException;
@@ -29478,6 +30181,21 @@ index 0000000000000000000000000000000000000000..1b68726528d617039b8c703f3bf56772
 +        return read(timeoutMillis,timeoutMillis,true,false);
 +    }
 +    private byte[] read(int idleMillis,int totalMillis,boolean sliding,boolean media) throws IOException {
++        return read(idleMillis,totalMillis,sliding,media,JSON_BYTES);
++    }
++    byte[] readMicJson(int timeoutMillis,int limit) throws IOException {
++        if(limit<1||limit>1024)throw new ProtocolException("mic_json_limit");
++        return read(timeoutMillis,timeoutMillis,false,false,limit);
++    }
++    byte[] readMicReceipt(int timeoutMillis) throws IOException {
++        Budget budget=new Budget(timeoutMillis,timeoutMillis,false);
++        byte[] data=new byte[9];
++        readFully(data,0,5,budget);
++        if(data[0]!=0||data[1]!=0||data[2]!=0||data[3]!=5||data[4]!='R')throw new ProtocolException("mic_ack");
++        readFully(data,5,4,budget);
++        return data;
++    }
++    private byte[] read(int idleMillis,int totalMillis,boolean sliding,boolean media,int jsonLimit) throws IOException {
 +        if(idleMillis<=0 || totalMillis<=0)throw new IllegalArgumentException("Positive packet timeout required");
 +        Budget budget=new Budget(idleMillis,totalMillis,sliding);
 +        byte[] header=new byte[4];
@@ -29486,7 +30204,7 @@ index 0000000000000000000000000000000000000000..1b68726528d617039b8c703f3bf56772
 +        long length=((header[0]&255L)<<24)|((header[1]&255L)<<16)|((header[2]&255L)<<8)|(header[3]&255L);
 +        if(length<1 || length>MAX_BYTES+1L)throw new ProtocolException("packet_length");
 +        byte[] type=new byte[1];readFully(type,0,1,budget);
-+        int limit=type[0]=='J'?JSON_BYTES:media&&(type[0]=='F'||type[0]=='V'||type[0]=='H')?MAX_BYTES:-1;
++        int limit=type[0]=='J'?jsonLimit:media&&(type[0]=='F'||type[0]=='V'||type[0]=='H')?MAX_BYTES:-1;
 +        if(limit<0)throw new ProtocolException("packet_type");
 +        if(length-1>limit)throw new ProtocolException("packet_payload_limit");
 +        byte[] packet=new byte[(int)length];packet[0]=type[0];
@@ -29720,10 +30438,10 @@ index 0000000000000000000000000000000000000000..c0885a32e24c3aa2c2906bb39938aebd
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeSessionMenu.java b/app/src/main/java/com/limelight/control/OfficeSessionMenu.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..ceb41f701124cfddc7b4db30defcc8c576c821c5
+index 0000000000000000000000000000000000000000..eda4d79f388b01b4d9d865c46a73dee4bb650461
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeSessionMenu.java
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,302 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -29807,7 +30525,34 @@ index 0000000000000000000000000000000000000000..ceb41f701124cfddc7b4db30defcc8c5
 +    static void show(Activity a, Session active) {
 +        if(a.isFinishing()||a.isDestroyed())return;
 +        HandyUi ui=new HandyUi(a);
-+        LinearLayout column=ui.column(),header=ui.row(),rows=ui.column();
++        LinearLayout header=ui.row(),rows=ui.column();
++        LinearLayout column=new LinearLayout(a) {
++            @Override protected void onMeasure(int w,int h) {
++                // Measure the fixed actions first. Reserve space only for whole
++                // rows, including when the host offers an optional restart action.
++                if(!(rows.getParent() instanceof ScrollView list)) {super.onMeasure(w,h);return;}
++                int width=Math.max(1,MeasureSpec.getSize(w)-getPaddingLeft()-getPaddingRight());
++                int inner=MeasureSpec.makeMeasureSpec(width,MeasureSpec.EXACTLY);
++                int free=MeasureSpec.getMode(h)==MeasureSpec.UNSPECIFIED?Integer.MAX_VALUE:MeasureSpec.getSize(h);
++                free-=getPaddingTop()+getPaddingBottom();
++                for(int i=0;i<getChildCount();i++) {
++                    View part=getChildAt(i);
++                    if(part==list||part.getVisibility()==GONE)continue;
++                    measureChild(part,w,MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED));
++                    free-=part.getMeasuredHeight();
++                }
++                rows.measure(inner,MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED));
++                int fitted=0;
++                for(int i=0;i<Math.min(rows.getChildCount(),9);i+=2) {
++                    int add=rows.getChildAt(i).getMeasuredHeight()+(i==0?0:rows.getChildAt(i-1).getMeasuredHeight());
++                    if(fitted+add>free)break;
++                    fitted+=add;
++                }
++                list.getLayoutParams().height=fitted>0?fitted:Math.max(1,free);
++                super.onMeasure(w,h);
++            }
++        };
++        column.setOrientation(LinearLayout.VERTICAL);
 +        column.setBackground(ui.shape(ui.panel,18,0));
 +        ui.pad(column,16,16);
 +        List<Session> all=new ArrayList<>(OfficeSessions.entries());
@@ -29826,17 +30571,17 @@ index 0000000000000000000000000000000000000000..ceb41f701124cfddc7b4db30defcc8c5
 +        HandyMotion.press(done);
 +        header.addView(done,ui.box(WRAP,44));
 +        column.addView(header,ui.box(FILL,WRAP));
-+        ui.gap(column,10);
++        ui.gap(column,8);
 +        ScrollView scroll=new ScrollView(a) {
-+            private boolean positioned;
++            private int positioned;
 +            @Override protected void onLayout(boolean changed,int l,int t,int r,int b) {
 +                super.onLayout(changed,l,t,r,b);
-+                if(positioned||getHeight()<=0)return;
++                if(positioned==getHeight()||getHeight()<=0)return;
 +                for(int i=0;i<rows.getChildCount();i++) {
 +                    View item=rows.getChildAt(i);
 +                    if(item.isSelected()&&item.getHeight()>0) {
-+                        scrollTo(0,(item.getTop()+item.getBottom()-getHeight())/2);
-+                        positioned=true;
++                        scrollTo(0,Math.max(0,item.getBottom()-getHeight()));
++                        positioned=getHeight();
 +                        break;
 +                    }
 +                }
@@ -29844,12 +30589,7 @@ index 0000000000000000000000000000000000000000..ceb41f701124cfddc7b4db30defcc8c5
 +        };
 +        scroll.setVerticalScrollBarEnabled(false);
 +        scroll.addView(rows,new ScrollView.LayoutParams(FILL,WRAP));
-+        // Keep Done and Add outside the scrollable session list. Large text can
-+        // increase the row height without putting either action off screen.
-+        int listHeight=Math.min(260,Math.max(1,all.size())*54);
-+        LinearLayout.LayoutParams listBox=ui.box(FILL,listHeight);
-+        listBox.weight=1;
-+        column.addView(scroll,listBox);
++        column.addView(scroll,ui.box(FILL,WRAP));
 +        if(all.isEmpty())rows.addView(ui.label("暂无可恢复的会话",14,ui.second,false),ui.box(FILL,48));
 +        List<String> labels=labels(all);
 +        for (int i=0;i<all.size();i++) {
@@ -29858,7 +30598,7 @@ index 0000000000000000000000000000000000000000..ceb41f701124cfddc7b4db30defcc8c5
 +            String title=labels.get(i);
 +            int ink=here?ui.accent:ui.ink;
 +            LinearLayout select=ui.row();
-+            select.setMinimumHeight(ui.dp(48));
++            select.setMinimumHeight(ui.dp(48*Math.max(1,a.getResources().getConfiguration().fontScale)));
 +            select.setPadding(ui.dp(12),ui.dp(4),ui.dp(12),ui.dp(4));
 +            TextView device=ui.label("",14,ink,false);
 +            device.setGravity(Gravity.CENTER);
@@ -29899,7 +30639,7 @@ index 0000000000000000000000000000000000000000..ceb41f701124cfddc7b4db30defcc8c5
 +            rows.addView(select,ui.box(FILL,WRAP));
 +        }
 +        if(active!=null) {
-+            ui.gap(column,10);
++            ui.gap(column,8);
 +            LinearLayout add=ui.row();
 +            add.setGravity(Gravity.CENTER);
 +            add.setBackground(ui.touch(0,12,0));
@@ -29915,15 +30655,21 @@ index 0000000000000000000000000000000000000000..ceb41f701124cfddc7b4db30defcc8c5
 +            column.addView(add,ui.box(FILL,44));
 +            if(a instanceof OfficeActivity desktop&&desktop.canRestart(active)) {
 +                int generation=active.inputGeneration;
-+                ui.gap(column,6);
 +                Button restart=ui.button("重启 Windows",HandyUi.QUIET,()->{
 +                    if(!current(dialog,a,active)||generation!=active.inputGeneration)return;
 +                    dialog.dismiss();
 +                    desktop.confirmRestart(active);
 +                });
 +                restart.setTextColor(ui.red);
-+                MobileIcons.leading(restart,"power",17);
-+                column.addView(restart,ui.box(FILL,44));
++                if(ui.height()<300) {
++                    ui.pad(restart,0,0);
++                    MobileIcons.icon(restart,"power","重启 Windows",19);
++                    header.addView(restart,1,ui.box(44,44));
++                } else {
++                    ui.gap(column,6);
++                    MobileIcons.leading(restart,"power",17);
++                    column.addView(restart,ui.box(FILL,44));
++                }
 +            }
 +        }
 +        HandyMotion.dialog(dialog);
@@ -32452,10 +33198,10 @@ index 0000000000000000000000000000000000000000..569bc7107c0a5a844ff50456bf0ce5f2
 +}
 diff --git a/app/src/main/java/com/limelight/control/PcIdentity.java b/app/src/main/java/com/limelight/control/PcIdentity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..be1ad5b16fb5f9a2f0408ab11c6cc31c4e0ddc71
+index 0000000000000000000000000000000000000000..4d341fb57a9b13c65755f362577b29a66c6f03f7
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/PcIdentity.java
-@@ -0,0 +1,371 @@
+@@ -0,0 +1,372 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -32650,7 +33396,8 @@ index 0000000000000000000000000000000000000000..be1ad5b16fb5f9a2f0408ab11c6cc31c
 +        return auth(fingerprint,nonce,codec,null);
 +    }
 +    String auth(String fingerprint,String nonce,String codec,String session) throws IOException,GeneralSecurityException {
-+        boolean bound="input-v1".equals(codec)||"desktop-release-v1".equals(codec)||"desktop-owner-v1".equals(codec);
++        boolean bound="input-v1".equals(codec)||"desktop-release-v1".equals(codec)||"desktop-owner-v1".equals(codec)
++                ||"mic-opus-v1".equals(codec);
 +        if(guest||pin==null||!OfficeAuth.fingerprint(pin).equals(fingerprint)||
 +                !("adaptive-v3".equals(codec)||"adaptive-v4".equals(codec)||"desktop-status-v1".equals(codec)||bound
 +                        ||"files-v2".equals(codec)||"device-name-v1".equals(codec)||"clipboard-v1".equals(codec))||
@@ -34985,10 +35732,10 @@ index 0000000000000000000000000000000000000000..86bd7014aa6467f91dc47f9602ca8b15
 +}
 diff --git a/app/src/main/java/com/limelight/control/SessionArt77.java b/app/src/main/java/com/limelight/control/SessionArt77.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..318b175a8ba53cb476bd05d9d272d776478d7bac
+index 0000000000000000000000000000000000000000..2321f9a82fd368dc603aac7db49c819e970dd505
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/SessionArt77.java
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,145 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -35058,7 +35805,7 @@ index 0000000000000000000000000000000000000000..318b175a8ba53cb476bd05d9d272d776
 +            face = picture(context, icon, ui.ink);
 +            // Apple uses an 18 pt font. The shared 24-unit vector canvases
 +            // include different insets. Size the visible artwork, not the tap area.
-+            int edge = ui.dp(handle ? 16 : opticalEdge(icon));
++            int edge = ui.dp(handle ? 22 : opticalEdge(icon));
 +            plate.addView(face, new LayoutParams(edge, edge, Gravity.CENTER));
 +            corner = picture(context, 0, ui.onAccent);
 +            plate.addView(corner, new LayoutParams(ui.dp(15), ui.dp(15), Gravity.BOTTOM | Gravity.RIGHT));
@@ -35069,6 +35816,9 @@ index 0000000000000000000000000000000000000000..318b175a8ba53cb476bd05d9d272d776
 +        }
 +
 +        private static int opticalEdge(int icon) {
++            if (icon == R.drawable.handy102_shortcuts || icon == R.drawable.handy102_virtual_keyboard ||
++                    icon == R.drawable.handy102_voice || icon == R.drawable.handy102_hide_keyboard ||
++                    icon == R.drawable.handy102_show_keyboard) return 24;
 +            if (icon == R.drawable.handy77_sliders) return 20;
 +            if (icon == R.drawable.handy77_mic) return 21;
 +            if (icon == R.drawable.handy77_keyboard || icon == R.drawable.handy77_keyboard_hide) return 23;
@@ -35857,9 +36607,144 @@ index 0000000000000000000000000000000000000000..34be95e4399024dd9d80d672593533a1
 +        return String.format(Locale.ROOT,unit==0?"%.0f %s":"%.1f %s",value,units[unit]);
 +    }
 +}
+diff --git a/app/src/main/java/com/limelight/control/ShortcutArt.java b/app/src/main/java/com/limelight/control/ShortcutArt.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..d5fd4e5d4d70ba22320ee321a824d30ee6c5f968
+--- /dev/null
++++ b/app/src/main/java/com/limelight/control/ShortcutArt.java
+@@ -0,0 +1,129 @@
++package com.limelight.control;
++
++import android.content.Context;
++import android.graphics.drawable.Drawable;
++import android.os.Build;
++import android.view.Gravity;
++import android.view.View;
++import android.widget.HorizontalScrollView;
++import android.widget.ImageView;
++import android.widget.LinearLayout;
++import android.widget.TextView;
++
++import com.limelight.R;
++import com.limelight.ui.HandyUi;
++import org.json.JSONObject;
++
++/** A presentation preference never participates in shortcut identity or execution. */
++final class ShortcutArt {
++    private ShortcutArt() {}
++    private static final String[] IDS={"","text","tab","enter","left","right","up","down",
++            "search","copy","paste","undo","redo","backspace","escape","command","control"};
++    private static final String[] NAMES={"自动","文字","Tab","Enter","向左","向右","向上","向下",
++            "搜索","复制","粘贴","撤销","重做","退格","退出","Command","Control"};
++    private static final int[] RES={0,R.drawable.handy102_text,R.drawable.handy102_tab,R.drawable.handy102_enter,
++            R.drawable.handy102_left,R.drawable.handy102_right,R.drawable.handy102_up,R.drawable.handy102_down,
++            R.drawable.handy102_search,R.drawable.handy102_copy,R.drawable.handy102_paste,
++            R.drawable.handy_ui_arrow_uturn_backward,R.drawable.handy102_redo,R.drawable.handy102_backspace,
++            R.drawable.handy102_escape,R.drawable.handy_ui_command,R.drawable.handy102_control};
++
++    private static int index(String id) {
++        for(int i=0;i<IDS.length;i++)if(IDS[i].equals(id))return i;
++        return 0;
++    }
++    static int key(int code) {
++        switch(code) {
++            case 9:return R.drawable.handy102_tab;
++            case 13:return R.drawable.handy102_enter;
++            case 37:return R.drawable.handy102_left;
++            case 38:return R.drawable.handy102_up;
++            case 39:return R.drawable.handy102_right;
++            case 40:return R.drawable.handy102_down;
++            default:return 0;
++        }
++    }
++    private static String automaticChord(JSONObject item) {
++        if(!ComboLibrary.enteredName(item).isEmpty())return null;
++        return ComboLibrary.chord(Macro.parse(item.optString("macro")));
++    }
++    static int resource(JSONObject item) {
++        int choice=index(item.optString("icon"));
++        if(choice==1)return 0;
++        if(choice>1)return RES[choice];
++        String chord=automaticChord(item);
++        if(chord==null)return 0;
++        int[] codes=PanelInput.combo(chord);
++        return key(codes[codes.length-1]);
++    }
++    static void favorite(TextView button,JSONObject item,boolean mac) {
++        if(item==null)return;
++        int art=resource(item);
++        if(art==0)return;
++        String prefix="",keys=automaticChord(item);
++        if(keys!=null) {
++            int[] codes=PanelInput.combo(keys);
++            int split=keys.lastIndexOf('+');
++            if(split>0&&key(codes[codes.length-1])==art)
++                prefix=ShortcutKeys.name(keys.substring(0,split),mac)+"+";
++        }
++        Drawable glyph=button.getContext().getDrawable(art).mutate();
++        int edge=HandyUi.of(button.getContext()).dp(21);
++        glyph.setBounds(0,0,edge,edge);
++        glyph.setTintList(button.getTextColors());
++        button.setText(prefix);
++        button.setCompoundDrawablePadding(0);
++        button.setCompoundDrawablesRelative(null,null,glyph,null);
++        if(Build.VERSION.SDK_INT>=26)button.setTooltipText(ComboLibrary.title(item,mac));
++    }
++
++    static final class Picker extends HorizontalScrollView {
++        private final HandyUi ui;
++        private final LinearLayout row;
++        private int selected;
++        Picker(Context c) {
++            super(c);
++            ui=HandyUi.of(c);
++            row=ui.row();
++            setHorizontalScrollBarEnabled(false);
++            setContentDescription("快捷键图标");
++            addView(row);
++            for(int n=0;n<IDS.length;n++) {
++                final int pick=n;
++                View option;
++                if(n<2) {
++                    TextView label=ui.single(NAMES[n],14,ui.ink,true);
++                    label.setGravity(Gravity.CENTER);
++                    option=label;
++                } else {
++                    ImageView icon=SessionArt77.picture(c,RES[n],ui.ink);
++                    icon.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
++                    ui.pad(icon,11,11);
++                    option=icon;
++                }
++                ui.click(option,"图标，"+NAMES[n],()->choose(IDS[pick]));
++                LinearLayout.LayoutParams size=ui.box(n<2?58:44,44);
++                size.setMarginEnd(ui.dp(5));
++                row.addView(option,size);
++            }
++            choose("");
++        }
++        void choose(String id) {
++            selected=index(id);
++            for(int i=0;i<row.getChildCount();i++) {
++                View option=row.getChildAt(i);
++                boolean on=i==selected;
++                int ink=on?ui.onAccent:ui.ink;
++                option.setSelected(on);
++                option.setBackground(ui.touch(on?ui.accent:ui.panel,12,on?0:ui.border));
++                if(option instanceof TextView label)label.setTextColor(ink);
++                else ((ImageView)option).setColorFilter(ink);
++            }
++            requestLayout();
++        }
++        @Override protected void onLayout(boolean changed,int l,int t,int r,int b) {
++            super.onLayout(changed,l,t,r,b);
++            if(changed)scrollTo(Math.max(0,row.getChildAt(selected).getRight()-getWidth()),0);
++        }
++        String choice(){return IDS[selected];}
++    }
++}
 diff --git a/app/src/main/java/com/limelight/control/ShortcutKeyboard.java b/app/src/main/java/com/limelight/control/ShortcutKeyboard.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..322ed12b4fff60a067c5bd2928d568c9a8ecbfc6
+index 0000000000000000000000000000000000000000..52e368240e34921d172a5325294a3162d7b1c259
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/ShortcutKeyboard.java
 @@ -0,0 +1,333 @@
@@ -36116,7 +37001,7 @@ index 0000000000000000000000000000000000000000..322ed12b4fff60a067c5bd2928d568c9
 +    }
 +    private void cap(LinearLayout line,String token) {
 +        int code=PanelInput.key(token);
-+        int arrow=SessionArt77.direction(code);
++        int arrow=ShortcutArt.key(code);
 +        boolean modifier=PanelInput.modifier(code)!=0;
 +        String side=modifier?(right?"右 ":"左 "):"";
 +        Button b=button(line,arrow==0?side+title(token):"",1,()->{
@@ -36126,7 +37011,7 @@ index 0000000000000000000000000000000000000000..322ed12b4fff60a067c5bd2928d568c9
 +        paint(b,false,true);
 +        if(arrow!=0) {
 +            String[] names={"向左","向上","向右","向下"};
-+            ((SessionArt77.Key)b).glyph(arrow,names[code-37]);
++            ((SessionArt77.Key)b).glyph(arrow,code==9?"Tab":code==13?"Enter":names[code-37]);
 +        } else {
 +            boolean pad=token.startsWith("NUM")&&!"NUMLOCK".equals(token);
 +            b.setContentDescription(side+(pad?"数字键盘 ":"")+
@@ -36358,20 +37243,17 @@ index 0000000000000000000000000000000000000000..9494354c3c4747b2f673510808ee392d
 +}
 diff --git a/app/src/main/java/com/limelight/control/ShortcutList.java b/app/src/main/java/com/limelight/control/ShortcutList.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..a6ef66343d9de78c7f6e5c003cb0e7a92400ab2c
+index 0000000000000000000000000000000000000000..1ea520eee0d26ab5f724361eed2324f0f4ac4e39
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/ShortcutList.java
-@@ -0,0 +1,688 @@
+@@ -0,0 +1,690 @@
 +package com.limelight.control;
 +
 +import android.app.AlertDialog;
 +import android.content.Context;
-+import android.graphics.Canvas;
-+import android.graphics.Paint;
 +import android.view.Gravity;
 +import android.view.MotionEvent;
 +import android.view.View;
-+import android.view.ViewConfiguration;
 +import android.view.inputmethod.InputMethodManager;
 +import android.widget.Button;
 +import android.widget.FrameLayout;
@@ -36381,6 +37263,7 @@ index 0000000000000000000000000000000000000000..a6ef66343d9de78c7f6e5c003cb0e7a9
 +import android.widget.TextView;
 +import android.widget.Toast;
 +
++import com.limelight.R;
 +import com.limelight.ui.HandyUi;
 +
 +import org.json.JSONArray;
@@ -36414,7 +37297,8 @@ index 0000000000000000000000000000000000000000..a6ef66343d9de78c7f6e5c003cb0e7a9
 +    private LinearLayout listBar,listTabs,footer,footerStatus,addAction;
 +    private FrameLayout headerCenter;
 +    private TextView listTitle,feedback;
-+    private boolean compactList;
++    private boolean compactList,inlineActions;
++    private ShortcutPresets presets;
 +
 +    ShortcutList(Context context,boolean mac,Runnable saved) {
 +        this(context,mac,saved,()->{});
@@ -36480,6 +37364,7 @@ index 0000000000000000000000000000000000000000..a6ef66343d9de78c7f6e5c003cb0e7a9
 +
 +    /** System back leaves the composer first, just like its leading button. */
 +    void requestClose() {
++        if(presets!=null){render();return;}
 +        if(order!=null&&order.active()){order.reset();return;}
 +        if(shortcuts!=null){shortcuts.requestClose();return;}
 +        if(confirmation!=null||cancelItem())return;
@@ -36557,37 +37442,40 @@ index 0000000000000000000000000000000000000000..a6ef66343d9de78c7f6e5c003cb0e7a9
 +        size.setMargins(ui.dp(20),0,ui.dp(20),ui.dp(14));
 +        return size;
 +    }
-+    private void sizeShortcutList(boolean compact) {
-+        if(compact==compactList)return;
++    private void sizeShortcutList(boolean compact,boolean inline) {
++        if(compact==compactList&&inline==inlineActions)return;
++        boolean rearrange=compact!=compactList;
 +        compactList=compact;
++        inlineActions=inline;
 +        // Reuse the draft, scroll container and controls when resizing the editor.
 +        // Only the platform selector changes its parent.
 +        if(order!=null&&order.active())order.reset();
 +        ui.pad(listBar,18,compact?2:6);
-+        if(compact) {
++        if(rearrange&&compact) {
 +            removeView(listTabs);
 +            listTitle.setVisibility(GONE);
 +            headerCenter.addView(listTabs,new FrameLayout.LayoutParams(ui.dp(254),WRAP,Gravity.CENTER));
-+        } else {
++        } else if(rearrange) {
 +            headerCenter.removeView(listTabs);
 +            listTitle.setVisibility(VISIBLE);
 +            addView(listTabs,1,normalTabs());
 +        }
-+        footer.setOrientation(compact?HORIZONTAL:VERTICAL);
++        footer.setOrientation(inline?HORIZONTAL:VERTICAL);
 +        ui.pad(footer,20,compact?4:10);
-+        footerStatus.setLayoutParams(compact?ui.weight(1,WRAP):
++        footerStatus.setLayoutParams(inline?ui.weight(1,WRAP):
 +                ui.box(FILL,footerStatus.getVisibility()==VISIBLE?WRAP:0));
-+        feedback.setGravity(compact?Gravity.START|Gravity.CENTER_VERTICAL:Gravity.CENTER);
-+        LinearLayout.LayoutParams btn=ui.box(compact?160:FILL,50);
-+        btn.topMargin=!compact&&footerStatus.getVisibility()==VISIBLE?ui.dp(8):0;
-+        btn.setMarginStart(compact?ui.dp(8):0);
++        feedback.setGravity(inline?Gravity.START|Gravity.CENTER_VERTICAL:Gravity.CENTER);
++        LinearLayout.LayoutParams btn=ui.box(inline?226:FILL,50);
++        btn.topMargin=!inline&&footerStatus.getVisibility()==VISIBLE?ui.dp(8):0;
++        btn.setMarginStart(inline?ui.dp(8):0);
 +        addAction.setLayoutParams(btn);
 +    }
 +    @Override protected void onMeasure(int widthSpec,int heightSpec) {
 +        int width=MeasureSpec.getSize(widthSpec);
-+        if(!actions&&editor==null&&listTabs!=null) {
++        if(!actions&&editor==null&&presets==null&&listTabs!=null) {
 +            int height=MeasureSpec.getSize(heightSpec);
-+            sizeShortcutList(width>=ui.dp(440)&&height>0&&height<ui.dp(440));
++            boolean compact=width>=ui.dp(440)&&height>0&&height<ui.dp(440);
++            sizeShortcutList(compact,compact||width>=ui.dp(480)&&height>0&&height<ui.dp(680));
 +        }
 +        if (shortcuts!=null) {
 +            LinearLayout.LayoutParams p=(LinearLayout.LayoutParams)shortcuts.getLayoutParams();
@@ -36609,6 +37497,7 @@ index 0000000000000000000000000000000000000000..a6ef66343d9de78c7f6e5c003cb0e7a9
 +        super.onMeasure(widthSpec,heightSpec);
 +    }
 +    private void render() {
++        presets=null;
 +        if(order!=null){order.reset();order=null;}
 +        if(recipes!=null)recipes.dispose();
 +        removeAllViews();
@@ -36658,7 +37547,7 @@ index 0000000000000000000000000000000000000000..a6ef66343d9de78c7f6e5c003cb0e7a9
 +            addView(recipes,ui.rest());
 +            return;
 +        }
-+        listTabs=tabs;compactList=false;
++        listTabs=tabs;compactList=inlineActions=false;
 +        addView(tabs,normalTabs());
 +        addView(ui.line());
 +        LinearLayout list=ui.column();
@@ -36677,7 +37566,7 @@ index 0000000000000000000000000000000000000000..a6ef66343d9de78c7f6e5c003cb0e7a9
 +        if(items==null)message="无法读取本组配置，已保留原有设置。";
 +        else if(items.length()>=48&&message==null)message="每组最多 48 个快捷键和快捷操作。";
 +        String hint=message!=null?message:pending()||undo!=null?"修改尚未保存":
-+                order!=null&&order.slots.size()>1?"按住右侧把手上下拖动排序":"";
++                order!=null&&order.slots.size()>1?"长按整行拖动排序":"";
 +        footerStatus=ui.row();
 +        feedback=ui.label(hint,13,message==null?ui.muted:ui.red,false);
 +        feedback.setGravity(Gravity.CENTER);
@@ -36686,7 +37575,14 @@ index 0000000000000000000000000000000000000000..a6ef66343d9de78c7f6e5c003cb0e7a9
 +        if(undo!=null)footerStatus.addView(ui.button("撤销删除",QUIET,this::undo),ui.box(WRAP,44));
 +        if(hint.isEmpty())footerStatus.setVisibility(INVISIBLE);
 +        footer.addView(footerStatus,ui.box(FILL,hint.isEmpty()?0:WRAP));
-+        LinearLayout add=addAction=ui.row();
++        addAction=ui.row();
++        Button presetsButton=ui.button("预设",NORMAL,this::showPresets);
++        ui.pad(presetsButton,0,0);
++        presetsButton.setEnabled(items!=null);
++        addAction.addView(presetsButton,ui.box(62,50));
++        ui.gap(addAction,8);
++        LinearLayout add=ui.row();
++        addAction.addView(add,ui.weight(1,50));
 +        add.setGravity(Gravity.CENTER);
 +        add.addView(picture("plus",18,ui.onAccent),ui.box(18,18));
 +        ui.gap(add,6);
@@ -36697,8 +37593,35 @@ index 0000000000000000000000000000000000000000..a6ef66343d9de78c7f6e5c003cb0e7a9
 +        add.setAlpha(add.isEnabled()?1f:.5f);
 +        LinearLayout.LayoutParams create=ui.box(FILL,50);
 +        if(!hint.isEmpty())create.topMargin=ui.dp(8);
-+        footer.addView(add,create);
++        footer.addView(addAction,create);
 +        addView(footer,ui.box(FILL,WRAP));
++    }
++    private void showPresets() {
++        if(draft[selected]==null||order==null||order.active()||confirmation!=null)return;
++        order.reset();order=null;
++        installPresets();
++    }
++    private void installPresets() {
++        int platform=selected;
++        JSONArray owner=draft[platform];
++        try {
++            ShortcutPresets next=new ShortcutPresets(getContext(),owner,platform==1,()->{
++                if(presets!=null&&owner==draft[selected])render();
++            },index->{
++                if(presets==null||owner!=draft[selected])return;
++                try {
++                    draft[selected]=ComboLibrary.withPresets(owner,platform==1,index);
++                    undo=null;warning=null;
++                    installPresets();
++                } catch(JSONException|IllegalArgumentException failed){notice("请检查剩余快捷键数量");}
++            });
++            presets=next;
++            removeAllViews();
++            addView(next,ui.rest());
++        } catch(JSONException|IllegalArgumentException failed) {
++            warning="无法读取预设，已保留原有快捷键";
++            render();
++        }
 +    }
 +    private void emptyList(LinearLayout list) {
 +        list.setGravity(Gravity.CENTER);
@@ -36714,7 +37637,7 @@ index 0000000000000000000000000000000000000000..a6ef66343d9de78c7f6e5c003cb0e7a9
 +        hint.setGravity(Gravity.CENTER);
 +        list.addView(hint,ui.box(FILL,WRAP));
 +    }
-+    private View appendRow(LinearLayout list,int index,String label,String chord,View grip) {
++    private View appendRow(LinearLayout list,int index,String label,String chord,int position) {
 +        String mapping=ShortcutKeys.name(chord,selected==1);
 +        String detail=ShortcutKeys.summary(chord,selected==1);
 +        FrameLayout cell=new FrameLayout(getContext());
@@ -36723,8 +37646,10 @@ index 0000000000000000000000000000000000000000..a6ef66343d9de78c7f6e5c003cb0e7a9
 +        cell.addView(trash,new FrameLayout.LayoutParams(ui.dp(58),FILL,Gravity.RIGHT));
 +        LinearLayout row=ui.row();
 +        row.setBackground(ui.touch(ui.panel,0,0));
-+        row.setPaddingRelative(ui.dp(16),ui.dp(12),ui.dp(grip==null?18:6),ui.dp(12));
-+        ImageView symbol=picture("command",18,ui.accent);
++        row.setPaddingRelative(ui.dp(16),ui.dp(12),ui.dp(18),ui.dp(12));
++        int art=ShortcutArt.resource(order.items.optJSONObject(index));
++        ImageView symbol=SessionArt77.picture(getContext(),art==0?R.drawable.handy102_input:art,ui.accent);
++        ui.pad(symbol,8,8);
 +        symbol.setBackground(ui.shape(ui.tint,10,0));
 +        row.addView(symbol,ui.box(38,38));
 +        ui.gap(row,10);
@@ -36742,13 +37667,12 @@ index 0000000000000000000000000000000000000000..a6ef66343d9de78c7f6e5c003cb0e7a9
 +        row.addView(description,ui.weight(1,WRAP));
 +        ui.gap(row,6);
 +        row.addView(picture("chevron.right",14,ui.muted),ui.box(14,14));
-+        if(grip!=null){ui.gap(row,4);row.addView(grip,ui.box(48,48));}
 +        row.setMinimumHeight(ui.dp(70));
 +        Order owner=order;
 +        ui.click(row,showKeys?label+"，"+mapping:label,()->{
 +            if(order==owner&&!owner.active())edit(index);
 +        });
-+        row.setOnTouchListener(new DeleteSwipe(index));
++        owner.bind(row,position);
 +        cell.addView(row,new FrameLayout.LayoutParams(FILL,WRAP));
 +        View line=ui.line();
 +        FrameLayout.LayoutParams lineSize=new FrameLayout.LayoutParams(FILL,line.getLayoutParams().height,Gravity.BOTTOM);
@@ -36773,10 +37697,10 @@ index 0000000000000000000000000000000000000000..a6ef66343d9de78c7f6e5c003cb0e7a9
 +        final ScrollView scroll;
 +        final List<Integer> slots=new ArrayList<>();
 +        final List<View> rows=new ArrayList<>();
-+        final int slop=ViewConfiguration.get(getContext()).getScaledTouchSlop();
++        final int slop=ui.dp(12);
 +        int from=-1,to,startScroll;
 +        float x,y,offset,pointer;
-+        boolean dragging;
++        boolean dragging,sliding;
 +        View handle;
 +        final Runnable advance=this::scrollEdge;
 +
@@ -36797,47 +37721,27 @@ index 0000000000000000000000000000000000000000..a6ef66343d9de78c7f6e5c003cb0e7a9
 +                int index=slots.get(i);
 +                JSONObject item=items.optJSONObject(index);
 +                String title=ComboLibrary.title(item,selected==1);
-+                View grip=slots.size()>1?grip(i,title):null;
-+                rows.add(appendRow(list,index,title,mappings.get(i),grip));
++                rows.add(appendRow(list,index,title,mappings.get(i),i));
 +            }
 +        }
-+        private View grip(int position,String title) {
-+            View grip=new View(getContext()) {
-+                final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-+                @Override protected void onDraw(Canvas canvas) {
-+                    paint.setColor(isPressed()?ui.accent:ui.muted);
-+                    paint.setStrokeCap(Paint.Cap.ROUND);
-+                    paint.setStrokeWidth(ui.dp(2));
-+                    float cx=getWidth()/2f,cy=getHeight()/2f;
-+                    for(int i=-1;i<=1;i++) {
-+                        float y=cy+i*ui.dp(5);
-+                        canvas.drawLine(cx-ui.dp(9),y,cx+ui.dp(9),y,paint);
-+                    }
++        private void bind(View row,int position) {
++            row.setTag(position);
++            row.setOnTouchListener(this);
++            row.setAccessibilityDelegate(new View.AccessibilityDelegate() {
++                @Override public void onInitializeAccessibilityNodeInfo(View view,android.view.accessibility.AccessibilityNodeInfo node) {
++                    super.onInitializeAccessibilityNodeInfo(view,node);
++                    if(position>0)node.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
++                            R.id.handy_shortcut_up,"上移"));
++                    if(position+1<slots.size())node.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
++                            R.id.handy_shortcut_down,"下移"));
 +                }
-+            };
-+            grip.setBackground(ui.touch(0,12,0));
-+            grip.setTag(position);
-+            ui.click(grip,"拖动排序，"+title+"，点按可上移或下移",()->choices(position));
-+            grip.setOnTouchListener(this);
-+            return grip;
-+        }
-+        private void choices(int position) {
-+            if(order!=this||confirmation!=null||active())return;
-+            AlertDialog dialog=ui.dialog().setTitle("调整快捷键顺序")
-+                    .setNeutralButton("上移",(d,id)->{if(confirmation==d)move(position,position-1);})
-+                    .setPositiveButton("下移",(d,id)->{if(confirmation==d)move(position,position+1);})
-+                    .setNegativeButton("取消",null).create();
-+            confirmation=dialog;
-+            dialog.setOnDismissListener(d->{if(confirmation==d)confirmation=null;});
-+            HandyMotion.dialog(dialog);
-+            dialog.show();
-+            ui.styleDialog(dialog);
-+            Button up=dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
-+            Button down=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-+            up.setEnabled(position>0);
-+            down.setEnabled(position+1<slots.size());
-+            if(!up.isEnabled())up.setVisibility(GONE);
-+            if(!down.isEnabled())down.setVisibility(GONE);
++                @Override public boolean performAccessibilityAction(View view,int action,android.os.Bundle args) {
++                    if(order!=Order.this||confirmation!=null||active())return false;
++                    if(action==R.id.handy_shortcut_up&&position>0) {move(position,position-1);return true;}
++                    if(action==R.id.handy_shortcut_down&&position+1<slots.size()) {move(position,position+1);return true;}
++                    return super.performAccessibilityAction(view,action,args);
++                }
++            });
 +        }
 +        private void move(int start,int end) {
 +            if(order!=this||items!=draft[selected]||start==end||end<0||end>=slots.size())return;
@@ -36863,53 +37767,71 @@ index 0000000000000000000000000000000000000000..a6ef66343d9de78c7f6e5c003cb0e7a9
 +            });
 +        }
 +        boolean active(){return handle!=null;}
++        private final android.os.Handler timer=new android.os.Handler(android.os.Looper.getMainLooper());
++        private final Runnable lift=()->{
++            if(!active()||order!=this||confirmation!=null||sliding||slots.size()<2)return;
++            dragging=true;
++            rows.get(from).setTranslationZ(ui.dp(6));
++            handle.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
++        };
 +        void reset() {
++            timer.removeCallbacks(lift);
 +            if(!active())return;
 +            scroll.removeCallbacks(advance);
 +            handle.setPressed(false);
++            handle.setTranslationX(0);
 +            if(handle.getParent()!=null)handle.getParent().requestDisallowInterceptTouchEvent(false);
 +            for(View row:rows)row.setTranslationY(0);
 +            rows.get(from).setTranslationZ(0);
 +            handle=null;
-+            dragging=false;
++            dragging=sliding=false;
 +        }
 +        @Override public boolean onTouch(View view,MotionEvent event) {
 +            if(order!=this||confirmation!=null)return true;
-+            float dx=event.getRawX()-x,dy=event.getRawY()-y;
-+            switch(event.getActionMasked()) {
-+                case MotionEvent.ACTION_DOWN:
-+                    if(active()){reset();return true;}
-+                    handle=view;
-+                    from=to=(int)view.getTag();
-+                    x=event.getRawX();y=event.getRawY();
-+                    startScroll=scroll.getScrollY();
-+                    offset=rows.get(from).getTop()+view.getTop()+event.getY()-startScroll;
-+                    view.setPressed(true);
-+                    view.getParent().requestDisallowInterceptTouchEvent(true);
-+                    return true;
-+                case MotionEvent.ACTION_MOVE:
-+                case MotionEvent.ACTION_UP:
-+                    if(view!=handle)return true;
-+                    if(!dragging&&Math.abs(dx)>slop&&Math.abs(dx)>Math.abs(dy)) {reset();return true;}
-+                    if(!dragging&&Math.abs(dy)>slop) {
-+                        dragging=true;
-+                        rows.get(from).setTranslationZ(ui.dp(6));
-+                    }
-+                    if(dragging) {
-+                        pointer=offset+dy;
-+                        preview();
-+                        scroll.removeCallbacks(advance);
-+                        if(event.getActionMasked()==MotionEvent.ACTION_MOVE)scroll.postOnAnimation(advance);
-+                    }
-+                    if(event.getActionMasked()==MotionEvent.ACTION_UP) {
-+                        boolean tap=!dragging;
-+                        reset();
-+                        if(tap)view.performClick();
-+                        else move(from,to);
-+                    }
-+                    return true;
-+                default:reset();return true;
++            int action=event.getActionMasked();
++            if(action==MotionEvent.ACTION_DOWN) {
++                reset();
++                handle=view;
++                from=to=(int)view.getTag();
++                x=event.getRawX();y=event.getRawY();
++                startScroll=scroll.getScrollY();
++                offset=rows.get(from).getTop()+event.getY()-startScroll;
++                view.setPressed(true);
++                // Keep the whole row eligible for a stationary long press. Give vertical
++                // scrolling back to ScrollView as soon as ordinary motion wins.
++                view.getParent().requestDisallowInterceptTouchEvent(true);
++                if(slots.size()>1)timer.postDelayed(lift,350);
++                return true;
 +            }
++            if(view!=handle)return true;
++            if(action!=MotionEvent.ACTION_MOVE&&action!=MotionEvent.ACTION_UP) {reset();return true;}
++            float dx=event.getRawX()-x,dy=event.getRawY()-y;
++            if(!dragging&&!sliding&&dx*dx+dy*dy>slop*slop) {
++                timer.removeCallbacks(lift);
++                if(-dx>Math.abs(dy)*1.5f) {
++                    sliding=true;view.setPressed(false);
++                } else {
++                    reset();
++                    return true;
++                }
++            }
++            if(sliding)view.setTranslationX(Math.min(0,dx));
++            if(dragging) {
++                pointer=offset+dy;
++                preview();
++                scroll.removeCallbacks(advance);
++                if(action==MotionEvent.ACTION_MOVE)scroll.postOnAnimation(advance);
++            }
++            if(action==MotionEvent.ACTION_UP) {
++                boolean erase=sliding&&-view.getTranslationX()>=Math.min(ui.dp(80),view.getWidth()*.32f);
++                boolean tap=!sliding&&!dragging;
++                int start=from,end=to;
++                reset();
++                if(erase)remove(slots.get(start));
++                else if(tap)view.performClick();
++                else if(start!=end)move(start,end);
++            }
++            return true;
 +        }
 +        private void preview() {
 +            View source=rows.get(from);
@@ -36969,6 +37891,7 @@ index 0000000000000000000000000000000000000000..a6ef66343d9de78c7f6e5c003cb0e7a9
 +        JSONObject item=items.optJSONObject(index);
 +        ComboEditor current=new ComboEditor(getContext(),ComboLibrary.enteredName(item),
 +                item==null?"":item.optString("macro"),selected==1,true);
++        current.icon(item==null?"":item.optString("icon"));
 +        editor=current;
 +        order=null;
 +        removeAllViews();
@@ -36981,6 +37904,7 @@ index 0000000000000000000000000000000000000000..a6ef66343d9de78c7f6e5c003cb0e7a9
 +            if(source==null)return;
 +            try {
 +                JSONObject value=ComboLibrary.entry(current.label(),source,selected==1);
++                if(!current.icon().isEmpty())value.put("icon",current.icon());
 +                String label=ComboLibrary.title(value,selected==1);
 +                if(item==null||!label.equals(ComboLibrary.title(item,selected==1))) {
 +                    for(int i=0;i<items.length();i++)if(i!=index&&label.equals(ComboLibrary.title(items.optJSONObject(i),selected==1))) {
@@ -37012,42 +37936,116 @@ index 0000000000000000000000000000000000000000..a6ef66343d9de78c7f6e5c003cb0e7a9
 +        }
 +        addView(current,ui.rest());
 +    }
-+    private final class DeleteSwipe implements View.OnTouchListener {
-+        final int index,slop;
-+        final Order owner=order;
-+        float x,y;
-+        boolean sliding,blocked;
-+        DeleteSwipe(int index) {
-+            this.index=index;slop=ViewConfiguration.get(getContext()).getScaledTouchSlop();
++}
+diff --git a/app/src/main/java/com/limelight/control/ShortcutPresets.java b/app/src/main/java/com/limelight/control/ShortcutPresets.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..56ee6d4e51b4c3719098c78ce2c222c753c22e14
+--- /dev/null
++++ b/app/src/main/java/com/limelight/control/ShortcutPresets.java
+@@ -0,0 +1,105 @@
++package com.limelight.control;
++
++import android.content.Context;
++import android.view.Gravity;
++import android.view.View;
++import android.widget.Button;
++import android.widget.GridLayout;
++import android.widget.ImageView;
++import android.widget.LinearLayout;
++import android.widget.TextView;
++import com.limelight.R;
++import com.limelight.ui.HandyUi;
++import org.json.JSONArray;
++import org.json.JSONException;
++import org.json.JSONObject;
++
++import static com.limelight.ui.HandyUi.*;
++
++/** A draft-only subpage. It has no input sink, persistence or active host. */
++final class ShortcutPresets extends LinearLayout {
++    interface Apply {void add(int index);}
++    private final HandyUi ui;
++    private final GridLayout grid;
++    private int lastWidth;
++
++    ShortcutPresets(Context context,JSONArray draft,boolean mac,Runnable back,Apply apply) throws JSONException {
++        super(context);
++        ui=HandyUi.of(context);
++        setOrientation(VERTICAL);
++        LinearLayout bar=ui.row();
++        ui.pad(bar,12,6);
++        Button done=ui.button("返回",QUIET,back);
++        done.setTextColor(ui.accent);
++        ui.pad(done,0,0);
++        bar.addView(done,ui.box(76,44));
++        TextView title=ui.single("常用快捷键",17,ui.ink,true);
++        title.setGravity(Gravity.CENTER);
++        bar.addView(title,ui.weight(1,WRAP));
++        Button all=ui.button("全部添加",QUIET,()->apply.add(-1));
++        ui.pad(all,0,0);
++        all.setTextColor(ui.accent);
++        bar.addView(all,ui.box(76,44));
++        addView(bar,ui.box(FILL,WRAP));
++        addView(ui.line());
++        grid=new GridLayout(context);
++        grid.setUseDefaultMargins(false);
++        grid.setColumnCount(2);
++        ui.pad(grid,10,10);
++        addView(ui.scroll(grid),ui.rest());
++        int missing=0,available=48-draft.length();
++        JSONArray items=ComboLibrary.presets(mac);
++        for(int i=0;i<items.length();i++) {
++            final int which=i;
++            JSONObject item=items.getJSONObject(i);
++            boolean added=ComboLibrary.hasPreset(draft,item,mac);
++            if(!added)missing++;
++            int color=added?ui.muted:ui.accent;
++            String name=ComboLibrary.title(item,mac);
++            String keys=ShortcutKeys.name(ComboLibrary.chord(Macro.parse(item.getString("macro"))),mac);
++            LinearLayout cell=ui.column();
++            cell.setMinimumHeight(ui.dp(108));
++            ui.pad(cell,12,10);
++            cell.setBackground(ui.touch(ui.panel,15,ui.thin));
++            LinearLayout top=ui.row();
++            int art=ShortcutArt.resource(item);
++            ImageView face=SessionArt77.picture(context,art==0?R.drawable.handy102_control:art,color);
++            top.addView(face,ui.box(24,24));
++            top.addView(new View(context),ui.weight(1,1));
++            ImageView marker=new ImageView(context);
++            marker.setImageDrawable(MobileIcons.drawable(context,added?"checkmark":"plus",18,color));
++            marker.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
++            top.addView(marker,ui.box(20,20));
++            cell.addView(top,ui.box(FILL,24));
++            ui.gap(cell,8);
++            cell.addView(ui.label(name,15,ui.ink,true),ui.box(FILL,WRAP));
++            ui.gap(cell,4);
++            cell.addView(ui.label(name.equals(keys)?added?"已添加":"添加":keys,13,ui.muted,false),ui.box(FILL,WRAP));
++            ui.click(cell,(added?"已添加，":"添加，")+name,()->apply.add(which));
++            cell.setEnabled(!added&&available>0);
++            cell.setAlpha(cell.isEnabled()?1f:.67f);
++            grid.addView(cell);
 +        }
-+        public boolean onTouch(View v,MotionEvent event) {
-+            if(order!=owner||owner.active()||confirmation!=null)return true;
-+            switch(event.getActionMasked()) {
-+                case MotionEvent.ACTION_DOWN:
-+                    x=event.getRawX();y=event.getRawY();sliding=blocked=false;
-+                    v.setPressed(true);
-+                    return true;
-+                case MotionEvent.ACTION_MOVE: {
-+                    float dx=event.getRawX()-x,dy=Math.abs(event.getRawY()-y);
-+                    if(!sliding&&!blocked) {
-+                        if(-dx>slop&&-dx>dy*1.5f) {
-+                            sliding=true;v.getParent().requestDisallowInterceptTouchEvent(true);
-+                        } else if(dy>slop||dx>slop)blocked=true;
-+                    }
-+                    if(sliding||blocked)v.setPressed(false);
-+                    if(sliding&&!blocked)v.setTranslationX(Math.min(0,dx));
-+                    return true;
-+                }
-+                case MotionEvent.ACTION_UP:
-+                    v.setPressed(false);
-+                    if(!blocked&&sliding&&-v.getTranslationX()>=Math.min(ui.dp(80),v.getWidth()*.32f))remove(index);
-+                    else if(!blocked&&!sliding&&Math.abs(event.getRawX()-x)<=slop&&Math.abs(event.getRawY()-y)<=slop)v.performClick();
-+                    v.setTranslationX(0);
-+                    return true;
-+                default:
-+                    blocked=true;v.setPressed(false);v.setTranslationX(0);return true;
++        all.setEnabled(missing>0&&missing<=available);
++        all.setAlpha(all.isEnabled()?1f:.42f);
++    }
++    @Override protected void onMeasure(int w,int h) {
++        int width=MeasureSpec.getSize(w);
++        if(lastWidth!=width) {
++            lastWidth=width;
++            int room=width-ui.dp(20);
++            int columns=Math.min(3,Math.max(1,room/ui.dp(142)));
++            // Clear the previous row and column specs before shrinking the grid.
++            for(int i=0;i<grid.getChildCount();i++)grid.getChildAt(i).setLayoutParams(new GridLayout.LayoutParams());
++            grid.setColumnCount(columns);
++            for(int i=0;i<grid.getChildCount();i++) {
++                GridLayout.LayoutParams p=new GridLayout.LayoutParams(GridLayout.spec(i/columns),GridLayout.spec(i%columns));
++                p.width=Math.max(1,room/columns-ui.dp(12));
++                p.height=WRAP;
++                p.setMargins(ui.dp(6),ui.dp(6),ui.dp(6),ui.dp(6));
++                grid.getChildAt(i).setLayoutParams(p);
 +            }
 +        }
++        super.onMeasure(w,h);
 +    }
 +}
 diff --git a/app/src/main/java/com/limelight/control/SpatialVideoLayer.java b/app/src/main/java/com/limelight/control/SpatialVideoLayer.java
@@ -37700,10 +38698,10 @@ index 0000000000000000000000000000000000000000..662d36b4602f2fb43935ed3bde5736b9
 +}
 diff --git a/app/src/main/java/com/limelight/control/SpeechPanel.java b/app/src/main/java/com/limelight/control/SpeechPanel.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..ea31e6c76e9c3ced6ac740fa317a8b2e85830920
+index 0000000000000000000000000000000000000000..cc1c926f753ad948e2d65805f7821d945369d70e
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/SpeechPanel.java
-@@ -0,0 +1,567 @@
+@@ -0,0 +1,574 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -37729,6 +38727,7 @@ index 0000000000000000000000000000000000000000..ea31e6c76e9c3ced6ac740fa317a8b2e
 +        void requestMicrophone();
 +        void confirm(String text);
 +        void dismiss();
++        default View microphoneAction() {return null;}
 +    }
 +
 +    /** Owned by one controlling connection. No static secrets or persistence. */
@@ -37773,6 +38772,9 @@ index 0000000000000000000000000000000000000000..ea31e6c76e9c3ced6ac740fa317a8b2e
 +    }
 +
 +    private static final AtomicBoolean MICROPHONE = new AtomicBoolean();
++    static boolean reserveRemoteMic() {return MICROPHONE.compareAndSet(false,true);}
++    static void freeRemoteMic() {MICROPHONE.set(false);}
++    private final View microphone;
 +    private final Activity activity;
 +    private final SpeechUi ui;
 +    private final Host host;
@@ -37831,6 +38833,8 @@ index 0000000000000000000000000000000000000000..ea31e6c76e9c3ced6ac740fa317a8b2e
 +        body = root.body;
 +        editor = root.editor;
 +        LinearLayout details = root.details;
++        microphone=host.microphoneAction();
++        if(microphone!=null)details.addView(microphone,new LinearLayout.LayoutParams(-1,-2));
 +        ui.text(details, "语音输入", true);
 +        ui.text(details, "目标  ·  " + (target == null ? "当前草稿" : target), false);
 +        privacy = ui.text(details, "", false);
@@ -37886,6 +38890,7 @@ index 0000000000000000000000000000000000000000..ea31e6c76e9c3ced6ac740fa317a8b2e
 +    private void render(String message) {
 +        if (state.phase == SpeechSession.Phase.CLOSED) return;
 +        boolean idle = state.phase == SpeechSession.Phase.READY;
++        if(microphone!=null)microphone.setVisibility(idle&&preferences==null?View.VISIBLE:View.GONE);
 +        boolean ending = state.phase == SpeechSession.Phase.ENDING;
 +        boolean review = state.phase == SpeechSession.Phase.REVIEW;
 +        boolean audio = state.phase == SpeechSession.Phase.AUDIO;
@@ -40349,10 +41354,10 @@ index 0000000000000000000000000000000000000000..7a07078fae60e9b3dc221e01ee040605
 +}
 diff --git a/app/src/main/java/com/limelight/control/TabletSessionTools.java b/app/src/main/java/com/limelight/control/TabletSessionTools.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..0fc9dc13a51b3d69464ecf2cfcc5289d932a26d4
+index 0000000000000000000000000000000000000000..00ab9cc96db27325a8d1689c6c78e518952a8985
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/TabletSessionTools.java
-@@ -0,0 +1,1148 @@
+@@ -0,0 +1,1153 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -40563,10 +41568,11 @@ index 0000000000000000000000000000000000000000..0fc9dc13a51b3d69464ecf2cfcc5289d
 +            super(activity);
 +            setOrientation(VERTICAL);
 +            setGravity(Gravity.CENTER);
-+            // Keep an 18dp line for the symbol. Its square viewport also
-+            // includes transparent margins, largest around the keyboard.
-+            int edge="keyboard".equals(symbol)?23:"cursorarrow".equals(symbol)?19:22;
-+            face=image(symbol,edge,WHITE);
++            int edge=23;
++            int icon="display".equals(symbol)?R.drawable.handy102_picture:
++                    "cursorarrow".equals(symbol)?R.drawable.handy102_mouse:
++                    "keyboard".equals(symbol)?R.drawable.handy102_input:R.drawable.handy102_point_right;
++            face=SessionArt77.picture(activity,icon,WHITE);
 +            caption=ui.single(title,11,WHITE,true);
 +            caption.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
 +            caption.setGravity(Gravity.CENTER);
@@ -40676,7 +41682,7 @@ index 0000000000000000000000000000000000000000..0fc9dc13a51b3d69464ecf2cfcc5289d
 +    }
 +    private void updateFold() {
 +        boolean folded=state.toolsCollapsed;
-+        fold.face.setImageDrawable(MobileIcons.drawable(activity,folded?"chevron.left":"chevron.right",18,WHITE));
++        fold.face.setImageResource(folded?R.drawable.handy102_point_left:R.drawable.handy102_point_right);
 +        fold.caption.setVisibility(folded?View.GONE:View.VISIBLE);
 +        ui.click(fold,folded?"展开工具栏":"收起工具栏",this::toggle);
 +        scrolling.setVisibility(folded?View.GONE:View.VISIBLE);
@@ -41136,6 +42142,10 @@ index 0000000000000000000000000000000000000000..0fc9dc13a51b3d69464ecf2cfcc5289d
 +        rttValue=metric(content,"TCP 往返","arrow.left.arrow.right");
 +        downloadValue=metric(content,"下载","arrow.down");
 +        frameValue=metric(content,"接收帧率","rectangle.stack");
++        if(activity instanceof OfficeActivity) {
++            View microphone=((OfficeActivity)activity).microphoneAction(this::dismiss);
++            if(microphone!=null) {ui.gap(content,10);content.addView(microphone,ui.box(FILL,WRAP));}
++        }
 +        LinearLayout diagnostics=ui.column();
 +        diagnostics.setVisibility(View.GONE);
 +        ui.gap(diagnostics,8);
@@ -46308,6 +47318,324 @@ index 0000000000000000000000000000000000000000..4db1e69ea33ea369fb96ebe7d0287c42
 +    <item android:state_enabled="false" android:color="#758894" />
 +    <item android:color="@color/home_text"/>
 +</selector>
+diff --git a/app/src/main/res/drawable/handy102_backspace.xml b/app/src/main/res/drawable/handy102_backspace.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..a1f8185053a89f6615ee034e59d1aca3dfa84723
+--- /dev/null
++++ b/app/src/main/res/drawable/handy102_backspace.xml
+@@ -0,0 +1,6 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.85"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M10 5H20Q22 5 22 7V17Q22 19 20 19H10L2 12ZM11 9L17 15M11 15L17 9"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy102_control.xml b/app/src/main/res/drawable/handy102_control.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..6be3d74fbb20c793538886ab180bb25d982bffd0
+--- /dev/null
++++ b/app/src/main/res/drawable/handy102_control.xml
+@@ -0,0 +1,6 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.65"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M2.5 15.4L12 5.9L21.5 15.4L18.35 18.55L12 12.2L5.65 18.55Z"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy102_copy.xml b/app/src/main/res/drawable/handy102_copy.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..56dfd907866a40e2f8af4b7920d00ae13767285e
+--- /dev/null
++++ b/app/src/main/res/drawable/handy102_copy.xml
+@@ -0,0 +1,8 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.85"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M21 9.625L21 14.25C21 15.769 19.769 17 18.25 17L11 17C9.481 17 8.25 15.769 8.25 14.25L8.25 5C8.25 3.481 9.481 2.25 11 2.25L18.25 2.25C19.769 2.25 21 3.481 21 5ZM5.1 7.3Q3 7.8 3 10.1L3 18.9Q3 21.7 5.8 21.7L12.8 21.7Q15.1 21.7 15.6 19.8"/>
++    <path android:fillColor="#FFFFFFFF"
++        android:pathData="M17.6 7.425L17.6 7.43C17.6 7.938 17.188 8.35 16.68 8.35L12.52 8.35C12.012 8.35 11.6 7.938 11.6 7.43L11.6 7.42C11.6 6.912 12.012 6.5 12.52 6.5L16.68 6.5C17.188 6.5 17.6 6.912 17.6 7.42Z"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy102_down.xml b/app/src/main/res/drawable/handy102_down.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..4069d5c3148841e5a6dbd390e7425c5fdf0cbd06
+--- /dev/null
++++ b/app/src/main/res/drawable/handy102_down.xml
+@@ -0,0 +1,6 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.65"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M12 22L4 14L9 14L9 2L15 2L15 14L20 14Z"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy102_enter.xml b/app/src/main/res/drawable/handy102_enter.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..427d84c5e3b4b680cc4b4ad1f453bbe80486a004
+--- /dev/null
++++ b/app/src/main/res/drawable/handy102_enter.xml
+@@ -0,0 +1,6 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.65"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M2 14L9 7L9 11.5L16 11.5L16 3L21.5 3L21.5 16.5L9 16.5L9 21Z"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy102_escape.xml b/app/src/main/res/drawable/handy102_escape.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..82fb87829ea96b78d62c5d8f3a01d7670a947c1e
+--- /dev/null
++++ b/app/src/main/res/drawable/handy102_escape.xml
+@@ -0,0 +1,6 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.85"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M3 3L11 11M3 9V3H9M14 4A8.5 8.5 0 1 1 4 14"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy102_hide_keyboard.xml b/app/src/main/res/drawable/handy102_hide_keyboard.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..c5a579ba8025702f6d7ba6858e07f4cb703c2775
+--- /dev/null
++++ b/app/src/main/res/drawable/handy102_hide_keyboard.xml
+@@ -0,0 +1,10 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.85"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M22.2 8.75L22.2 11.9C22.2 13.557 20.857 14.9 19.2 14.9L4.8 14.9C3.143 14.9 1.8 13.557 1.8 11.9L1.8 5.6C1.8 3.943 3.143 2.6 4.8 2.6L19.2 2.6C20.857 2.6 22.2 3.943 22.2 5.6Z"/>
++    <path android:fillColor="#FFFFFFFF"
++        android:pathData="M6.9 6.9L6.9 7.16C6.9 7.513 6.613 7.8 6.26 7.8L5.54 7.8C5.187 7.8 4.9 7.513 4.9 7.16L4.9 6.64C4.9 6.287 5.187 6 5.54 6L6.26 6C6.613 6 6.9 6.287 6.9 6.64ZM11 6.9L11 7.16C11 7.513 10.713 7.8 10.36 7.8L9.64 7.8C9.287 7.8 9 7.513 9 7.16L9 6.64C9 6.287 9.287 6 9.64 6L10.36 6C10.713 6 11 6.287 11 6.64ZM15.1 6.9L15.1 7.16C15.1 7.513 14.813 7.8 14.46 7.8L13.74 7.8C13.387 7.8 13.1 7.513 13.1 7.16L13.1 6.64C13.1 6.287 13.387 6 13.74 6L14.46 6C14.813 6 15.1 6.287 15.1 6.64ZM19.2 6.9L19.2 7.16C19.2 7.513 18.913 7.8 18.56 7.8L17.84 7.8C17.487 7.8 17.2 7.513 17.2 7.16L17.2 6.64C17.2 6.287 17.487 6 17.84 6L18.56 6C18.913 6 19.2 6.287 19.2 6.64ZM16.9 10.925L16.9 10.95C16.9 11.447 16.497 11.85 16 11.85L8 11.85C7.503 11.85 7.1 11.447 7.1 10.95L7.1 10.9C7.1 10.403 7.503 10 8 10L16 10C16.497 10 16.9 10.403 16.9 10.9Z"/>
++    <path android:fillColor="#FFFFFFFF"
++        android:pathData="M7.316 19.029L11.316 22.329C11.713 22.657 12.287 22.657 12.684 22.329L16.684 19.029C17.142 18.651 17.207 17.974 16.829 17.516C16.451 17.058 15.774 16.993 15.316 17.371L11.316 20.671L12.684 20.671L8.684 17.371C8.226 16.993 7.549 17.058 7.171 17.516C6.793 17.974 6.858 18.651 7.316 19.029Z"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy102_input.xml b/app/src/main/res/drawable/handy102_input.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..c4e44941fe47c8820ec35344de24a4b1e93928a6
+--- /dev/null
++++ b/app/src/main/res/drawable/handy102_input.xml
+@@ -0,0 +1,10 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.85"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M22.4 12L22.4 16.1C22.4 17.978 20.878 19.5 19 19.5L5 19.5C3.122 19.5 1.6 17.978 1.6 16.1L1.6 7.9C1.6 6.022 3.122 4.5 5 4.5L19 4.5C20.878 4.5 22.4 6.022 22.4 7.9Z"/>
++    <path android:fillColor="#FFFFFFFF"
++        android:pathData="M6.9 8.5L6.9 8.76C6.9 9.113 6.613 9.4 6.26 9.4L5.54 9.4C5.187 9.4 4.9 9.113 4.9 8.76L4.9 8.24C4.9 7.887 5.187 7.6 5.54 7.6L6.26 7.6C6.613 7.6 6.9 7.887 6.9 8.24ZM11 8.5L11 8.76C11 9.113 10.713 9.4 10.36 9.4L9.64 9.4C9.287 9.4 9 9.113 9 8.76L9 8.24C9 7.887 9.287 7.6 9.64 7.6L10.36 7.6C10.713 7.6 11 7.887 11 8.24ZM15.1 8.5L15.1 8.76C15.1 9.113 14.813 9.4 14.46 9.4L13.74 9.4C13.387 9.4 13.1 9.113 13.1 8.76L13.1 8.24C13.1 7.887 13.387 7.6 13.74 7.6L14.46 7.6C14.813 7.6 15.1 7.887 15.1 8.24ZM19.2 8.5L19.2 8.76C19.2 9.113 18.913 9.4 18.56 9.4L17.84 9.4C17.487 9.4 17.2 9.113 17.2 8.76L17.2 8.24C17.2 7.887 17.487 7.6 17.84 7.6L18.56 7.6C18.913 7.6 19.2 7.887 19.2 8.24ZM6.9 12.1L6.9 12.36C6.9 12.713 6.613 13 6.26 13L5.54 13C5.187 13 4.9 12.713 4.9 12.36L4.9 11.84C4.9 11.487 5.187 11.2 5.54 11.2L6.26 11.2C6.613 11.2 6.9 11.487 6.9 11.84ZM11 12.1L11 12.36C11 12.713 10.713 13 10.36 13L9.64 13C9.287 13 9 12.713 9 12.36L9 11.84C9 11.487 9.287 11.2 9.64 11.2L10.36 11.2C10.713 11.2 11 11.487 11 11.84ZM15.1 12.1L15.1 12.36C15.1 12.713 14.813 13 14.46 13L13.74 13C13.387 13 13.1 12.713 13.1 12.36L13.1 11.84C13.1 11.487 13.387 11.2 13.74 11.2L14.46 11.2C14.813 11.2 15.1 11.487 15.1 11.84ZM19.2 12.1L19.2 12.36C19.2 12.713 18.913 13 18.56 13L17.84 13C17.487 13 17.2 12.713 17.2 12.36L17.2 11.84C17.2 11.487 17.487 11.2 17.84 11.2L18.56 11.2C18.913 11.2 19.2 11.487 19.2 11.84Z"/>
++    <path android:fillColor="#FFFFFFFF"
++        android:pathData="M16.9 15.75L16.9 15.75C16.9 16.275 16.475 16.7 15.95 16.7L8.05 16.7C7.525 16.7 7.1 16.275 7.1 15.75L7.1 15.75C7.1 15.225 7.525 14.8 8.05 14.8L15.95 14.8C16.475 14.8 16.9 15.225 16.9 15.75Z"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy102_left.xml b/app/src/main/res/drawable/handy102_left.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..8e279b27d1be87f6eaa3e7d9d5a120601306627b
+--- /dev/null
++++ b/app/src/main/res/drawable/handy102_left.xml
+@@ -0,0 +1,6 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.65"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M2 12L10 4L10 9L22 9L22 15L10 15L10 20Z"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy102_mouse.xml b/app/src/main/res/drawable/handy102_mouse.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..6c7dc6bc4b097ec81221d8003aef5a6daef3e814
+--- /dev/null
++++ b/app/src/main/res/drawable/handy102_mouse.xml
+@@ -0,0 +1,8 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.85"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M18.9 12L18.9 15.1C18.9 18.911 15.811 22 12 22L12 22C8.189 22 5.1 18.911 5.1 15.1L5.1 8.9C5.1 5.089 8.189 2 12 2L12 2C15.811 2 18.9 5.089 18.9 8.9ZM5.2 10.3L8.3 11.1M15.7 11.1L18.8 10.3"/>
++    <path android:fillColor="#FFFFFFFF"
++        android:pathData="M13.25 8.325L13.25 9.75C13.25 10.44 12.69 11 12 11L12 11C11.31 11 10.75 10.44 10.75 9.75L10.75 6.9C10.75 6.21 11.31 5.65 12 5.65L12 5.65C12.69 5.65 13.25 6.21 13.25 6.9Z"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy102_paste.xml b/app/src/main/res/drawable/handy102_paste.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..4b3b56aa89c7f99b9eb3cbb34c8c4fe1b1a028c9
+--- /dev/null
++++ b/app/src/main/res/drawable/handy102_paste.xml
+@@ -0,0 +1,8 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.85"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M15.85 4.3L15.85 5C15.85 5.939 15.089 6.7 14.15 6.7L9.85 6.7C8.911 6.7 8.15 5.939 8.15 5L8.15 3.6C8.15 2.661 8.911 1.9 9.85 1.9L14.15 1.9C15.089 1.9 15.85 2.661 15.85 3.6ZM8 4.2L7 4.2Q3.8 4.2 3.8 7.4L3.8 18.8Q3.8 22 7 22L17 22Q20.2 22 20.2 18.8L20.2 7.4Q20.2 4.2 17 4.2L16 4.2"/>
++    <path android:fillColor="#FFFFFFFF"
++        android:pathData="M16.1 11.95L16.1 11.95C16.1 12.475 15.675 12.9 15.15 12.9L8.85 12.9C8.325 12.9 7.9 12.475 7.9 11.95L7.9 11.95C7.9 11.425 8.325 11 8.85 11L15.15 11C15.675 11 16.1 11.425 16.1 11.95ZM13.5 16.25L13.5 16.25C13.5 16.775 13.075 17.2 12.55 17.2L8.85 17.2C8.325 17.2 7.9 16.775 7.9 16.25L7.9 16.25C7.9 15.725 8.325 15.3 8.85 15.3L12.55 15.3C13.075 15.3 13.5 15.725 13.5 16.25Z"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy102_picture.xml b/app/src/main/res/drawable/handy102_picture.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..fbcd3d75dfb7cfb01354b618c73dc16e4e9a790a
+--- /dev/null
++++ b/app/src/main/res/drawable/handy102_picture.xml
+@@ -0,0 +1,8 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.85"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M22 10.15L22 14.1C22 15.757 20.657 17.1 19 17.1L5 17.1C3.343 17.1 2 15.757 2 14.1L2 6.2C2 4.543 3.343 3.2 5 3.2L19 3.2C20.657 3.2 22 4.543 22 6.2ZM12 17.1L12 20.8M7.6 20.8L16.4 20.8"/>
++    <path android:fillColor="#FFFFFFFF"
++        android:pathData="M5.1 10.6L5.1 13.2C5.1 13.697 5.503 14.1 6 14.1L9.4 14.1C9.897 14.1 10.3 13.697 10.3 13.2C10.3 12.703 9.897 12.3 9.4 12.3L6 12.3L6.9 13.2L6.9 10.6C6.9 10.103 6.497 9.7 6 9.7C5.503 9.7 5.1 10.103 5.1 10.6ZM14.6 8L18 8L17.1 7.1L17.1 9.7C17.1 10.197 17.503 10.6 18 10.6C18.497 10.6 18.9 10.197 18.9 9.7L18.9 7.1C18.9 6.603 18.497 6.2 18 6.2L14.6 6.2C14.103 6.2 13.7 6.603 13.7 7.1C13.7 7.597 14.103 8 14.6 8Z"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy102_point_left.xml b/app/src/main/res/drawable/handy102_point_left.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..07962d454dc17bca16d24f49790e3bfd551c12ca
+--- /dev/null
++++ b/app/src/main/res/drawable/handy102_point_left.xml
+@@ -0,0 +1,6 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="2.5"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M15 5.5L9 12L15 18.5"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy102_point_right.xml b/app/src/main/res/drawable/handy102_point_right.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..528c008be70437efd879791b45e8f561869cf3fa
+--- /dev/null
++++ b/app/src/main/res/drawable/handy102_point_right.xml
+@@ -0,0 +1,6 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="2.5"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M9 5.5L15 12L9 18.5"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy102_redo.xml b/app/src/main/res/drawable/handy102_redo.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..c51b20b86049132f7e1a3ba56ec38fd1827682c0
+--- /dev/null
++++ b/app/src/main/res/drawable/handy102_redo.xml
+@@ -0,0 +1,6 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.85"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M15 4L21 10L15 16M21 10H9Q3 10 3 16V20"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy102_right.xml b/app/src/main/res/drawable/handy102_right.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..6e264db1e1ba8a1ae2a1a0d3f82eab1534fcb829
+--- /dev/null
++++ b/app/src/main/res/drawable/handy102_right.xml
+@@ -0,0 +1,6 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.65"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M22 12L14 4L14 9L2 9L2 15L14 15L14 20Z"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy102_search.xml b/app/src/main/res/drawable/handy102_search.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..e81d44a4f6a54e3a557a6dba07f4550de8d44bfb
+--- /dev/null
++++ b/app/src/main/res/drawable/handy102_search.xml
+@@ -0,0 +1,8 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.85"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M17.3 9.95C17.3 14.009 14.009 17.3 9.95 17.3C5.891 17.3 2.6 14.009 2.6 9.95C2.6 5.891 5.891 2.6 9.95 2.6C14.009 2.6 17.3 5.891 17.3 9.95ZM15.3 15.3L21.3 21.3"/>
++    <path android:fillColor="#FFFFFFFF"
++        android:pathData="M9.95 5.6Q10.65 9.25 14.3 9.95Q10.65 10.65 9.95 14.3Q9.25 10.65 5.6 9.95Q9.25 9.25 9.95 5.6Z"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy102_shortcuts.xml b/app/src/main/res/drawable/handy102_shortcuts.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..02ceb615b309759ea33697d515c1d6bb77ce4ad9
+--- /dev/null
++++ b/app/src/main/res/drawable/handy102_shortcuts.xml
+@@ -0,0 +1,8 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.85"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M8.2 19.3L6 19.3Q2.5 19.3 2.5 15.8L2.5 6.3Q2.5 2.8 6 2.8L15.2 2.8Q18.7 2.8 18.7 6.3M6.4 13.4L11.9 7.9M7.5 7.9L11.9 7.9L11.9 12.3"/>
++    <path android:fillColor="#FFFFFFFF"
++        android:pathData="M10.6 21.5L11.5 17.5L18.1 10.9L21.2 14L14.6 20.6ZM19.2 9.8L20.1 8.9Q20.8 8.2 21.5 8.9L23.2 10.6Q23.9 11.3 23.2 12L22.3 12.9Z"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy102_show_keyboard.xml b/app/src/main/res/drawable/handy102_show_keyboard.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..2723290faa8ce022f8e84363d1af3f3f679ee226
+--- /dev/null
++++ b/app/src/main/res/drawable/handy102_show_keyboard.xml
+@@ -0,0 +1,10 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.85"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M22.2 8.75L22.2 11.9C22.2 13.557 20.857 14.9 19.2 14.9L4.8 14.9C3.143 14.9 1.8 13.557 1.8 11.9L1.8 5.6C1.8 3.943 3.143 2.6 4.8 2.6L19.2 2.6C20.857 2.6 22.2 3.943 22.2 5.6Z"/>
++    <path android:fillColor="#FFFFFFFF"
++        android:pathData="M6.9 6.9L6.9 7.16C6.9 7.513 6.613 7.8 6.26 7.8L5.54 7.8C5.187 7.8 4.9 7.513 4.9 7.16L4.9 6.64C4.9 6.287 5.187 6 5.54 6L6.26 6C6.613 6 6.9 6.287 6.9 6.64ZM11 6.9L11 7.16C11 7.513 10.713 7.8 10.36 7.8L9.64 7.8C9.287 7.8 9 7.513 9 7.16L9 6.64C9 6.287 9.287 6 9.64 6L10.36 6C10.713 6 11 6.287 11 6.64ZM15.1 6.9L15.1 7.16C15.1 7.513 14.813 7.8 14.46 7.8L13.74 7.8C13.387 7.8 13.1 7.513 13.1 7.16L13.1 6.64C13.1 6.287 13.387 6 13.74 6L14.46 6C14.813 6 15.1 6.287 15.1 6.64ZM19.2 6.9L19.2 7.16C19.2 7.513 18.913 7.8 18.56 7.8L17.84 7.8C17.487 7.8 17.2 7.513 17.2 7.16L17.2 6.64C17.2 6.287 17.487 6 17.84 6L18.56 6C18.913 6 19.2 6.287 19.2 6.64ZM16.9 10.925L16.9 10.95C16.9 11.447 16.497 11.85 16 11.85L8 11.85C7.503 11.85 7.1 11.447 7.1 10.95L7.1 10.9C7.1 10.403 7.503 10 8 10L16 10C16.497 10 16.9 10.403 16.9 10.9Z"/>
++    <path android:fillColor="#FFFFFFFF"
++        android:pathData="M8.684 22.329L12.684 19.029L11.316 19.029L15.316 22.329C15.774 22.707 16.451 22.642 16.829 22.184C17.207 21.726 17.142 21.049 16.684 20.671L12.684 17.371C12.287 17.043 11.713 17.043 11.316 17.371L7.316 20.671C6.858 21.049 6.793 21.726 7.171 22.184C7.549 22.642 8.226 22.707 8.684 22.329Z"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy102_tab.xml b/app/src/main/res/drawable/handy102_tab.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..b8b997407e54edc989b4b3287d38e7bc0ec63588
+--- /dev/null
++++ b/app/src/main/res/drawable/handy102_tab.xml
+@@ -0,0 +1,6 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.65"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M2 9L11 9L11 4L19 12L11 20L11 15L2 15ZM22 4L22 20"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy102_text.xml b/app/src/main/res/drawable/handy102_text.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..de8db81ea8bce1f762ed046486e989a12a845c7a
+--- /dev/null
++++ b/app/src/main/res/drawable/handy102_text.xml
+@@ -0,0 +1,6 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.85"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M3 19L9 4L15 19M5 14H13M21 19V11M21 13C19 9 14 11 14 15S19 21 21 17"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy102_up.xml b/app/src/main/res/drawable/handy102_up.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..70677a17f0d4ee6ea5670bb2d4ec57c690f6efda
+--- /dev/null
++++ b/app/src/main/res/drawable/handy102_up.xml
+@@ -0,0 +1,6 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.65"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M12 2L4 10L9 10L9 22L15 22L15 10L20 10Z"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy102_virtual_keyboard.xml b/app/src/main/res/drawable/handy102_virtual_keyboard.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..84b897884f5ae20cb9ed708bf54d11364db56478
+--- /dev/null
++++ b/app/src/main/res/drawable/handy102_virtual_keyboard.xml
+@@ -0,0 +1,10 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.85"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M9.4 17.2L5 17.2Q1.7 17.2 1.7 13.9L1.7 6.5Q1.7 3.2 5 3.2L17.7 3.2Q21 3.2 21 6.5L21 7.5"/>
++    <path android:fillColor="#FFFFFFFF"
++        android:pathData="M6.8 7.2L6.8 7.46C6.8 7.813 6.513 8.1 6.16 8.1L5.44 8.1C5.087 8.1 4.8 7.813 4.8 7.46L4.8 6.94C4.8 6.587 5.087 6.3 5.44 6.3L6.16 6.3C6.513 6.3 6.8 6.587 6.8 6.94ZM10.55 7.2L10.55 7.46C10.55 7.813 10.263 8.1 9.91 8.1L9.19 8.1C8.837 8.1 8.55 7.813 8.55 7.46L8.55 6.94C8.55 6.587 8.837 6.3 9.19 6.3L9.91 6.3C10.263 6.3 10.55 6.587 10.55 6.94ZM14.3 7.2L14.3 7.46C14.3 7.813 14.013 8.1 13.66 8.1L12.94 8.1C12.587 8.1 12.3 7.813 12.3 7.46L12.3 6.94C12.3 6.587 12.587 6.3 12.94 6.3L13.66 6.3C14.013 6.3 14.3 6.587 14.3 6.94ZM18.05 7.2L18.05 7.46C18.05 7.813 17.763 8.1 17.41 8.1L16.69 8.1C16.337 8.1 16.05 7.813 16.05 7.46L16.05 6.94C16.05 6.587 16.337 6.3 16.69 6.3L17.41 6.3C17.763 6.3 18.05 6.587 18.05 6.94ZM6.8 11.1L6.8 11.36C6.8 11.713 6.513 12 6.16 12L5.44 12C5.087 12 4.8 11.713 4.8 11.36L4.8 10.84C4.8 10.487 5.087 10.2 5.44 10.2L6.16 10.2C6.513 10.2 6.8 10.487 6.8 10.84ZM10.55 11.1L10.55 11.36C10.55 11.713 10.263 12 9.91 12L9.19 12C8.837 12 8.55 11.713 8.55 11.36L8.55 10.84C8.55 10.487 8.837 10.2 9.19 10.2L9.91 10.2C10.263 10.2 10.55 10.487 10.55 10.84Z"/>
++    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
++        android:pathData="M23.5 15.75L23.5 18.3C23.5 20.067 22.067 21.5 20.3 21.5L15.2 21.5C13.433 21.5 12 20.067 12 18.3L12 13.2C12 11.433 13.433 10 15.2 10L20.3 10C22.067 10 23.5 11.433 23.5 13.2ZM14.5 13.55C13.95 12.42 15.57 11.67 16.1 12.8L17.75 16.48L19.4 12.8C19.93 11.67 21.55 12.42 21 13.55L18.6 18.78Q17.75 20.3 16.9 18.78Z"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy102_voice.xml b/app/src/main/res/drawable/handy102_voice.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..d65cdf18411dc522693ee0ad90044528f60de276
+--- /dev/null
++++ b/app/src/main/res/drawable/handy102_voice.xml
+@@ -0,0 +1,8 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.85"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M15.8 8.35L15.8 11C15.8 13.099 14.099 14.8 12 14.8L12 14.8C9.901 14.8 8.2 13.099 8.2 11L8.2 5.7C8.2 3.601 9.901 1.9 12 1.9L12 1.9C14.099 1.9 15.8 3.601 15.8 5.7ZM4.5 10.9C4.5 20.9 19.5 20.9 19.5 10.9M12 18.5L12 21.9"/>
++    <path android:fillColor="#FFFFFFFF"
++        android:pathData="M13 7.425L13 8.75C13 9.302 12.552 9.75 12 9.75L12 9.75C11.448 9.75 11 9.302 11 8.75L11 6.1C11 5.548 11.448 5.1 12 5.1L12 5.1C12.552 5.1 13 5.548 13 6.1Z"/>
++</vector>
 diff --git a/app/src/main/res/drawable/handy77_badge_show.xml b/app/src/main/res/drawable/handy77_badge_show.xml
 new file mode 100644
 index 0000000000000000000000000000000000000000..14e793418b444b1a244d375dcb7e08fd4a3bcf67
@@ -46614,6 +47942,18 @@ index 0000000000000000000000000000000000000000..d950bc2455d752c738dfbd3a94f8d0c3
 +        android:strokeLineCap="round"
 +        android:strokeLineJoin="round"
 +        android:pathData="M12 20V4 M5 11L12 4L19 11"/>
++</vector>
+diff --git a/app/src/main/res/drawable/handy_mic_off.xml b/app/src/main/res/drawable/handy_mic_off.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..ff154230b25987008809c285b5a143cc6dce97b2
+--- /dev/null
++++ b/app/src/main/res/drawable/handy_mic_off.xml
+@@ -0,0 +1,6 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp"
++    android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.9"
++        android:strokeLineCap="round" android:strokeLineJoin="round"
++        android:pathData="M9 4.4a3.2 3.2 0 0 1 6.2 1V11 M8.8 8.8V11a3.2 3.2 0 0 0 5.1 2.55 M5.15 10V11a6.85 6.85 0 0 0 11.75 4.77 M18.55 13a6.85 6.85 0 0 0 .3 -2V10 M12 17.8V21.6 M8.1 21.6H15.9 M3 3L21 21"/>
 +</vector>
 diff --git a/app/src/main/res/drawable/handy_ui_arrow_clockwise.xml b/app/src/main/res/drawable/handy_ui_arrow_clockwise.xml
 new file mode 100644
@@ -49072,6 +50412,16 @@ index 0000000000000000000000000000000000000000..0f16c79e0c7a2742a164d716675a08fd
 +    <color name="handy_mark_jade">#116956</color>
 +    <color name="handy_tile_violet">#F2ECFF</color>
 +    <color name="handy_mark_violet">#6842AB</color>
++</resources>
+diff --git a/app/src/main/res/values/handy_shortcut_actions.xml b/app/src/main/res/values/handy_shortcut_actions.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..7528f870821665bb7e77f28e8ce4f8c3b1806c60
+--- /dev/null
++++ b/app/src/main/res/values/handy_shortcut_actions.xml
+@@ -0,0 +1,4 @@
++<resources>
++    <item name="handy_shortcut_up" type="id"/>
++    <item name="handy_shortcut_down" type="id"/>
 +</resources>
 diff --git a/app/src/main/res/values/remote_ui.xml b/app/src/main/res/values/remote_ui.xml
 new file mode 100644

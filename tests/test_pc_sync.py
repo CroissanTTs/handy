@@ -120,6 +120,79 @@ def test_ready_never_reads_old_data_and_each_new_copy_writes_once(reverse):
         assert a not in repr(vars(side)) and b not in repr(vars(side))
 
 
+@pytest.mark.parametrize('when', ['press', 'twice', 'cancel', 'newer', 'no_press', 'error'])
+def test_remote_menu_copy_paste_during_local_publication(when):
+    """The UI may see the new counter before write() can return it to the worker."""
+    p = Pair()
+    write = p.local.copy
+
+    def publishing(value):
+        number = write(value)
+        if when != 'no_press':
+            assert not p.client.paste()
+            if when == 'twice':
+                assert not p.client.paste()
+            if when == 'cancel':
+                p.client.cancel_paste()
+            if when == 'newer':
+                write('另一次本机复制')
+            if when == 'error':
+                raise OSError()
+        return number
+
+    p.local.copy = publishing
+    notice = p.change('远端菜单复制')
+    assert p.client.rev == notice['rev']
+    if when in ('press', 'twice'):
+        assert p.client.take_paste() == p.local.number
+        assert not p.client.refused.is_set()
+    assert p.client.take_paste() is None
+    assert not p.remote.writes and not p.local.reads
+
+
+def test_new_host_change_must_not_transfer_a_pending_local_press():
+    p = Pair()
+    p.local.copy('本机复制')
+    assert not p.client.paste()
+    p.change('目标刚刚复制')
+    assert p.client.take_paste() is None and p.client.refused.is_set()
+    assert not p.local.writes and not p.remote.writes
+    assert p.client.paste()  # Only another deliberate key may paste at the host.
+
+
+def test_host_announcement_retires_prior_paste_before_slow_native_write():
+    p = Pair()
+    request = p.put('控制端')
+    assert not p.client.paste()
+    p.exchange(request)  # The matching receipt has arrived, but V is still queued.
+    prior = p.client.rev
+
+    def during_import():
+        assert p.client.take_paste() is None
+        assert p.client.rev != prior
+
+    p.local.before_write = during_import
+    p.change('目标应用复制')
+    assert p.client.take_paste() is None and p.client.paste()
+
+
+def test_press_never_samples_an_unfinished_import_counter():
+    p = Pair()
+
+    def during_import():
+        read = p.local.sequence
+        p.local.sequence = Mock(side_effect=AssertionError('unstable counter'))
+        try:
+            assert not p.client.paste()
+        finally:
+            p.local.sequence = read
+
+    p.local.before_write = during_import
+    p.change('当前目标')
+    assert p.client.take_paste() == p.local.number
+    assert p.client.take_paste() is None
+
+
 def test_debounce_observes_only_counters_until_stable():
     p = Pair()
     for text in ('第', '第一', '第一行'):

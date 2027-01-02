@@ -1091,15 +1091,15 @@ public class SessionChromeParityTest {
 
     private static void checkRailIcon(ViewGroup slot,String label) {
         int expected=switch(label) {
-            case "画面" -> com.limelight.R.drawable.handy_ui_display;
-            case "操作方式，鼠标" -> com.limelight.R.drawable.handy_ui_cursorarrow;
-            case "输入" -> com.limelight.R.drawable.handy77_keyboard;
-            case "收起工具栏" -> com.limelight.R.drawable.handy_ui_chevron_right;
-            case "展开工具栏" -> com.limelight.R.drawable.handy_ui_chevron_left;
+            case "画面" -> com.limelight.R.drawable.handy102_picture;
+            case "操作方式，鼠标" -> com.limelight.R.drawable.handy102_mouse;
+            case "输入" -> com.limelight.R.drawable.handy102_input;
+            case "收起工具栏" -> com.limelight.R.drawable.handy102_point_right;
+            case "展开工具栏" -> com.limelight.R.drawable.handy102_point_left;
             default -> throw new AssertionError(label);
         };
         ImageView face=(ImageView)slot.getChildAt(0);
-        int size=label.equals("输入")?23:label.equals("操作方式，鼠标")?19:22;
+        int size=23;
         assertEquals(label,size,face.getWidth());
         assertEquals(label,size,face.getHeight());
         MobileActionChecks.checkIcon(label,face,expected,
@@ -2189,6 +2189,66 @@ public class SessionChromeParityTest {
         return held;
     }
 
+    @Test public void pickerFitsCompleteRowsAndReopensAtTheLastOfTwoThreeOrSix() throws Exception {
+        Activity a=Robolectric.buildActivity(Activity.class).setup().get();
+        for(int count:new int[]{2,3,6}) {
+            OfficeSessions.clear();
+            for(int id=1;id<count;id++)samplePage(a,id,false,true,"host "+id);
+            var last=samplePage(a,count,true,false,"last");
+            try {
+                for(int h:new int[]{620,220,620}) {
+                    OfficeSessionMenu.show(a,last);
+                    AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+                    try {
+                        View root=dialog.getWindow().getDecorView();
+                        View content=(View)required(root,"完成").getParent().getParent();
+                        int width=h==220?280:318;
+                        content.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+                                View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.AT_MOST));
+                        content.layout(0,0,width,content.getMeasuredHeight());
+                        View selected=required(content,"当前会话 last，当前，仅显示");
+                        ViewGroup rows=(ViewGroup)selected.getParent();
+                        assertSame(selected,rows.getChildAt(rows.getChildCount()-1));
+                        android.widget.ScrollView area=(android.widget.ScrollView)rows.getParent();
+                        int visible=h==220?1:Math.min(5,count);
+                        assertEquals(54*visible-6,area.getHeight());
+                        assertEquals(54*(count-visible),area.getScrollY());
+                        assertEquals(selected.getBottom(),area.getScrollY()+area.getHeight());
+                        assertTrue(required(content,"连接另一台电脑").getBottom()<=content.getHeight()-16);
+                        if(count==6)render(content,"picker105-last-"+h);
+                    } finally {dialog.dismiss();}
+                }
+            } finally {last.close();OfficeSessions.clear();}
+        }
+    }
+
+    @Test public void coveredWindowKeepsItsLiveDesktopAfterThreeAndFifteenSeconds() throws Exception {
+        OfficeActivity page=Robolectric.buildActivity(OfficeActivity.class).get();
+        TabletUiTest.Token identity=new TabletUiTest.Token(86);
+        field(page,"pin",identity);
+        field(page,"resumed",true);
+        OfficeActivity.Session session=new OfficeActivity.Session(page,"test.invalid",identity);
+        field(page,"session",session);
+        session.firstRendered=session.display=session.controlsEnabled=true;
+        try {
+            for(String key:new String[]{"pauseNegotiated","displayStage","inputReady"}) {
+                Field f=OfficeConnection.class.getDeclaredField(key);
+                f.setAccessible(true);f.setBoolean(session.connection,true);
+            }
+            assertTrue(session.connection.supportsDisplayPause());
+            int generation=session.inputGeneration;
+            for(int duration:new int[]{3,15}) {
+                page.onWindowFocusChanged(false);
+                ShadowLooper.idleMainLooper(duration,TimeUnit.SECONDS);
+                assertTrue(session.connection.acceptsDisplayFrames());
+                assertFalse(session.awaitingPicture||session.closed||session.failed.get());
+                assertEquals(generation,session.inputGeneration);
+                page.onWindowFocusChanged(true);
+                assertTrue(session.connection.acceptsDisplayFrames());
+            }
+        } finally {session.close();}
+    }
+
     @Test public void shortPickerCentersTheCurrentReadOnlyRowAndKeepsBothActions() throws Exception {
         OfficeSessions.clear();
         try {
@@ -2214,7 +2274,7 @@ public class SessionChromeParityTest {
                     ViewGroup rows=(ViewGroup)current.getParent();
                     assertSame(current,rows.getChildAt(2));
                     android.widget.ScrollView scroll=(android.widget.ScrollView)rows.getParent();
-                    assertEquals(width==318?260:80,scroll.getHeight());
+                    assertEquals(width==318?264:48,scroll.getHeight());
                     assertTrue(current.getTop()>=scroll.getScrollY());
                     assertTrue(current.getBottom()<=scroll.getScrollY()+scroll.getHeight());
                     assertTrue(required(root,"完成").getWidth()>=44);

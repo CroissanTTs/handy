@@ -287,6 +287,7 @@ class _SplitSession:
     def __init__(self, cert, view, ready, worker):
         self.cert, self.view, self.ready, self.worker = cert, view, ready, worker
         self.input_clipboard = self.clipboard_sync = None
+        self.microphone = None
         self.announced, self.bound, self.finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
         self.blocked = False
         self.replacement = self.fence = None
@@ -594,6 +595,7 @@ class _ViewSession:
         self.video_error = False
         self.codec, self.reason = 'control', 'office'
         self.first_packet = self.first_frame_logged = self.first_ack = False
+        self.mic_endpoint = None
         self.sampling_fps=0
         self.delivery_changed = asyncio.Event()
 
@@ -1137,6 +1139,7 @@ async def _wait_claim_release(released):
 class OfficeReceiver:
     pc_split = True
     allow_input_clipboard = True
+    allow_microphone = True
     restart = None
     login_only = False
     display_release_timeout = .4
@@ -1162,6 +1165,8 @@ class OfficeReceiver:
         self._input_clipboard_enabled = input_factory is None
         from windows import pc_sync_native
         self._sync_board = pc_sync_native if input_factory is None else None
+        # Never publish the capability without a verified, owner-enabled input device.
+        self._mic_endpoint = None
         self.capture_factory = capture_factory or (lambda: _default_capture(self._log))
         self.input_factory = input_factory or _default_input
         self.pc_input_totals = None
@@ -2090,6 +2095,9 @@ class OfficeReceiver:
                     and auth['codec'] == 'input-v1' and isinstance(auth['session'], str)
                     and re.fullmatch(r'[A-Za-z0-9_-]{43}', auth['session']) is not None)
             sync = pc and auth['codec'] == pc_pairing.CLIPBOARD_SYNC
+            mic = pc and auth['codec'] == pc_pairing.MICROPHONE
+            if mic and alpn != pc_pairing.PC_SPLIT_ALPN:
+                raise _SessionError(-2, 'Invalid microphone protocol')
             if pc and auth['codec'] in ('input-v1', 'adaptive-v4', pc_pairing.CLIPBOARD_SYNC):
                 if not pc_tiles and alpn != pc_pairing.PC_SPLIT_ALPN:
                     raise _SessionError(-2, 'Split protocol not negotiated')
@@ -2141,6 +2149,13 @@ class OfficeReceiver:
                                            not pc or access.control)
                 writer.close()
                 await _timed(writer.wait_closed(), 2)
+                return
+            if mic:
+                stage = 'microphone'
+                if visit or selected_visit_name or not access.control or not access.view:
+                    raise _SessionError(-4, 'Inactive microphone session')
+                from windows import pc_mic_host
+                await pc_mic_host.receive(self, reader, writer, lock, cert, auth['session'], lease)
                 return
             if sync:
                 stage = 'clipboard_sync'
@@ -2374,6 +2389,13 @@ class OfficeReceiver:
                         if access.control and not visit and self.allow_remote_resize and split_control is not False:
                             features.extend(['display-mode', 'viewport'])
                         features.append('h264')
+                        endpoint = self._mic_endpoint
+                        if (endpoint is not None and self.allow_microphone and not self.login_only
+                                and version4 and split_control and configuration['display']
+                                and access.view and access.control and not visit and not selected_visit_name
+                                and not self.pc_pairs.temporary_guest and endpoint.available):
+                            view.mic_endpoint = endpoint
+                            features.append(pc_pairing.MICROPHONE)
                         if access.clipboard and split_control is not False:
                             features.extend(['clipboard-v1', 'clipboard-text-read-v1'])
                             if access.view and access.control and access.files:

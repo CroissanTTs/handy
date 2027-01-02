@@ -857,7 +857,9 @@ public class TabletUiTest {
         layout(page,520,610);
         assertFalse(page.pending());
         View add=required(page,"新建快捷键");
-        assertEquals(480,add.getWidth());
+        assertEquals(156,add.getWidth());
+        assertEquals(62,required(page,"预设").getWidth());
+        assertEquals(226,((View)add.getParent()).getWidth());
         assertTrue(add.getHeight()>=50);
         render(page,"shortcuts-list-520");
         HandyUi.preferences(activity).edit().putString("theme","dark").apply();
@@ -902,20 +904,28 @@ public class TabletUiTest {
         assertEquals(0,ComboLibrary.read(context,true).length());
     }
 
-    private static View grip(View page,String name) {
-        View handle=required(page,"拖动排序，"+name+"，点按可上移或下移");
-        assertTrue(handle.isClickable()&&handle.isFocusable());
-        assertTrue(handle.getWidth()>=48&&handle.getHeight()>=48);
-        return handle;
+    private static View rowFor(View page,String name) {
+        View row=required(page,name);
+        while(!row.isClickable()&&row.getParent() instanceof View)row=(View)row.getParent();
+        assertTrue(row.isClickable()&&row.isFocusable());
+        assertTrue(row.getWidth()>=48&&row.getHeight()>=70);
+        return row;
+    }
+    private static void longDrag(View page,float x,float y,float dy) {
+        for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE,MotionEvent.ACTION_UP}) {
+            MotionEvent e=MotionEvent.obtain(0,action==0?0:action==1?460:405,action,x,action==0?y:y+dy,0);
+            try {assertTrue(page.dispatchTouchEvent(e));} finally {e.recycle();}
+            if(action==MotionEvent.ACTION_DOWN)ShadowLooper.idleMainLooper(360,java.util.concurrent.TimeUnit.MILLISECONDS);
+        }
     }
     private static void dragShortcut(View page,String name,String target) {
-        View handle=grip(page,name);
-        drag(page,x(handle)+24,y(handle)+24,0,y(grip(page,target))-y(handle));
+        View handle=rowFor(page,name);
+        longDrag(page,x(handle)+24,y(handle)+24,y(rowFor(page,target))-y(handle));
     }
     private static void shortcutOrder(View page,String... names) {
         float last=-1;
         for(String name:names) {
-            float current=y(grip(page,name));
+            float current=y(rowFor(page,name));
             assertTrue(name+" at "+current+" should follow "+last,current>last);
             last=current;
         }
@@ -983,15 +993,15 @@ public class TabletUiTest {
             assertEquals(compact,find(page,"快捷键设置")==null);
             assertTrue(save.getHeight()>=44&&platform.getHeight()>=44&&add.getHeight()>=50);
             if(compact){
-                assertEquals(160,add.getWidth());
+                assertEquals(156,add.getWidth());
                 assertTrue(Math.abs(y(platform)-y(save))<8);
                 assertTrue(y(required(page,"Ctrl+C"))<90);
             } else {
                 assertTrue(y(platform)>=y(save)+save.getHeight());
-                assertEquals(width-40,add.getWidth());
+                assertEquals(width>=480&&height<680?156:width-110,add.getWidth());
             }
             required(page,"左 Ctrl + C");
-            View hint=required(page,"按住右侧把手上下拖动排序");
+            View hint=required(page,"长按整行拖动排序");
             assertTrue(y(hint)>y(required(page,"新建窗口")));
             assertFalse(page.pending());
             render(page,"apple101-"+width+"-"+height);
@@ -1040,18 +1050,14 @@ public class TabletUiTest {
         shortcutOrder(page,"复制","右Ctrl+V","另存为");
         dragShortcut(page,"另存为","复制");layout(page,320,640);
         shortcutOrder(page,"另存为","复制","右Ctrl+V");
-        View handle=grip(page,"另存为");
-        drag(page,x(handle)+24,y(handle)+24,0,0);
-        AlertDialog move=ShadowAlertDialog.getLatestAlertDialog();
-        assertFalse(move.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled());
-        assertEquals("下移",move.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString());
-        move.getButton(AlertDialog.BUTTON_POSITIVE).performClick();ShadowLooper.idleMainLooper();
+        View handle=rowFor(page,"另存为");
+        var node=handle.createAccessibilityNodeInfo();
+        assertFalse(node.getActionList().stream().anyMatch(a1->"上移".equals(a1.getLabel())));
+        assertTrue(handle.performAccessibilityAction(com.limelight.R.id.handy_shortcut_down,null));
         layout(page,320,640);shortcutOrder(page,"复制","另存为","右Ctrl+V");
-        grip(page,"右Ctrl+V").performClick();
-        move=ShadowAlertDialog.getLatestAlertDialog();
-        assertFalse(move.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
-        assertEquals("上移",move.getButton(AlertDialog.BUTTON_NEUTRAL).getText().toString());
-        move.getButton(AlertDialog.BUTTON_NEUTRAL).performClick();ShadowLooper.idleMainLooper();
+        View last=rowFor(page,"右Ctrl+V");
+        assertFalse(last.createAccessibilityNodeInfo().getActionList().stream().anyMatch(a1->"下移".equals(a1.getLabel())));
+        assertTrue(last.performAccessibilityAction(com.limelight.R.id.handy_shortcut_up,null));
         layout(page,320,640);shortcutOrder(page,"复制","右Ctrl+V","另存为");
         assertFalse(page.pending());
         dragShortcut(page,"复制","另存为");layout(page,320,640);
@@ -1114,6 +1120,37 @@ public class TabletUiTest {
         } finally {panel.close();}
     }
 
+    @Test @Config(shadows=SessionChromeParityTest.FocusedDesktop.class)
+    public void compactCompatibilityFavoritesKeepFirstActionsAndOrder() throws Exception {
+        OfficeActivity a=Robolectric.buildActivity(OfficeActivity.class).get();
+        JSONArray keys=new JSONArray();
+        for(int i=0;i<8;i++)keys.put(ComboLibrary.entry("顺序测试 "+i,"key F3",false));
+        ComboLibrary.write(a,false,keys);
+        FrameLayout host=new FrameLayout(a);
+        Input input=new Input();
+        ControlPanel panel=new ControlPanel(a,host,input,editing->{});
+        try {
+            panel.setReady(true);
+            layout(host,650,720);
+            click(host,"展开快捷键和组合操作");click(host,"组合");
+            for(int height:new int[]{210,720,210}) {
+                layout(host,650,height);
+                View first=required(host,"执行 顺序测试 0，长按编辑");
+                View last=required(host,"执行 顺序测试 7，长按编辑");
+                View strip=(View)first.getParent().getParent();
+                assertTrue(strip instanceof android.widget.HorizontalScrollView);
+                assertTrue(x(first)<x(last)&&last.getRight()>strip.getWidth());
+                if(height==210) {
+                    assertEquals(44,strip.getHeight());
+                    assertEquals(44,first.getHeight());
+                    View actions=required(host,"编辑收藏");
+                    assertTrue(y(actions)+actions.getHeight()<=height);
+                }
+            }
+            assertTrue(input.events.isEmpty());
+        } finally {panel.close();}
+    }
+
     @Test public void shortcutInterruptedDragAndLongListScrollAreLocal() throws Exception {
         var owner=Robolectric.buildActivity(Activity.class).setup();
         try {
@@ -1124,7 +1161,7 @@ public class TabletUiTest {
             ShortcutList page=new ShortcutList(a,false,()->fail("unexpected save"));
             a.setContentView(page);ShadowLooper.idleMainLooper();
             assertFalse(required(page,"新建快捷键").isEnabled());
-            View handle=grip(page,"按键 0");
+            View handle=rowFor(page,"按键 0");
             View ancestor=handle;
             while(!(ancestor instanceof android.widget.ScrollView))ancestor=(View)ancestor.getParent();
             android.widget.ScrollView scroll=(android.widget.ScrollView)ancestor;
@@ -1133,6 +1170,7 @@ public class TabletUiTest {
             for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE,MotionEvent.ACTION_CANCEL}) {
                 MotionEvent e=MotionEvent.obtain(0,action*50L,action,left,action==0?start:edge,0);
                 try {assertTrue(page.dispatchTouchEvent(e));} finally {e.recycle();}
+                if(action==MotionEvent.ACTION_DOWN)ShadowLooper.idleMainLooper(360,java.util.concurrent.TimeUnit.MILLISECONDS);
                 if(action==MotionEvent.ACTION_MOVE) {
                     ShadowLooper.idleMainLooper(240,java.util.concurrent.TimeUnit.MILLISECONDS);
                     assertTrue("edge drag must scroll",scroll.getScrollY()>0);
@@ -1162,9 +1200,9 @@ public class TabletUiTest {
             layout(page,320,690);
             render(page,"shortcuts-wrapped-320");
             required(page,"Ctrl + S");assertNull(find(page,"Ctrl+S"));
-            View tall=grip(page,longTitle),shorter=grip(page,"Ctrl + S");
-            assertTrue(y(tall)-y(shorter)>90);
-            drag(page,x(tall)+24,y(tall)+24,0,-48);layout(page,320,690);
+            View tall=rowFor(page,longTitle),shorter=rowFor(page,"Ctrl + S");
+            assertTrue(tall.getHeight()>shorter.getHeight());
+            longDrag(page,x(tall)+24,y(tall)+24,-48);layout(page,320,690);
             shortcutOrder(page,longTitle,"Ctrl + S");
             assertEquals(original.toString(),ComboLibrary.read(a,false).toString());
         } finally {RuntimeEnvironment.setFontScale(1f);}

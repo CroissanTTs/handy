@@ -454,13 +454,23 @@ def test_cancelled_login_discards_unsent_and_held_keys(view):
     assert not desk._held and not desk.commands.qsize()
 
 
+@pytest.mark.parametrize('split', [False, True])
+@pytest.mark.parametrize('platform', ['macos', '', 'unknown'])
+@pytest.mark.parametrize('control', [False, True])
+@pytest.mark.parametrize('extra', [(), ('clipboard-v1', 'files-v1', 'files-v2'), (RESTART,)])
+def test_unsupported_login_cannot_open_an_ordinary_desktop(split, platform, control, extra):
+    base = ('input', 'display-pause-v1', 'input-v1') if split else ('input', 'display-pause-v1')
+    with pytest.raises(PeerError, match='不支持此设备的登录界面'):
+        receiver(*base, LOGIN, *extra, platform=platform, control=control, split=split)
+
+
 def test_macos_and_normal_windows_keep_existing_capabilities():
     for platform in ('windows', 'macos'):
         features = receiver('input', 'input-v1', *EXTRAS, RESTART, platform=platform, split=True)
         assert features.supports(RESTART) == (platform == 'windows')
         assert all(features.supports(name) for name in EXTRAS)
         assert pc_viewer.clipboard_default(features)
-    mac = receiver('input', 'files-v1', LOGIN, RESTART, platform='macos')
+    mac = receiver('input', 'files-v1', RESTART, platform='macos')
     assert mac.supports('files-v1') and mac.supports('input')
     assert not mac.supports(LOGIN) and not mac.supports(RESTART)
 

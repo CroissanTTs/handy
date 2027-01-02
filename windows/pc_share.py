@@ -121,6 +121,7 @@ class ViewReceiver(OfficeReceiver):
     """Keep the regular signing key and authorized peer store. Cap each session locally."""
     allow_remote_resize = False
     allow_input_clipboard = False  # Temporary receivers only use their scoped clipboard socket.
+    allow_microphone = False
     display_release_timeout = 0  # A one-time grant cannot lend its slot to a new visit.
     scope = Access()
 
